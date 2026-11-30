@@ -1,4 +1,6 @@
 #pragma once
+#include "marketlab/allocation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -82,14 +84,17 @@ struct MatchResult {
     bool accepted() const { return reject == RejectReason::None; }
 };
 
-// Order-level single-instrument book, FIFO allocation (profile F, spec §9.4).
-// Single owner thread; each submit() is one atomic match transaction.
-// shortcut: no display/iceberg quantity, trading-state check, account capacity or implied sources yet;
-// add them with the gateway, instrument-state and implied-matching steps.
+// Order-level single-instrument book (spec §9.4). Each price level is allocated by the book's
+// AllocationProfile (F = FIFO by default). TOP: the order that betters its side's best price (or
+// opens an empty side) becomes that side's TOP order; it loses TOP when filled, cancelled, or
+// another order betters the market. Single owner thread.
+// shortcut: no display/iceberg quantity (no participant can submit one yet), so displayed size =
+// remaining size; add it with the wire field and refresh-priority rules.
 class OrderBook {
 public:
     // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
-    explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0);
+    explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0,
+                       AllocationProfile allocation = AllocationProfile::F());
 
     // Direct-only matching against this book (no implied sources).
     MatchResult submit(const OrderRequest& request);
@@ -98,7 +103,7 @@ public:
     // trade prints are added explicitly with print_trade().
     RejectReason validate(const OrderRequest& request) const;
     OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
-    // Consume up to max_qty FIFO from one price level on `resting_side`.
+    // Consume up to max_qty from one price level on `resting_side`, allocated by the profile.
     std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
     void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty);
     void print_trade(const TradePrint& print) { trades_.push_back(print); }
@@ -119,6 +124,8 @@ public:
     Qty depth_at(Side side, Price price) const;  // aggregate MBP quantity at one level
     std::size_t resting_orders() const { return index_.size(); }
     const InstrumentRules& rules() const { return rules_; }
+    const AllocationProfile& allocation() const { return allocation_; }
+    std::optional<OrderHandle> top_order(Side side) const;
 
     struct RestingOrder {
         OrderHandle handle;
@@ -127,12 +134,17 @@ public:
         Price price;
         Qty remaining;
         std::uint64_t entry;  // priority ordinal; new liquidity always gets a new one
+        Qty top_used = 0;     // quantity received from the TOP stage
     };
     using Level = std::list<RestingOrder>;
 
 private:
+    void forget(OrderHandle handle);  // drop index and TOP status of a departed order
+
     InstrumentRules rules_;
     std::uint64_t handle_prefix_;
+    AllocationProfile allocation_;
+    std::optional<OrderHandle> top_bid_, top_ask_;
     std::map<Price, Level, std::greater<Price>> bids_;  // best (highest) first
     std::map<Price, Level> asks_;                       // best (lowest) first
     std::unordered_map<OrderHandle, Level::iterator> index_;

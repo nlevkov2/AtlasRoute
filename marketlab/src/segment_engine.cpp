@@ -52,7 +52,7 @@ SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments) {
                 v[static_cast<std::size_t>(it - outrights.begin())] += leg.ratio;
             }
         }
-        slots_.push_back(Slot{i, std::move(v), OrderBook(i.rules, k + 1), {}});
+        slots_.push_back(Slot{i, std::move(v), OrderBook(i.rules, k + 1, i.allocation), {}});
     }
 
     // Compile the native recipe universe: unordered source pairs, then signs, in declaration order.

@@ -17,6 +17,7 @@ struct EngineInstrument {
     std::uint32_t id;
     InstrumentRules rules;
     std::vector<Leg> legs;  // empty = outright
+    AllocationProfile allocation = AllocationProfile::F();
 };
 
 // First-generation implied route for acquiring the target's exposure vector from two resting
@@ -67,7 +68,9 @@ struct EngineResult {
 // - Implied prices must land on the target's tick grid; routes that do not are skipped.
 // - Every executed unit prints a trade on each book it touched (target at the implied price,
 //   sources at their own prices).
-// shortcut: first-generation, unit-ratio implied only; no pro-rata/TOP/LMM, displayed-vs-native
+// Each source level is allocated by its own book's profile, so overlapping implied capacity is
+// partitioned into non-overlapping, already-consumed slices before the next route is priced.
+// shortcut: first-generation, unit-ratio implied only; no LMM stages, displayed-vs-native
 // limits or implied MBP dissemination yet.
 class SegmentEngine {
 public:
