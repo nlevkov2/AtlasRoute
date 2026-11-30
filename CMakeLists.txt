@@ -18,7 +18,8 @@ add_library(marketlab_core
   marketlab/src/order_book.cpp
   marketlab/src/protocol.cpp
   marketlab/src/gateway.cpp
-  marketlab/src/tcp_server.cpp)
+  marketlab/src/tcp_server.cpp
+  marketlab/src/background_generator.cpp)
 target_include_directories(marketlab_core PUBLIC marketlab/include)
 target_compile_options(marketlab_core PRIVATE -Wall -Wextra)
 target_link_libraries(marketlab_core PUBLIC Boost::headers Threads::Threads)
@@ -26,7 +27,7 @@ target_link_libraries(marketlab_core PUBLIC Boost::headers Threads::Threads)
 add_executable(atlas-marketlab marketlab/src/main.cpp)
 target_link_libraries(atlas-marketlab PRIVATE marketlab_core)
 
-foreach(t event_kernel order_book gateway tcp_server)
+foreach(t event_kernel order_book gateway tcp_server background_generator)
   add_executable(${t}_test marketlab/tests/${t}_test.cpp)
   target_link_libraries(${t}_test PRIVATE marketlab_core)
   add_test(NAME ${t}_test COMMAND ${t}_test)

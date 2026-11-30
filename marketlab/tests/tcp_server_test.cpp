@@ -107,7 +107,7 @@ void orders_on_both_segments() {
     // Background aggressor on the io thread; its fill reaches the client through deliver().
     lab.on_io([&] {
         lab.equity_server->deliver(lab.equity->gateway.submit_background(
-            lab::kES, {99, Side::Sell, 700'000, 1, Tif::Ioc}, 0));
+            lab::kES, {99, Side::Sell, 700'000, 1, Tif::Ioc}, 0).reports);
     });
     const auto t = es.recv_as<ExecutionReport>();
     assert(t.exec_type == ExecType::Trade && t.client_order_id == cid(1) && t.last_qty == 1 && t.leaves_qty == 1);

@@ -32,6 +32,11 @@ struct GatewayConfig {
 
 using Frames = std::vector<std::vector<std::uint8_t>>;
 
+struct BackgroundResult {
+    MatchResult result;  // the background order's own outcome
+    Frames reports;      // fill reports for client orders it hit
+};
+
 // One market-segment order-entry endpoint (spec §9.6), transport independent: feed it complete
 // frames and clock ticks, send back the frames it returns. Single owner thread.
 // Sequencing: Connect/SessionReady/Heartbeat are unsequenced (sequence 0). Inbound NewOrder,
@@ -49,9 +54,9 @@ public:
     Frames on_timer(SimTime now);  // heartbeats and missed-heartbeat disconnect
     void on_disconnect();          // accepted orders stay on the book and stay matchable
 
-    // A background participant's order on this segment. Returns fill reports for client orders
-    // it hit; they are retained for replay, so send them only while connected.
-    Frames submit_background(std::uint32_t instrument, const OrderRequest& request, SimTime now);
+    // A background participant's order on this segment. The reports are retained for replay, so
+    // send them only while connected.
+    BackgroundResult submit_background(std::uint32_t instrument, const OrderRequest& request, SimTime now);
 
     bool connected() const { return connected_; }
     std::uint64_t next_inbound_sequence() const { return next_inbound_; }

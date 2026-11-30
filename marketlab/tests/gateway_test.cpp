@@ -140,15 +140,15 @@ void new_order_rest_then_passive_fill() {
     assert(n.exec_type == ExecType::New && n.state == OrderState::Working && n.leaves_qty == 5);
     assert(fx.books.at(kES).best_bid() == 100);
 
-    out = gw.submit_background(kES, {1, Side::Sell, 100, 2, Tif::Ioc}, 0);  // background aggressor
+    out = gw.submit_background(kES, {1, Side::Sell, 100, 2, Tif::Ioc}, 0).reports;  // background aggressor
     assert(out.size() == 1);
     const auto t = body<ExecutionReport>(out[0]);
     assert(t.exec_type == ExecType::Trade && t.last_qty == 2 && t.last_price == 100 &&
            t.cum_qty == 2 && t.leaves_qty == 3 && t.state == OrderState::Working);
 
-    out = gw.submit_background(kES, {1, Side::Sell, 100, 9, Tif::Day}, 0);
+    out = gw.submit_background(kES, {1, Side::Sell, 100, 9, Tif::Day}, 0).reports;
     assert(body<ExecutionReport>(out[0]).state == OrderState::Filled);
-    assert(gw.submit_background(kES, {1, Side::Buy, 100, 1, Tif::Ioc}, 0).empty());  // not ours
+    assert(gw.submit_background(kES, {1, Side::Buy, 100, 1, Tif::Ioc}, 0).reports.empty());  // not ours
 }
 
 void aggressor_fills_and_ioc_expiry() {
@@ -288,7 +288,7 @@ void heartbeats_disconnect_and_reconnect() {
     assert(!gw.connected());
 
     // Order survives disconnect and stays matchable; its fill is retained for replay.
-    const auto missed = gw.submit_background(kES, {1, Side::Sell, 100, 5, Tif::Ioc}, 5 * kSec);
+    const auto missed = gw.submit_background(kES, {1, Side::Sell, 100, 5, Tif::Ioc}, 5 * kSec).reports;
     assert(missed.size() == 1);
     auto ready = gw.on_frame(c.frame(Connect{kAccount}, false), 6 * kSec);
     const auto r = body<SessionReady>(ready[0]);

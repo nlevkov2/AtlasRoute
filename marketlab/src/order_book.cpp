@@ -103,6 +103,12 @@ std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
     return qty;
 }
 
+std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
+    const auto it = index_.find(handle);
+    if (it == index_.end()) return std::nullopt;
+    return it->second->remaining;
+}
+
 std::optional<Price> OrderBook::best_bid() const { return best(bids_); }
 std::optional<Price> OrderBook::best_ask() const { return best(asks_); }
 

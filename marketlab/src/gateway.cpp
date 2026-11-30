@@ -251,13 +251,13 @@ Frames SegmentGateway::on_timer(SimTime now) {
 
 void SegmentGateway::on_disconnect() { connected_ = false; }
 
-Frames SegmentGateway::submit_background(std::uint32_t instrument, const OrderRequest& request,
-                                         SimTime now) {
+BackgroundResult SegmentGateway::submit_background(std::uint32_t instrument,
+                                                   const OrderRequest& request, SimTime now) {
     now_ = now;
     const auto book = books_.find(instrument);
     if (book == books_.end()) throw std::invalid_argument("submit_background: instrument not on segment");
-    Frames out;
-    apply_passive_fills(book->second.submit(request).fills, out);
+    BackgroundResult out{book->second.submit(request), {}};
+    apply_passive_fills(out.result.fills, out.reports);
     return out;
 }
 

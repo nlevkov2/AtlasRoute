@@ -72,6 +72,9 @@ public:
     // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
     std::optional<Qty> cancel(OrderHandle handle);
 
+    // Remaining quantity of a resting order, or nullopt once it is filled or cancelled.
+    std::optional<Qty> remaining(OrderHandle handle) const;
+
     std::optional<Price> best_bid() const;
     std::optional<Price> best_ask() const;
     Qty depth_at(Side side, Price price) const;  // aggregate MBP quantity at one level
