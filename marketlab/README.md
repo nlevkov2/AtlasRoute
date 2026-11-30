@@ -7,6 +7,7 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
 - [ ] §9.2 Event kernel, socket mode: wall-clock mapping, fair ingress draining, overdue-work tracking
 - [ ] §9.3 Scenario loader, scripted cases, seeded background generator (≤8,192 resting orders, ≤262,144 heap items)
+- [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
 - [ ] §9.4 Order-level books and matching profiles F/A/C/O/T/S/Q/K, implied sources, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
 - [ ] §9.6 Four segment gateways: 44-byte LAB frame, heartbeats, credits, replay, `SNAPSHOT_REQUIRED`
