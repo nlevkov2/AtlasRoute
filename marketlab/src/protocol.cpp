@@ -1,42 +1,14 @@
 #include "marketlab/protocol.hpp"
 
+#include "marketlab/le_bytes.hpp"
+
 #include <type_traits>
 
 namespace marketlab::wire {
 namespace {
 
-struct Writer {
-    std::vector<std::uint8_t>& out;
-    void uint(std::uint64_t v, int bytes) {
-        for (int i = 0; i < bytes; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
-    }
-    void u8(std::uint8_t v) { uint(v, 1); }
-    void u16(std::uint16_t v) { uint(v, 2); }
-    void u32(std::uint32_t v) { uint(v, 4); }
-    void u64(std::uint64_t v) { uint(v, 8); }
-    void i64(std::int64_t v) { uint(static_cast<std::uint64_t>(v), 8); }
-    void id(const Id128& v) { out.insert(out.end(), v.begin(), v.end()); }
-};
-
-struct Reader {
-    std::span<const std::uint8_t> in;
-    std::size_t pos = 0;
-    std::uint64_t uint(int bytes) {
-        std::uint64_t v = 0;
-        for (int i = 0; i < bytes; ++i) v |= static_cast<std::uint64_t>(in[pos++]) << (8 * i);
-        return v;
-    }
-    std::uint8_t u8() { return static_cast<std::uint8_t>(uint(1)); }
-    std::uint16_t u16() { return static_cast<std::uint16_t>(uint(2)); }
-    std::uint32_t u32() { return static_cast<std::uint32_t>(uint(4)); }
-    std::uint64_t u64() { return uint(8); }
-    std::int64_t i64() { return static_cast<std::int64_t>(uint(8)); }
-    Id128 id() {
-        Id128 v;
-        for (auto& b : v) b = in[pos++];
-        return v;
-    }
-};
+using Writer = le::Writer;
+using Reader = le::Reader;
 
 // Fixed body sizes, indexed like Body.
 constexpr std::size_t kBodyBytes[] = {
@@ -57,20 +29,20 @@ void put(Writer& w, const SessionReady& m) {
     w.u64(m.next_inbound_sequence); w.u64(m.last_outbound_sequence); w.u32(m.heartbeat_ms);
 }
 void put(Writer& w, const NewOrder& m) {
-    w.id(m.client_order_id); w.u32(m.instrument);
+    w.bytes(m.client_order_id); w.u32(m.instrument);
     w.u8(static_cast<std::uint8_t>(m.side)); w.u8(static_cast<std::uint8_t>(m.tif));
     w.i64(m.price); w.i64(m.qty);
 }
-void put(Writer& w, const CancelOrder& m) { w.id(m.client_order_id); }
-void put(Writer& w, const OrderStatus& m) { w.id(m.client_order_id); }
+void put(Writer& w, const CancelOrder& m) { w.bytes(m.client_order_id); }
+void put(Writer& w, const OrderStatus& m) { w.bytes(m.client_order_id); }
 void put(Writer& w, const ReplayReports& m) { w.u64(m.from_sequence); w.u32(m.count); }
 void put(Writer&, const Heartbeat&) {}
 void put(Writer& w, const Reject& m) {
-    w.u64(m.ref_sequence); w.id(m.client_order_id);
+    w.u64(m.ref_sequence); w.bytes(m.client_order_id);
     w.u16(static_cast<std::uint16_t>(m.code)); w.u16(m.detail); w.u64(m.expected_sequence);
 }
 void put(Writer& w, const ExecutionReport& m) {
-    w.id(m.client_order_id); w.id(m.exec_id); w.u32(m.instrument);
+    w.bytes(m.client_order_id); w.bytes(m.exec_id); w.u32(m.instrument);
     w.u8(static_cast<std::uint8_t>(m.exec_type)); w.u8(static_cast<std::uint8_t>(m.state));
     w.u8(static_cast<std::uint8_t>(m.side));
     w.i64(m.last_price); w.i64(m.last_qty); w.i64(m.cum_qty); w.i64(m.leaves_qty);
@@ -83,24 +55,24 @@ bool get(Reader& r, SessionReady& m) {
     return true;
 }
 bool get(Reader& r, NewOrder& m) {
-    m.client_order_id = r.id(); m.instrument = r.u32();
+    m.client_order_id = r.bytes<16>(); m.instrument = r.u32();
     const auto side = r.u8(), tif = r.u8();
     m.side = static_cast<Side>(side); m.tif = static_cast<Tif>(tif);
     m.price = r.i64(); m.qty = r.i64();
     return side <= 1 && tif <= 1;
 }
-bool get(Reader& r, CancelOrder& m) { m.client_order_id = r.id(); return true; }
-bool get(Reader& r, OrderStatus& m) { m.client_order_id = r.id(); return true; }
+bool get(Reader& r, CancelOrder& m) { m.client_order_id = r.bytes<16>(); return true; }
+bool get(Reader& r, OrderStatus& m) { m.client_order_id = r.bytes<16>(); return true; }
 bool get(Reader& r, ReplayReports& m) { m.from_sequence = r.u64(); m.count = r.u32(); return true; }
 bool get(Reader&, Heartbeat&) { return true; }
 bool get(Reader& r, Reject& m) {
-    m.ref_sequence = r.u64(); m.client_order_id = r.id();
+    m.ref_sequence = r.u64(); m.client_order_id = r.bytes<16>();
     const auto code = r.u16();
     m.code = static_cast<RejectCode>(code); m.detail = r.u16(); m.expected_sequence = r.u64();
     return code >= 1 && code <= static_cast<std::uint16_t>(RejectCode::SnapshotRequired);
 }
 bool get(Reader& r, ExecutionReport& m) {
-    m.client_order_id = r.id(); m.exec_id = r.id(); m.instrument = r.u32();
+    m.client_order_id = r.bytes<16>(); m.exec_id = r.bytes<16>(); m.instrument = r.u32();
     const auto et = r.u8(), st = r.u8(), side = r.u8();
     m.exec_type = static_cast<ExecType>(et); m.state = static_cast<OrderState>(st);
     m.side = static_cast<Side>(side);
@@ -133,7 +105,7 @@ std::vector<std::uint8_t> encode(const Message& m) {
     w.u32(total);
     w.u16(kVersion);
     w.u16(static_cast<std::uint16_t>(index + 1));
-    w.id(m.header.run_id);
+    w.bytes(m.header.run_id);
     w.u64(m.header.session_epoch);
     w.u64(m.header.sequence);
     w.u32(m.header.segment_id);
@@ -160,7 +132,7 @@ DecodeResult decode(std::span<const std::uint8_t> frame) {
     if (r.u16() != kVersion) { result.error = DecodeError::UnsupportedVersion; return result; }
     const std::uint16_t type = r.u16();
     Header& h = result.message.header;
-    h.run_id = r.id();
+    h.run_id = r.bytes<16>();
     h.session_epoch = r.u64();
     h.sequence = r.u64();
     h.segment_id = r.u32();

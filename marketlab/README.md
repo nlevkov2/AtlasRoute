@@ -14,7 +14,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.6 Wire codec + segment gateway session logic: sequencing, credits, heartbeats, duplicates, replay, `SNAPSHOT_REQUIRED`
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
 - [ ] §9.6 Remaining two segments, ingress/OME timestamps, forwarding hold, fault injection
-- [ ] §9.7 A/B SBE publication, direct vs implied MBP, snapshot recovery, publication fence
+- [x] §9.7 LAB market-data channel: per-event direct MBP deltas + trade prints, channel and per-instrument sequences, events spanning packets, A/B UDP unicast with per-path delay/jitter/loss, TCP snapshot service with sequence cut
+- [ ] §9.7 CME SBE native subset, disseminated implied MBP and display rules, publication fence
 - [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
 - [ ] §9.10 Run manifest, fault injection as kernel events, run sealing

@@ -72,6 +72,18 @@ MatchResult OrderBook::submit(const OrderRequest& r) {
         sweep(bids_, [&](Price p) { return p >= r.price; }, left, result.fills, index_);
     result.filled = r.qty - left;
 
+    const Side passive = r.side == Side::Buy ? Side::Sell : Side::Buy;
+    for (const Fill& f : result.fills) {
+        dirty_.emplace_back(passive, f.price);
+        if (!trades_.empty() && trades_.back().price == f.price && trades_.back().aggressor == r.side &&
+            &f != &result.fills.front()) {
+            trades_.back().qty += f.qty;
+            ++trades_.back().orders;
+        } else {
+            trades_.push_back(TradePrint{r.side, f.price, f.qty, 1});
+        }
+    }
+
     if (left == 0) return result;
     if (r.tif == Tif::Ioc) {
         result.cancelled = left;
@@ -81,6 +93,7 @@ MatchResult OrderBook::submit(const OrderRequest& r) {
     Level& level = r.side == Side::Buy ? bids_[r.price] : asks_[r.price];
     index_.emplace(result.handle, level.insert(level.end(), order));
     result.rested = left;
+    dirty_.emplace_back(r.side, r.price);
     return result;
 }
 
@@ -90,6 +103,7 @@ std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
     const auto it = found->second;
     const Qty qty = it->remaining;
     const Price price = it->price;
+    dirty_.emplace_back(it->side, price);
     index_.erase(found);
     if (it->side == Side::Buy) {
         auto lvl = bids_.find(price);
@@ -101,6 +115,37 @@ std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
         if (lvl->second.empty()) asks_.erase(lvl);
     }
     return qty;
+}
+
+BookChanges OrderBook::take_changes() {
+    BookChanges out;
+    std::sort(dirty_.begin(), dirty_.end());
+    dirty_.erase(std::unique(dirty_.begin(), dirty_.end()), dirty_.end());
+    for (const auto& [side, price] : dirty_) {
+        LevelState state{side, price, 0, 0};
+        const Level* level = nullptr;
+        if (side == Side::Buy) { if (auto it = bids_.find(price); it != bids_.end()) level = &it->second; }
+        else if (auto it = asks_.find(price); it != asks_.end()) level = &it->second;
+        if (level)
+            for (const auto& o : *level) { state.qty += o.remaining; ++state.orders; }
+        out.levels.push_back(state);
+    }
+    out.trades = std::move(trades_);
+    dirty_.clear();
+    trades_.clear();
+    return out;
+}
+
+std::vector<LevelState> OrderBook::levels() const {
+    std::vector<LevelState> out;
+    auto add = [&out](Side side, Price price, const Level& level) {
+        LevelState state{side, price, 0, 0};
+        for (const auto& o : level) { state.qty += o.remaining; ++state.orders; }
+        out.push_back(state);
+    };
+    for (const auto& [price, level] : bids_) add(Side::Buy, price, level);
+    for (const auto& [price, level] : asks_) add(Side::Sell, price, level);
+    return out;
 }
 
 std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
