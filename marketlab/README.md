@@ -11,7 +11,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [ ] §9.4 Order-level books and matching profiles F/A/C/O/T/S/Q/K, implied sources, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
 - [x] §9.6 Wire codec + segment gateway session logic: sequencing, credits, heartbeats, duplicates, replay, `SNAPSHOT_REQUIRED`
-- [ ] §9.6 TCP transport, four segment endpoints, ingress/OME timestamps, fault injection
+- [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
+- [ ] §9.6 Remaining two segments, ingress/OME timestamps, forwarding hold, fault injection
 - [ ] §9.7 A/B SBE publication, direct vs implied MBP, snapshot recovery, publication fence
 - [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles

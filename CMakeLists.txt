@@ -4,21 +4,31 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 enable_testing()
 
-add_library(marketlab_core marketlab/src/event_kernel.cpp marketlab/src/order_book.cpp
-            marketlab/src/protocol.cpp marketlab/src/gateway.cpp)
+option(ATLAS_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+if(ATLAS_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+find_package(Boost 1.80 CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+
+add_library(marketlab_core
+  marketlab/src/event_kernel.cpp
+  marketlab/src/order_book.cpp
+  marketlab/src/protocol.cpp
+  marketlab/src/gateway.cpp
+  marketlab/src/tcp_server.cpp)
 target_include_directories(marketlab_core PUBLIC marketlab/include)
+target_compile_options(marketlab_core PRIVATE -Wall -Wextra)
+target_link_libraries(marketlab_core PUBLIC Boost::headers Threads::Threads)
 
 add_executable(atlas-marketlab marketlab/src/main.cpp)
 target_link_libraries(atlas-marketlab PRIVATE marketlab_core)
 
-add_executable(event_kernel_test marketlab/tests/event_kernel_test.cpp)
-target_link_libraries(event_kernel_test PRIVATE marketlab_core)
-add_test(NAME event_kernel_test COMMAND event_kernel_test)
-
-add_executable(order_book_test marketlab/tests/order_book_test.cpp)
-target_link_libraries(order_book_test PRIVATE marketlab_core)
-add_test(NAME order_book_test COMMAND order_book_test)
-
-add_executable(gateway_test marketlab/tests/gateway_test.cpp)
-target_link_libraries(gateway_test PRIVATE marketlab_core)
-add_test(NAME gateway_test COMMAND gateway_test)
+foreach(t event_kernel order_book gateway tcp_server)
+  add_executable(${t}_test marketlab/tests/${t}_test.cpp)
+  target_link_libraries(${t}_test PRIVATE marketlab_core)
+  add_test(NAME ${t}_test COMMAND ${t}_test)
+endforeach()
+set_tests_properties(tcp_server_test PROPERTIES TIMEOUT 30)
