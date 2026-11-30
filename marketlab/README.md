@@ -7,9 +7,10 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
 - [ ] §9.2 Event kernel, socket mode: wall-clock mapping, fair ingress draining, overdue-work tracking
 - [x] §9.3 Seeded background generator: factor groups with mean reversion and common/idiosyncratic shocks, add/cancel/marketable participants, 40-order target with cancel-then-replace, 8,192 resting cap, independent streams, action log; runs live at 1 ms steps with lateness stats
-- [ ] §9.3 Scenario loader, scripted cases, CL term structure (70/71/72), event-heap integration
+- [ ] §9.3 Scenario loader, scripted cases, event-heap integration
 - [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
-- [ ] §9.4 Order-level books and matching profiles F/A/C/O/T/S/Q/K, implied sources, SA/FS/AI/GD, options RFQ/UDS, FX
+- [x] §9.4 SegmentEngine: multi-book transactional matching with first-generation unit-ratio implied routes (implied-in and implied-out), direct-before-implied at equal price, exact economic identity, segment-unique handles; CL 3-month curve + 2 calendar spreads
+- [ ] §9.4 Higher-generation/ratio implied, matching profiles A/C/O/T/S/Q/K, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
 - [x] §9.6 Wire codec + segment gateway session logic: sequencing, credits, heartbeats, duplicates, replay, `SNAPSHOT_REQUIRED`
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints

@@ -27,7 +27,7 @@ Run the simulator (equity segment on 9101, energy on 9102, live background marke
 
 | Port | What |
 |---|---|
-| TCP 9101 / 9102 | Order entry: equity (ES) / energy (CL) segment gateways |
+| TCP 9101 / 9102 | Order entry: equity (ES 1001) / energy (CL1-3 2001-2003, spreads CL1-2 2101, CL2-3 2102) |
 | UDP 9211 + 9212 / 9221 + 9222 | Market data A + B: equity / energy LAB channels (sent to `--md-host`) |
 | TCP 9311 / 9321 | Snapshot: equity / energy (one snapshot per connection) |
 

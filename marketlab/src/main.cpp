@@ -57,10 +57,15 @@ int main(int argc, char** argv) {
 
         // Market data: one LAB channel per segment (channel ID = segment ID).
         const auto md_address = asio::ip::make_address(md_host);
-        MarketDataPublisher equity_md(lab::kEquitySegment, lab::kEquitySegment,
-                                      {{lab::kES, {'E', 'S'}, &equity->books.at(lab::kES)}});
+        OrderBook& es = equity->engine.book(lab::kES);
+        auto cl = [&](std::uint32_t id) { return &energy->engine.book(id); };
+        MarketDataPublisher equity_md(lab::kEquitySegment, lab::kEquitySegment, {{lab::kES, {'E', 'S'}, &es}});
         MarketDataPublisher energy_md(lab::kEnergySegment, lab::kEnergySegment,
-                                      {{lab::kCL, {'C', 'L'}, &energy->books.at(lab::kCL)}});
+                                      {{lab::kCL, {'C', 'L', '1'}, cl(lab::kCL)},
+                                       {lab::kCL2, {'C', 'L', '2'}, cl(lab::kCL2)},
+                                       {lab::kCL3, {'C', 'L', '3'}, cl(lab::kCL3)},
+                                       {lab::kCL12, {'C', 'L', '1', '-', '2'}, cl(lab::kCL12)},
+                                       {lab::kCL23, {'C', 'L', '2', '-', '3'}, cl(lab::kCL23)}});
         ABFeed equity_feed(io, {{md_address, 9211}}, {{md_address, 9212}}, seed, lab::kEquitySegment);
         ABFeed energy_feed(io, {{md_address, 9221}}, {{md_address, 9222}}, seed, lab::kEnergySegment);
         SnapshotServer equity_snapshots(io, {address, 9311}, [&] { return equity_md.snapshot(clock()); });
@@ -73,16 +78,23 @@ int main(int argc, char** argv) {
         equity_server.on_event(publish);
         energy_server.on_event(publish);
 
-        // Background market: ES 7,000.00 (equity factor group), CL 70.00 (energy group).
+        // Background market: ES 7,000.00 (equity factor group); CL months 70/71/72 share the energy
+        // group's common shock, and the calendar spreads follow their legs' factors.
         // Each generator action is one exchange event, published as it commits.
         GeneratorConfig gen_cfg;
         gen_cfg.seed = seed;
+        auto to_equity = [&](const Frames& f) { equity_server.deliver(f); };
+        auto to_energy = [&](const Frames& f) { energy_server.deliver(f); };
+        SegmentGateway* eg = &energy->gateway;
+        SegmentEngine* ee = &energy->engine;
         BackgroundGenerator generator(
             gen_cfg,
-            {{lab::kES, 1, 700'000, 25, &equity->gateway, &equity->books.at(lab::kES),
-              [&](const Frames& f) { equity_server.deliver(f); }},
-             {lab::kCL, 2, 7'000, 1, &energy->gateway, &energy->books.at(lab::kCL),
-              [&](const Frames& f) { energy_server.deliver(f); }}},
+            {{lab::kES, 1, 700'000, 25, &equity->gateway, &equity->engine, to_equity},
+             {lab::kCL, 2, 7'000, 1, eg, ee, to_energy},
+             {lab::kCL2, 2, 7'100, 1, eg, ee, to_energy},
+             {lab::kCL3, 2, 7'200, 1, eg, ee, to_energy},
+             {lab::kCL12, 2, 0, 1, eg, ee, to_energy, {{lab::kCL, 1}, {lab::kCL2, -1}}},
+             {lab::kCL23, 2, 0, 1, eg, ee, to_energy, {{lab::kCL2, 1}, {lab::kCL3, -1}}}},
             [&](const GeneratorAction&) { publish(); });
 
         // Absolute 1 ms deadlines on the wall clock. Late steps still run at their logical time,

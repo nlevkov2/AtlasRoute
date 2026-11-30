@@ -160,12 +160,12 @@ void large_event_spans_packets() {
 // Live generator flow: the incremental stream and a mid-run snapshot both rebuild the exact book.
 void reference_rebuild_and_snapshot_recovery() {
     auto seg = make_lab_segment(lab::kEquitySegment, lab::kDefaultRunId);
-    OrderBook& book = seg->books.at(lab::kES);
+    OrderBook& book = seg->engine.book(lab::kES);
     MarketDataPublisher pub(1, lab::kEquitySegment, {{lab::kES, kSym, &book}});
     RefBook from_start, late_joiner;
     bool joined = false;
     from_start.apply_all(pub.definitions(0));
-    BackgroundGenerator gen({}, {{lab::kES, 1, 700'000, 25, &seg->gateway, &book, {}}},
+    BackgroundGenerator gen({}, {{lab::kES, 1, 700'000, 25, &seg->gateway, &seg->engine, {}}},
                             [&](const GeneratorAction& a) {  // each action is one exchange event
                                 const auto ps = pub.publish(a.time);
                                 from_start.apply_all(ps);

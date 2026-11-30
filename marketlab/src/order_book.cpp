@@ -44,7 +44,9 @@ Qty level_qty(const Levels& levels, Price price) {
 
 }  // namespace
 
-OrderBook::OrderBook(InstrumentRules rules) : rules_(rules) {
+OrderBook::OrderBook(InstrumentRules rules, std::uint64_t handle_prefix)
+    : rules_(rules), handle_prefix_(handle_prefix) {
+    if (handle_prefix >= (1ULL << 16)) throw std::invalid_argument("OrderBook: handle prefix above 16 bits");
     if (rules_.tick <= 0 || rules_.lot_step <= 0 || rules_.max_order_qty <= 0 ||
         rules_.min_price > rules_.max_price)
         throw std::invalid_argument("OrderBook: invalid instrument rules");
@@ -64,7 +66,7 @@ MatchResult OrderBook::submit(const OrderRequest& r) {
     result.reject = validate(r);
     if (!result.accepted()) return result;
 
-    result.handle = next_handle_++;
+    result.handle = allocate_handle();
     Qty left = r.qty;
     if (r.side == Side::Buy)
         sweep(asks_, [&](Price p) { return p <= r.price; }, left, result.fills, index_);
@@ -89,12 +91,40 @@ MatchResult OrderBook::submit(const OrderRequest& r) {
         result.cancelled = left;
         return result;
     }
-    RestingOrder order{result.handle, r.owner, r.side, r.price, left, next_entry_++};
-    Level& level = r.side == Side::Buy ? bids_[r.price] : asks_[r.price];
-    index_.emplace(result.handle, level.insert(level.end(), order));
+    rest(result.handle, r.owner, r.side, r.price, left);
     result.rested = left;
-    dirty_.emplace_back(r.side, r.price);
     return result;
+}
+
+void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty) {
+    Level& level = side == Side::Buy ? bids_[price] : asks_[price];
+    index_.emplace(handle, level.insert(level.end(), RestingOrder{handle, owner, side, price, qty, next_entry_++}));
+    dirty_.emplace_back(side, price);
+}
+
+std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty) {
+    std::vector<Fill> fills;
+    auto take = [&](auto& levels) {
+        const auto it = levels.find(price);
+        if (it == levels.end()) return;
+        Qty left = max_qty;
+        Level& level = it->second;
+        while (left > 0 && !level.empty()) {
+            RestingOrder& top = level.front();
+            const Qty q = std::min(left, top.remaining);
+            top.remaining -= q;
+            left -= q;
+            fills.push_back(Fill{top.handle, top.owner, top.price, q, top.remaining});
+            if (top.remaining == 0) {
+                index_.erase(top.handle);
+                level.pop_front();
+            }
+        }
+        if (level.empty()) levels.erase(it);
+        dirty_.emplace_back(resting_side, price);
+    };
+    if (resting_side == Side::Buy) take(bids_); else take(asks_);
+    return fills;
 }
 
 std::optional<Qty> OrderBook::cancel(OrderHandle handle) {

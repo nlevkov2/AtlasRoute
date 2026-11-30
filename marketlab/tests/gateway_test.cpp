@@ -94,10 +94,9 @@ struct Client {
 };
 
 struct Fixture {
-    std::unordered_map<std::uint32_t, OrderBook> books;
+    SegmentEngine engine{{{kES, kRules, {}}}};
     GatewayConfig cfg;
     Fixture() {
-        books.emplace(kES, OrderBook(kRules));
         cfg.run_id = kRun;
         cfg.segment_id = kSegment;
         cfg.account = kAccount;
@@ -113,7 +112,7 @@ void connect(SegmentGateway& gw, Client& c, SimTime now = 0) {
 
 void session_admission() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     auto out = gw.on_frame(c.frame(NewOrder{cid(1), kES, Side::Buy, Tif::Day, 100, 1}), 0);
     assert(body<Reject>(out[0]).code == RejectCode::NotConnected && !gw.connected());
@@ -131,14 +130,14 @@ void session_admission() {
 
 void new_order_rest_then_passive_fill() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     auto out = gw.on_frame(c.frame(NewOrder{cid(1), kES, Side::Buy, Tif::Day, 100, 5}), 0);
     assert(out.size() == 1 && seq_of(out[0]) == 1);
     const auto n = body<ExecutionReport>(out[0]);
     assert(n.exec_type == ExecType::New && n.state == OrderState::Working && n.leaves_qty == 5);
-    assert(fx.books.at(kES).best_bid() == 100);
+    assert(fx.engine.book(kES).best_bid() == 100);
 
     out = gw.submit_background(kES, {1, Side::Sell, 100, 2, Tif::Ioc}, 0).reports;  // background aggressor
     assert(out.size() == 1);
@@ -153,7 +152,7 @@ void new_order_rest_then_passive_fill() {
 
 void aggressor_fills_and_ioc_expiry() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     gw.submit_background(kES, {1, Side::Sell, 100, 2, Tif::Day}, 0);
@@ -170,7 +169,7 @@ void aggressor_fills_and_ioc_expiry() {
 
 void self_trade_reports_both_sides() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     gw.on_frame(c.frame(NewOrder{cid(1), kES, Side::Sell, Tif::Day, 100, 1}), 0);
@@ -182,14 +181,14 @@ void self_trade_reports_both_sides() {
 
 void duplicates_and_rejects() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     const NewOrder o{cid(1), kES, Side::Buy, Tif::Day, 100, 5};
     gw.on_frame(c.frame(o), 0);
     auto out = gw.on_frame(c.frame(o), 0);  // same semantics: status, no second order
     assert(body<ExecutionReport>(out[0]).exec_type == ExecType::Status);
-    assert(fx.books.at(kES).resting_orders() == 1);
+    assert(fx.engine.book(kES).resting_orders() == 1);
     NewOrder conflict = o; conflict.qty = 6;
     assert(body<Reject>(gw.on_frame(c.frame(conflict), 0)[0]).code == RejectCode::DuplicateClientOrderId);
     assert(body<Reject>(gw.on_frame(c.frame(NewOrder{cid(2), kCL, Side::Buy, Tif::Day, 100, 1}), 0)[0]).code ==
@@ -201,23 +200,23 @@ void duplicates_and_rejects() {
 
 void sequence_gap_and_stale() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     const auto first = c.frame(NewOrder{cid(1), kES, Side::Buy, Tif::Day, 100, 1});  // seq 1, held back
     const auto second = c.frame(NewOrder{cid(2), kES, Side::Buy, Tif::Day, 100, 1});  // seq 2
     const auto gap = body<Reject>(gw.on_frame(second, 0)[0]);
     assert(gap.code == RejectCode::SequenceGap && gap.expected_sequence == 1);
-    assert(fx.books.at(kES).resting_orders() == 0);  // nothing admitted past the gap
+    assert(fx.engine.book(kES).resting_orders() == 0);  // nothing admitted past the gap
     gw.on_frame(first, 0);
     gw.on_frame(second, 0);
-    assert(fx.books.at(kES).resting_orders() == 2 && gw.next_inbound_sequence() == 3);
+    assert(fx.engine.book(kES).resting_orders() == 2 && gw.next_inbound_sequence() == 3);
     assert(body<Reject>(gw.on_frame(first, 0)[0]).code == RejectCode::StaleSequence);
 }
 
 void cancel_and_status() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     gw.on_frame(c.frame(NewOrder{cid(1), kES, Side::Buy, Tif::Day, 100, 5}), 0);
@@ -226,7 +225,7 @@ void cancel_and_status() {
     assert(st.exec_type == ExecType::Status && st.cum_qty == 2 && st.leaves_qty == 3);
     const auto cx = body<ExecutionReport>(gw.on_frame(c.frame(CancelOrder{cid(1)}), 0)[0]);
     assert(cx.exec_type == ExecType::Canceled && cx.leaves_qty == 0 && cx.cum_qty == 2);
-    assert(!fx.books.at(kES).best_bid());
+    assert(!fx.engine.book(kES).best_bid());
     assert(body<Reject>(gw.on_frame(c.frame(CancelOrder{cid(1)}), 0)[0]).code == RejectCode::TooLateToCancel);
     assert(body<Reject>(gw.on_frame(c.frame(CancelOrder{cid(9)}), 0)[0]).code == RejectCode::UnknownOrder);
     assert(body<Reject>(gw.on_frame(c.frame(OrderStatus{cid(9)}), 0)[0]).code == RejectCode::UnknownOrder);
@@ -234,7 +233,7 @@ void cancel_and_status() {
 
 void throttling_lanes_are_separate() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     std::uint8_t id = 0;
@@ -256,7 +255,7 @@ void throttling_lanes_are_separate() {
 void replay_and_snapshot_required() {
     Fixture fx;
     fx.cfg.report_retention = 4;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     std::vector<std::vector<std::uint8_t>> sent;
@@ -274,7 +273,7 @@ void replay_and_snapshot_required() {
 
 void heartbeats_disconnect_and_reconnect() {
     Fixture fx;
-    SegmentGateway gw(fx.cfg, fx.books);
+    SegmentGateway gw(fx.cfg, fx.engine);
     Client c;
     connect(gw, c);
     gw.on_frame(c.frame(NewOrder{cid(1), kES, Side::Buy, Tif::Day, 100, 5}), 0);

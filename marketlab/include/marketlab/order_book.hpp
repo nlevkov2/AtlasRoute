@@ -88,9 +88,20 @@ struct MatchResult {
 // add them with the gateway, instrument-state and implied-matching steps.
 class OrderBook {
 public:
-    explicit OrderBook(InstrumentRules rules);
+    // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
+    explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0);
 
+    // Direct-only matching against this book (no implied sources).
     MatchResult submit(const OrderRequest& request);
+
+    // Primitives for a multi-book matching engine. They record level changes for market data;
+    // trade prints are added explicitly with print_trade().
+    RejectReason validate(const OrderRequest& request) const;
+    OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
+    // Consume up to max_qty FIFO from one price level on `resting_side`.
+    std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
+    void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty);
+    void print_trade(const TradePrint& print) { trades_.push_back(print); }
 
     // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
     std::optional<Qty> cancel(OrderHandle handle);
@@ -120,9 +131,8 @@ public:
     using Level = std::list<RestingOrder>;
 
 private:
-    RejectReason validate(const OrderRequest& request) const;
-
     InstrumentRules rules_;
+    std::uint64_t handle_prefix_;
     std::map<Price, Level, std::greater<Price>> bids_;  // best (highest) first
     std::map<Price, Level> asks_;                       // best (lowest) first
     std::unordered_map<OrderHandle, Level::iterator> index_;
