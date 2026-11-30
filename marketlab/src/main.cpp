@@ -1,4 +1,3 @@
-#include "marketlab/lab_frame.hpp"
 #include <cstdio>
 
 int main() {

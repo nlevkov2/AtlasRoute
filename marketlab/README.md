@@ -10,7 +10,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
 - [ ] §9.4 Order-level books and matching profiles F/A/C/O/T/S/Q/K, implied sources, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
-- [ ] §9.6 Four segment gateways: 44-byte LAB frame, heartbeats, credits, replay, `SNAPSHOT_REQUIRED`
+- [x] §9.6 Wire codec + segment gateway session logic: sequencing, credits, heartbeats, duplicates, replay, `SNAPSHOT_REQUIRED`
+- [ ] §9.6 TCP transport, four segment endpoints, ingress/OME timestamps, fault injection
 - [ ] §9.7 A/B SBE publication, direct vs implied MBP, snapshot recovery, publication fence
 - [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
