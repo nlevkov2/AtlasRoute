@@ -1,0 +1,15 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-decimal /workspace/build/linux-fuzz/corpus/decimal -max_total_time=60 -seed=173 -max_len=4096 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (1709 inline 8-bit counters): 1709 [0x5555557a3760, 0x5555557a3e0d), 
+INFO: Loaded 1 PC tables (1709 PCs): 1709 [0x5555557a3e10,0x5555557aa8e0), 
+INFO:      108 files found in /workspace/build/linux-fuzz/corpus/decimal
+INFO: seed corpus: files: 108 min: 1b max: 22b total: 1151b rss: 44Mb
+#109	INITED cov: 262 ft: 1162 corp: 71/736b exec/s: 0 rss: 48Mb
+#131072	pulse  cov: 262 ft: 1162 corp: 71/736b lim: 1315 exec/s: 65536 rss: 63Mb
+#262144	pulse  cov: 262 ft: 1162 corp: 71/736b lim: 2627 exec/s: 52428 rss: 74Mb
+#524288	pulse  cov: 262 ft: 1162 corp: 71/736b lim: 4096 exec/s: 52428 rss: 98Mb
+#1048576	pulse  cov: 262 ft: 1162 corp: 71/736b lim: 4096 exec/s: 55188 rss: 143Mb
+#2097152	pulse  cov: 262 ft: 1162 corp: 71/736b lim: 4096 exec/s: 52428 rss: 234Mb
+#2917699	DONE   cov: 262 ft: 1162 corp: 71/736b lim: 4096 exec/s: 47831 rss: 306Mb
+Done 2917699 runs in 61 second(s)

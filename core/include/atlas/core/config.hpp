@@ -145,6 +145,20 @@ struct FoundationBundle {
   ContentHash root;
   std::string canonical_index;
 };
+// Dependency-complete operational artifact binding layered on immutable Task 1A data.
+struct SharedContractBundle {
+  std::shared_ptr<const FoundationBundle> foundation;
+  RunManifest configuration;
+  std::vector<ArtifactReference> artifacts;
+  ContentHash root;
+};
+// Validate a named closed operational JSON schema and return canonical typed JSON.
+Result<std::string, ValidationError> validate_shared_json(std::string_view kind,
+                                                          std::string_view bytes);
+// Verify shared schemas, wire registry, native declarations and nested financial bundle.
+// A successful CONTRACT_ONLY load never starts or authorizes trading services.
+Result<std::shared_ptr<const SharedContractBundle>, ValidationError>
+load_shared_bundle(const std::filesystem::path &path);
 // Validate an entire self-contained CONTRACT_ONLY bundle atomically, including hashes.
 Result<std::shared_ptr<const FoundationBundle>, ValidationError>
 load_foundation_bundle(const std::filesystem::path &path);

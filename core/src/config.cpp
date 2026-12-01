@@ -91,6 +91,16 @@ void schema_impl(const Json &value, const Json &rule, const Json &root, const st
       fail("SCHEMA_REFERENCE", path, "only bundled local schema definitions permitted");
     schema_impl(value, root.at("$defs").at(reference.substr(8)), root, path, patterns);
     const auto name = reference.substr(8);
+    if (name == "PositiveCounter") {
+      if (numeric(parse_u64(value.get<std::string>()), path) == 0)
+        fail("DOMAIN", path, "nonzero counter required");
+    }
+    if (name == "Decimal") {
+      auto s = value.get<std::string>();
+      auto dot = s.find('.');
+      const auto scale = dot == s.npos ? 0U : static_cast<unsigned>(s.size() - dot - 1);
+      numeric(parse_decimal(s, scale), path);
+    }
     if (name == "i64")
       numeric(parse_decimal(value.get<std::string>(), 0), path);
     if (name == "u64") {
@@ -139,6 +149,8 @@ void schema_impl(const Json &value, const Json &rule, const Json &root, const st
            best ? "unsupported or malformed policy tag" : "variant mismatch");
     return;
   }
+  if (rule.contains("const") && value != rule.at("const"))
+    fail("SCHEMA_CONST", path, "fixed contract value differs");
   if (rule.contains("enum") &&
       std::find(rule.at("enum").begin(), rule.at("enum").end(), value) == rule.at("enum").end())
     fail("SCHEMA_ENUM", path, "unsupported closed enumeration value");
@@ -155,11 +167,16 @@ void schema_impl(const Json &value, const Json &rule, const Json &root, const st
     const bool good =
         (type == "object" && value.is_object()) || (type == "array" && value.is_array()) ||
         (type == "string" && value.is_string()) || (type == "boolean" && value.is_boolean()) ||
-        (type == "integer" && integer_value);
+        (type == "integer" && integer_value) || (type == "null" && value.is_null());
     if (!good)
       fail("SCHEMA_TYPE", path, "wrong JSON type (financial values/counters are strings)");
   }
   if (value.is_object()) {
+    if ((rule.contains("minProperties") &&
+         value.size() < rule.at("minProperties").get<std::size_t>()) ||
+        (rule.contains("maxProperties") &&
+         value.size() > rule.at("maxProperties").get<std::size_t>()))
+      fail("SCHEMA_BOUND", path, "object field count exceeds bound");
     if (rule.contains("required"))
       for (const auto &key : rule.at("required"))
         if (!value.contains(key.get<std::string>()))
@@ -180,6 +197,12 @@ void schema_impl(const Json &value, const Json &rule, const Json &root, const st
     }
   }
   if (value.is_array()) {
+    if (rule.value("uniqueItems", false)) {
+      std::set<std::string> unique;
+      for (const auto &entry : value)
+        if (!unique.insert(entry.dump()).second)
+          fail("SCHEMA_UNIQUE", path, "duplicate array member");
+    }
     if ((rule.contains("minItems") && value.size() < rule.at("minItems").get<std::size_t>()) ||
         (rule.contains("maxItems") && value.size() > rule.at("maxItems").get<std::size_t>()))
       fail("SCHEMA_BOUND", path, "array exceeds schema envelope");
@@ -1188,6 +1211,134 @@ load_foundation_bundle(const std::filesystem::path &path) {
         {"SCHEMA_TYPE", "/bundle", "malformed typed configuration"});
   }
 }
+// Validate a named shared-contract representation using trusted compiled schema data.
+// Parsing, schema and exact numeric checks finish before canonical JSON is returned.
+Result<std::string, ValidationError> validate_shared_json(std::string_view kind,
+                                                          std::string_view bytes) {
+  try {
+    if (bytes.size() > 33554432)
+      fail("FILE_SIZE_LIMIT", "/shared", "shared aggregate exceeds 32 MiB");
+    const Json rules = Json::parse(
+#include "shared_schema.inc"
+    );
+    if (!rules.at("$defs").contains(std::string(kind)))
+      fail("SCHEMA_REFERENCE", "/shared", "unknown shared schema");
+    auto value = parse(bytes, "/shared");
+    schema(value, rules.at("$defs").at(std::string(kind)), rules, "");
+    return value.dump();
+  } catch (const Invalid &e) {
+    return Result<std::string, ValidationError>::failure(e.error);
+  } catch (const Json::exception &) {
+    return Result<std::string, ValidationError>::failure(
+        {"SCHEMA_TYPE", "/shared", "malformed shared document"});
+  }
+}
+// Load all immutable 1B artifacts and the unchanged nested 1A foundation atomically.
+Result<std::shared_ptr<const SharedContractBundle>, ValidationError>
+load_shared_bundle(const std::filesystem::path &path) {
+  try {
+    const auto base = std::filesystem::canonical(
+        path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path());
+    const auto content = read(base, path.filename().string());
+    auto checked = validate_shared_json("SharedBundle", content);
+    if (!checked)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          checked.error());
+    const auto j = parse(content, "/bundle");
+    std::vector<ArtifactReference> refs;
+    std::string index;
+    const auto bytes = artifacts(j, base, refs, index);
+    if (hash_hex(sha256(index)) != j.at("root").get<std::string>())
+      fail("BUNDLE_ROOT", "/root", "shared index root differs");
+    for (const auto *role :
+         {"FOUNDATION_BUNDLE", "SHARED_SCHEMA", "LAB_SCHEMA", "NATIVE_LAYOUT", "OPENAPI",
+          "DOMAIN_REGISTRY", "ANALYTICS_SCHEMA", "API_EXAMPLES", "OBSERVABILITY_FIXTURES",
+          "GOLDEN_VECTORS", "LIMITS", "CONFIGURATION", "CLOCK_REGISTRY"})
+      if (!bytes.contains(role))
+        fail("MISSING_ARTIFACT", std::string("/artifacts/") + role, "required shared artifact");
+    const std::string trusted =
+#include "shared_schema.inc"
+        ;
+    if (bytes.at("SHARED_SCHEMA") != trusted)
+      fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA",
+           "shared schema differs from compiled baseline");
+    const std::string expected_lab = ATLAS_LAB_HASH;
+    if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != expected_lab)
+      fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
+           "wire registry differs from compiled baseline");
+    auto native = validate_shared_json("NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    if (!native)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          native.error());
+    auto limits = validate_shared_json("PoolLimits", bytes.at("LIMITS"));
+    if (!limits)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          limits.error());
+    auto l = parse(limits.value(), "/limits");
+    if (l != j.at("limits"))
+      fail("LIMIT_BINDING", "/limits", "descriptor and immutable pool limits differ");
+    if (counter(l.at("admitted_recovery_bytes"), "/limits") >
+            counter(l.at("snapshot_bytes"), "/limits") ||
+        l.at("admitted_recovery_chunks").get<unsigned>() > l.at("snapshot_chunks").get<unsigned>())
+      fail("RECOVERY_BOUND", "/limits", "admitted state cannot fit snapshot horizon");
+    const auto foundation_path = j.at("foundation_path").get<std::string>();
+    if (!std::any_of(refs.begin(), refs.end(), [&](const auto &a) {
+          return a.role == "FOUNDATION_BUNDLE" && a.path == foundation_path;
+        }))
+      fail("FOUNDATION_BINDING", "/foundation_path", "foundation descriptor must be hash bound");
+    // read() applies the same symlink/traversal/file constraints as every artifact.
+    (void)read(base, foundation_path);
+    auto foundation = load_foundation_bundle(base / foundation_path);
+    if (!foundation)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          foundation.error());
+    if (hash_hex(foundation.value()->root) != j.at("foundation_root").get<std::string>())
+      fail("FOUNDATION_BINDING", "/foundation_root", "wrong foundation economics");
+    auto config_checked = validate_shared_json("configuration", bytes.at("CONFIGURATION"));
+    if (!config_checked)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          config_checked.error());
+    auto configuration = manifest(parse(config_checked.value(), "/CONFIGURATION"));
+    validate_configuration(configuration, *foundation.value()->catalog);
+    if (configuration.run != foundation.value()->configuration.run ||
+        configuration.epoch != foundation.value()->configuration.epoch ||
+        configuration.software.lock != foundation.value()->configuration.software.lock)
+      fail("CONFIGURATION_BINDING", "/CONFIGURATION",
+           "shared configuration must bind imported run and build lock");
+    if (configuration.transport.safety_keys != 1024 || configuration.transport.trace_queue != 16384)
+      fail("CAPACITY_BINDING", "/CONFIGURATION/transport",
+           "1B API safety and per-producer trace defaults required for this fixture");
+    auto clock_checked = validate_shared_json("ClockRegistry", bytes.at("CLOCK_REGISTRY"));
+    if (!clock_checked)
+      return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+          clock_checked.error());
+    const auto clocks = parse(clock_checked.value(), "/CLOCK_REGISTRY");
+    if (clocks.at("run_id").get<std::string>() != configuration.run.hex())
+      fail("CLOCK_BINDING", "/CLOCK_REGISTRY/run_id", "wrong clock registry run");
+    for (const auto &clock : clocks.at("local_clocks")) {
+      const auto known = std::find_if(
+          configuration.hosts.begin(), configuration.hosts.end(), [&](const auto &host) {
+            return clock.at("host_id").get<std::string>() == host.host.hex() &&
+                   clock.at("boot_id").get<std::string>() == host.boot.hex() &&
+                   clock.at("initial_epoch").get<std::string>() ==
+                       std::to_string(host.clock.value());
+          });
+      if (known == configuration.hosts.end())
+        fail("CLOCK_BINDING", "/CLOCK_REGISTRY/local_clocks", "unknown host/boot/initial epoch");
+    }
+    configuration.artifacts = refs;
+    return std::shared_ptr<const SharedContractBundle>(new SharedContractBundle{
+        foundation.value(), std::move(configuration), std::move(refs), sha256(index)});
+  } catch (const Invalid &e) {
+    return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(e.error);
+  } catch (const Json::exception &) {
+    return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+        {"SCHEMA_TYPE", "/bundle", "malformed shared bundle"});
+  } catch (const std::filesystem::filesystem_error &) {
+    return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+        {"FILE_IO", "/bundle", "shared bundle unavailable"});
+  }
+}
 // Full manifests must bind all eventual schemas; absence is never a blank/default hash.
 Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::path &path) {
   try {
@@ -1208,9 +1359,37 @@ Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::pa
       if (!bytes.contains(role))
         fail("MISSING_ARTIFACT", std::string("/artifacts/") + role,
              "required immutable trading-run artifact");
-    // The 1A loader cannot attest operational schema bindings delivered only in 1B.
-    fail("OPERATIONAL_BINDINGS_UNAVAILABLE", "/artifacts",
-         "Task 1B schema binding validation is not implemented in Task 1A");
+    if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != ATLAS_LAB_HASH)
+      fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
+           "wire registry differs from compiled baseline");
+    auto native = validate_shared_json("NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    if (!native)
+      return Result<RunManifest, ValidationError>::failure(native.error());
+    // Validate the imported economics and manifest before refusing unavailable runtime
+    // capabilities. A schema-complete foundation cannot enable DECLARED decoders.
+    std::map<std::string, Json> files;
+    for (const auto &[role, name] : std::vector<std::pair<std::string, std::string>>{
+             {"CATALOG", "catalog"},
+             {"PROFILES", "profiles"},
+             {"EVIDENCE", "evidence"},
+             {"RULES", "rules"},
+             {"CALENDARS", "calendars"},
+             {"FEES_MARGIN", "fees_margin"},
+             {"HOLDINGS_SCENARIOS", "holdings_scenarios"},
+             {"VOLUME_PROFILES", "volume_profiles"}}) {
+      auto document = parse(bytes.at(role), "/" + role);
+      schema(document, rules.at("$defs").at(name), rules, "");
+      files.emplace(role, std::move(document));
+    }
+    auto created = Catalog::create(catalog(files));
+    if (!created)
+      return Result<RunManifest, ValidationError>::failure(created.error());
+    auto configuration = manifest(j);
+    validate_configuration(configuration, *created.value());
+    if (configuration.software.lock != sha256(bytes.at("BUILD_LOCK")))
+      fail("HASH_MISMATCH", "/software/lock_hash", "wrong build lock");
+    fail("TRADING_CAPABILITY_UNAVAILABLE", "/capabilities",
+         "schema-complete CONTRACT_ONLY foundation has DECLARED runtime capabilities");
   } catch (const Invalid &e) {
     return Result<RunManifest, ValidationError>::failure(e.error);
   } catch (const std::filesystem::filesystem_error &) {

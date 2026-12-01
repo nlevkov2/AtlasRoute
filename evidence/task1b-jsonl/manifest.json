@@ -1,0 +1,50 @@
+{
+  "scope": "CONTRACT_ONLY",
+  "configuration_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+  "packet_completeness": "UNKNOWN",
+  "trace_completeness": "UNKNOWN",
+  "artifacts": [
+    {
+      "dataset": "runs",
+      "path": "runs.jsonl",
+      "length": "2280",
+      "sha256": "106ddfc4593d2d2cf78e044bff3c5a9e3e8e260153d8f3d04a9894b6227d3ce8",
+      "rows": 1
+    },
+    {
+      "dataset": "packets",
+      "path": "packets.jsonl",
+      "length": "1923",
+      "sha256": "3390f752c144f58b3b5ad13d68722112ae418c75aa5a82f90a2e53fe165a0ffb",
+      "rows": 3
+    },
+    {
+      "dataset": "events",
+      "path": "events.jsonl",
+      "length": "3356",
+      "sha256": "e078c18f00f88753fc6ebb73abe4ac7c00d4e4da69ea485c488fc13f13b68e1a",
+      "rows": 6
+    },
+    {
+      "dataset": "links",
+      "path": "links.jsonl",
+      "length": "5677",
+      "sha256": "e3f93bb8c132526a05f863da26d4af7b6a6d45dbb0aa648cef9d9516cf931ac9",
+      "rows": 11
+    },
+    {
+      "dataset": "orders",
+      "path": "orders.jsonl",
+      "length": "883",
+      "sha256": "36ea8117fb5ff57bdbebd63eb054a3d9258d34f2201173bec44eaaa836d71475",
+      "rows": 1
+    },
+    {
+      "dataset": "health_clocks",
+      "path": "health_clocks.jsonl",
+      "length": "704",
+      "sha256": "62ee3b52d643c0023cb8bfa2d4f500f648f1b20fbc41f3d6ba819b2674a48e77",
+      "rows": 1
+    }
+  ]
+}

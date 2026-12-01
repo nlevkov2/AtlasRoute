@@ -164,14 +164,18 @@ def main():
     """Enforce pinned schema tooling and report only the implemented release subset."""
     parser=argparse.ArgumentParser()
     parser.add_argument('--build',type=pathlib.Path,default=ROOT/'build/linux-debug')
+    parser.add_argument('--subset',choices=('foundations','shared','all'),default='all')
     args=parser.parse_args()
     for name,version in [('jsonschema','4.23.0'),('attrs','24.2.0'),('jsonschema-specifications','2024.10.1'),('referencing','0.35.1'),('rpds-py','0.20.0')]:
         assert importlib.metadata.version(name)==version, f'PIN_MISMATCH:{name}'
     probe=args.build.resolve()/'atlas-contract-probe'
-    check_positive(probe)
-    count=check_negative(probe)
-    print(f'PASS Task 1A CONTRACT_ONLY: 14 hashed artifacts; {count} negative checks')
-    print('PENDING: 1B operational schemas/codecs/queues/API/trace; 1C complete qualification; affected-consumer review')
+    if args.subset in ('foundations','all'):
+        check_positive(probe)
+        count=check_negative(probe)
+        print(f'PASS Task 1A CONTRACT_ONLY: 14 hashed artifacts; {count} negative checks')
+    if args.subset in ('shared','all'):
+        subprocess.run([str(pathlib.Path(__import__('sys').executable)),str(ROOT/'tools/shared/check_shared.py'),'--build',str(args.build)],check=True)
+    print('PENDING: native Linux qualification/TSan, 1C comprehensive checks and affected-consumer review')
 
 
 if __name__=='__main__':

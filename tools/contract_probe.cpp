@@ -43,6 +43,23 @@ int main(int argc, char **argv) {
     std::cout << result.value() << '\n';
     return 0;
   }
+  if (argc == 3 && std::string(argv[1]) == "--shared") {
+    const auto result = atlas::load_shared_bundle(argv[2]);
+    if (!result)
+      return error(result.error());
+    std::cout << "{\"scope\":\"CONTRACT_ONLY\",\"root\":\"" << atlas::hash_hex(result.value()->root)
+              << "\",\"foundation_root\":\"" << atlas::hash_hex(result.value()->foundation->root)
+              << "\"}\n";
+    return 0;
+  }
+  if (argc == 3 && std::string(argv[1]) == "--shared-json") {
+    std::string bytes{std::istreambuf_iterator<char>(std::cin), {}};
+    auto result = atlas::validate_shared_json(argv[2], bytes);
+    if (!result)
+      return error(result.error());
+    std::cout << result.value() << '\n';
+    return 0;
+  }
   if (argc == 3 && std::string(argv[1]) == "--run-manifest") {
     const auto result = atlas::load_run_manifest(argv[2]);
     if (!result)
