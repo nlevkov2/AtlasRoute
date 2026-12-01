@@ -18,6 +18,13 @@ docker run --rm -it --platform linux/amd64 --network=none -v "$PWD:/workspace" a
 
 Downloads occur only in the two explicit bootstrap commands and the base-image pull. Archive length/hash mismatches fail; an existing corrupt cache is never silently replaced. `--verify-only` performs no downloads. `--cache-dir PATH` allows a separately empty cache for clean-provisioning verification. Exact archive/source URLs, licenses and dependency relationships live in [dependencies.lock.json](dependencies.lock.json) and [the OS package lock](dev/os-packages.lock.json). The latter also pins the legacy `libtinfo5` dependency needed by the upstream Clang binary; no incompatible ABI symlink is used. The image records its installed package list and compiler/linker identity under `/opt/atlas`.
 
+The image requires Docker BuildKit (enabled explicitly in CI). It mounts verified
+archives read-only during installation, installs the needed LLVM tools and complete
+Clang runtime resources, and retains all Boost headers. Full original archives,
+including source-audit inputs, remain in the verified host cache. See the
+[CI storage investigation](docs/contracts/task1a-ci-storage.md) for disk budgets,
+diagnostics and validation results.
+
 Inside the provisioned container:
 
 ```sh

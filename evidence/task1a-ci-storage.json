@@ -1,0 +1,113 @@
+{
+  "purpose": "Measured local evidence for Task 1A CI storage remediation; not native GitHub Actions qualification.",
+  "environment": "Docker Desktop on macOS ARM64; Linux amd64 through Rosetta; image build and validation containers network-disabled",
+  "image": {
+    "local_manifest_digest": "sha256:4468db13009fbf069369f2c6edd1294aca492bcc3212b5b5f28031749e7f90c7",
+    "base": {
+      "image": "ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+      "platform": "linux/amd64",
+      "release": "24.04"
+    },
+    "uncompressed_layer_bytes": {
+      "original": 11291000832,
+      "final": 1778163712
+    },
+    "final_installer_layer_bytes": 1374986240,
+    "installed_toolchain_kib": 1342764,
+    "installed_toolchain_budget_kib": 2097152
+  },
+  "context": {
+    "actual_files": 112,
+    "actual_bytes": 1338077294,
+    "archive_and_os_payload_bytes": 1338060796,
+    "excluded_source_audit_bytes": 145032919
+  },
+  "integrity": {
+    "verified_dependency_archives": 19,
+    "verified_os_archives": 96,
+    "retained_payload_paths_identical": 16216,
+    "retained_payload_inventory_sha256": "ccfe910162de53379c60320fec1422a9e071e74514f455d6f3910ccf1f19f49b",
+    "installed_packages_sha256": "1a4c7f9c245f878e6f43102c7492608a1251cbcb45b8bb9d3f535b3b5a946b86",
+    "corrupt_installer_archive": "rejected in verify phase before extraction",
+    "missing_offline_cache": "rejected",
+    "temporary_files_and_input_mounts": "absent from final image"
+  },
+  "checks": {
+    "final_image_ctest": {
+      "linux-debug": {
+        "passed": 6,
+        "failed": 0
+      },
+      "linux-release": {
+        "passed": 6,
+        "failed": 0
+      },
+      "linux-asan-ubsan": {
+        "passed": 6,
+        "failed": 0
+      }
+    },
+    "python_tests_per_passing_suite": 20,
+    "new_packaging_tests": 4,
+    "negative_contract_checks": 48,
+    "format_check": "passed",
+    "fuzz": {
+      "decimal": {
+        "runs": 3478472,
+        "seconds": 61,
+        "seed": 173,
+        "result": "passed"
+      },
+      "config": {
+        "runs": 354219,
+        "seconds": 61,
+        "seed": 173,
+        "result": "passed"
+      }
+    },
+    "tsan": {
+      "configure_build": "passed",
+      "ctest_passed": 0,
+      "ctest_failed": 6,
+      "final_startup_exit": 66,
+      "diagnosis": "ThreadSanitizer: memory layout is incompatible, even though ASLR is disabled",
+      "runtime_qualified": false
+    },
+    "native_github_actions_and_peak_disk": "pending owner push and workflow execution"
+  },
+  "measured_tool_sha256": {
+    "/opt/atlas/llvm/bin/clang-18": "7cb5d097969e46eb669a3f834825e426e3661974dfa0749a3928923476891837",
+    "/opt/atlas/llvm/bin/clang": "7cb5d097969e46eb669a3f834825e426e3661974dfa0749a3928923476891837",
+    "/opt/atlas/llvm/bin/clang++": "7cb5d097969e46eb669a3f834825e426e3661974dfa0749a3928923476891837",
+    "/opt/atlas/llvm/bin/clang-format": "c976741ad40d277fda672d489e1c799b452cbff92f132ce4a78c2a2482f1fbf9",
+    "/opt/atlas/llvm/bin/clang-scan-deps": "0a0ac804176574f7a75c5d0e03116cec702ff0e392bb63f37d3deef37775b9bd",
+    "/opt/atlas/llvm/bin/lld": "3001bd7d2f884a8bf590b4c39e20ba5c2210301ea53a6cec7c4dcfccbbfecc21",
+    "/opt/atlas/llvm/bin/ld.lld": "3001bd7d2f884a8bf590b4c39e20ba5c2210301ea53a6cec7c4dcfccbbfecc21",
+    "/opt/atlas/llvm/bin/llvm-ar": "d023217f06bb325ab9971b571121f173cf91ed5e99765fda79bbee1a9c9096e3",
+    "/opt/atlas/llvm/bin/llvm-ranlib": "d023217f06bb325ab9971b571121f173cf91ed5e99765fda79bbee1a9c9096e3",
+    "/opt/atlas/llvm/bin/llvm-nm": "dd540c2b48495c0cb375da5bf87d33ca58df6b191a6527dc673fde26542c8c6f",
+    "/opt/atlas/llvm/bin/llvm-symbolizer": "1e33d9bf23ac2b3f52e962b4c5e71649fe232b50fd8003e881dcd0879796ae34",
+    "/opt/atlas/llvm/lib/clang/18/bin/hwasan_symbolize": "b89b2641eb256a87869985a29da1b8ed04cec468d2b602e25c90e8b704f7207e",
+    "/opt/atlas/python/bin/python3.12": "af0953e2484a3361367916ec1aee319ae712f40d2830de8ff6b6c1a8004015bd",
+    "/opt/atlas/cmake/bin/cmake": "2a7fe9889d8f63530ff0cde685b52ae5970bf313c146f460d9cea6edf3a7a618",
+    "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33": "1fd75fe70354a416d75aef22bcae68c47bd25d20e2d0568c30b1a9838cf62f11"
+  },
+  "reviewed_input_sha256": {
+    ".dockerignore": "4028a0a21e4dbdb08203c32a77002af0c2b8193a2f7b6b2926cc13901097b784",
+    ".github/workflows/foundations.yml": "9c9d6948d6846f748b343921e5c7645a53badbdceadf9c0ee3ade2e9893cc50c",
+    "README.md": "842b8e6c84ea07e88cad0871194237b74c47a3ea3df44fa83ebbfb8083fb0788",
+    "dev/Dockerfile": "788b03b5ea600e59f224b64a7d2620bc4c8d6156bfa941d16c07cd96e5f13f10",
+    "dev/install-toolchain.sh": "ce20912c0e25c03a2f85ce608bbb70a456effee0b880add46cdd57e25e0f2e75",
+    "tools/bootstrap": "6587c194f35dde3a77936b6e08353876ed6b8d843ab1cc257c2ba876433354ed",
+    "tools/ci-disk-usage.sh": "dee775b8bdbd80a99a028d3982cc6c891a0966618a762a6119f6e3fafce6ccfd",
+    "tests/reference/test_toolchain_packaging.py": "744a46c3b56dd85b7f395be1ed7aae668485dc39c486efb55a8fbd94e322b3ed",
+    "docs/contracts/task1a-ci-storage.md": "ea9b7ff0ed900e04f9456f827b1d95b6f1fa6757bfdda0d514043ca8639e0201",
+    "dependencies.lock.json": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b",
+    "dev/archives.sha256": "607d34bcdcd9375101aaf72a15b010aea3d2fc4a6e6121db92c9b9ca5bdf74f5",
+    "dev/os.sha256": "cef74a747d16cbd4a2080a2dcfb2d2734c76f0b9a4449a65ebccc323002ba0f0",
+    "dev/os-packages.lock.json": "022f36dedf716af7f186c1fd6a5ba1e469967b2ee0dd59787572ce3f942402be",
+    "dev/python-requirements.lock": "390431b925b5163e30ac87b06322dd6e05bdca31c747c51ea977f52d23e71bde",
+    "dev/ubuntu.lock.json": "8fa78125f21ed3b71a214881e85842a899b782268663b096d385e8547664a18e"
+  },
+  "inventory_scope": "Changed implementation/docs plus unchanged dependency manifests; this evidence output is excluded to avoid self-reference. Original Task 1A release evidence remains historical."
+}

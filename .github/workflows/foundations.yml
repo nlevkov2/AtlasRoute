@@ -9,14 +9,23 @@ jobs:
   foundations:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # The Dockerfile uses read-only RUN bind mounts, not archive COPY layers.
+      DOCKER_BUILDKIT: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Initial disk capacity
+        run: sh tools/ci-disk-usage.sh before-provisioning
       - name: Provision exact caches and image
         run: |
           python3 tools/bootstrap
           python3 tools/bootstrap_os
+          sh tools/ci-disk-usage.sh after-cache-provisioning
           docker pull --platform linux/amd64 ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-          docker build --platform linux/amd64 --network=none -f dev/Dockerfile -t atlasroute-task1a:ci .
+          docker build --progress=plain --platform linux/amd64 --network=none -f dev/Dockerfile -t atlasroute-task1a:ci .
+          # Accounting is diagnostic; a daemon snapshot-query error must not skip tests.
+          docker history --human=false atlasroute-task1a:ci || echo 'Image history unavailable; see build/export log.'
+          sh tools/ci-disk-usage.sh after-image-build
       - name: Offline debug, release and sanitizer suites
         run: |
           docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
@@ -24,6 +33,7 @@ jobs:
               cmake --preset "$preset"
               cmake --build --preset "$preset"
               ctest --preset "$preset" --timeout 900
+              sh tools/ci-disk-usage.sh "after-$preset"
             done
             cmake --build build/linux-debug --target format-check
             python3.12 tools/check_contracts --build build/linux-debug
@@ -35,6 +45,7 @@ jobs:
             cmake --preset linux-tsan
             cmake --build --preset linux-tsan
             ctest --preset linux-tsan --timeout 900
+            sh tools/ci-disk-usage.sh after-linux-tsan
           '
       - name: Offline fixed-seed parser fuzz smoke
         run: |
@@ -42,4 +53,8 @@ jobs:
             cmake --preset linux-fuzz
             cmake --build --preset linux-fuzz
             python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
+            sh tools/ci-disk-usage.sh after-linux-fuzz
           '
+      - name: Final disk diagnostics (including failures)
+        if: always()
+        run: sh tools/ci-disk-usage.sh final
