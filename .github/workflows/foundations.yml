@@ -1,0 +1,45 @@
+# Native Linux x86-64 is the authoritative foundation CI environment. Provisioning
+# is explicit; every subsequent configure/build/test/fuzz command is network disabled.
+name: Task 1A foundations
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  foundations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Provision exact caches and image
+        run: |
+          python3 tools/bootstrap
+          python3 tools/bootstrap_os
+          docker pull --platform linux/amd64 ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+          docker build --platform linux/amd64 --network=none -f dev/Dockerfile -t atlasroute-task1a:ci .
+      - name: Offline debug, release and sanitizer suites
+        run: |
+          docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            for preset in linux-debug linux-release linux-asan-ubsan; do
+              cmake --preset "$preset"
+              cmake --build --preset "$preset"
+              ctest --preset "$preset" --timeout 900
+            done
+            cmake --build build/linux-debug --target format-check
+            python3.12 tools/check_contracts --build build/linux-debug
+          '
+      - name: Separate offline TSan suite
+        # Clang's TSan must be able to disable ASLR for its shadow-memory reservation.
+        run: |
+          docker run --rm --platform linux/amd64 --network=none --security-opt seccomp=unconfined -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            cmake --preset linux-tsan
+            cmake --build --preset linux-tsan
+            ctest --preset linux-tsan --timeout 900
+          '
+      - name: Offline fixed-seed parser fuzz smoke
+        run: |
+          docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            cmake --preset linux-fuzz
+            cmake --build --preset linux-fuzz
+            python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
+          '

@@ -1,0 +1,17 @@
+Test project /workspace/build/linux-release
+    Start 1: consumer-engine
+1/6 Test #1: consumer-engine ..................   Passed    0.09 sec
+    Start 2: consumer-simulator
+2/6 Test #2: consumer-simulator ...............   Passed    0.08 sec
+    Start 3: consumer-api_data
+3/6 Test #3: consumer-api_data ................   Passed    0.08 sec
+    Start 4: foundations
+4/6 Test #4: foundations ......................   Passed    0.10 sec
+    Start 5: python-reference
+5/6 Test #5: python-reference .................   Passed    5.29 sec
+    Start 6: contract-fixtures
+6/6 Test #6: contract-fixtures ................   Passed    4.01 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   9.66 sec

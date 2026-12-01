@@ -1,0 +1,58 @@
+{
+  "base_image": {
+    "image": "ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+    "platform": "linux/amd64",
+    "release": "24.04"
+  },
+  "local_image_manifest_digest": "sha256:c07458bab7c9db4ae78346b8f2afc12856c11db1933351c3a6a36c7c5fb7a4c2",
+  "execution_context": "Docker Desktop 4.45.0 on macOS ARM64; Linux amd64 via Rosetta",
+  "uname": {
+    "system": "Linux",
+    "node": "dd1d5430023f",
+    "release": "6.10.14-linuxkit",
+    "version": "#1 SMP Thu Aug 14 19:26:13 UTC 2025",
+    "machine": "x86_64",
+    "processor": "x86_64"
+  },
+  "compiler": "clang version 18.1.8\nTarget: x86_64-unknown-linux-gnu\nThread model: posix\nInstalledDir: /opt/atlas/llvm/bin",
+  "linker": "LLD 18.1.8 (compatible with GNU linkers)",
+  "standard_library_headers_package": "libstdc++-13-dev",
+  "installed_packages_sha256": "1a4c7f9c245f878e6f43102c7492608a1251cbcb45b8bb9d3f535b3b5a946b86",
+  "tools": {
+    "clang": {
+      "path": "/opt/atlas/llvm/bin/clang-18",
+      "sha256": "7cb5d097969e46eb669a3f834825e426e3661974dfa0749a3928923476891837",
+      "length": "192791536"
+    },
+    "lld": {
+      "path": "/opt/atlas/llvm/bin/lld",
+      "sha256": "3001bd7d2f884a8bf590b4c39e20ba5c2210301ea53a6cec7c4dcfccbbfecc21",
+      "length": "124622056"
+    },
+    "clang-format": {
+      "path": "/opt/atlas/llvm/bin/clang-format",
+      "sha256": "c976741ad40d277fda672d489e1c799b452cbff92f132ce4a78c2a2482f1fbf9",
+      "length": "3827824"
+    },
+    "cmake": {
+      "path": "/opt/atlas/cmake/bin/cmake",
+      "sha256": "2a7fe9889d8f63530ff0cde685b52ae5970bf313c146f460d9cea6edf3a7a618",
+      "length": "16697056"
+    },
+    "ninja": {
+      "path": "/opt/atlas/ninja/ninja",
+      "sha256": "cf10a35d13a384fed866bcd4989c7761e8556209d195cc6d2a7c0f11cc73804c",
+      "length": "273768"
+    },
+    "python": {
+      "path": "/opt/atlas/python/bin/python3.12",
+      "sha256": "9d7bccfc875989493b7b4e45a2295d9c1adec3443747303c3866e83685a9e3ac",
+      "length": "31782824"
+    },
+    "libstdc++": {
+      "path": "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.33",
+      "sha256": "1fd75fe70354a416d75aef22bcae68c47bd25d20e2d0568c30b1a9838cf62f11",
+      "length": "2592224"
+    }
+  }
+}

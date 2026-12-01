@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Explicitly provision the locked archive cache. Builds never invoke this downloader.
+
+Every downloaded artifact is checked against the measured lock before use. Existing
+corrupt cache entries fail closed; remove one deliberately before retrying acquisition.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import subprocess
+
+
+def verify(path, entry):
+    """Check exact length and SHA-256 of one immutable locked artifact."""
+    if path.stat().st_size != entry['size'] or hashlib.file_digest(path.open('rb'), 'sha256').hexdigest() != entry['sha256']:
+        raise SystemExit(f'HASH_MISMATCH:{path}')
+
+
+def main():
+    """Download only on explicit bootstrap, or verify an already provisioned offline cache."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--verify-only', action='store_true')
+    parser.add_argument('--cache-dir', type=pathlib.Path)
+    args = parser.parse_args()
+    root = pathlib.Path(__file__).resolve().parent.parent
+    lock=json.loads((root/'dependencies.lock.json').read_text())
+    system=lock['system_package_lock']
+    if hashlib.file_digest((root/system['path']).open('rb'),'sha256').hexdigest()!=system['sha256']:
+        raise SystemExit('SYSTEM_LOCK_MISMATCH:'+system['path'])
+    cache = args.cache_dir or root / '.cache/archives'
+    cache.mkdir(parents=True, exist_ok=True)
+    for entry in json.loads((root / 'dependencies.lock.json').read_text())['artifacts']:
+        path = cache / entry['file']
+        if not path.exists():
+            if args.verify_only:
+                raise SystemExit(f'MISSING_DEPENDENCY:{path}')
+            temporary = path.with_suffix(path.suffix + '.part')
+            subprocess.run(['curl', '-fsSL', '--retry', '3', entry['url'], '-o', str(temporary)], check=True)
+            verify(temporary, entry)
+            temporary.replace(path)
+        verify(path, entry)
+        print('VERIFIED:'+entry['file'], flush=True)
+    print('LOCKED_CACHE_OK')
+
+
+if __name__ == '__main__':
+    main()

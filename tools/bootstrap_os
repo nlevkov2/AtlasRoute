@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Explicitly acquire the exact measured Linux system archives; never run apt resolution.
+
+The OS lock records every archive/version/dependency and retained license location.
+A clean cache reproduces the same image even after distribution indexes change.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import subprocess
+
+
+def main():
+    """Fetch only missing fixed URLs, or verify all files without network access."""
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--verify-only',action='store_true')
+    parser.add_argument('--cache-dir',type=pathlib.Path)
+    args=parser.parse_args()
+    root=pathlib.Path(__file__).resolve().parent.parent
+    cache=args.cache_dir or root/'.cache/os'
+    cache.mkdir(parents=True,exist_ok=True)
+    for item in json.loads((root/'dev/os-packages.lock.json').read_text())['packages']:
+        path=cache/item['file']
+        if not path.exists():
+            if args.verify_only:
+                raise SystemExit('MISSING_OS_PACKAGE:'+item['file'])
+            temporary=path.with_suffix(path.suffix+'.part')
+            subprocess.run(['curl','-fsSL','--retry','3',item['url'],'-o',str(temporary)],check=True)
+            if hashlib.file_digest(temporary.open('rb'),'sha256').hexdigest()!=item['sha256']:
+                raise SystemExit('OS_HASH_MISMATCH:'+item['file'])
+            temporary.replace(path)
+        if path.stat().st_size!=item['size'] or hashlib.file_digest(path.open('rb'),'sha256').hexdigest()!=item['sha256']:
+            raise SystemExit('OS_HASH_MISMATCH:'+item['file'])
+        print('VERIFIED:'+item['file'],flush=True)
+    print('LOCKED_OS_CACHE_OK')
+
+
+if __name__=='__main__':
+    main()
