@@ -61,7 +61,7 @@ MarketDataPublisher::MarketDataPublisher(ChannelConfig config,
   for (auto &i : instruments) {
     if (!i.book || !i.id.valid() || i.definition_json.empty())
       throw std::invalid_argument("MarketDataPublisher: incomplete instrument");
-    states_.push_back({std::move(i), {}, 0});
+    states_.push_back({std::move(i), {}, {}, 0});
   }
   cut_.channel_id = config_.channel;
   cut_.channel_epoch = config_.epoch;
@@ -120,27 +120,59 @@ Packets MarketDataPublisher::open() {
                                            permissions(s.spec),
                                            {},
                                            1});
-    for (const Side side : {Side::Buy, Side::Sell}) // gives even an empty book a sequence to cut at
+    for (const auto domain :
+         {wire::BookDomainCode::explicit_value, wire::BookDomainCode::disseminated_implied_value})
+      if (domain == wire::BookDomainCode::explicit_value || s.spec.implied_depth)
+        for (const Side side : {Side::Buy, Side::Sell}) // gives an empty book a sequence to cut at
+          records.push_back(wire::BookDelta{s.spec.id.bytes(),
+                                            s.spec.definition_version,
+                                            ++s.sequence,
+                                            code(domain),
+                                            side_code(side),
+                                            code(wire::BookOperationCode::clear_side_value),
+                                            {},
+                                            {},
+                                            {}});
+  }
+  return emit(std::move(records));
+}
+
+void MarketDataPublisher::update(State &s, wire::BookDomainCode domain, Depth after,
+                                 std::vector<wire::MarketPayload> &records) {
+  Depth &shown = domain == wire::BookDomainCode::explicit_value ? s.displayed : s.displayed_implied;
+  for (const Side side : {Side::Buy, Side::Sell}) {
+    const auto &before = shown[static_cast<std::size_t>(side)];
+    const auto &now = after[static_cast<std::size_t>(side)];
+    auto delta = [&](wire::BookOperationCode op, Price price, std::optional<std::uint64_t> qty) {
       records.push_back(wire::BookDelta{s.spec.id.bytes(),
                                         s.spec.definition_version,
                                         ++s.sequence,
-                                        code(wire::BookDomainCode::explicit_value),
+                                        code(domain),
                                         side_code(side),
-                                        code(wire::BookOperationCode::clear_side_value),
+                                        code(op),
                                         {},
-                                        {},
-                                        {}});
+                                        price,
+                                        qty});
+    };
+    for (const auto &[price, qty] : before)
+      if (!now.contains(price))
+        delta(wire::BookOperationCode::delete_price_value, price, {});
+    for (const auto &[price, qty] : now)
+      if (const auto old = before.find(price); old == before.end() || old->second != qty)
+        delta(wire::BookOperationCode::upsert_price_value, price, static_cast<std::uint64_t>(qty));
   }
-  return emit(std::move(records));
+  shown = std::move(after);
 }
 
 Packets MarketDataPublisher::publish() {
   if (cut_.event_ordinal == 0)
     throw std::logic_error("MarketDataPublisher: open the channel first");
   std::vector<wire::MarketPayload> records;
+  bool changed = false;
   for (auto &s : states_) {
     if (!s.spec.book->has_changes())
       continue;
+    changed = true;
     for (const auto &t : s.spec.book->take_changes().trades)
       records.push_back(wire::Trade{s.spec.id.bytes(),
                                     s.spec.definition_version,
@@ -156,30 +188,19 @@ Packets MarketDataPublisher::publish() {
     for (const auto &l : s.spec.book->levels()) // best first per side
       if (auto &side = now[static_cast<std::size_t>(l.side)]; side.size() < kDisplayedLevels)
         side.emplace(l.price, l.qty);
-    for (const Side side : {Side::Buy, Side::Sell}) {
-      auto &before = s.displayed[static_cast<std::size_t>(side)];
-      auto &after = now[static_cast<std::size_t>(side)];
-      auto delta = [&](wire::BookOperationCode op, Price price, std::optional<std::uint64_t> qty) {
-        records.push_back(wire::BookDelta{s.spec.id.bytes(),
-                                          s.spec.definition_version,
-                                          ++s.sequence,
-                                          code(wire::BookDomainCode::explicit_value),
-                                          side_code(side),
-                                          code(op),
-                                          {},
-                                          price,
-                                          qty});
-      };
-      for (const auto &[price, qty] : before)
-        if (!after.contains(price))
-          delta(wire::BookOperationCode::delete_price_value, price, {});
-      for (const auto &[price, qty] : after)
-        if (const auto old = before.find(price); old == before.end() || old->second != qty)
-          delta(wire::BookOperationCode::upsert_price_value, price,
-                static_cast<std::uint64_t>(qty));
-      before = std::move(after);
-    }
+    update(s, wire::BookDomainCode::explicit_value, std::move(now), records);
   }
+  if (!changed)
+    return {};
+  for (auto &s : states_) // any source book can move an implied price
+    if (s.spec.implied_depth) {
+      Depth now;
+      for (const Side resting : {Side::Buy, Side::Sell})
+        for (const auto &level :
+             s.spec.implied_depth(resting == Side::Buy ? Side::Sell : Side::Buy))
+          now[static_cast<std::size_t>(resting)].insert(level);
+      update(s, wire::BookDomainCode::disseminated_implied_value, std::move(now), records);
+    }
   if (records.empty())
     return {};
   return emit(std::move(records));
@@ -188,7 +209,7 @@ Packets MarketDataPublisher::publish() {
 std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
                                                const std::vector<const State *> &scope) const {
   Json definitions = Json::array(), states = Json::array(), depth = Json::array(),
-       cuts = Json::array();
+       implied = Json::array(), cuts = Json::array();
   for (const State *s : scope) {
     definitions.push_back({{"capability_version", "1"},
                            {"instrument", Json::parse(s->spec.definition_json)},
@@ -202,16 +223,20 @@ std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
                       {"raw_state", "OPEN"}});
     const std::string sequence = std::to_string(s->sequence);
     cuts.push_back({{"instrument_id", id_json(s->spec.id)}, {"instrument_sequence", sequence}});
-    for (const Side side : {Side::Buy, Side::Sell})
-      for (const auto &[price, qty] : s->displayed[static_cast<std::size_t>(side)])
-        depth.push_back({{"action", "UPSERT_PRICE"},
+    const auto levels = [&](const Depth &displayed, const char *domain, Json &out) {
+      for (const Side side : {Side::Buy, Side::Sell})
+        for (const auto &[price, qty] : displayed[static_cast<std::size_t>(side)])
+          out.push_back({{"action", "UPSERT_PRICE"},
                          {"definition_version", std::to_string(s->spec.definition_version)},
-                         {"domain", "EXPLICIT"},
+                         {"domain", domain},
                          {"instrument_id", id_json(s->spec.id)},
                          {"instrument_sequence", sequence},
                          {"price", std::to_string(price)},
                          {"quantity", std::to_string(qty)},
                          {"side", side == Side::Buy ? "BUY" : "SELL"}});
+    };
+    levels(s->displayed, "EXPLICIT", depth);
+    levels(s->displayed_implied, "DISSEMINATED_IMPLIED", implied);
   }
   return Json{{"format_version", 1},
               {"snapshot_id", atlas::id_hex(snapshot_id)},
@@ -227,7 +252,7 @@ std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
               {"definitions", std::move(definitions)},
               {"states", std::move(states)},
               {"direct_depth", std::move(depth)},
-              {"implied_depth", Json::array()},
+              {"implied_depth", std::move(implied)},
               {"instrument_cuts", std::move(cuts)}}
       .dump();
 }

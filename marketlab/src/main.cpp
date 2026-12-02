@@ -1,12 +1,14 @@
 // atlas-marketlab: LAB exchange process for the energy and equity endpoints, with a seeded
 // background market at 1 ms logical steps. Everything on the wire uses the shared LAB v1 formats.
 // Usage: atlas-marketlab [--bundle scenarios/shared/bundle.json] [--port-offset 0] [--seed 1]
-//                        [--no-background]
+//                        [--no-background] [--trace FILE]
+// --trace records each order's gateway, matcher and publication stages as an ATJR trace file.
 // Addresses, gateway ports and market-data A/B and recovery ports come from the run manifest;
 // --port-offset is added to every port so several runs can coexist.
 #include "marketlab/background_generator.hpp"
 #include "marketlab/lab_segments.hpp"
 #include "marketlab/md_transport.hpp"
+#include "marketlab/stage_trace.hpp"
 #include "marketlab/tcp_server.hpp"
 
 #include <algorithm>
@@ -65,7 +67,7 @@ struct Endpoint {
 } // namespace
 
 int main(int argc, char **argv) {
-  std::string bundle_path = "scenarios/shared/bundle.json";
+  std::string bundle_path = "scenarios/shared/bundle.json", trace_path;
   unsigned short offset = 0;
   std::uint64_t seed = 1;
   bool background = true;
@@ -77,6 +79,8 @@ int main(int argc, char **argv) {
       bundle_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--port-offset"))
       offset = static_cast<unsigned short>(std::atoi(argv[++i]));
+    else if (has_value && !std::strcmp(argv[i], "--trace"))
+      trace_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--seed"))
       seed = std::strtoull(argv[++i], nullptr, 10);
     else {
@@ -110,6 +114,9 @@ int main(int argc, char **argv) {
     asio::io_context io;
     asio::signal_set signals(io, SIGINT, SIGTERM); // before ports open, so no signal is missed
     const auto account = make_account(shared);
+    std::unique_ptr<StageTrace> trace; // outlives the gateways
+    if (!trace_path.empty())
+      trace = std::make_unique<StageTrace>(trace_path, trace_identity(shared), clock);
     Endpoint energy(io, shared, cl1.endpoint.value(), definitions, offset, account, seed, clock);
     Endpoint equity(io, shared, es.endpoint.value(), definitions, offset, account, seed, clock);
     const auto publish = [&] {
@@ -163,9 +170,14 @@ int main(int argc, char **argv) {
 
     for (Endpoint *e : {&energy, &equity}) {
       e->feed->send(e->publisher->open());
-      e->server->on_event([&publish, e] { // publish first, so the fence names an existing event
-        publish();
-        return e->segment.gateway.fence(e->publisher->cut());
+      e->segment.gateway.trace(trace.get());
+      e->server->on_event([e] { // publish first, so the fence names an existing event
+        auto &gateway = e->segment.gateway;
+        const auto packets = e->publisher->publish();
+        gateway.published(atlas::wire::StageCode::m0_value, e->publisher->cut());
+        e->feed->send(packets);
+        gateway.published(atlas::wire::StageCode::m1_value, e->publisher->cut());
+        return gateway.fence(e->publisher->cut());
       });
       e->server->start();
       e->recovery->start();
@@ -192,6 +204,8 @@ int main(int argc, char **argv) {
     std::printf("market data datagrams per path: energy %llu, equity %llu\n",
                 static_cast<unsigned long long>(energy.feed->stats_a().sent),
                 static_cast<unsigned long long>(equity.feed->stats_a().sent));
+    if (const std::uint64_t lost = trace ? trace->finish() : 0)
+      throw std::runtime_error("trace incomplete: " + std::to_string(lost) + " records lost");
     if (background)
       std::printf("background: %llu steps, %llu more than 1 ms late, max lateness %.3f ms\n",
                   static_cast<unsigned long long>(steps),

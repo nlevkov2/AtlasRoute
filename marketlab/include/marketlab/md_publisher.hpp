@@ -5,6 +5,7 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -29,6 +30,8 @@ struct PublishedInstrument {
   std::string definition_json; // canonical InstrumentSpec JSON from the shared catalog
   bool implied = false;        // the engine matches implied routes into this instrument
   OrderBook *book = nullptr;
+  // Implied liquidity to disseminate, best first, for an aggressor side. Unset: none is displayed.
+  std::function<std::vector<std::pair<Price, Qty>>(Side aggressor)> implied_depth;
 };
 
 // Canonical InstrumentSpec JSON by instrument ID hex, read from the catalog file whose hash the
@@ -41,9 +44,10 @@ std::map<std::string, std::string> load_definitions(const std::filesystem::path 
 // frames. Call publish() once per complete exchange event, after it commits. Single owner thread.
 //
 // Displays the best 10 explicit price levels per side as price operations; deeper levels are
-// unknown to clients, not empty. Recovery answers from the displayed state, so every snapshot is
-// cut exactly at the last published event.
-// shortcut: no disseminated-implied depth, publication fence, trade IDs or source times yet.
+// unknown to clients, not empty. Implied liquidity is disseminated
+// separately where the catalog permits it; it may overlap explicit liquidity on other books.
+// Recovery answers from the displayed state, so every snapshot is cut exactly at the last published
+// event. shortcut: no trade IDs or source times yet.
 class MarketDataPublisher {
 public:
   static constexpr std::size_t kDisplayedLevels = 10;
@@ -65,11 +69,15 @@ private:
   using Depth = std::array<std::map<Price, Qty>, 2>; // by Side
   struct State {
     PublishedInstrument spec;
-    Depth displayed;
+    Depth displayed;         // explicit
+    Depth displayed_implied; // disseminated implied
     std::uint64_t sequence = 0;
   };
 
   Packets emit(std::vector<atlas::wire::MarketPayload> records);
+  // Replace what one domain displays, appending only the differences.
+  static void update(State &s, atlas::wire::BookDomainCode domain, Depth after,
+                     std::vector<atlas::wire::MarketPayload> &records);
   std::string snapshot_json(const atlas::wire::Id &snapshot_id,
                             const std::vector<const State *> &scope) const;
 

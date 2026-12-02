@@ -13,11 +13,11 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.4 Allocation stages: TOP (min 3 lots, cumulative cap 40), FIFO share, pro-rata with lot quanta and min 2, threshold pro-rata, leveling, FIFO residual; profiles F/A/C/O/K per instrument; TOP tracking; checked against an independent Python oracle (`tests/reference/allocation.py`)
 - [ ] §9.4 LMM profiles T/S/Q, iceberg display quantity and refresh priority, higher-generation/ratio implied, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
-- [x] §9.6 Segment gateway on the shared LAB v1 wire (`atlas::wire`): handshake with config/catalog hashes, sequencing with duplicate and integrity checks, credits, heartbeats, IOC orders, hashed economic groups with fees and spread legs, replay batches, `SNAPSHOT_REQUIRED`, publication fences, run-wide futures account with validated account snapshots (up to 1 MiB)
+- [x] §9.6 Segment gateway on the shared LAB v1 wire (`atlas::wire`): handshake with config/catalog hashes, sequencing with duplicate and integrity checks, credits, heartbeats, IOC orders, hashed economic groups with fees and spread legs, replay batches, `SNAPSHOT_REQUIRED`, publication fences, run-wide futures account with validated account snapshots (up to 1 MiB), `--trace` ATJR file with g0/g1/o0/o1/a0/a1/m0/m1 per order
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
-- [ ] §9.6 Rates and FX endpoints, UDS/RFQ, ingress/OME timestamps, forwarding hold, fault injection
-- [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
-- [ ] §9.7 CME SBE native subset, disseminated implied MBP and display rules
+- [ ] §9.6 Rates and FX endpoints, UDS/RFQ, forwarding hold, fault injection
+- [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth and catalog-permitted implied depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
+- [ ] §9.7 CME SBE native subset
 - [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
 - [ ] §9.10 Run manifest, fault injection as kernel events, run sealing

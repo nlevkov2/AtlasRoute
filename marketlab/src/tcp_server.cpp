@@ -17,13 +17,15 @@ public:
 
   void start() { read(); }
 
-  void send(const Frames &frames) {
-    if (!open_)
+  // One write per call; `on_submit` runs when that write is handed to the socket.
+  void send(const Frames &frames, std::function<void()> on_submit = {}) {
+    if (!open_ || frames.empty())
       return;
-    const bool idle = queue_.empty();
+    Write w{{}, std::move(on_submit)};
     for (const auto &f : frames)
-      queue_.push_back(f);
-    if (idle && !queue_.empty())
+      w.bytes.insert(w.bytes.end(), f.begin(), f.end());
+    queue_.push_back(std::move(w));
+    if (queue_.size() == 1)
       write();
   }
 
@@ -71,7 +73,8 @@ private:
         return false;
       if (rest.size() < length)
         break;
-      send(server_.gateway_.on_frame(rest.first(length), server_.clock_()));
+      const Frames replies = server_.gateway_.on_frame(rest.first(length), server_.clock_());
+      send(replies, server_.gateway_.submission());
       if (server_.gateway_.must_close()) { // after the refusal has been written
         if (queue_.empty())
           return false;
@@ -90,15 +93,18 @@ private:
 
   void write() {
     auto self = shared_from_this();
-    asio::async_write(socket_, asio::buffer(queue_.front()), [this, self](auto ec, std::size_t) {
-      if (ec)
-        return close();
-      queue_.pop_front();
-      if (!queue_.empty())
-        write();
-      else if (closing_)
-        close();
-    });
+    asio::async_write(socket_, asio::buffer(queue_.front().bytes),
+                      [this, self](auto ec, std::size_t) {
+                        if (ec)
+                          return close();
+                        queue_.pop_front();
+                        if (!queue_.empty())
+                          write();
+                        else if (closing_)
+                          close();
+                      });
+    if (const auto &f = queue_.front().on_submit)
+      f();
   }
 
   tcp::socket socket_;
@@ -107,7 +113,11 @@ private:
   bool closing_ = false;
   std::array<std::uint8_t, 4096> chunk_{};
   std::vector<std::uint8_t> inbox_;
-  std::deque<std::vector<std::uint8_t>> queue_;
+  struct Write {
+    std::vector<std::uint8_t> bytes;
+    std::function<void()> on_submit;
+  };
+  std::deque<Write> queue_;
 };
 
 SegmentServer::SegmentServer(asio::io_context &io, const tcp::endpoint &endpoint,

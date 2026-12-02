@@ -103,6 +103,19 @@ std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &
                                           start.futures_cash.coefficient);
 }
 
+StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {
+  const auto &run = bundle.configuration;
+  const auto host = std::find_if(run.hosts.begin(), run.hosts.end(),
+                                 [](const auto &h) { return h.role == "MARKET"; });
+  const auto producer = std::find_if(run.producers.begin(), run.producers.end(),
+                                     [](const auto &p) { return p.owner == "market"; });
+  if (host == run.hosts.end() || producer == run.producers.end())
+    throw std::invalid_argument("run manifest has no market host or producer");
+  return {run.run.bytes(),    host->host.bytes(),
+          host->boot.bytes(), producer->producer.value(),
+          producer->prefix,   config_hash(bundle).bytes};
+}
+
 const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,
                                              std::uint32_t segment) {
   for (const auto &c : bundle.configuration.channels)
@@ -111,17 +124,63 @@ const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &
   throw std::invalid_argument("run manifest has no market-data channel for the segment");
 }
 
+namespace {
+// Engine recipes of `target` that its profiles allow to be displayed, and how many price levels.
+std::pair<std::vector<std::size_t>, std::size_t>
+displayed_recipes(const atlas::Catalog &catalog, const atlas::InstrumentSpec &target,
+                  const SegmentEngine &engine) {
+  std::vector<std::size_t> out;
+  std::size_t levels = 0;
+  const auto &data = catalog.definitions();
+  const auto ids = engine.instruments();
+  const auto &recipes = engine.recipes(local_id(target.id));
+  for (const auto &profile : data.profiles) {
+    if (std::find(target.profiles.begin(), target.profiles.end(), profile.id) ==
+        target.profiles.end())
+      continue;
+    levels = std::max<std::size_t>(levels, profile.implied_levels);
+    for (const auto &r : data.recipes) {
+      if (r.target != target.id || !r.displayed_eligible || r.sources.size() != 2 ||
+          std::find(profile.displayed_recipes.begin(), profile.displayed_recipes.end(), r.id) ==
+              profile.displayed_recipes.end())
+        continue;
+      for (std::size_t k = 0; k < recipes.size(); ++k) {
+        const auto uses = [&](const atlas::RecipeSource &s) {
+          return std::any_of(recipes[k].sources.begin(), recipes[k].sources.end(),
+                             [&](const auto &e) { return ids[e.slot] == local_id(s.instrument); });
+        };
+        if (uses(r.sources[0]) && uses(r.sources[1]) &&
+            std::find(out.begin(), out.end(), k) == out.end())
+          out.push_back(k);
+      }
+    }
+  }
+  return {out, levels};
+}
+} // namespace
+
 std::unique_ptr<MarketDataPublisher>
 make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
                SegmentEngine &engine, const std::map<std::string, std::string> &definitions) {
   const auto &catalog = *bundle.foundation->catalog;
   const auto &channel = channel_binding(bundle, endpoint);
   std::vector<PublishedInstrument> instruments;
-  for (const auto &s : catalog.definitions().instruments)
-    if (s.endpoint.value() == endpoint && engine.has(local_id(s.id)))
-      instruments.push_back({s.id, s.definition_version, definitions.at(s.id.hex()),
-                             !engine.recipes(local_id(s.id)).empty(),
-                             &engine.book(local_id(s.id))});
+  for (const auto &s : catalog.definitions().instruments) {
+    const std::uint32_t id = s.endpoint.value() == endpoint ? local_id(s.id) : 0;
+    if (id == 0 || !engine.has(id))
+      continue;
+    PublishedInstrument i{s.id,
+                          s.definition_version,
+                          definitions.at(s.id.hex()),
+                          !engine.recipes(id).empty(),
+                          &engine.book(id),
+                          {}};
+    if (auto [recipes, levels] = displayed_recipes(catalog, s, engine); !recipes.empty())
+      i.implied_depth = [&engine, id, recipes = std::move(recipes), levels](Side aggressor) {
+        return engine.implied_depth(id, aggressor, recipes, levels);
+      };
+    instruments.push_back(std::move(i));
+  }
   return std::make_unique<MarketDataPublisher>(
       ChannelConfig{bundle.configuration.run.bytes(), channel.id.value(), channel.epoch.value(),
                     catalog.definitions().epoch.value(), config_hash(bundle).bytes,

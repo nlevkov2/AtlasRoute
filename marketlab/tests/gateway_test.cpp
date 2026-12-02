@@ -1,7 +1,11 @@
 // Assert-based self-checks for the segment gateway on the shared LAB v1 wire. Exit 0 = pass.
 #include "gateway_client.hpp"
 
+#include <atlas/wire/export.hpp>
 #include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <iterator>
 
 using namespace marketlab;
 using namespace marketlab::test;
@@ -378,6 +382,74 @@ void large_account_snapshots() {
   assert(body<wire::RecoveryRequired>(only(request(), 1)[0]).reason ==
          code(ReasonCode::capacity_exceeded_value)); // refused whole, never truncated
 }
+
+void stage_trace() {
+  const auto file = std::filesystem::temp_directory_path() / "marketlab_stage_trace_test.atjr";
+  {
+    SimTime t = 0;
+    StageTrace trace(file, trace_identity(shared()), [&] { return t += 10; });
+    auto s = segment(kEquity);
+    s->gateway.trace(&trace);
+    Client c{kEquity};
+    login(s->gateway, c);
+    rest(*s, "LAB:ES:DEC26", Side::Sell, 700'000, 1);
+    const auto run = [&](const wire::NewOrder &o) {
+      s->gateway.on_frame(c.frame(o), 0);
+      s->gateway.submission()();
+      const wire::ChannelCut cut{kEquity, 1, 7, 2, 3};
+      s->gateway.published(wire::StageCode::m0_value, cut);
+      s->gateway.published(wire::StageCode::m1_value, cut);
+      s->gateway.fence(cut);
+    };
+    run(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 1));
+    run(order(2, "LAB:ES:DEC26", Side::Buy, 700'001, 1)); // off tick
+    s->gateway.on_frame(c.frame(wire::OrderStatus{id(4), id(1)}), 0);
+    assert(!s->gateway.submission()); // only orders are traced
+    assert(trace.finish() == 0);
+  }
+  std::ifstream in(file, std::ios::binary);
+  const wire::Bytes bytes{std::istreambuf_iterator<char>(in), {}};
+  std::filesystem::remove(file);
+  const auto scan = wire::export_journal(bytes); // the shared exporter reads every record
+  assert(scan.completeness == atlas::contracts::Completeness::complete &&
+         scan.last_verified_offset == bytes.size());
+
+  std::map<wire::Id, std::map<std::uint16_t, wire::TraceNode>> stages; // child, stage
+  std::map<wire::Id, wire::Id> cause;
+  for (std::size_t at = wire::decode_journal_header(bytes).consumed; at < bytes.size();) {
+    const auto r = wire::decode_journal_record(std::span(bytes).subspan(at));
+    assert(r);
+    at += r.consumed;
+    if (const auto *n = std::get_if<wire::TraceNode>(&r.frame->payload))
+      stages[n->trace_id][n->stage] = *n;
+    else
+      assert(cause
+                 .emplace(std::get<wire::TraceEdge>(r.frame->payload).destination,
+                          std::get<wire::TraceEdge>(r.frame->payload).source)
+                 .second);
+  }
+  auto &filled = stages[id(1)], &refused = stages[id(2)];
+  const auto at = [&](wire::StageCode s) -> const wire::TraceNode & {
+    return filled.at(static_cast<std::uint16_t>(s));
+  };
+  using S = wire::StageCode;
+  assert(filled.size() == 8 && cause.size() == 9); // seven edges, and two for the refused order
+  const auto ns = [&](S s) { return at(s).stamp.value_ns; };
+  assert(ns(S::g1_value) - ns(S::g0_value) + ns(S::o0_value) - ns(S::g1_value) ==
+         ns(S::o0_value) - ns(S::g0_value));
+  for (const auto &[to, from] : {std::pair{S::g1_value, S::g0_value},
+                                 {S::o0_value, S::g1_value},
+                                 {S::o1_value, S::o0_value},
+                                 {S::a0_value, S::o1_value},
+                                 {S::a1_value, S::a0_value},
+                                 {S::m0_value, S::o1_value},
+                                 {S::m1_value, S::m0_value}})
+    assert(cause.at(at(to).node_id) == at(from).node_id && ns(to) > ns(from));
+  assert(at(S::m1_value).cut->packet_sequence == 7 && at(S::a0_value).outcome == 1);
+  assert(refused.size() == 3 && !refused.contains(static_cast<std::uint16_t>(S::o0_value)));
+  const auto &reply = refused.at(static_cast<std::uint16_t>(S::a0_value));
+  assert(reply.outcome == 2 && !reply.reason.value.empty());
+}
 } // namespace
 
 int main() {
@@ -393,5 +465,6 @@ int main() {
   publication_fences();
   account_snapshots_cover_both_endpoints();
   large_account_snapshots();
+  stage_trace();
   std::puts("gateway_test: all passed");
 }

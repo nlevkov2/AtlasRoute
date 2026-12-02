@@ -2,6 +2,7 @@
 #include "marketlab/account.hpp"
 #include "marketlab/event_kernel.hpp"
 #include "marketlab/segment_engine.hpp"
+#include "marketlab/stage_trace.hpp"
 
 #include <atlas/wire/codec.hpp>
 
@@ -37,7 +38,7 @@ using Frames = std::vector<std::vector<std::uint8_t>>;
 //
 // The catalog permits only IOC orders on the instruments matched here, so every accepted order is
 // terminal when its command completes and client orders never rest.
-// shortcut: no resting client orders, UDS, RFQ or gateway/OME timestamps yet; the unsupported
+// shortcut: no resting client orders, UDS or RFQ yet; the unsupported
 // requests are rejected explicitly.
 class SegmentGateway {
 public:
@@ -52,6 +53,13 @@ public:
   // Returns one PublicationFence per order that traded. The client may clear consumed-liquidity
   // holds only after committing public data through the cut, never on the fence alone.
   Frames fence(const atlas::wire::ChannelCut &cut);
+
+  // Optional stage recording; `trace` must outlive the gateway.
+  void trace(StageTrace *trace) { trace_ = trace; }
+  // Call the result when the last frame's replies are handed to the socket (a1). May be empty.
+  std::function<void()> submission() const;
+  // Around publishing the last frame's trades: produced (m0), then handed to the sockets (m1).
+  void published(atlas::wire::StageCode stage, const atlas::wire::ChannelCut &cut);
 
   bool connected() const { return connected_; }
   bool must_close() const { return must_close_; } // after sending what on_frame returned
@@ -89,6 +97,7 @@ private:
   // Leg prices for a direct spread trade: first leg anchored, second solved from the quote.
   atlas::Rational anchor_price(const atlas::InstrumentSpec &leg) const;
 
+  void stage(atlas::wire::StageCode stage, std::string rejected = {}); // of the traced order
   void handle_connect(const atlas::wire::GatewayFrame &f, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out);
@@ -109,7 +118,15 @@ private:
   std::deque<atlas::wire::Hash> inbound_hashes_; // newest applied inbound frames, for duplicates
   std::deque<atlas::wire::OriginalReport> retained_;
   std::uint64_t evicted_through_ = 0; // highest report sequence no longer retained
-  std::vector<std::pair<atlas::wire::Id, std::uint64_t>> unfenced_; // child, terminal report
+  struct Unfenced {
+    atlas::wire::Id child;
+    std::uint64_t terminal_report;
+    std::optional<atlas::wire::Id> node; // latest public trace stage
+  };
+  std::vector<Unfenced> unfenced_;
+  StageTrace *trace_ = nullptr;
+  // The order in the frame being handled, and its latest trace stage.
+  std::optional<std::pair<atlas::wire::NewOrder, atlas::wire::Id>> traced_;
 };
 
 } // namespace marketlab

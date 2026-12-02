@@ -1,6 +1,7 @@
 #include "marketlab/segment_engine.hpp"
 
 #include <algorithm>
+#include <map>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -151,6 +152,49 @@ std::optional<Price> SegmentEngine::best_executable(std::uint32_t instrument,
   if (!q)
     return std::nullopt;
   return q->price;
+}
+
+std::vector<std::pair<Price, Qty>>
+SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
+                             const std::vector<std::size_t> &recipes, std::size_t levels) const {
+  const Slot &t = slots_[slot_of(instrument)];
+  const int d = direction(aggressor);
+  std::map<std::pair<std::size_t, int>, std::vector<LevelState>> scratch; // worst first, by source
+  auto source = [&](const Recipe::Source &src) -> std::vector<LevelState> & {
+    const int sign = d * src.sign;
+    const auto [it, added] = scratch.try_emplace({src.slot, sign});
+    if (added) {
+      it->second = slots_[src.slot].book.levels();
+      const Side resting = sign > 0 ? Side::Sell : Side::Buy;
+      std::erase_if(it->second, [&](const LevelState &l) { return l.side != resting; });
+      std::reverse(it->second.begin(), it->second.end());
+    }
+    return it->second;
+  };
+  std::vector<std::pair<Price, Qty>> out;
+  for (;;) {
+    std::optional<std::pair<Price, std::size_t>> best;
+    for (const std::size_t r : recipes) {
+      const auto &sources = t.recipes.at(r).sources;
+      auto &a = source(sources[0]), &b = source(sources[1]);
+      if (a.empty() || b.empty())
+        continue;
+      const Price price = sources[0].sign * a.back().price + sources[1].sign * b.back().price;
+      if (price % t.book.rules().tick == 0 && (!best || better(price, best->first, aggressor)))
+        best = {price, r};
+    }
+    if (!best || ((out.empty() || out.back().first != best->first) && out.size() == levels))
+      return out;
+    const auto &sources = t.recipes[best->second].sources;
+    auto &a = source(sources[0]), &b = source(sources[1]);
+    const Qty qty = std::min(a.back().qty, b.back().qty);
+    for (auto *s : {&a, &b})
+      if ((s->back().qty -= qty) == 0)
+        s->pop_back();
+    if (out.empty() || out.back().first != best->first)
+      out.emplace_back(best->first, 0);
+    out.back().second += qty;
+  }
 }
 
 EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest &r) {

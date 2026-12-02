@@ -48,6 +48,9 @@ atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
 // The run's futures account with the manifest's authoritative cash; share it between segments.
 std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle);
 
+// Trace identity of the manifest's market host.
+StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle);
+
 // Publisher for an endpoint's manifest channel. `definitions` comes from load_definitions().
 std::unique_ptr<MarketDataPublisher>
 make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,

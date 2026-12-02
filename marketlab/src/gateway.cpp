@@ -35,6 +35,13 @@ bool same_order(const wire::NewOrder &a, const wire::NewOrder &b) {
 }
 
 constexpr auto code(auto value) { return static_cast<std::uint16_t>(value); }
+
+// Why a command was refused, or empty when the replies are reports.
+std::string refusal(const Frames &replies) {
+  const auto d = wire::decode_gateway(replies.front());
+  const auto *r = d ? std::get_if<wire::Reject>(&d.frame->payload) : nullptr;
+  return r ? r->detail.value : std::string{};
+}
 } // namespace
 
 SegmentGateway::TokenBucket::TokenBucket(std::int64_t per_second, std::int64_t burst)
@@ -217,6 +224,7 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
 
 Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now) {
   now_ = now;
+  traced_.reset();
   Frames out;
   const auto d = wire::decode_gateway(frame);
   if (!d || d.consumed != frame.size()) {
@@ -257,6 +265,8 @@ Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now
     return out;
   }
   ++next_inbound_;
+  if (const auto *order = std::get_if<wire::NewOrder>(&f.payload); order && trace_)
+    traced_ = {*order, trace_->node(wire::StageCode::g0_value, *order)};
   inbound_hashes_.push_back(hash);
   if (inbound_hashes_.size() > config_.limits.command_capacity)
     inbound_hashes_.pop_front();
@@ -288,6 +298,8 @@ Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now
         }
       },
       f.payload);
+  if (traced_)
+    stage(wire::StageCode::a0_value, refusal(out));
   return out;
 }
 
@@ -384,7 +396,10 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
        {}};
   out.push_back(order_report(o, seq, m.request_id));
 
+  stage(wire::StageCode::g1_value);
+  stage(wire::StageCode::o0_value);
   const EngineResult r = engine_.submit(local_id(spec->id), request);
+  stage(wire::StageCode::o1_value);
   if (!r.accepted() || r.rested != 0)
     throw std::logic_error("validated IOC order was rejected or rested");
   for (const Execution &e : r.executions) {
@@ -401,7 +416,8 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
                            : wire::TerminalReasonCode::filled_value);
   out.push_back(order_report(o, seq, m.request_id));
   if (o.state.filled > 0)
-    unfenced_.emplace_back(m.child_id, last_outbound_);
+    unfenced_.push_back(
+        {m.child_id, last_outbound_, traced_ ? std::optional(traced_->second) : std::nullopt});
 }
 
 void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames &out) {
@@ -484,9 +500,28 @@ const ClientOrder *SegmentGateway::find_order(const wire::Id &child) const {
                                                                                  : nullptr;
 }
 
+void SegmentGateway::stage(wire::StageCode stage, std::string rejected) {
+  if (traced_)
+    traced_->second = trace_->node(stage, traced_->first, traced_->second, {}, std::move(rejected));
+}
+
+std::function<void()> SegmentGateway::submission() const {
+  if (!traced_)
+    return {};
+  return [trace = trace_, traced = *traced_] {
+    trace->node(wire::StageCode::a1_value, traced.first, traced.second);
+  };
+}
+
+void SegmentGateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
+  for (auto &u : unfenced_)
+    if (u.node)
+      u.node = trace_->node(stage, account_->orders.at(u.child).request, u.node, cut);
+}
+
 Frames SegmentGateway::fence(const wire::ChannelCut &cut) {
   Frames out;
-  for (const auto &[child, report] : unfenced_) {
+  for (const auto &[child, report, node] : unfenced_) {
     auto &order = account_->orders.at(child);
     order.fence = wire::Fence{next_id(), {{cut}}};
     out.push_back(send(wire::PublicationFence{child, report, *order.fence}));

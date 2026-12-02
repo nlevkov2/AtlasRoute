@@ -3,6 +3,7 @@
 
 #include <array>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace marketlab {
@@ -92,6 +93,12 @@ public:
 
   // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
   std::optional<Price> best_executable(std::uint32_t instrument, Side aggressor) const;
+  // Implied liquidity an aggressor could take through `recipes` (indexes into recipes(instrument)),
+  // best price first, at most `levels` prices. Computed on a scratch copy, so quantity shared by
+  // several routes is counted once and no book changes.
+  std::vector<std::pair<Price, Qty>> implied_depth(std::uint32_t instrument, Side aggressor,
+                                                   const std::vector<std::size_t> &recipes,
+                                                   std::size_t levels) const;
   // Exposure vector over the segment's outrights (index = outright order of declaration).
   const std::vector<std::int64_t> &exposure(std::uint32_t instrument) const;
 

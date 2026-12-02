@@ -74,7 +74,7 @@ Json snapshot(const Packets &frames) {
 struct RefBook {
   std::uint64_t packet = 0, event = 0;
   std::map<wire::Id, std::uint64_t> sequence;
-  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> levels;
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> levels, implied;
   std::map<wire::Id, std::string> defs;
   std::uint32_t records = 0;
   std::uint64_t trades = 0;
@@ -94,14 +94,15 @@ struct RefBook {
       ++records;
       if (const auto *b = std::get_if<wire::BookDelta>(&m.payload)) {
         assert(b->instrument_sequence == ++sequence[b->instrument_id]);
+        auto &side_levels = b->domain == 1 ? levels : implied;
         if (b->action == 5)
-          std::erase_if(levels, [&](const auto &l) {
+          std::erase_if(side_levels, [&](const auto &l) {
             return std::get<0>(l.first) == b->instrument_id && std::get<1>(l.first) == b->side;
           });
         else if (b->action == 6)
-          levels[{b->instrument_id, b->side, *b->price}] = *b->quantity;
+          side_levels[{b->instrument_id, b->side, *b->price}] = *b->quantity;
         else
-          assert(b->action == 7 && levels.erase({b->instrument_id, b->side, *b->price}) == 1);
+          assert(b->action == 7 && side_levels.erase({b->instrument_id, b->side, *b->price}) == 1);
       } else if (const auto *t = std::get_if<wire::Trade>(&m.payload)) {
         assert(t->instrument_sequence == ++sequence[t->instrument_id]);
         ++trades;
@@ -129,6 +130,10 @@ struct RefBook {
     for (const auto &l : s["direct_depth"])
       levels[{id_of(l["instrument_id"]), l["side"] == "BUY" ? 1 : 2,
               std::stoll(l["price"].get<std::string>())}] =
+          std::stoull(l["quantity"].get<std::string>());
+    for (const auto &l : s["implied_depth"])
+      implied[{id_of(l["instrument_id"]), l["side"] == "BUY" ? 1 : 2,
+               std::stoll(l["price"].get<std::string>())}] =
           std::stoull(l["quantity"].get<std::string>());
   }
   // The client book must equal the true best 10 levels per side.
@@ -176,9 +181,11 @@ void implied_trade_is_one_event_on_three_books() {
   rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
   ref.apply_all(m.md->publish());
   assert(ref.levels.size() == 2 && ref.event == 2);
+  assert(ref.implied.size() == 1 && std::get<2>(ref.implied.begin()->first) == 202 &&
+         ref.implied.begin()->second == 2); // the spread offer, never the undisplayed outrights
   m.segment->engine.submit(local("LAB:SP:LAB"), {9, Side::Buy, 202, 2, Tif::Ioc});
   ref.apply_all(m.md->publish());
-  assert(ref.trades == 3 && ref.event == 3 && ref.levels.empty());
+  assert(ref.trades == 3 && ref.event == 3 && ref.levels.empty() && ref.implied.empty());
 }
 
 void depth_is_the_best_ten_levels() {
@@ -195,6 +202,32 @@ void depth_is_the_best_ten_levels() {
   es.submit({9, Side::Buy, 700'075, 3, Tif::Ioc}); // deeper levels move up into view
   ref.apply_all(m.md->publish());
   assert(ref.levels.size() == 10 && ref.matches("LAB:ES:DEC26", es));
+}
+
+// Independent reference for the spread's implied book: pair the k-th best lot of each leg.
+std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> lot_by_lot_spread(SegmentEngine &e) {
+  const auto lots = [&](const char *alias, Side side) {
+    std::vector<Price> out;
+    for (const auto &l : e.book(local(alias)).levels())
+      if (l.side == side)
+        out.insert(out.end(), static_cast<std::size_t>(l.qty), l.price);
+    return out;
+  };
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> out;
+  for (const Side side : {Side::Buy, Side::Sell}) { // implied bid = bid1 - ask2, ask = ask1 - bid2
+    const auto front = lots("LAB:CL:M01", side);
+    const auto back = lots("LAB:CL:M02", side == Side::Buy ? Side::Sell : Side::Buy);
+    std::vector<Price> prices;
+    for (std::size_t k = 0; k < std::min(front.size(), back.size()); ++k) {
+      if (const Price p = front[k] - back[k]; prices.empty() || prices.back() != p)
+        prices.push_back(p);
+      if (prices.size() > 2) // the catalog displays two implied levels
+        break;
+      ++out[{instrument(*catalog(), "LAB:SP:LAB").id.bytes(), side == Side::Buy ? 1 : 2,
+             prices.back()}];
+    }
+  }
+  return out;
 }
 
 std::vector<GeneratorInstrument> curve(SegmentEngine &e) {
@@ -231,13 +264,17 @@ void rebuild_and_snapshot_recovery() {
     if (i == 4'000) {
       late.install(snapshot(m.md->recover(request(kEnergy, {}))));
       assert(late.sequence == first.sequence && late.levels == first.levels);
+      assert(late.implied == first.implied && !late.implied.empty());
       joined = true;
     }
+    if (i % 100 == 0)
+      assert(first.implied == lot_by_lot_spread(e));
     if (i % 1'000 == 0)
       check(first);
   }
   check(late);
-  assert(late.packet == first.packet && late.levels == first.levels && first.trades > 100);
+  assert(late.packet == first.packet && late.levels == first.levels &&
+         late.implied == first.implied && first.trades > 100);
 }
 
 // Private fill first, then public data, then a fence naming exactly the event with its trades.
