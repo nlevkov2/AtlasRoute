@@ -325,6 +325,30 @@ void financial_admission() {
   const FuturesAccount cash(id(1), catalog(), poor, wide);
   assert(refusal(cash, cl, 1).empty() && refusal(cash, cl, 1, 1) == "insufficient account cash");
 
+  // Stress limits are USD: coefficient in USD per contract of net factor exposure, both signs.
+  auto stressed = wide;
+  stressed.margin_cap.coefficient = wide.gross_cap.coefficient;
+  auto rich = start;
+  rich.futures_cash.coefficient = wide.gross_cap.coefficient;
+  const auto &m02 = instrument(*catalog(), "LAB:CL:M02");
+  stressed.stress = {{limits.stress.at(0).factor, atlas::Rational::make(1'000).value(),
+                      atlas::Rational::make(20'000).value()}}; // factor 1 is CL M01
+  const FuturesAccount stress(id(1), catalog(), rich, stressed);
+  assert(refusal(stress, cl, 20).empty() && refusal(stress, cl, 21) == "account stress limit");
+  assert(refusal(stress, sp, -21) == "account stress limit" && refusal(stress, m02, 900).empty());
+  auto tight = cl;
+  tight.admission.stress_rows.at(0).coefficient = atlas::Rational::make(500'000).value();
+  stressed.stress.clear();
+  const FuturesAccount own(id(1), catalog(), rich, stressed);
+  assert(refusal(own, tight, 2).empty() && refusal(own, tight, 3) == "instrument stress limit");
+
+  // The gross cap can be left out for a run; margin still binds.
+  const auto uncapped = make_account(shared(), false);
+  const auto &es = instrument(*catalog(), "LAB:ES:DEC26");
+  assert(refusal(*make_account(shared()), es, 3) == "account gross exposure limit");
+  assert(refusal(*uncapped, es, 25).empty() &&
+         refusal(*uncapped, es, 26) == "account margin limit");
+
   // A seeded position above the limits can be reduced but not increased.
   auto seeded = start;
   seeded.positions = {{cl.id, atlas::QuantityDomain::contract, 60}};

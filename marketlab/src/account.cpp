@@ -153,6 +153,43 @@ const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
     return "account margin limit";
   if (then.gross > limits_.gross_cap.coefficient && then.gross > now.gross)
     return "account gross exposure limit";
+
+  // Net exposure by factor, in contracts, through each outright's exposure basis.
+  const auto exposure = [&](const std::map<wire::Id, std::int64_t> &positions) {
+    std::map<std::uint32_t, atlas::Rational> out;
+    for (const auto &[leg, lots] : positions) {
+      const auto &bases = catalog_->definitions().bases;
+      const auto basis = std::find_if(bases.begin(), bases.end(), [&](const auto &b) {
+        return b.id == find(leg).exposure_basis;
+      });
+      if (basis == bases.end())
+        throw std::logic_error("catalog exposure basis missing");
+      for (std::size_t k = 0; k < basis->factors.size(); ++k) {
+        auto &sum = out[basis->factors[k].value()];
+        sum = checked(atlas::add(
+            sum,
+            checked(atlas::multiply(basis->direction[k], checked(atlas::Rational::make(lots))))));
+      }
+    }
+    return out;
+  };
+  auto before = exposure(positions_), held_after = exposure(after);
+  const auto breaks = [&](const atlas::RiskRow &row) {
+    const auto stressed = [&](std::map<std::uint32_t, atlas::Rational> &by_factor) {
+      const auto v = checked(atlas::multiply(row.coefficient, by_factor[row.factor.value()]));
+      return v < atlas::Rational{} ? checked(atlas::subtract(atlas::Rational{}, v)) : v;
+    };
+    const auto value = stressed(held_after);
+    return value > row.limit && value > stressed(before);
+  };
+  if (std::any_of(limits_.stress.begin(), limits_.stress.end(), breaks))
+    return "account stress limit";
+  std::vector<const atlas::InstrumentSpec *> rows{&spec};
+  for (const auto &leg : touched)
+    rows.push_back(&find(leg));
+  for (const auto *i : rows)
+    if (std::any_of(i->admission.stress_rows.begin(), i->admission.stress_rows.end(), breaks))
+      return "instrument stress limit";
   if (order_fee > limits_.fee_cap.coefficient - fees_)
     return "account fee limit";
   const std::int64_t cash = cash_ - order_fee;

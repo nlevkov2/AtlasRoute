@@ -1,6 +1,7 @@
 #include "marketlab/lab_segments.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace marketlab {
@@ -229,11 +230,26 @@ atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle) {
   return artifact_hash(bundle.foundation->artifacts, "CATALOG");
 }
 
-std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle) {
+const atlas::PrngStream &random_stream(const atlas::SharedContractBundle &bundle,
+                                       std::string_view name) {
+  for (const auto &s : bundle.configuration.streams)
+    if (s.name == name) {
+      if (s.algorithm != "PCG32" || s.version != "1" || s.stream > 255)
+        throw std::invalid_argument("unsupported random stream " + s.name);
+      return s;
+    }
+  throw std::invalid_argument("run manifest has no random stream " + std::string(name));
+}
+
+std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle,
+                                             bool gross_cap) {
+  auto limits = bundle.configuration.account_limits;
+  if (!gross_cap)
+    limits.gross_cap.coefficient = std::numeric_limits<std::int64_t>::max();
   const auto &start = bundle.configuration.authoritative;
   const auto id = atlas::CommandId::generated(market_prefix(bundle.configuration), 1ULL << 48);
   return std::make_shared<FuturesAccount>(id.value().bytes(), bundle.foundation->catalog, start,
-                                          bundle.configuration.account_limits);
+                                          limits);
 }
 
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {

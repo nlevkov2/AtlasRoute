@@ -1,9 +1,12 @@
 // atlas-marketlab: LAB exchange process for the energy and equity endpoints, with a seeded
 // background market at 1 ms logical steps. Everything on the wire uses the shared LAB v1 formats.
 // Usage: atlas-marketlab [--bundle scenarios/shared/bundle.json] [--port-offset 0] [--trace FILE]
-//                        [--seed 1] [--no-background] [--scenario FILE] [--journal FILE]
+//                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
+//                        FILE]
 //        atlas-marketlab --replay FILE [--bundle FILE] [--scenario FILE]
 // --trace records each order's gateway, matcher and publication stages as an ATJR trace file.
+// The background seed defaults to the manifest's. --no-gross-cap drops the provisional account
+// gross exposure cap for this run, to test larger orders; the journal records it.
 // --scenario runs a scripted market, which brings its own background settings and seed.
 // --journal records every applied input. --replay applies such a file without sockets and fails
 // unless the reports and market data are byte-identical to the live run's.
@@ -35,7 +38,7 @@ asio::ip::address address(const atlas::EndpointBinding &b) {
 // The sockets of one endpoint: gateway, market-data feed and recovery service.
 struct Network {
   Network(asio::io_context &io, LiveKernel &kernel, const atlas::SharedContractBundle &shared,
-          Exchange &exchange, std::uint32_t id, unsigned short offset, std::uint64_t seed,
+          Exchange &exchange, std::uint32_t id, unsigned short offset,
           const SegmentServer::Clock &clock) {
     auto &endpoint = exchange.endpoints().at(id);
     const auto port = [offset](const atlas::EndpointBinding &b) {
@@ -54,9 +57,13 @@ struct Network {
       kernel.admit(kind, id, std::move(bytes), std::move(apply));
     });
     server->on_event([&exchange, id] { return exchange.committed(id); });
+    const auto rng = [&](const char *name) {
+      const auto &stream = random_stream(shared, name);
+      return Rng(stream.seed, stream.stream, channel.id.value());
+    };
     feed = std::make_unique<ABFeed>(io, FeedPath{{address(channel.path_a), port(channel.path_a)}},
-                                    FeedPath{{address(channel.path_b), port(channel.path_b)}}, seed,
-                                    static_cast<std::uint16_t>(channel.id.value()));
+                                    FeedPath{{address(channel.path_b), port(channel.path_b)}},
+                                    rng("a-faults"), rng("b-faults"));
     endpoint.feed = [this](const Packets &packets) { feed->send(packets); };
     recovery = std::make_unique<RecoveryServer>(
         io, asio::ip::tcp::endpoint(address(channel.recovery), port(channel.recovery)),
@@ -84,7 +91,8 @@ void replay(const std::string &journal, const std::string &bundle_path,
   const auto header = nlohmann::json::parse(run.header);
   Exchange exchange(shared, bundle_path, std::stoull(header.at("seed").get<std::string>()),
                     header.at("background").get<bool>(),
-                    scenario(scenario_path, *shared.foundation->catalog));
+                    scenario(scenario_path, *shared.foundation->catalog),
+                    header.at("gross_cap").get<bool>());
   if (exchange.identity() != run.header)
     throw std::runtime_error("the journal belongs to another configuration, catalog or scenario");
   for (const auto &entry : run.entries)
@@ -100,14 +108,16 @@ int main(int argc, char **argv) {
   std::string bundle_path = "scenarios/shared/bundle.json";
   std::string trace_path, scenario_path, journal_path, replay_path;
   unsigned short offset = 0;
-  std::uint64_t seed = 1;
-  bool background = true, market_flags = false;
+  std::optional<std::uint64_t> seed;
+  bool background = true, market_flags = false, gross_cap = true;
   for (int i = 1; i < argc; ++i) {
     const bool has_value = i + 1 < argc;
     if (!std::strcmp(argv[i], "--no-background")) {
       background = false;
       market_flags = true;
-    } else if (has_value && !std::strcmp(argv[i], "--bundle"))
+    } else if (!std::strcmp(argv[i], "--no-gross-cap"))
+      gross_cap = false;
+    else if (has_value && !std::strcmp(argv[i], "--bundle"))
       bundle_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--port-offset"))
       offset = static_cast<unsigned short>(std::atoi(argv[++i]));
@@ -131,7 +141,8 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "--seed and --no-background come from the scenario file\n");
     return 2;
   }
-  if (!replay_path.empty() && (market_flags || !trace_path.empty() || !journal_path.empty())) {
+  if (!replay_path.empty() &&
+      (market_flags || !gross_cap || !trace_path.empty() || !journal_path.empty())) {
     std::fprintf(stderr, "--replay takes only --bundle and --scenario\n");
     return 2;
   }
@@ -156,7 +167,9 @@ int main(int argc, char **argv) {
     auto script = scenario(scenario_path, *shared.foundation->catalog);
     if (script)
       seed = script->generator.seed;
-    Exchange exchange(shared, bundle_path, seed, background, std::move(script));
+    if (!seed)
+      seed = random_stream(shared, "background").seed;
+    Exchange exchange(shared, bundle_path, *seed, background, std::move(script), gross_cap);
     std::unique_ptr<InputJournal> journal;
     if (!journal_path.empty())
       journal = std::make_unique<InputJournal>(journal_path, exchange.identity());
@@ -171,7 +184,7 @@ int main(int argc, char **argv) {
     for (auto &[id, endpoint] : exchange.endpoints()) {
       endpoint.segment.gateway.trace(trace.get());
       networks.push_back(
-          std::make_unique<Network>(io, kernel, shared, exchange, id, offset, seed, clock));
+          std::make_unique<Network>(io, kernel, shared, exchange, id, offset, clock));
     }
 
     exchange.start(kernel, clock);
@@ -188,9 +201,10 @@ int main(int argc, char **argv) {
       io.stop(); // idle recovery clients must not keep the process alive
     });
 
-    std::printf("atlas-marketlab ready: configuration %s, background %s (seed %llu)\n",
+    std::printf("atlas-marketlab ready: configuration %s, background %s (seed %llu)%s\n",
                 atlas::hash_hex(config_hash(shared)).substr(0, 12).c_str(),
-                exchange.background() ? "on" : "off", static_cast<unsigned long long>(seed));
+                exchange.background() ? "on" : "off", static_cast<unsigned long long>(*seed),
+                gross_cap ? "" : ", account gross cap DISABLED");
     std::fflush(stdout);
     io.run();
     for (std::size_t k = 0; auto &[id, endpoint] : exchange.endpoints())

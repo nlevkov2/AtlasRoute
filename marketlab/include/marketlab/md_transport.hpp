@@ -29,8 +29,7 @@ struct FeedStats {
 // changing one path's faults never changes the other's. Runs on the io_context's thread.
 class ABFeed {
 public:
-  ABFeed(boost::asio::io_context &io, FeedPath a, FeedPath b, std::uint64_t seed,
-         std::uint16_t channel);
+  ABFeed(boost::asio::io_context &io, FeedPath a, FeedPath b, Rng rng_a, Rng rng_b);
 
   void send(const Packets &packets);
   const FeedStats &stats_a() const { return a_.stats; }

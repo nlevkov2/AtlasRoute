@@ -6,7 +6,7 @@
 namespace marketlab {
 
 namespace {
-// Stream IDs: disjoint ranges per purpose.
+// Substream IDs: disjoint ranges per purpose.
 constexpr std::uint64_t kCommonStream = 1ULL << 32;
 constexpr std::uint64_t kIdioStream = 2ULL << 32;
 constexpr std::uint64_t kDrawStream = 3ULL << 32;
@@ -44,11 +44,12 @@ BackgroundGenerator::BackgroundGenerator(GeneratorConfig config,
       return c.first == spec.factor_group;
     });
     if (!known_group)
-      common_.emplace_back(spec.factor_group, Rng(config_.seed, kCommonStream | spec.factor_group));
+      common_.emplace_back(spec.factor_group,
+                           Rng(config_.seed, config_.stream, kCommonStream | spec.factor_group));
     states_.push_back(State{spec,
                             spec.anchor,
-                            Rng(config_.seed, kIdioStream | spec.instrument),
-                            Rng(config_.seed, kDrawStream | spec.instrument),
+                            Rng(config_.seed, config_.stream, kIdioStream | spec.instrument),
+                            Rng(config_.seed, config_.stream, kDrawStream | spec.instrument),
                             {}});
   }
   for (auto &s : states_)

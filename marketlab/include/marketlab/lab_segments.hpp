@@ -61,8 +61,14 @@ atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle);
 atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
 
 // The run's futures account with the manifest's authoritative cash, contract positions and limits;
-// share it between segments.
-std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle);
+// share it between segments. `gross_cap` false leaves out the account gross exposure cap, which is
+// a provisional safeguard; every other limit stays.
+std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle,
+                                             bool gross_cap = true);
+
+// A named random stream of the run manifest. Throws unless it is PCG32 version 1.
+const atlas::PrngStream &random_stream(const atlas::SharedContractBundle &bundle,
+                                       std::string_view name);
 
 // Trace identity of the manifest's market host.
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle);

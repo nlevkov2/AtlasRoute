@@ -1,6 +1,6 @@
 # Simulator scenarios
 
-Scripted markets for `atlas-marketlab --scenario FILE`, format `marketlab-scenario/1`. They belong to the simulator, not to the frozen v1 contracts: `fault_script` and `workload` there admit no events. The engine never reads these files.
+Scripted markets for `atlas-marketlab --scenario FILE`, format `marketlab-scenario/1`. They belong to the simulator, not to the frozen v1 contracts: `fault_script` and `workload` there admit no events. The engine never reads these files. The format is temporary: scenario events are to move into the shared contracts once those can express them.
 
 Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth`, `matching` and `description`. Unknown keys are refused. Integers are decimal strings.
 

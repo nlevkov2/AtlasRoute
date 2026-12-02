@@ -6,11 +6,12 @@ Independent process. The engine sees it only through network protocols; it never
 
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
 - [x] §9.2 Event kernel, socket mode (`LiveKernel`): gateway frames, heartbeat ticks, disconnects, background steps and script events in one time/ordinal order, bounded batches between socket polls, late inputs clamped, timer lateness counted; `--journal` records applied inputs with credentials removed, `--replay` must reproduce every report and market-data byte
-- [ ] §9.2 Feed delay and loss samples as kernel events and in the journal (with fault injection); manifest PRNG streams (the manifest names PCG32, the simulator uses SplitMix64)
+- [ ] §9.2 Feed delay and loss samples as kernel events and in the journal (with fault injection)
 - [x] §9.1 Account admission: margin with no offsets, per-instrument position cap, account gross reference value, fee cap and cash, all from the manifest and catalog; contract starting positions
-- [ ] §9.1 Stress rows (the contract states no unit for them)
+- [x] §9.1 Stress rows: limits in USD, coefficients in USD per native contract of net factor exposure, both signs; `--no-gross-cap` drops the provisional account gross cap for one run and is journaled
+- [x] §9.2 PCG32 version 1 from the manifest streams (`background`, `a-faults`, `b-faults`), with derived substreams per instrument and channel
 - [x] §9.3 Seeded background generator: factor groups with mean reversion and common/idiosyncratic shocks, add/cancel/marketable participants, 40-order target with cancel-then-replace, 8,192 resting cap, independent streams, action log; runs live at 1 ms steps with lateness stats
-- [x] §9.3 Scenario loader (`scenarios/marketlab/`): scripted place, cancel and trading-state events plus background settings, as kernel events
+- [x] §9.3 Scenario loader (a simulator-owned format until the shared contracts admit scenario events; then it moves there) (`scenarios/marketlab/`): scripted place, cancel and trading-state events plus background settings, as kernel events
 - [x] §9.3 Trading state per instrument: only OPEN instruments match, directly or as an implied source; published as `SecurityStatus` and in snapshots
 - [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
 - [x] §9.4 SegmentEngine: multi-book transactional matching with N-leg and ratio implied routes (IN and OUT), indivisible bundles over several price levels, native depth 0, 1 or 2 (scenario `native_depth`, default 1), versioned source comparator, direct before implied at equal price, outward-rounded quotes with exact source economics; SP, SD, AQ, BF, CF, RATIO, EA, SA (up to 26 legs) and FS on the CL curve; direct leg allocation by catalog policy; checked against an independent exhaustive matcher (`tests/reference/implied.py`)

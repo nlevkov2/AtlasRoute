@@ -17,6 +17,7 @@ Price snap_to_tick(Price price, Price tick);           // nearest tick, ties tow
 // probabilities and participant rates are declared LAB assumptions.
 struct GeneratorConfig {
   std::uint64_t seed = 1;
+  std::uint64_t stream = 1;   // the manifest's background stream
   std::uint32_t owner = 0xB0; // owner ID stamped on background orders
   // Factor shocks in reference ticks: -1 / +1 with these probabilities per 10,000 (else 0).
   std::uint32_t shock_down_bp = 1'000;

@@ -28,7 +28,8 @@ public:
 
   // `background` applies only without a scenario, which carries its own setting.
   Exchange(const atlas::SharedContractBundle &shared, const std::filesystem::path &bundle_file,
-           std::uint64_t seed, bool background, std::optional<Scenario> scenario = {});
+           std::uint64_t seed, bool background, std::optional<Scenario> scenario = {},
+           bool gross_cap = true);
 
   std::map<std::uint32_t, Endpoint> &endpoints() { return endpoints_; }
   bool background() const { return generator_.has_value(); }

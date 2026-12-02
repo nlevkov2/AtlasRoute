@@ -6,15 +6,9 @@ namespace asio = boost::asio;
 using asio::ip::tcp;
 using asio::ip::udp;
 
-namespace {
-constexpr std::uint64_t kPathStreamA = 0xA0000ULL;
-constexpr std::uint64_t kPathStreamB = 0xB0000ULL;
-} // namespace
-
-ABFeed::ABFeed(asio::io_context &io, FeedPath a, FeedPath b, std::uint64_t seed,
-               std::uint16_t channel)
-    : io_(io), socket_(io, udp::endpoint(a.destination.protocol(), 0)),
-      a_{a, Rng(seed, kPathStreamA | channel), {}}, b_{b, Rng(seed, kPathStreamB | channel), {}} {
+ABFeed::ABFeed(asio::io_context &io, FeedPath a, FeedPath b, Rng rng_a, Rng rng_b)
+    : io_(io), socket_(io, udp::endpoint(a.destination.protocol(), 0)), a_{a, rng_a, {}},
+      b_{b, rng_b, {}} {
   for (const FeedPath *p : {&a, &b})
     if (p->delay < 0 || p->jitter < 0 || p->loss_bp > 10'000)
       throw std::invalid_argument("FeedPath: negative delay/jitter or loss above 10,000 bp");

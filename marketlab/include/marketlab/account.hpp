@@ -40,8 +40,9 @@ public:
   // charged on its own net position, with no offset between instruments. An order that lowers a
   // charge is never refused for that charge; each charge is convex in the filled quantity, so
   // checking the full fill also bounds every partial one.
-  // shortcut: the manifest's stress rows are not enforced, they do not state a unit; add them once
-  // the contract does.
+  // Stress rows bound |coefficient * net factor exposure| in USD. Factor exposure is in native
+  // contracts, so a coefficient is USD per contract. The account's rows and those of the order's
+  // instrument and legs apply.
   const char *financial_refusal(const atlas::InstrumentSpec &spec, std::int64_t signed_lots,
                                 std::int64_t order_fee) const;
   void post(const atlas::wire::EconomicGroup &group, atlas::wire::MoneyRecord fee_change);

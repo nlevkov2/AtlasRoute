@@ -371,8 +371,9 @@ void ab_feed_over_udp() {
     buf.resize(s.receive(asio::buffer(buf)));
     return buf;
   };
-  ABFeed clean(io, {a.local_endpoint()}, {b.local_endpoint()}, 1, 1);
-  ABFeed lossy(io, {c.local_endpoint(), 2 * kMs, kMs, 0}, {d.local_endpoint(), 0, 0, 10'000}, 1, 2);
+  ABFeed clean(io, {a.local_endpoint()}, {b.local_endpoint()}, Rng(106, 6, 1), Rng(107, 7, 1));
+  ABFeed lossy(io, {c.local_endpoint(), 2 * kMs, kMs, 0}, {d.local_endpoint(), 0, 0, 10'000},
+               Rng(106, 6, 2), Rng(107, 7, 2));
   Market m(kEquity);
   const auto ps = m.md->open();
   clean.send(ps);

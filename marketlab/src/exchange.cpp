@@ -27,7 +27,7 @@ void Exchange::Endpoint::publish() {
 
 Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    const std::filesystem::path &bundle_file, std::uint64_t seed, bool background,
-                   std::optional<Scenario> scenario) {
+                   std::optional<Scenario> scenario, bool gross_cap) {
   const auto &catalog = *shared.foundation->catalog;
   const auto definitions = load_definitions(
       bundle_file.parent_path() / "foundation" / "catalog.json", catalog_hash(shared));
@@ -36,7 +36,7 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   const auto &cl2 = instrument(catalog, "LAB:CL:M02");
   const auto &cl3 = instrument(catalog, "LAB:CL:M03");
   const auto &cl12 = instrument(catalog, "LAB:SP:LAB");
-  const auto account = make_account(shared);
+  const auto account = make_account(shared, gross_cap);
   for (const std::uint32_t id : {cl1.endpoint.value(), es.endpoint.value()})
     endpoints_.try_emplace(id, shared, id, definitions, account,
                            scenario ? scenario->native : NativeOptions{});
@@ -56,10 +56,12 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    {"catalog", atlas::hash_hex(catalog_hash(shared))},
                    {"seed", std::to_string(seed)},
                    {"background", background},
+                   {"gross_cap", gross_cap},
                    {"scenario", scenario ? atlas::hash_hex(scenario->hash) : ""}}
                   .dump();
   if (!background)
     return;
+  settings.stream = random_stream(shared, "background").stream;
 
   // Background market anchored at the catalog reference prices. The CL months share the energy
   // group's common shock and the calendar spread follows its legs' factors.

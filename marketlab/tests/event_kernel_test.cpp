@@ -20,18 +20,18 @@ std::vector<Ordinal> order_of(const EventKernel &k) {
   return out;
 }
 
-void rng_golden_vectors() { // values from tests/reference/splitmix64.py
-  Rng a(42, 0), b(42, 1), c(7, 3);
-  assert(a.next() == 0x3165819285df2854ULL);
-  assert(a.next() == 0x599ed3ca2e2516f2ULL);
-  assert(a.next() == 0x211070d25df853a3ULL);
-  assert(b.next() == 0x55b0f7f564ce472bULL);
-  assert(b.next() == 0x50ab99cb391d0e8cULL);
-  assert(b.next() == 0x0a3f57edee94dbb6ULL);
-  assert(c.next() == 0x9aab962115d73811ULL);
-  assert(c.next() == 0x74d9f23ebb826d09ULL);
-  assert(c.next() == 0x2cf8a4f9ce7effdbULL);
-  assert(Rng::mix(0x9E3779B97F4A7C15ULL) == 0xe220a8397b1dcdafULL); // published SplitMix64 value
+void rng_golden_vectors() { // values from tests/reference/pcg32.py
+  const auto expect = [](Rng rng, std::initializer_list<std::uint32_t> values) {
+    for (const std::uint32_t v : values)
+      assert(rng.next() == v);
+  };
+  // The published PCG32 demo: seed 42, sequence 54.
+  expect(Rng(42, 54), {0xa15c02b7, 0x7b47f409, 0xba1d3330, 0x83d2f293, 0xbfa4784b, 0xcbed606e});
+  expect(Rng(101, 1), {0x96146ba2, 0xaa7fcbc5, 0xd40de4f7}); // the manifest's background stream
+  expect(Rng(101, 1, 5), {0x55e0b544, 0xcc4cbe89, 0x5a5359ab});
+  expect(Rng(106, 6, 1), {0xb0e11530, 0x1e7a5d8d, 0x50905b31});
+  Rng wide(42, 54);
+  assert(wide.below(1ULL << 63) == (0xa15c02b77b47f409ULL & ((1ULL << 63) - 1)));
   Rng r(1, 1);
   for (int i = 0; i < 10'000; ++i)
     assert(r.below(5) < 5);
