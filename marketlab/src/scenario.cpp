@@ -91,7 +91,7 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   const Json j = Json::parse(bytes, nullptr, false);
   if (j.is_discarded())
     fail("not valid JSON");
-  keys(j, {"schema_version", "events"}, {"background", "description"}, "scenario");
+  keys(j, {"schema_version", "events"}, {"background", "description", "native_depth"}, "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
   if (!j.at("events").is_array())
@@ -102,6 +102,13 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   if (j.contains("background")) {
     s.background = true;
     s.generator = generator(j.at("background"));
+  }
+
+  if (j.contains("native_depth")) {
+    const std::int64_t depth = integer(j, "native_depth", "scenario");
+    if (depth > 2)
+      fail("native_depth is above 2");
+    s.native_depth = static_cast<unsigned>(depth);
   }
 
   std::map<std::string, SimTime> placed;

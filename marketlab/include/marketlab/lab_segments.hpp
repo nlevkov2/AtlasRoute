@@ -20,8 +20,10 @@ const atlas::InstrumentSpec &instrument(const atlas::Catalog &catalog, std::stri
 // Frozen catalog reference price as a scaled book price.
 Price reference_price(const atlas::Catalog &catalog, const atlas::InstrumentSpec &spec);
 
-// Every instrument on `endpoint` this engine can match: FIFO futures outrights and SP calendar
-// spreads with unit legs and one tick band. Orders for other instruments are rejected.
+// Every instrument on `endpoint` this engine can match: FIFO futures outrights with one tick band,
+// and SP, SD, AQ, BF, CF, RATIO, EA, SA and FS strategies on them. Implied matching follows the
+// catalog: IN where a profile of the strategy has its native recipe, OUT where that profile allows
+// it, except for SA, FS and EA. Orders for other instruments are rejected.
 // shortcut: other families, matching policies and tick tables are not admitted; extend this with
 // the engine support they need.
 std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
@@ -30,8 +32,8 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
 // One segment: its matching engine and gateway. Not movable: the gateway references the engine.
 struct Segment {
   Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-          std::shared_ptr<FuturesAccount> account)
-      : engine(engine_instruments(*catalog, config.endpoint)),
+          std::shared_ptr<FuturesAccount> account, unsigned native_depth = 1)
+      : engine(engine_instruments(*catalog, config.endpoint), native_depth),
         gateway(std::move(config), std::move(catalog), engine, std::move(account)) {}
   Segment(const Segment &) = delete;
   Segment &operator=(const Segment &) = delete;

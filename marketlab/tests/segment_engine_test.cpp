@@ -6,7 +6,10 @@
 
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 #include <map>
+#include <sstream>
+#include <string>
 
 using namespace marketlab;
 using namespace marketlab::lab;
@@ -27,20 +30,23 @@ void recipe_universe() {
   assert((e.exposure(kCL12) == std::vector<std::int64_t>{1, -1, 0}));
   assert((e.exposure(kCL3) == std::vector<std::int64_t>{0, 0, 1}));
 
-  bool threw = false;
-  try {
-    SegmentEngine bad({{1, kClRules, {}}, {2, kClSpreadRules, {{1, 2}}}});
-  } catch (const std::invalid_argument &) {
-    threw = true;
-  }
-  assert(threw); // ratio 2 is outside this LAB recipe universe
-  threw = false;
-  try {
-    SegmentEngine bad({{1, kClRules, {}}, {2, kClSpreadRules, {{99, 1}}}});
-  } catch (const std::invalid_argument &) {
-    threw = true;
-  }
-  assert(threw); // leg not on segment
+  const auto refused = [](std::vector<EngineInstrument> bad) {
+    try {
+      SegmentEngine e(std::move(bad));
+    } catch (const std::invalid_argument &) {
+      return true;
+    }
+    return false;
+  };
+  assert(refused({{1, kClRules, {}}, {2, kClSpreadRules, {{99, 1}}}}));        // leg not on segment
+  assert(refused({{1, kClRules, {}}, {2, kClSpreadRules, {{1, 1}, {1, 1}}}})); // repeated leg
+  EngineInstrument ea{3, kClSpreadRules, {{1, 2}, {2, -1}}};
+  ea.weights = {1, -1}; // quote not proportional to cash: no OUT
+  assert(refused({{1, kClRules, {}}, {2, kClRules, {}}, ea}));
+  ea.implied_out = false;
+  assert(!refused({{1, kClRules, {}}, {2, kClRules, {}}, ea}));
+  ea.weights = {-1, 1};
+  assert(refused({{1, kClRules, {}}, {2, kClRules, {}}, ea}));
 }
 
 void implied_in_spread_from_legs() {
@@ -110,6 +116,143 @@ void handles_unique_across_books() {
   const auto a = e.submit(kCL, buy(7'000, 1)), b = e.submit(kCL2, buy(7'000, 1));
   assert(a.handle != b.handle);
   assert(e.cancel(b.handle) == 1 && e.book(kCL).best_bid() == 7'000); // cancel hits the right book
+}
+
+constexpr std::uint32_t kA = 1; // slots 0.. of the Python reference are instruments kA..
+std::vector<EngineInstrument> reference_universe() {
+  const InstrumentRules rules{1, 1, 1'000, -10'000, 10'000};
+  const auto F = AllocationProfile::F();
+  return {{kA, rules, {}},
+          {kA + 1, rules, {}},
+          {kA + 2, rules, {}},
+          {kA + 3, rules, {{kA, 1}, {kA + 1, -1}}, F, {}, 1, true, true, 1},
+          {kA + 4, rules, {{kA, 1}, {kA + 1, -2}, {kA + 2, 1}}, F, {}, 1, true, true, 4},
+          {kA + 5, rules, {{kA, 2}, {kA + 1, -1}}, F, {}, 1, true, true, 6},
+          {kA + 6, rules, {{kA, 1}, {kA + 1, 1}, {kA + 2, 1}}, F, {}, 3, true, false, 8}};
+}
+Side side_of(int s) { return s > 0 ? Side::Buy : Side::Sell; }
+
+// Every case of the independent exhaustive matcher: fills, exact cost, prices and what still rests.
+void matches_the_python_reference() {
+  std::ifstream in(ATLAS_SOURCE_DIR "/tests/reference/implied_cases.txt");
+  std::size_t cases = 0;
+  for (std::string line; std::getline(in, line); ++cases) {
+    std::istringstream f(line);
+    const auto next = [&] {
+      std::int64_t v = 0;
+      assert(f >> v);
+      return v;
+    };
+    SegmentEngine e(reference_universe(), static_cast<unsigned>(next()));
+    for (auto n = next(); n > 0; --n) {
+      const auto id = kA + static_cast<std::uint32_t>(next());
+      const Side side = side_of(static_cast<int>(next()));
+      const Price price = next();
+      OrderBook &b = e.book(id); // directly: the case starts from books that may cross
+      b.rest(b.allocate_handle(), kBg, side, price, next());
+    }
+    const auto target = kA + static_cast<std::uint32_t>(next());
+    const Side side = side_of(static_cast<int>(next()));
+    const Price limit = next();
+    const auto r = e.submit(target, {7, side, limit, next(), Tif::Ioc});
+    std::string arrow;
+    f >> arrow;
+    assert(arrow == "->" && r.filled == next());
+    atlas::Rational cost;
+    std::vector<std::pair<Price, Qty>> prices;
+    for (const auto &x : r.executions) {
+      cost =
+          atlas::add(cost, atlas::multiply(x.exact, atlas::Rational::make(x.qty).value()).value())
+              .value();
+      if (prices.empty() || prices.back().first != x.price)
+        prices.emplace_back(x.price, 0);
+      prices.back().second += x.qty;
+    }
+    const auto numerator = next();
+    assert(cost == atlas::Rational::make(numerator, next()).value());
+    assert(static_cast<std::int64_t>(prices.size()) == next());
+    for (const auto &[price, qty] : prices)
+      assert(price == next() && qty == next());
+    std::int64_t left = next();
+    for (std::uint32_t id = kA; id < kA + 7; ++id)
+      for (const auto &l : e.book(id).levels()) {
+        assert(kA + static_cast<std::uint32_t>(next()) == id);
+        assert(side_of(static_cast<int>(next())) == l.side && next() == l.price && next() == l.qty);
+        --left;
+      }
+    assert(left == 0);
+  }
+  assert(cases == 900);
+}
+
+// Spec §8.4 shared-capacity example, in hundredths: deeper routes exist only at depth 2.
+void shared_capacity_example() {
+  const InstrumentRules rules{1, 1, 1'000, -50'000, 50'000};
+  for (const unsigned depth : {0u, 1u, 2u}) {
+    SegmentEngine e({{1, rules, {}},
+                     {2, rules, {}},
+                     {3, rules, {}},
+                     {12, rules, {{1, 1}, {2, -1}}},
+                     {23, rules, {{2, 1}, {3, -1}}}},
+                    depth);
+    const auto offer = [&](std::uint32_t id, Price p, Qty q) {
+      OrderBook &b = e.book(id);
+      b.rest(b.allocate_handle(), kBg, Side::Sell, p, q);
+    };
+    offer(1, 10'000, 9);
+    offer(12, 150, 4);
+    offer(2, 9'820, 6);
+    offer(23, 110, 3);
+    offer(3, 9'700, 9);
+    const auto r = e.submit(1, buy(10'000, 5, Tif::Ioc));
+    Price cash = 0;
+    for (const auto &x : r.executions)
+      cash += x.price * x.qty;
+    assert(r.filled == 5 && cash == (depth == 0 ? 50'000 : depth == 1 ? 49'880 : 49'850));
+    if (depth == 2)
+      assert(r.executions.size() == 3 && r.executions[0].price == 9'960 &&
+             r.executions[0].qty == 3 && r.executions[1].price == 9'970 &&
+             r.executions[1].qty == 1);
+    // A liquidity-only check of the deeper route: depth 1 cannot see it at all.
+    SegmentEngine only({{1, rules, {}},
+                        {2, rules, {}},
+                        {3, rules, {}},
+                        {12, rules, {{1, 1}, {2, -1}}},
+                        {23, rules, {{2, 1}, {3, -1}}}},
+                       depth);
+    for (const auto &[id, p] : {std::pair{12u, 150}, {23u, 110}, {3u, 9'700}})
+      only.book(id).rest(only.book(id).allocate_handle(), kBg, Side::Sell, p, 1);
+    assert(only.submit(1, buy(10'000, 1, Tif::Ioc)).filled == (depth == 2 ? 1 : 0));
+  }
+}
+
+void bundles_are_indivisible() {
+  SegmentEngine e(reference_universe());
+  e.submit(kA + 5, sell(102, 5)); // RATIO 2A - B
+  e.submit(kA + 1, sell(98, 5));  // with B it offers two A at (102 + 98) / 2
+  assert(e.best_executable(kA, Side::Buy) == 100 && !e.best_executable(kA, Side::Buy, 1));
+  assert(e.submit(kA, buy(100, 1, Tif::Ioc)).filled == 0);
+  const auto r = e.submit(kA, buy(100, 5, Tif::Ioc));
+  assert(r.filled == 4 && r.cancelled == 1 && r.executions.size() == 1);
+  assert(e.book(kA + 5).depth_at(Side::Sell, 102) == 3);
+}
+
+void oversized_universe_is_refused() {
+  std::vector<EngineInstrument> many;
+  for (std::uint32_t k = 1; k <= 26; ++k)
+    many.push_back({k, kClRules, {}});
+  std::uint32_t id = 100;
+  for (std::uint32_t a = 1; a <= 26; ++a)
+    for (std::uint32_t b = a + 1; b <= 26; ++b)
+      many.push_back({id++, kClRules, {{a, 1}, {b, -1}}});
+  SegmentEngine fits(many, 1);
+  bool threw = false;
+  try {
+    SegmentEngine e(many, 2);
+  } catch (const EngineCapacityError &) {
+    threw = true;
+  }
+  assert(threw);
 }
 
 // Randomized flow over the whole CL curve. After every order:
@@ -244,6 +387,10 @@ int main() {
   direct_first_at_equal_price_then_implied_out();
   better_implied_beats_worse_direct_and_limit_holds();
   handles_unique_across_books();
+  matches_the_python_reference();
+  shared_capacity_example();
+  bundles_are_indivisible();
+  oversized_universe_is_refused();
   randomized_identities_and_no_cross();
   generator_on_curve();
   std::puts("segment_engine_test: all passed");

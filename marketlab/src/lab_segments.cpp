@@ -13,19 +13,101 @@ Price scaled(atlas::Rational value, unsigned scale, const char *what) {
   return p.value();
 }
 
+// A futures strategy's quote as integer leg weights over a divisor, in leg order. False for quote
+// policies this engine cannot price: constants, frozen references and fractional weights.
+bool strategy_quote(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s,
+                    std::vector<std::int32_t> &weights, std::int32_t &divisor) {
+  const auto &quotes = catalog.definitions().quotes;
+  const auto q = std::find_if(quotes.begin(), quotes.end(),
+                              [&](const auto &p) { return p.id == s.quote_policy; });
+  if (q == quotes.end())
+    return false;
+  const auto whole = [](const atlas::Rational &r) {
+    return r.denominator() == 1 && r.numerator() >= -1'000 && r.numerator() <= 1'000;
+  };
+  const auto set = [&](const std::vector<atlas::InstrumentId> &sources, const auto &weight,
+                       const atlas::Rational &by) {
+    if (sources.size() != s.legs.size() || !whole(by) || by.numerator() <= 0)
+      return false;
+    divisor = static_cast<std::int32_t>(by.numerator());
+    for (const auto &leg : s.legs) {
+      const auto at = std::find(sources.begin(), sources.end(), leg.instrument);
+      if (at == sources.end() || !whole(weight(at - sources.begin())))
+        return false;
+      weights.push_back(static_cast<std::int32_t>(weight(at - sources.begin()).numerator()));
+    }
+    return true;
+  };
+  if (const auto *a = std::get_if<atlas::AffineQuote>(&q->parameters))
+    return a->constant == atlas::Rational{} && a->frozen_references.empty() &&
+           a->weights.size() == a->sources.size() &&
+           set(
+               a->sources, [&](auto k) { return a->weights[static_cast<std::size_t>(k)]; },
+               a->divisor);
+  if (const auto *a = std::get_if<atlas::AverageQuote>(&q->parameters))
+    return set(a->sources, [](auto) { return atlas::Rational::make(1).value(); }, a->divisor);
+  return false;
+}
+
+// Strategy families in comparator rank order (LAB ranking).
+constexpr atlas::Family kFamilies[] = {
+    atlas::Family::outright, atlas::Family::sp, atlas::Family::sd,    atlas::Family::aq,
+    atlas::Family::bf,       atlas::Family::cf, atlas::Family::ratio, atlas::Family::ea,
+    atlas::Family::sa,       atlas::Family::fs};
+
 bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
   const bool outright =
       s.kind == atlas::InstrumentKind::future && s.family == atlas::Family::outright;
-  const bool spread =
-      s.family == atlas::Family::sp && std::all_of(s.legs.begin(), s.legs.end(), [](const auto &l) {
-        return l.signed_contract_ratio == 1 || l.signed_contract_ratio == -1;
-      });
-  if ((!outright && !spread) || s.pricing.bands.size() != 1)
+  bool strategy =
+      s.kind == atlas::InstrumentKind::strategy || s.kind == atlas::InstrumentKind::futures_uds;
+  strategy = strategy && s.family != atlas::Family::outright && !s.legs.empty() &&
+             std::find(std::begin(kFamilies), std::end(kFamilies), s.family) != std::end(kFamilies);
+  if ((!outright && !strategy) || s.pricing.bands.size() != 1)
     return false;
+  for (const auto &l : s.legs) {
+    const auto *leg = catalog.find(l.instrument);
+    if (!leg || !leg->legs.empty() || !supported(catalog, *leg) || leg->endpoint != s.endpoint ||
+        leg->pricing.scale != s.pricing.scale || leg->multiplier != s.multiplier)
+      return false;
+  }
   const auto &policies = catalog.definitions().matching;
   const auto m = std::find_if(policies.begin(), policies.end(),
                               [&](const auto &p) { return p.id == s.matching_policy; });
   return m != policies.end() && m->algorithm == atlas::MatchingAlgorithm::f;
+}
+
+// The strategy's IN recipe, if a profile of the strategy lets the exchange match it.
+const atlas::RecipeSpec *native_in(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s,
+                                   bool &out_allowed) {
+  out_allowed = false;
+  const auto &data = catalog.definitions();
+  if (!s.lab_implied_eligibility)
+    return nullptr;
+  for (const auto &profile : data.profiles) {
+    if (std::find(s.profiles.begin(), s.profiles.end(), profile.id) == s.profiles.end() ||
+        profile.native_depth == 0)
+      continue;
+    for (const auto &r : data.recipes)
+      if (r.target == s.id && r.direction == atlas::Composition::in && r.native_eligible &&
+          std::find(profile.native_recipes.begin(), profile.native_recipes.end(), r.id) !=
+              profile.native_recipes.end()) {
+        bool same = r.target_quantum == 1 && r.side == atlas::Side::buy &&
+                    r.sources.size() == s.legs.size();
+        for (const auto &l : s.legs)
+          same = same && std::any_of(r.sources.begin(), r.sources.end(), [&](const auto &x) {
+                   return x.instrument == l.instrument &&
+                          (x.side == atlas::Side::buy ? x.quantity : -x.quantity) ==
+                              l.signed_contract_ratio;
+                 });
+        if (!same)
+          throw std::invalid_argument("catalog IN recipe differs from its strategy definition");
+        out_allowed =
+            std::find(profile.allowed_constructions.begin(), profile.allowed_constructions.end(),
+                      atlas::Composition::out) != profile.allowed_constructions.end();
+        return &r;
+      }
+  }
+  return nullptr;
 }
 atlas::ContentHash artifact_hash(const std::vector<atlas::ArtifactReference> &artifacts,
                                  std::string_view role) {
@@ -82,7 +164,19 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
     std::vector<Leg> legs;
     for (const auto &l : s.legs)
       legs.push_back({local_id(l.instrument), static_cast<std::int32_t>(l.signed_contract_ratio)});
-    out.push_back({local_id(s.id), rules, std::move(legs), AllocationProfile::F()});
+    EngineInstrument i{local_id(s.id), rules, std::move(legs), AllocationProfile::F()};
+    if (!s.legs.empty()) {
+      if (!strategy_quote(catalog, s, i.weights, i.divisor))
+        continue;
+      bool out_allowed = false;
+      i.implied_in = native_in(catalog, s, out_allowed) != nullptr;
+      // Averaged strips and EA (quote weights differ from its ratios) imply inward only.
+      i.implied_out = i.implied_in && out_allowed && s.family != atlas::Family::sa &&
+                      s.family != atlas::Family::fs && s.family != atlas::Family::ea;
+      i.rank = static_cast<std::uint32_t>(
+          std::find(std::begin(kFamilies), std::end(kFamilies), s.family) - std::begin(kFamilies));
+    }
+    out.push_back(std::move(i));
   }
   return out;
 }
@@ -138,16 +232,20 @@ displayed_recipes(const atlas::Catalog &catalog, const atlas::InstrumentSpec &ta
       continue;
     levels = std::max<std::size_t>(levels, profile.implied_levels);
     for (const auto &r : data.recipes) {
-      if (r.target != target.id || !r.displayed_eligible || r.sources.size() != 2 ||
+      if (r.target != target.id || !r.displayed_eligible ||
           std::find(profile.displayed_recipes.begin(), profile.displayed_recipes.end(), r.id) ==
               profile.displayed_recipes.end())
         continue;
       for (std::size_t k = 0; k < recipes.size(); ++k) {
-        const auto uses = [&](const atlas::RecipeSource &s) {
-          return std::any_of(recipes[k].sources.begin(), recipes[k].sources.end(),
-                             [&](const auto &e) { return ids[e.slot] == local_id(s.instrument); });
+        const Recipe &e = recipes[k];
+        const auto uses = [&](const atlas::RecipeSource &c) {
+          return std::any_of(e.sources.begin(), e.sources.end(), [&](const auto &x) {
+            return ids[x.slot] == local_id(c.instrument) && x.quantity == c.quantity &&
+                   (x.sign > 0) == (c.side == atlas::Side::buy);
+          });
         };
-        if (uses(r.sources[0]) && uses(r.sources[1]) &&
+        if (e.depth == 1 && e.quantum == r.target_quantum && e.sources.size() == r.sources.size() &&
+            std::all_of(r.sources.begin(), r.sources.end(), uses) &&
             std::find(out.begin(), out.end(), k) == out.end())
           out.push_back(k);
       }

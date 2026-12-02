@@ -1,0 +1,153 @@
+"""Independent reference for marketlab::SegmentEngine implied matching (spec §8.4, §9.4, §9.5).
+
+Written from the spec text, not ported from the C++. Routes are exposure vectors found by solving
+the exposure identity, prices are cash per target lot in Fractions, and matching consumes one bundle
+at a time after examining every route. Regenerate the cases with:
+    python3 tests/reference/implied.py > tests/reference/implied_cases.txt
+Line format:
+  depth n (slot side price qty)*n  target side limit qty ->
+  filled cost_num cost_den  m (rounded_price qty)*m  k (slot side price qty)*k
+side is 1 for buy and -1 for sell; cost is the sum of exact target price times quantity; the prices
+are the executions in order, adjacent equal prices merged; the last list is what still rests.
+"""
+from fractions import Fraction
+from itertools import product
+from math import ceil, floor, gcd, lcm
+import random
+
+# slot: (exposure over A, B, C; cash value of one lot at quote 1; OUT allowed; comparator rank)
+UNIVERSE = [
+    ((1, 0, 0), 1, None, 0),    # A
+    ((0, 1, 0), 1, None, 0),    # B
+    ((0, 0, 1), 1, None, 0),    # C
+    ((1, -1, 0), 1, True, 1),   # SP  A - B
+    ((1, -2, 1), 1, True, 4),   # BF  A - 2B + C
+    ((2, -1, 0), 1, True, 6),   # RATIO 2A - B
+    ((1, 1, 1), 3, False, 8),   # SA  (A + B + C) / 3
+]
+TICK = 1
+
+
+def single_routes(target):
+    """Depth 1: (signed lots by slot, target lots). At most one strategy source, one lot of it."""
+    exposure, _, out_allowed, _ = UNIVERSE[target]
+    found = []
+    if out_allowed is not None:
+        return [({j: n for j, n in enumerate(exposure) if n}, 1)]
+    for slot, (strategy, _, out, _) in enumerate(UNIVERSE):
+        if not out or not strategy[target]:
+            continue
+        for sign, quantum in product((1, -1), range(1, 4)):
+            rest = [quantum * e - sign * s for e, s in zip(exposure, strategy)]
+            if rest[target] == 0:              # the strategy alone delivers the target's exposure
+                found.append(({slot: sign, **{j: n for j, n in enumerate(rest) if n}}, quantum))
+    return found
+
+
+def routes(target, depth):
+    first = single_routes(target)
+    if depth == 0:
+        return []
+    out = {tuple(sorted(r.items())): (r, q, 1) for r, q in first}
+    if depth == 2:
+        for route, quantum in first:
+            slots = list(route)
+            for choice in product(*[[None] + single_routes(s) for s in slots]):
+                if all(c is None for c in choice):
+                    continue
+                scale = 1
+                for s, c in zip(slots, choice):
+                    if c:
+                        need = abs(route[s])
+                        scale = lcm(scale, c[1] // gcd(c[1], need))
+                total, legal = {}, True
+                for s, c in zip(slots, choice):
+                    lots = scale * route[s]
+                    parts = {s: lots} if c is None else {
+                        k: v * (lots // c[1]) for k, v in c[0].items()}
+                    for k, v in parts.items():
+                        legal = legal and k != target and total.get(k, v) * v > 0
+                        total[k] = total.get(k, 0) + v
+                if legal:
+                    out.setdefault(tuple(sorted(total.items())), (total, scale * quantum, 2))
+    ranked = []
+    for route, quantum, level in out.values():
+        for x in range(3):
+            assert sum(n * UNIVERSE[s][0][x] for s, n in route.items()) == \
+                quantum * UNIVERSE[target][0][x]
+        strategies = [s for s in route if UNIVERSE[s][2] is not None]
+        expiries = [x for s in route for x in range(3) if UNIVERSE[s][0][x]]
+        key = (bool(strategies), min([UNIVERSE[s][3] for s in strategies], default=0),
+               min(expiries), -len(route), max(expiries), min(strategies, default=len(UNIVERSE)),
+               level, sorted((s, 1 if n > 0 else -1, abs(n)) for s, n in route.items()))
+        ranked.append((key, route, quantum))
+    return [(r, q) for _, r, q in sorted(ranked, key=lambda x: x[0])]
+
+
+def match(books, target, side, limit, qty, depth):
+    """books[slot][resting side] = sorted lots, best first. Mutated."""
+    universe, left, cost, prints = routes(target, depth), qty, Fraction(0), []
+    while left:
+        best = None
+        direct = books[target][-side]
+        if direct:
+            best = (side * direct[0], 0, Fraction(direct[0]), {target: 1}, 1)
+        for order, (route, quantum) in enumerate(universe, 1):
+            if quantum > left:
+                continue
+            cash = Fraction(0)
+            for slot, lots in route.items():
+                queue = books[slot][-1 if side * lots > 0 else 1]
+                if len(queue) < abs(lots):
+                    break
+                cash += (1 if lots > 0 else -1) * UNIVERSE[slot][1] * sum(queue[:abs(lots)])
+            else:
+                exact = cash / (quantum * UNIVERSE[target][1])
+                shown = (ceil if side > 0 else floor)(exact / TICK) * TICK
+                candidate = (side * shown, order, exact, route, quantum)
+                if best is None or candidate[:2] < best[:2]:
+                    best = candidate
+        if best is None or best[0] > side * limit:
+            break
+        price, _, exact, route, quantum = best
+        for slot, lots in route.items():
+            del books[slot][-1 if side * lots > 0 else 1][:abs(lots)]
+        cost += exact * quantum
+        left -= quantum
+        if prints and prints[-1][0] == side * price:
+            prints[-1][1] += quantum
+        else:
+            prints.append([side * price, quantum])
+    return qty - left, cost, prints
+
+
+def cases():
+    rng = random.Random(20261202)
+    center = [100, 98, 97, 2, 1, 102, 98]
+    for n in range(900):
+        depth = (1, 2, 1, 0, 2)[n % 5]
+        books = [{1: [], -1: []} for _ in UNIVERSE]
+        rested = []
+        for slot in range(len(UNIVERSE)):
+            for side in (1, -1):
+                for _ in range(rng.randint(0, 3)):
+                    price, qty = center[slot] - side * rng.randint(-1, 4), rng.randint(1, 4)
+                    rested.append((slot, side, price, qty))
+                    books[slot][side] += [price] * qty
+                books[slot][side].sort(reverse=side > 0)
+        target, side = rng.randrange(len(UNIVERSE)), rng.choice((1, -1))
+        limit, qty = center[target] + side * rng.randint(-2, 8), rng.randint(1, 9)
+        yield depth, rested, books, target, side, limit, qty
+
+
+if __name__ == '__main__':
+    for depth, rested, books, target, side, limit, qty in cases():
+        filled, cost, prints = match(books, target, side, limit, qty, depth)
+        left = []
+        for slot, book in enumerate(books):
+            for s in (1, -1):
+                for price in sorted(set(book[s]), reverse=s > 0):
+                    left.append((slot, s, price, book[s].count(price)))
+        flat = lambda rows: [v for row in rows for v in row]
+        print(depth, len(rested), *flat(rested), target, side, limit, qty, '->', filled,
+              cost.numerator, cost.denominator, len(prints), *flat(prints), len(left), *flat(left))

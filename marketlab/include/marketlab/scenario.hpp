@@ -28,6 +28,7 @@ struct ScenarioEvent {
 struct Scenario {
   atlas::ContentHash hash{}; // of the file bytes
   bool background = false;
+  unsigned native_depth = 1; // of every segment's implied matching, 0 to 2
   GeneratorConfig generator;
   std::vector<ScenarioEvent> events; // file order, which breaks time ties
 };

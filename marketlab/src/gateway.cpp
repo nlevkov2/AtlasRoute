@@ -163,6 +163,60 @@ atlas::Rational SegmentGateway::anchor_price(const atlas::InstrumentSpec &leg) c
   return must(atlas::from_scaled(reference_price(*catalog_, leg), scale), "reference");
 }
 
+std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::InstrumentSpec &spec,
+                                                               const atlas::Rational &price) const {
+  const auto &data = catalog_->definitions();
+  const auto policy = std::find_if(data.allocations.begin(), data.allocations.end(),
+                                   [&](const auto &p) { return p.id == spec.direct_allocation; });
+  const auto quote = std::find_if(data.quotes.begin(), data.quotes.end(),
+                                  [&](const auto &q) { return q.id == spec.quote_policy; });
+  if (policy == data.allocations.end() || quote == data.quotes.end())
+    throw std::logic_error("catalog quote or allocation policy missing");
+  const std::size_t n = spec.legs.size();
+  if (policy->tag == atlas::AllocationTag::sa_direct)
+    return std::vector(n, price);
+  const auto add = [](const atlas::Rational &a, const atlas::Rational &b) {
+    return must(atlas::add(a, b), "leg price");
+  };
+  std::vector<atlas::Rational> prices;
+  if (policy->tag == atlas::AllocationTag::fs_settlement) {
+    // Frozen settlements, all moved by the same amount so that they average to the trade price.
+    atlas::Rational sum;
+    for (const auto &leg : spec.legs) {
+      const auto &settlement = catalog_->find(leg.instrument)->admission.settlement;
+      const auto a = std::find_if(data.anchors.begin(), data.anchors.end(),
+                                  [&](const auto &x) { return x.id == settlement; });
+      if (a == data.anchors.end())
+        throw std::logic_error("catalog settlement anchor missing");
+      prices.push_back(a->value);
+      sum = add(sum, a->value);
+    }
+    const auto count = must(atlas::Rational::make(static_cast<std::int64_t>(n)), "strip leg count");
+    const auto shift =
+        must(atlas::subtract(price, must(atlas::divide(sum, count), "average")), "shift");
+    for (auto &p : prices)
+      p = add(p, shift);
+    return prices;
+  }
+  const auto *affine = std::get_if<atlas::AffineQuote>(&quote->parameters);
+  if (policy->tag != atlas::AllocationTag::signed_legs || !affine)
+    throw std::logic_error("direct allocation policy not supported");
+  // Anchor every leg but the last and solve the quote identity for that one.
+  const auto weight = [&](const atlas::InstrumentId &leg) {
+    const auto at = std::find(affine->sources.begin(), affine->sources.end(), leg);
+    return affine->weights.at(static_cast<std::size_t>(at - affine->sources.begin()));
+  };
+  auto rest = must(atlas::multiply(price, affine->divisor), "quote");
+  for (std::size_t k = 0; k + 1 < n; ++k) {
+    prices.push_back(anchor_price(*catalog_->find(spec.legs[k].instrument)));
+    rest = must(atlas::subtract(
+                    rest, must(atlas::multiply(prices[k], weight(spec.legs[k].instrument)), "leg")),
+                "leg");
+  }
+  prices.push_back(must(atlas::divide(rest, weight(spec.legs[n - 1].instrument)), "leg"));
+  return prices;
+}
+
 std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
                                                     const atlas::InstrumentSpec &spec,
                                                     const Execution &e, std::int64_t fee_change) {
@@ -170,7 +224,11 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
       o.request.side == code(wire::SideCode::buy_value) ? e.qty : -e.qty;
   const std::uint32_t policy =
       (e.implied ? spec.implied_allocation : spec.direct_allocation).value();
-  const auto price = must(atlas::from_scaled(e.price, spec.pricing.scale), "execution price");
+  const auto unscaled = [&](const atlas::Rational &p) {
+    return must(atlas::multiply(p, must(atlas::from_scaled(1, spec.pricing.scale), "scale")),
+                "execution price");
+  };
+  const auto price = unscaled(e.exact);
 
   wire::EconomicGroup g;
   g.execution_id = next_id();
@@ -186,42 +244,37 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
   if (spec.legs.empty()) {
     g.postings.value.push_back({o.request.instrument_id, signed_qty, price, policy});
   } else {
-    // Two unit legs, quote = leg0 * ratio0 + leg1 * ratio1.
-    std::vector<atlas::Rational> prices(2);
-    for (std::size_t k = 0; k < 2; ++k) {
-      const auto &leg = *catalog_->find(spec.legs[k].instrument);
-      if (e.implied) { // preserve the actual source economics
-        const auto s =
-            std::find(e.source_instruments.begin(), e.source_instruments.end(), local_id(leg.id));
-        if (s == e.source_instruments.end())
-          throw std::logic_error("implied spread execution without its leg sources");
-        prices[k] =
-            must(atlas::from_scaled(
-                     e.source_prices[static_cast<std::size_t>(s - e.source_instruments.begin())],
-                     leg.pricing.scale),
-                 "source price");
-      } else if (k == 0) {
-        prices[0] = anchor_price(leg);
-      } else {
-        const auto r0 = must(atlas::Rational::make(spec.legs[0].signed_contract_ratio), "ratio");
-        const auto r1 = must(atlas::Rational::make(spec.legs[1].signed_contract_ratio), "ratio");
-        prices[1] = must(
-            atlas::divide(
-                must(atlas::subtract(price, must(atlas::multiply(prices[0], r0), "leg")), "leg"),
-                r1),
-            "leg");
-      }
-      g.postings.value.push_back(
-          {leg.id.bytes(), signed_qty * spec.legs[k].signed_contract_ratio, prices[k], policy});
+    if (e.implied) { // preserve the actual source economics
+      for (const auto &l : e.legs)
+        for (const auto &leg : spec.legs)
+          if (local_id(leg.instrument) == l.instrument)
+            g.postings.value.push_back(
+                {leg.instrument.bytes(), l.signed_qty, unscaled(l.price), policy});
+    } else {
+      const auto prices = direct_leg_prices(spec, price);
+      for (std::size_t k = 0; k < spec.legs.size(); ++k)
+        g.postings.value.push_back({spec.legs[k].instrument.bytes(),
+                                    signed_qty * spec.legs[k].signed_contract_ratio, prices[k],
+                                    policy});
     }
     g.views.value.push_back({0, o.request.instrument_id, signed_qty, price, policy,
                              static_cast<std::uint8_t>(wire::AllocationRoleCode::summary_value)});
+    // An implied strip may also be reported at one price per leg. The view never posts.
+    const auto &allocations = catalog_->definitions().allocations;
+    const auto a = std::find_if(allocations.begin(), allocations.end(),
+                                [&](const auto &p) { return p.id.value() == policy; });
+    if (e.implied && a != allocations.end() && a->reporting_view)
+      for (const auto &leg : spec.legs)
+        g.views.value.push_back({0, leg.instrument.bytes(), signed_qty * leg.signed_contract_ratio,
+                                 price, a->reporting_view->value(),
+                                 static_cast<std::uint8_t>(wire::AllocationRoleCode::leg_value)});
   }
 
   const auto body = must(wire::encode(g), "economic group");
   account_->post(g, {spec.currency.value(), fee_change});
   if (body.size() > 60'000)
-    throw std::logic_error("economic group needs fragmentation"); // unreachable with two legs
+    throw std::logic_error(
+        "economic group needs fragmentation"); // unreachable: at most 128 postings and views
   return send(wire::ExecutionFragment{
       next_id(), g.child_id, g.execution_id, 1, 0, 1, hash_of(body), {body}});
 }
@@ -334,7 +387,8 @@ void SegmentGateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
   }
   connected_ = true;
   last_inbound_ = now_;
-  static constexpr std::string_view kCapabilities = "marketlab-v1:IOC:OUTRIGHT,SP";
+  static constexpr std::string_view kCapabilities =
+      "marketlab-v1:IOC:OUTRIGHT,SP,SD,AQ,BF,CF,RATIO,EA,SA,FS";
   out.push_back(send(wire::SessionReady{*session_id_, account_->id, next_inbound_, last_report_,
                                         catalog_->definitions().epoch.value(),
                                         atlas::sha256(kCapabilities).bytes, config_.limits}));

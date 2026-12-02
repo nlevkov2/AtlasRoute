@@ -79,11 +79,13 @@ struct Live {
   LiveKernel kernel;
   std::map<std::uint32_t, std::unique_ptr<SegmentServer>> servers;
   std::thread thread;
+  Packets packets; // everything published; read it after finish()
 
   Live(const std::filesystem::path &file, Scenario scenario)
       : exchange(shared(), kBundle, scenario.generator.seed, false, std::move(scenario)),
         journal(file, exchange.identity()), kernel(io, {}, clock, &journal) {
     for (auto &[id, e] : exchange.endpoints()) {
+      e.feed = [this](const Packets &p) { packets.insert(packets.end(), p.begin(), p.end()); };
       auto &s = servers[id] =
           std::make_unique<SegmentServer>(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0),
                                           e.segment.gateway, clock, 20ms);
@@ -113,19 +115,24 @@ struct Live {
 struct Socket : Client {
   asio::io_context io;
   tcp::socket socket{io};
+  std::uint64_t next_beat = 1;
   Socket(Live &live, std::uint32_t endpoint_id) : Client{endpoint_id} {
     socket.connect({asio::ip::make_address("127.0.0.1"), live.servers.at(endpoint_id)->port()});
     socket.set_option(tcp::no_delay(true));
   }
   void write(const std::vector<std::uint8_t> &b) { asio::write(socket, asio::buffer(b)); }
-  std::vector<std::uint8_t> recv() { // skips heartbeats
+  std::vector<std::uint8_t> recv() { // answers heartbeats and skips them
     for (;;) {
       std::vector<std::uint8_t> f(4);
       asio::read(socket, asio::buffer(f));
       f.resize(static_cast<std::size_t>(f[0] | f[1] << 8 | f[2] << 16));
       asio::read(socket, asio::buffer(f.data() + 4, f.size() - 4));
-      if (!std::holds_alternative<wire::Heartbeat>(decode(f).payload))
+      const auto d = decode(f);
+      const auto *beat = std::get_if<wire::Heartbeat>(&d.payload);
+      if (!beat)
         return f;
+      if (!beat->echo_id)
+        write(frame(wire::Heartbeat{next_beat++, beat->heartbeat_id}));
     }
   }
   std::vector<std::uint8_t> ask(const wire::NewOrder &o) {
@@ -219,8 +226,11 @@ void background_run_over_tcp() {
     const auto f = decode(c.recv());
     if (const auto *r = std::get_if<wire::OrderReport>(&f.payload))
       done += r->state.lifecycle == 3;
-    else
-      assert(!std::holds_alternative<wire::Reject>(f.payload));
+    else if (const auto *x = std::get_if<wire::Reject>(&f.payload)) {
+      // How far the position runs depends on real time; only its limit may refuse an order.
+      assert(x->reason == code(wire::ReasonCode::risk_refused_value));
+      ++done;
+    }
   }
   std::this_thread::sleep_for(200ms);
   const std::string digests = live.finish();
@@ -239,6 +249,108 @@ void background_run_over_tcp() {
     threw = true;
   }
   assert(threw);
+  std::filesystem::remove(file);
+  std::filesystem::remove(path);
+}
+
+// Every strategy family fills through TCP from its legs, moves positions and prints publicly.
+void families_over_tcp() {
+  const auto path = temp("marketlab_families_scenario.json");
+  {
+    std::ofstream out(path);
+    out << R"({"schema_version":"marketlab-scenario/1","events":[)";
+    for (int month = 1; month <= 4; ++month) // M01 70.00, M02 69.00, M03 68.00, M04 67.00
+      for (const char *side : {"BUY", "SELL"})
+        out << (month > 1 || *side == 'S' ? "," : "")
+            << R"({"time_ns":"0","type":"PLACE","tif":"DAY","quantity":"90","ref":")" << side
+            << month << R"(","side":")" << side << R"(","instrument":"LAB:CL:M0)" << month
+            << R"(","price":")" << 71 - month << "\"}";
+    out << "]}";
+  }
+  // Equal bid and ask per month would trade, so widen the asks by one cent.
+  std::string text;
+  {
+    std::ifstream in(path);
+    text.assign(std::istreambuf_iterator<char>(in), {});
+  }
+  for (int month = 1; month <= 4; ++month) {
+    const std::string from = R"("side":"SELL","instrument":"LAB:CL:M0)" + std::to_string(month) +
+                             R"(","price":")" + std::to_string(71 - month);
+    text.replace(text.find(from), from.size(), from + ".01");
+  }
+  std::ofstream(path, std::ios::trunc) << text;
+
+  const Scenario script = load_scenario(path, *catalog());
+  const auto file = temp("marketlab_families_test.journal");
+  Live live(file, script);
+  Socket c(live, 1);
+  c.write(c.connect());
+  body<wire::SessionReady>(c.recv());
+  struct Case {
+    const char *alias;
+    Side side;
+    Price limit;                         // the exact implied quote rounded outward, in cents
+    std::int64_t numerator, denominator; // exact quote in points
+    std::vector<int> legs;               // position change by month
+  };
+  const std::vector<Case> cases{
+      {"LAB:SP:LAB", Side::Buy, 101, 101, 100, {1, -1}},
+      {"LAB:SD:LAB", Side::Sell, 99, 99, 100, {-1, 1}},
+      {"LAB:AQ:LAB", Side::Buy, -99, -99, 100, {-1, 1}},
+      {"LAB:BF:LAB", Side::Buy, 2, 2, 100, {1, -2, 1}},
+      {"LAB:CF:LAB", Side::Sell, -2, -2, 100, {-1, 1, 1, -1}},
+      {"LAB:RATIO:LAB", Side::Sell, 7'099, 7'099, 100, {-2, 1}},
+      {"LAB:EA:LAB", Side::Buy, -6'699, -6'699, 100, {3, -2, -1}}, // 70.01 - 69 - 68
+      {"LAB:OIL:BASKET_2_1", Side::Sell, 20'900, 209, 1, {-2, -1}},
+      {"LAB:SA:THREE", Side::Buy, 6'901, 6'901, 100, {1, 1, 1}},
+      {"LAB:FS:THREE", Side::Sell, 6'900, 69, 1, {-1, -1, -1}}};
+  std::map<wire::Id, std::int64_t> positions;
+  std::uint64_t child = 1;
+  for (const auto &k : cases) {
+    const bool basket = std::string_view(k.alias) == "LAB:OIL:BASKET_2_1";
+    const auto first = c.ask(order(child++, k.alias, k.side, k.limit, 1));
+    if (basket) { // two-to-one basket is quoted at 209, outside its own catalog guard of 100
+      assert(reason(first) == code(wire::ReasonCode::invalid_price_value));
+      continue;
+    }
+    body<wire::OrderReport>(first);
+    const auto g = group(c.recv());
+    assert(g.target_quantity == 1 &&
+           g.target_price == atlas::Rational::make(k.numerator, k.denominator).value());
+    std::vector<int> got(k.legs.size(), 0);
+    for (const auto &p : g.postings.value) {
+      for (std::size_t m = 0; m < got.size(); ++m)
+        if (p.instrument_id ==
+            instrument(*catalog(), "LAB:CL:M0" + std::to_string(m + 1)).id.bytes())
+          got[m] += static_cast<int>(p.position_change);
+      positions[p.instrument_id] += p.position_change;
+    }
+    assert(got == k.legs);
+    assert(body<wire::OrderReport>(c.recv()).state.filled == 1);
+    body<wire::PublicationFence>(c.recv());
+  }
+  std::erase_if(positions, [](const auto &p) { return p.second == 0; });
+  c.write(c.frame(wire::AccountSnapshotRequest{id(6), {}}));
+  const auto snapshot = body<wire::RecoverySnapshotChunk>(c.recv());
+  assert(snapshot.chunk_count == 1);
+  const std::string json(snapshot.content.value.begin(), snapshot.content.value.end());
+  for (const auto &[leg, steps] : positions)
+    assert(json.find(R"({"domain":"CONTRACT","instrument":")" + atlas::id_hex(leg) +
+                     R"(","steps":")" + std::to_string(steps) + "\"}") != std::string::npos);
+
+  std::map<wire::Id, int> trades;
+  const std::string digests = live.finish();
+  for (const auto &p : live.packets) {
+    const auto packet = wire::decode_market(p); // outlives the loop over its messages
+    assert(packet);
+    for (const auto &m : packet.frame->messages)
+      if (const auto *t = std::get_if<wire::Trade>(&m.payload))
+        ++trades[t->instrument_id];
+  }
+  for (const auto &k : cases)
+    assert(trades[instrument(*catalog(), k.alias).id.bytes()] ==
+           (std::string_view(k.alias) == "LAB:OIL:BASKET_2_1" ? 0 : 1));
+  assert(replayed(file, script) == digests);
   std::filesystem::remove(file);
   std::filesystem::remove(path);
 }
@@ -264,7 +376,8 @@ void bad_scenarios() {
   const std::string good = place("a", "LAB:CL:M01", "69.5", "1");
   assert(!refused(good) && !refused(good + R"(,{"time_ns":"5","type":"CANCEL","ref":"a"})"));
   assert(refused(good, R"("surprise":1,)") && refused(good + "," + good));
-  assert(refused(place("a", "LAB:NOPE", "1", "1")) && refused(place("a", "LAB:BF:LAB", "1", "1")));
+  assert(refused(place("a", "LAB:NOPE", "1", "1")) &&
+         refused(place("a", "LAB:VERTICAL:PAIR", "1", "1")));
   assert(refused(place("a", "LAB:CL:M01", "69.505", "1")) &&
          refused(place("a", "LAB:CL:M01", "101", "1")) &&
          refused(place("a", "LAB:CL:M01", "69.5", "0")));
@@ -283,5 +396,6 @@ int main() {
   bad_scenarios();
   scripted_run_over_tcp();
   background_run_over_tcp();
+  families_over_tcp();
   std::puts("exchange_test: all passed");
 }

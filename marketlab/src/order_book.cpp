@@ -229,6 +229,26 @@ std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
 std::optional<Price> OrderBook::best_bid() const { return best(bids_); }
 std::optional<Price> OrderBook::best_ask() const { return best(asks_); }
 
+Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip) const {
+  const auto walk = [&](const auto &levels) -> Qty {
+    Qty best = 0;
+    for (auto l = levels.begin(); l != levels.end() && need > 0; ++l) {
+      Qty total = 0;
+      for (const auto &o : l->second)
+        total += o.remaining;
+      const Qty gone = std::min(skip, total);
+      skip -= gone;
+      if ((total -= gone) == 0)
+        continue;
+      best = best ? best : total;
+      out.emplace_back(l->first, std::min(need, total));
+      need -= out.back().second;
+    }
+    return need > 0 ? 0 : best;
+  };
+  return side == Side::Buy ? walk(bids_) : walk(asks_);
+}
+
 Qty OrderBook::depth_at(Side side, Price price) const {
   return side == Side::Buy ? level_qty(bids_, price) : level_qty(asks_, price);
 }

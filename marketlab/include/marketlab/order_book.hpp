@@ -127,6 +127,9 @@ public:
   std::optional<Price> best_bid() const;
   std::optional<Price> best_ask() const;
   Qty depth_at(Side side, Price price) const; // aggregate MBP quantity at one level
+  // Append the best levels holding `need` lots, best first, as if `skip` lots were already gone.
+  // Returns what is left of the first of those levels, or 0 when the side is too thin.
+  Qty sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip = 0) const;
   std::size_t resting_orders() const { return index_.size(); }
   const InstrumentRules &rules() const { return rules_; }
   const AllocationProfile &allocation() const { return allocation_; }

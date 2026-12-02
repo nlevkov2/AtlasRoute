@@ -29,7 +29,7 @@ void login(SegmentGateway &gw, const Client &c, SimTime now = 0) {
 void catalog_adapter() {
   const auto energy = engine_instruments(*catalog(), kEnergy),
              equity = engine_instruments(*catalog(), kEquity);
-  assert(energy.size() == 27 && equity.size() == 3); // 26 CL months + 1 spread; ES, MES, NES
+  assert(energy.size() == 38 && equity.size() == 3); // 26 CL months, 12 strategies; ES, MES, NES
   SegmentEngine e(energy);
   assert(e.book(local("LAB:CL:M01")).rules().tick == 1 &&
          SegmentEngine(equity).book(local("LAB:ES:DEC26")).rules().tick == 25);
@@ -126,6 +126,105 @@ void spread_postings() {
   assert(direct.postings.value[0].allocated_price ==
          atlas::Rational::make(70).value()); // frozen reference anchor
   assert(direct.postings.value[0].policy_id == 96);
+}
+
+// Direct strategy trades follow each catalog allocation policy and keep the quote identity; implied
+// ones post what the sources really cost, over several levels where a bundle needs them.
+void strategy_allocations() {
+  const auto account = [] { // strips are larger than the manifest's gross and margin caps
+    auto limits = shared().configuration.account_limits;
+    limits.gross_cap.coefficient = limits.margin_cap.coefficient = 90'000'000'000'000'000;
+    auto start = shared().configuration.authoritative;
+    start.futures_cash.coefficient = 90'000'000'000'000'000;
+    return std::make_shared<FuturesAccount>(id(1), catalog(), start, limits);
+  };
+  const auto points = [](std::int64_t n, std::int64_t d = 1) {
+    return atlas::Rational::make(n, d).value();
+  };
+  const auto trade = [&](Segment &s, Client &c, std::uint64_t child, const char *alias, Side side,
+                         Price price) {
+    const auto out = s.gateway.on_frame(c.frame(order(child, alias, side, price, 1)), 0);
+    assert(out.size() == 3);
+    return group(out[1]);
+  };
+  auto s = segment(kEnergy, gateway_config(shared(), kEnergy), account());
+  Client c{kEnergy};
+  login(s->gateway, c);
+  const auto direct = [&](std::uint64_t child, const char *alias, Price price) {
+    rest(*s, alias, Side::Sell, price, 1);
+    const auto g = trade(*s, c, child, alias, Side::Buy, price);
+    std::vector<atlas::Rational> prices;
+    for (const auto &p : g.postings.value)
+      prices.push_back(p.allocated_price);
+    return prices;
+  };
+  using Prices = std::vector<atlas::Rational>;
+  // Catalog references and settlements are all 70 for CL months.
+  assert((direct(1, "LAB:SA:THREE", 7'101) == Prices(3, points(7'101, 100))));
+  assert((direct(2, "LAB:FS:THREE", 7'101) == Prices(3, points(7'101, 100))));
+  assert((direct(3, "LAB:BF:LAB", 5) == Prices{points(70), points(70), points(1'401, 20)}));
+  assert((direct(4, "LAB:CF:LAB", 5) ==
+          Prices{points(70), points(70), points(70), points(1'401, 20)}));
+  assert((direct(5, "LAB:RATIO:LAB", 7'010) == Prices{points(70), points(699, 10)}));
+  assert((direct(6, "LAB:EA:LAB", -6'990) == Prices{points(70), points(70), points(699, 10)}));
+  assert(direct(7, "LAB:UDS:FUTURES_DIRECT", 7'000) == Prices(3, points(70))); // direct only
+
+  // A butterfly's two middle lots come from two bid levels: two postings, exact quote.
+  rest(*s, "LAB:CL:M01", Side::Sell, 7'001, 1);
+  rest(*s, "LAB:CL:M02", Side::Buy, 6'900, 1);
+  rest(*s, "LAB:CL:M02", Side::Buy, 6'899, 1);
+  rest(*s, "LAB:CL:M03", Side::Sell, 6'801, 1);
+  const auto bf = trade(*s, c, 8, "LAB:BF:LAB", Side::Buy, 3);
+  assert(bf.postings.value.size() == 4 && bf.target_price == points(3, 100));
+  assert(bf.postings.value[1].position_change == -1 && bf.postings.value[2].position_change == -1 &&
+         bf.postings.value[1].allocated_price == points(69) &&
+         bf.postings.value[2].allocated_price == points(6'899, 100));
+
+  // The strip average 70.00666... shows as 70.01, posts 70, 70.01 and 70.01, and views one price.
+  rest(*s, "LAB:CL:M01", Side::Sell, 7'000, 1);
+  rest(*s, "LAB:CL:M02", Side::Sell, 7'001, 1);
+  rest(*s, "LAB:CL:M03", Side::Sell, 7'001, 1);
+  assert(s->engine.best_executable(local("LAB:SA:THREE"), Side::Buy) == 7'001);
+  assert(!s->engine.best_executable(local("LAB:UDS:FUTURES_DIRECT"), Side::Buy));
+  const auto sa = trade(*s, c, 9, "LAB:SA:THREE", Side::Buy, 7'001);
+  assert(sa.target_price == points(21'002, 300) && sa.postings.value.size() == 3 &&
+         sa.postings.value[0].allocated_price == points(70) && sa.views.value.size() == 4);
+  for (std::size_t k = 1; k < 4; ++k)
+    assert(sa.views.value[k].policy_id == 999 && sa.views.value[k].price == sa.target_price);
+
+  // The 26-leg strip: one lot of every month, one report.
+  for (const auto &leg : instrument(*catalog(), "LAB:SA:TWENTY_SIX").legs)
+    assert(s->engine.submit(local_id(leg.instrument), {99, Side::Sell, 7'000, 1, Tif::Day}).rested);
+  const auto long_strip = trade(*s, c, 10, "LAB:SA:TWENTY_SIX", Side::Buy, 7'000);
+  assert(long_strip.postings.value.size() == 26 && long_strip.target_price == points(70));
+}
+
+// At depth 2 a leg taken through another route still gets one exact price and the quote holds.
+void depth_two_postings() {
+  const auto account = make_account(shared());
+  Segment deep(gateway_config(shared(), kEnergy), catalog(), account, 2);
+  std::size_t recipes = 0;
+  for (const auto i : deep.engine.instruments())
+    recipes += deep.engine.recipes(i).size();
+  std::printf("depth-2 energy universe: %zu recipes\n", recipes);
+  Client c{kEnergy};
+  login(deep.gateway, c);
+  // SA:THREE with M01 bought as SP + M02, so two M02 lots are consumed at different prices.
+  rest(deep, "LAB:SP:LAB", Side::Sell, 100, 1);
+  rest(deep, "LAB:CL:M02", Side::Sell, 6'900, 1);
+  rest(deep, "LAB:CL:M02", Side::Sell, 6'902, 1);
+  rest(deep, "LAB:CL:M03", Side::Sell, 6'800, 1);
+  const auto out =
+      only(deep.gateway.on_frame(c.frame(order(1, "LAB:SA:THREE", Side::Buy, 6'901, 1)), 0), 3);
+  const auto g = group(out[1]);
+  assert(g.postings.value.size() == 3);
+  atlas::Rational sum;
+  for (const auto &p : g.postings.value) {
+    assert(p.position_change == 1);
+    sum = atlas::add(sum, p.allocated_price).value();
+  }
+  assert(sum == atlas::Rational::make(20'702, 100).value()); // 1 + 69 + 69.02 + 68
+  assert(atlas::divide(sum, atlas::Rational::make(3).value()).value() == g.target_price);
 }
 
 void order_rejections_and_idempotency() {
@@ -530,6 +629,8 @@ int main() {
   outright_fill_reports_and_fees();
   spread_postings();
   order_rejections_and_idempotency();
+  strategy_allocations();
+  depth_two_postings();
   financial_admission();
   trading_states();
   sequencing();

@@ -19,7 +19,7 @@ public:
   struct Endpoint {
     Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
              const std::map<std::string, std::string> &definitions,
-             std::shared_ptr<FuturesAccount> account);
+             std::shared_ptr<FuturesAccount> account, unsigned native_depth);
     Segment segment;
     std::unique_ptr<MarketDataPublisher> publisher;
     std::function<void(const Packets &)> feed; // unset: packets only enter the digest

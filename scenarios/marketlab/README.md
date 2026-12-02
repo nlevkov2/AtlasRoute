@@ -2,7 +2,7 @@
 
 Scripted markets for `atlas-marketlab --scenario FILE`, format `marketlab-scenario/1`. They belong to the simulator, not to the frozen v1 contracts: `fault_script` and `workload` there admit no events. The engine never reads these files.
 
-Top-level keys: `schema_version`, `events`, and optionally `background` and `description`. Unknown keys are refused. Integers are decimal strings.
+Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth` and `description`. Unknown keys are refused. Integers are decimal strings.
 
 | Event `type` | Other keys |
 |---|---|
@@ -13,5 +13,7 @@ Top-level keys: `schema_version`, `events`, and optionally `background` and `des
 Every event has `time_ns`, counted from the market open. Equal times run in file order. Placing an order while its instrument is not `OPEN` fails the run.
 
 `background` turns the seeded background market on. It requires `seed` and accepts `shock_down_bp`, `shock_up_bp`, `add_bp`, `cancel_bp`, `marketable_bp`, `min_lots`, `max_lots`, `min_ticks`, `max_ticks`, `initial_levels` and `orders_per_level`. Without `background` only the script trades.
+
+`native_depth` is how deep the exchange composes implied routes: `0` direct only, `1` (default) or `2`. Published implied depth stays at depth 1.
 
 Record a run with `--journal FILE`. Check that it reproduces exactly with `--replay FILE --scenario SCENARIO`.

@@ -136,6 +136,14 @@ struct RefBook {
                std::stoll(l["price"].get<std::string>())}] =
           std::stoull(l["quantity"].get<std::string>());
   }
+  // Displayed implied levels of one instrument.
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> implied_of(const char *alias) const {
+    auto out = implied;
+    std::erase_if(out, [&](const auto &l) {
+      return std::get<0>(l.first) != instrument(*catalog(), alias).id.bytes();
+    });
+    return out;
+  }
   // The client book must equal the true best 10 levels per side.
   bool matches(const char *alias, const OrderBook &book) const {
     const wire::Id key = instrument(*catalog(), alias).id.bytes();
@@ -163,7 +171,7 @@ void opening_event() {
   RefBook ref;
   const auto ps = m.md->open();
   ref.apply_all(ps);
-  assert(ps.size() > 27 && ref.event == 1 && ref.defs.size() == 27 && ref.levels.empty());
+  assert(ps.size() > 38 && ref.event == 1 && ref.defs.size() == 38 && ref.levels.empty());
   const auto &cl = instrument(*catalog(), "LAB:CL:M01");
   assert(ref.defs[cl.id.bytes()] == definitions().at(cl.id.hex()));
   assert(Json::parse(ref.defs[cl.id.bytes()])["aliases"][0] == "LAB:CL:M01" &&
@@ -181,8 +189,12 @@ void implied_trade_is_one_event_on_three_books() {
   rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
   ref.apply_all(m.md->publish());
   assert(ref.levels.size() == 2 && ref.event == 2);
-  assert(ref.implied.size() == 1 && std::get<2>(ref.implied.begin()->first) == 202 &&
-         ref.implied.begin()->second == 2); // the spread offer, never the undisplayed outrights
+  const auto offer = ref.implied_of("LAB:SP:LAB");
+  assert(offer.size() == 1 && std::get<2>(offer.begin()->first) == 202 &&
+         offer.begin()->second == 2); // the spread offer, never the undisplayed outrights
+  assert(ref.implied_of("LAB:AQ:LAB").begin()->first ==
+         std::tuple(instrument(*catalog(), "LAB:AQ:LAB").id.bytes(), 1, Price(-202)));
+  assert(ref.implied_of("LAB:CL:M01").empty());
   m.segment->engine.submit(local("LAB:SP:LAB"), {9, Side::Buy, 202, 2, Tif::Ioc});
   ref.apply_all(m.md->publish());
   assert(ref.trades == 3 && ref.event == 3 && ref.levels.empty() && ref.implied.empty());
@@ -196,7 +208,7 @@ void trading_state_changes() {
   rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
   rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
   ref.apply_all(m.md->publish());
-  assert(ref.implied.size() == 1);
+  assert(ref.implied_of("LAB:SP:LAB").size() == 1);
   m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::halted);
   const auto event = m.md->publish();
   const auto s = std::get<wire::SecurityStatus>(datagram(event.at(0)).messages.at(0).payload);
@@ -211,7 +223,7 @@ void trading_state_changes() {
          state["capability_version"] == "2");
   m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::open);
   ref.apply_all(m.md->publish());
-  assert(ref.implied.size() == 1);
+  assert(ref.implied_of("LAB:SP:LAB").size() == 1);
 }
 
 void depth_is_the_best_ten_levels() {
@@ -294,7 +306,7 @@ void rebuild_and_snapshot_recovery() {
       joined = true;
     }
     if (i % 100 == 0)
-      assert(first.implied == lot_by_lot_spread(e));
+      assert(first.implied_of("LAB:SP:LAB") == lot_by_lot_spread(e));
     if (i % 1'000 == 0)
       check(first);
   }
@@ -402,7 +414,7 @@ void recovery_over_tcp() {
       frames.push_back(f);
     } while (!std::holds_alternative<wire::SnapshotComplete>(
         wire::decode_recovery(frames.back()).frame->payload));
-    assert(snapshot(frames)["definitions"].size() == 27);
+    assert(snapshot(frames)["definitions"].size() == 38);
   }
   asio::write(s, asio::buffer(std::vector<std::uint8_t>(60, 0))); // malformed: closed
   boost::system::error_code ec;

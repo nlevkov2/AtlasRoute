@@ -98,7 +98,10 @@ private:
   const ClientOrder *find_order(const atlas::wire::Id &child) const; // this endpoint's only
   atlas::wire::Id next_id();
   std::int64_t cumulative_fee(const atlas::InstrumentSpec &spec, std::uint64_t quantity) const;
-  // Leg prices for a direct spread trade: first leg anchored, second solved from the quote.
+  // Leg prices of a direct strategy trade, in leg order, by the strategy's allocation policy.
+  std::vector<atlas::Rational> direct_leg_prices(const atlas::InstrumentSpec &spec,
+                                                 const atlas::Rational &price) const;
+  // Last trade, else midpoint, else the frozen reference.
   atlas::Rational anchor_price(const atlas::InstrumentSpec &leg) const;
 
   void stage(atlas::wire::StageCode stage, std::string rejected = {}); // of the traced order
