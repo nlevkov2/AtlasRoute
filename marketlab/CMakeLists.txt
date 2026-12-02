@@ -4,7 +4,7 @@ find_package(Threads REQUIRED)
 add_library(marketlab_core
   src/event_kernel.cpp src/allocation.cpp src/order_book.cpp src/segment_engine.cpp
   src/account.cpp src/stage_trace.cpp src/lab_segments.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
-  src/md_publisher.cpp src/md_transport.cpp)
+  src/md_publisher.cpp src/md_transport.cpp src/live_kernel.cpp src/scenario.cpp src/exchange.cpp)
 target_include_directories(marketlab_core PUBLIC include)
 target_include_directories(marketlab_core SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/boost")
 target_include_directories(marketlab_core SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
@@ -13,10 +13,11 @@ atlas_target(marketlab_core)
 
 add_executable(atlas-marketlab src/main.cpp)
 target_link_libraries(atlas-marketlab PRIVATE marketlab_core)
+target_include_directories(atlas-marketlab SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
 atlas_target(atlas-marketlab)
 
 if(BUILD_TESTING)
-  foreach(t event_kernel order_book gateway tcp_server background_generator market_data segment_engine allocation)
+  foreach(t event_kernel order_book gateway tcp_server background_generator market_data segment_engine allocation exchange)
     add_executable(${t}_test tests/${t}_test.cpp)
     target_link_libraries(${t}_test PRIVATE marketlab_core)
     target_compile_definitions(${t}_test PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

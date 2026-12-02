@@ -188,6 +188,32 @@ void implied_trade_is_one_event_on_three_books() {
   assert(ref.trades == 3 && ref.event == 3 && ref.levels.empty() && ref.implied.empty());
 }
 
+// A state change is public, precedes the book changes it causes, and reaches snapshots.
+void trading_state_changes() {
+  Market m(kEnergy);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
+  rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
+  ref.apply_all(m.md->publish());
+  assert(ref.implied.size() == 1);
+  m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::halted);
+  const auto event = m.md->publish();
+  const auto s = std::get<wire::SecurityStatus>(datagram(event.at(0)).messages.at(0).payload);
+  assert(s.instrument_id == instrument(*catalog(), "LAB:CL:M01").id.bytes() &&
+         s.normalized_state == 5 && s.permission_bits == 0 && s.capability_version == 2);
+  ref.apply_all(event);
+  assert(ref.implied.empty() && ref.levels.size() == 2); // resting orders survive a halt
+  assert(m.md->publish().empty());
+  const auto id = instrument(*catalog(), "LAB:CL:M01").id.bytes();
+  const Json state = snapshot(m.md->recover(request(kEnergy, {{{id}}, {}})))["states"][0];
+  assert(state["normalized_state"] == "HALTED" && state["order_permission"] == false &&
+         state["capability_version"] == "2");
+  m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::open);
+  ref.apply_all(m.md->publish());
+  assert(ref.implied.size() == 1);
+}
+
 void depth_is_the_best_ten_levels() {
   Market m(kEquity);
   RefBook ref;
@@ -391,6 +417,7 @@ void recovery_over_tcp() {
 int main() {
   opening_event();
   implied_trade_is_one_event_on_three_books();
+  trading_state_changes();
   depth_is_the_best_ten_levels();
   rebuild_and_snapshot_recovery();
   fence_covers_the_order_trades();

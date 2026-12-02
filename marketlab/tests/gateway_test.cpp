@@ -66,10 +66,10 @@ void outright_fill_reports_and_fees() {
   auto s = segment(kEquity);
   Client c{kEquity};
   login(s->gateway, c);
-  rest(*s, "LAB:ES:DEC26", Side::Sell, 700'000, 2);
-  rest(*s, "LAB:ES:DEC26", Side::Sell, 700'025, 1);
+  rest(*s, "LAB:MES:DEC26", Side::Sell, 700'000, 2);
+  rest(*s, "LAB:MES:DEC26", Side::Sell, 700'025, 1);
   const auto out =
-      only(s->gateway.on_frame(c.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'025, 5)), 0), 4);
+      only(s->gateway.on_frame(c.frame(order(1, "LAB:MES:DEC26", Side::Buy, 700'025, 5)), 0), 4);
   for (std::size_t i = 0; i < out.size(); ++i)
     assert(decode(out[i]).wire_sequence == i + 1);
   const auto accepted = body<wire::OrderReport>(out[0]);
@@ -87,9 +87,9 @@ void outright_fill_reports_and_fees() {
   assert(*done.terminal_reason ==
          static_cast<std::uint16_t>(wire::TerminalReasonCode::ioc_remainder_cancelled_value));
 
-  rest(*s, "LAB:ES:DEC26", Side::Buy, 699'975, 1);
+  rest(*s, "LAB:MES:DEC26", Side::Buy, 699'975, 1);
   const auto sold =
-      only(s->gateway.on_frame(c.frame(order(2, "LAB:ES:DEC26", Side::Sell, 699'975, 1)), 0), 3);
+      only(s->gateway.on_frame(c.frame(order(2, "LAB:MES:DEC26", Side::Sell, 699'975, 1)), 0), 3);
   assert(group(sold[1]).postings.value[0].position_change == -1);
   assert(*body<wire::OrderReport>(sold[2]).state.terminal_reason ==
          static_cast<std::uint16_t>(wire::TerminalReasonCode::filled_value));
@@ -180,6 +180,78 @@ void order_rejections_and_idempotency() {
          code(ReasonCode::unknown_child_value));
   assert(reason(only(s->gateway.on_frame(c.frame(wire::RFQ{id(5), good.instrument_id}), 0),
                      1)[0]) == code(ReasonCode::unsupported_definition_value));
+}
+
+// Limits come from the manifest: $250,000 margin, $1,000,000 gross reference value.
+void financial_admission() {
+  auto s = segment(kEquity);
+  Client c{kEquity};
+  login(s->gateway, c);
+  std::uint64_t child = 1;
+  const auto send = [&](const char *alias, Side side, std::uint64_t qty) {
+    return s->gateway.on_frame(c.frame(order(child++, alias, side, 700'000, qty)), 0);
+  };
+  rest(*s, "LAB:ES:DEC26", Side::Sell, 700'000, 10);
+  // One ES is $350,000 of reference value: two fit, three do not.
+  assert(reason(only(send("LAB:ES:DEC26", Side::Buy, 3), 1)[0]) ==
+         code(ReasonCode::risk_refused_value));
+  only(send("LAB:ES:DEC26", Side::Buy, 2), 3);
+  assert(reason(only(send("LAB:ES:DEC26", Side::Buy, 1), 1)[0]) ==
+         code(ReasonCode::risk_refused_value));
+  // MES does not offset ES, and reducing a position is always possible.
+  assert(reason(only(send("LAB:MES:DEC26", Side::Sell, 9), 1)[0]) ==
+         code(ReasonCode::risk_refused_value));
+  rest(*s, "LAB:ES:DEC26", Side::Buy, 700'000 - 25, 1);
+  s->engine.submit(local("LAB:ES:DEC26"), {99, Side::Buy, 700'000, 20, Tif::Day});
+  only(send("LAB:ES:DEC26", Side::Sell, 2), 3);
+  only(send("LAB:MES:DEC26", Side::Sell, 9), 2);
+
+  // Margin binds before gross value where gross allows it; both calendar legs are charged.
+  const auto &limits = shared().configuration.account_limits;
+  auto wide = limits;
+  wide.gross_cap.coefficient = 100'000'000LL * 100'000'000;
+  const auto &cl = instrument(*catalog(), "LAB:CL:M01"), &sp = instrument(*catalog(), "LAB:SP:LAB");
+  const auto &start = shared().configuration.authoritative;
+  const auto refusal = [](const FuturesAccount &a, const atlas::InstrumentSpec &i,
+                          std::int64_t lots, std::int64_t fee = 0) {
+    const char *why = a.financial_refusal(i, lots, fee);
+    return std::string(why ? why : "");
+  };
+  const FuturesAccount margin(id(1), catalog(), start, wide);
+  assert(refusal(margin, cl, 50).empty() && refusal(margin, cl, -51) == "account margin limit");
+  assert(refusal(margin, sp, 25).empty() && refusal(margin, sp, 26) == "account margin limit");
+  assert(refusal(margin, cl, 1, limits.fee_cap.coefficient + 1) == "account fee limit");
+  auto poor = start;
+  poor.futures_cash.coefficient = 5'000LL * 100'000'000;
+  const FuturesAccount cash(id(1), catalog(), poor, wide);
+  assert(refusal(cash, cl, 1).empty() && refusal(cash, cl, 1, 1) == "insufficient account cash");
+
+  // A seeded position above the limits can be reduced but not increased.
+  auto seeded = start;
+  seeded.positions = {{cl.id, atlas::QuantityDomain::contract, 60}};
+  const FuturesAccount held(id(1), catalog(), seeded, wide);
+  assert(refusal(held, cl, -5).empty() && refusal(held, cl, 1) == "account margin limit");
+  assert(refusal(held, cl, -121) == "account margin limit"); // through flat into a larger short
+}
+
+void trading_states() {
+  auto s = segment(kEnergy);
+  Client c{kEnergy};
+  login(s->gateway, c);
+  rest(*s, "LAB:CL:M01", Side::Sell, 7'001, 3);
+  rest(*s, "LAB:CL:M02", Side::Buy, 6'799, 3);
+  const auto m1 = local("LAB:CL:M01"), sp = local("LAB:SP:LAB");
+  assert(s->engine.best_executable(sp, Side::Buy) == 202);
+  s->engine.set_state(m1, TradingState::halted);
+  assert(reason(only(s->gateway.on_frame(c.frame(order(1, "LAB:CL:M01", Side::Buy, 7'001, 1)), 0),
+                     1)[0]) == code(ReasonCode::not_open_value));
+  assert(!s->engine.best_executable(sp, Side::Buy)); // a halted leg is no implied source
+  assert(s->engine.implied_depth(sp, Side::Buy, {0}, 2).empty());
+  only(s->gateway.on_frame(c.frame(order(2, "LAB:SP:LAB", Side::Buy, 202, 1)), 0), 2); // no fill
+  assert(s->engine.submit(m1, {99, Side::Sell, 7'002, 1, Tif::Day}).reject ==
+         RejectReason::NotOpen);
+  s->engine.set_state(m1, TradingState::open);
+  only(s->gateway.on_frame(c.frame(order(3, "LAB:SP:LAB", Side::Buy, 202, 1)), 0), 3);
 }
 
 void sequencing() {
@@ -333,7 +405,7 @@ void account_snapshots_cover_both_endpoints() {
   energy->gateway.on_frame(cl.frame(order(2, "LAB:SP:LAB", Side::Buy, 200, 2)), 0);
   energy->gateway.fence({kEnergy, 1, 5, 0, 2});
   const auto fill =
-      equity->gateway.on_frame(es.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 3)), 0);
+      equity->gateway.on_frame(es.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 2)), 0);
   j = snapshot(*equity, es);
   assert(j["children"].size() == 2 && j["executions"].size() == 2);
   const auto &first = j["children"][0]["state"], &second = j["children"][1]["state"];
@@ -458,6 +530,8 @@ int main() {
   outright_fill_reports_and_fees();
   spread_postings();
   order_rejections_and_idempotency();
+  financial_admission();
+  trading_states();
   sequencing();
   credits();
   replay_resume_and_retention();

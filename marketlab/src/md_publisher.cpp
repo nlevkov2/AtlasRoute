@@ -1,5 +1,7 @@
 #include "marketlab/md_publisher.hpp"
 
+#include "marketlab/digest.hpp"
+
 #include <atlas/core/config.hpp>
 #include <nlohmann/json.hpp>
 
@@ -32,9 +34,45 @@ std::uint8_t side_code(Side s) {
   return code(s == Side::Buy ? wire::SideCode::buy_value : wire::SideCode::sell_value);
 }
 
-// Permission bits: order admission, implication, proxy reference valid.
-std::uint16_t permissions(const PublishedInstrument &i) {
+// Permission bits: order admission, implication, proxy reference valid. None unless OPEN.
+std::uint16_t permissions(const PublishedInstrument &i, atlas::TradingState state) {
+  if (state != atlas::TradingState::open)
+    return 0;
   return static_cast<std::uint16_t>(0b101 | (i.implied ? 0b010 : 0));
+}
+
+atlas::TradingState current(const PublishedInstrument &i) {
+  return i.state ? i.state() : atlas::TradingState::open;
+}
+
+wire::TradingStateCode state_code(atlas::TradingState state) {
+  switch (state) {
+  case atlas::TradingState::closed:
+    return wire::TradingStateCode::closed_value;
+  case atlas::TradingState::preopen:
+    return wire::TradingStateCode::preopen_value;
+  case atlas::TradingState::open:
+    return wire::TradingStateCode::open_value;
+  case atlas::TradingState::halted:
+    return wire::TradingStateCode::halted_value;
+  case atlas::TradingState::expired:
+    return wire::TradingStateCode::expired_value;
+  case atlas::TradingState::unknown:
+    break;
+  }
+  return wire::TradingStateCode::unknown_value;
+}
+const char *state_name(atlas::TradingState state) {
+  static constexpr const char *kNames[] = {"UNKNOWN", "CLOSED", "PREOPEN",
+                                           "OPEN",    "HALTED", "EXPIRED"};
+  return kNames[static_cast<std::size_t>(state)];
+}
+
+wire::SecurityStatus status(const PublishedInstrument &i, atlas::TradingState state,
+                            std::uint64_t version) {
+  return {
+      i.id.bytes(), {},     code(state_code(state)), code(state_code(state)), permissions(i, state),
+      {},           version};
 }
 
 Json id_json(const atlas::InstrumentId &id) { return id.hex(); }
@@ -61,7 +99,7 @@ MarketDataPublisher::MarketDataPublisher(ChannelConfig config,
   for (auto &i : instruments) {
     if (!i.book || !i.id.valid() || i.definition_json.empty())
       throw std::invalid_argument("MarketDataPublisher: incomplete instrument");
-    states_.push_back({std::move(i), {}, {}, 0});
+    states_.push_back({std::move(i), {}, {}, 0, atlas::TradingState::open, 1});
   }
   cut_.channel_id = config_.channel;
   cut_.channel_epoch = config_.epoch;
@@ -78,6 +116,7 @@ Packets MarketDataPublisher::emit(std::vector<wire::MarketPayload> records) {
   std::size_t size = kDatagramHeader;
   auto flush = [&] {
     out.push_back(must(wire::encode(datagram, kMaxDatagram), "invalid market datagram"));
+    digest_ = chain(digest_, out.back());
     cut_.message_ordinal = static_cast<std::uint32_t>(datagram.messages.size() - 1);
     cut_.packet_sequence = datagram.packet_sequence++;
     datagram.messages.clear();
@@ -113,13 +152,8 @@ Packets MarketDataPublisher::open() {
     }
   }
   for (auto &s : states_) {
-    records.push_back(wire::SecurityStatus{s.spec.id.bytes(),
-                                           {},
-                                           code(wire::TradingStateCode::open_value),
-                                           code(wire::TradingStateCode::open_value),
-                                           permissions(s.spec),
-                                           {},
-                                           1});
+    s.published = current(s.spec);
+    records.push_back(status(s.spec, s.published, s.capability_version));
     for (const auto domain :
          {wire::BookDomainCode::explicit_value, wire::BookDomainCode::disseminated_implied_value})
       if (domain == wire::BookDomainCode::explicit_value || s.spec.implied_depth)
@@ -169,6 +203,12 @@ Packets MarketDataPublisher::publish() {
     throw std::logic_error("MarketDataPublisher: open the channel first");
   std::vector<wire::MarketPayload> records;
   bool changed = false;
+  for (auto &s : states_) // before any book record of the same event
+    if (const auto now = current(s.spec); now != s.published) {
+      changed = true;
+      s.published = now;
+      records.push_back(status(s.spec, now, ++s.capability_version));
+    }
   for (auto &s : states_) {
     if (!s.spec.book->has_changes())
       continue;
@@ -214,13 +254,14 @@ std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
     definitions.push_back({{"capability_version", "1"},
                            {"instrument", Json::parse(s->spec.definition_json)},
                            {"source_namespace", "LAB"}});
-    states.push_back({{"capability_version", "1"},
-                      {"implication_permission", s->spec.implied},
+    const bool open = s->published == atlas::TradingState::open;
+    states.push_back({{"capability_version", std::to_string(s->capability_version)},
+                      {"implication_permission", open && s->spec.implied},
                       {"instrument_id", id_json(s->spec.id)},
-                      {"normalized_state", "OPEN"},
-                      {"order_permission", true},
-                      {"proxy_reference_valid", true},
-                      {"raw_state", "OPEN"}});
+                      {"normalized_state", state_name(s->published)},
+                      {"order_permission", open},
+                      {"proxy_reference_valid", open},
+                      {"raw_state", state_name(s->published)}});
     const std::string sequence = std::to_string(s->sequence);
     cuts.push_back({{"instrument_id", id_json(s->spec.id)}, {"instrument_sequence", sequence}});
     const auto levels = [&](const Depth &displayed, const char *domain, Json &out) {

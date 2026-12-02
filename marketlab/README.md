@@ -5,9 +5,13 @@ Independent process. The engine sees it only through network protocols; it never
 ## Scope checklist
 
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
-- [ ] §9.2 Event kernel, socket mode: wall-clock mapping, fair ingress draining, overdue-work tracking
+- [x] §9.2 Event kernel, socket mode (`LiveKernel`): gateway frames, heartbeat ticks, disconnects, background steps and script events in one time/ordinal order, bounded batches between socket polls, late inputs clamped, timer lateness counted; `--journal` records applied inputs with credentials removed, `--replay` must reproduce every report and market-data byte
+- [ ] §9.2 Feed delay and loss samples as kernel events and in the journal (with fault injection); manifest PRNG streams (the manifest names PCG32, the simulator uses SplitMix64)
+- [x] §9.1 Account admission: margin with no offsets, per-instrument position cap, account gross reference value, fee cap and cash, all from the manifest and catalog; contract starting positions
+- [ ] §9.1 Stress rows (the contract states no unit for them)
 - [x] §9.3 Seeded background generator: factor groups with mean reversion and common/idiosyncratic shocks, add/cancel/marketable participants, 40-order target with cancel-then-replace, 8,192 resting cap, independent streams, action log; runs live at 1 ms steps with lateness stats
-- [ ] §9.3 Scenario loader, scripted cases, event-heap integration
+- [x] §9.3 Scenario loader (`scenarios/marketlab/`): scripted place, cancel and trading-state events plus background settings, as kernel events
+- [x] §9.3 Trading state per instrument: only OPEN instruments match, directly or as an implied source; published as `SecurityStatus` and in snapshots
 - [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
 - [x] §9.4 SegmentEngine: multi-book transactional matching with first-generation unit-ratio implied routes (implied-in and implied-out), direct-before-implied at equal price, exact economic identity, segment-unique handles; CL 3-month curve + 2 calendar spreads
 - [x] §9.4 Allocation stages: TOP (min 3 lots, cumulative cap 40), FIFO share, pro-rata with lot quanta and min 2, threshold pro-rata, leveling, FIFO residual; profiles F/A/C/O/K per instrument; TOP tracking; checked against an independent Python oracle (`tests/reference/allocation.py`)

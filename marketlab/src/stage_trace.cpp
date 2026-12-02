@@ -61,7 +61,7 @@ void StageTrace::append(wire::JournalPayload payload, wire::Id id, std::uint64_t
 
 wire::Id StageTrace::node(wire::StageCode stage, const wire::NewOrder &order,
                           std::optional<wire::Id> cause, std::optional<wire::ChannelCut> cut,
-                          std::string rejected) {
+                          std::string rejected, std::optional<SimTime> at) {
   // Clock 2 is the process monotonic clock; the shared registry only names the virtual clock 1.
   const wire::ClockStamp now{
       identity_.host,
@@ -69,7 +69,7 @@ wire::Id StageTrace::node(wire::StageCode stage, const wire::NewOrder &order,
       2,
       1,
       static_cast<std::uint8_t>(wire::ClockDomainCode::local_monotonic_value),
-      clock_(),
+      at ? *at : clock_(),
       {}};
   const wire::Id id = next_id();
   wire::TraceNode n;

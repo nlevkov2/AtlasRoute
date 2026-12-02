@@ -1,12 +1,16 @@
 #pragma once
 #include "marketlab/order_book.hpp"
 
+#include <atlas/core/catalog.hpp>
+
 #include <array>
 #include <optional>
 #include <utility>
 #include <vector>
 
 namespace marketlab {
+
+using atlas::TradingState;
 
 // Signed leg of a strategy instrument, referencing an outright on the same segment.
 struct Leg {
@@ -91,6 +95,11 @@ public:
   EngineResult submit(std::uint32_t instrument, const OrderRequest &request);
   std::optional<Qty> cancel(OrderHandle handle); // any book on the segment
 
+  // Instruments start OPEN. Only OPEN instruments match, as a target or as an implied source.
+  // Resting orders survive a state change and can still be cancelled (LAB policy).
+  TradingState state(std::uint32_t instrument) const;
+  void set_state(std::uint32_t instrument, TradingState state);
+
   // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
   std::optional<Price> best_executable(std::uint32_t instrument, Side aggressor) const;
   // Implied liquidity an aggressor could take through `recipes` (indexes into recipes(instrument)),
@@ -108,6 +117,7 @@ private:
     std::vector<std::int64_t> exposure;
     OrderBook book;
     std::vector<Recipe> recipes;
+    TradingState state = TradingState::open;
   };
   struct Quote {
     Price price;
@@ -118,7 +128,7 @@ private:
   std::size_t slot_of(std::uint32_t instrument) const;
   std::optional<Quote> best_quote(std::size_t target, Side aggressor) const;
   // Source price for an aggressor-effective sign: +1 lifts offers (best ask), -1 hits bids (best
-  // bid).
+  // bid). Empty unless the source is OPEN.
   std::optional<Price> source_price(std::size_t slot, int effective_sign) const;
 
   std::vector<Slot> slots_;

@@ -60,7 +60,8 @@ SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments) {
         v[static_cast<std::size_t>(it - outrights.begin())] += leg.ratio;
       }
     }
-    slots_.push_back(Slot{i, std::move(v), OrderBook(i.rules, k + 1, i.allocation), {}});
+    slots_.push_back(
+        Slot{i, std::move(v), OrderBook(i.rules, k + 1, i.allocation), {}, TradingState::open});
   }
 
   // Compile the native recipe universe: unordered source pairs, then signs, in declaration order.
@@ -105,6 +106,12 @@ const std::vector<Recipe> &SegmentEngine::recipes(std::uint32_t instrument) cons
 const std::vector<std::int64_t> &SegmentEngine::exposure(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].exposure;
 }
+TradingState SegmentEngine::state(std::uint32_t instrument) const {
+  return slots_[slot_of(instrument)].state;
+}
+void SegmentEngine::set_state(std::uint32_t instrument, TradingState state) {
+  slots_[slot_of(instrument)].state = state;
+}
 std::vector<std::uint32_t> SegmentEngine::instruments() const {
   std::vector<std::uint32_t> out;
   for (const auto &s : slots_)
@@ -113,6 +120,8 @@ std::vector<std::uint32_t> SegmentEngine::instruments() const {
 }
 
 std::optional<Price> SegmentEngine::source_price(std::size_t slot, int effective_sign) const {
+  if (slots_[slot].state != TradingState::open)
+    return std::nullopt;
   const OrderBook &b = slots_[slot].book;
   return effective_sign > 0 ? b.best_ask() : b.best_bid();
 }
@@ -120,6 +129,8 @@ std::optional<Price> SegmentEngine::source_price(std::size_t slot, int effective
 std::optional<SegmentEngine::Quote> SegmentEngine::best_quote(std::size_t target,
                                                               Side aggressor) const {
   const Slot &t = slots_[target];
+  if (t.state != TradingState::open)
+    return std::nullopt;
   const int d = direction(aggressor);
   std::optional<Quote> best;
   if (const auto direct = aggressor == Side::Buy ? t.book.best_ask() : t.book.best_bid())
@@ -158,12 +169,14 @@ std::vector<std::pair<Price, Qty>>
 SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
                              const std::vector<std::size_t> &recipes, std::size_t levels) const {
   const Slot &t = slots_[slot_of(instrument)];
+  if (t.state != TradingState::open)
+    return {};
   const int d = direction(aggressor);
   std::map<std::pair<std::size_t, int>, std::vector<LevelState>> scratch; // worst first, by source
   auto source = [&](const Recipe::Source &src) -> std::vector<LevelState> & {
     const int sign = d * src.sign;
     const auto [it, added] = scratch.try_emplace({src.slot, sign});
-    if (added) {
+    if (added && slots_[src.slot].state == TradingState::open) {
       it->second = slots_[src.slot].book.levels();
       const Side resting = sign > 0 ? Side::Sell : Side::Buy;
       std::erase_if(it->second, [&](const LevelState &l) { return l.side != resting; });
@@ -201,7 +214,8 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
   const std::size_t t = slot_of(instrument);
   Slot &target = slots_[t];
   EngineResult result;
-  result.reject = target.book.validate(r);
+  result.reject =
+      target.state == TradingState::open ? target.book.validate(r) : RejectReason::NotOpen;
   if (!result.accepted())
     return result;
   result.handle = target.book.allocate_handle();

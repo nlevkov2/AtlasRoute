@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <unordered_set>
 #include <vector>
@@ -34,16 +35,15 @@ public:
   using std::runtime_error::runtime_error;
 };
 
-// Deterministic discrete-event kernel, virtual-clock mode (spec §9.2).
+// Deterministic discrete-event kernel (spec §9.2). LiveKernel drives it against a real clock.
 // Order: (time, insertion ordinal). One owner thread; not thread-safe.
-// shortcut: socket mode (wall-clock mapping, fair ingress draining, overdue tracking) not built
-// yet; admit_external() already gives late inputs the required clamped effective time.
 class EventKernel {
 public:
   using Handler = std::function<void(const Event &, EventKernel &)>;
   static constexpr std::size_t kDefaultCapacity = 262'144; // spec §9.3 initial heap bound
 
-  explicit EventKernel(RunId run_id, std::size_t capacity = kDefaultCapacity);
+  // A long live run journals its inputs instead of keeping every event in log().
+  explicit EventKernel(RunId run_id, std::size_t capacity = kDefaultCapacity, bool keep_log = true);
 
   // Schedule at absolute time t >= now(). Returns the event's ordinal.
   Ordinal schedule(SimTime t, std::uint16_t type, std::uint32_t source, std::uint64_t payload = 0,
@@ -66,6 +66,9 @@ public:
   // Step while the next live event is at or before `until`. Returns events committed.
   std::uint64_t run(const Handler &handler, SimTime until = std::numeric_limits<SimTime>::max());
 
+  // Time of the next live event, if any.
+  std::optional<SimTime> next_time();
+
   SimTime now() const { return now_; }
   const RunId &run_id() const { return run_id_; }
   std::size_t pending() const { return live_.size(); }
@@ -80,6 +83,8 @@ private:
   SimTime now_ = 0;
   Ordinal next_ordinal_ = 0;
   bool in_handler_ = false;
+  bool keep_log_;
+  std::uint64_t committed_ = 0;
   std::vector<Event> heap_;
   std::unordered_set<Ordinal> live_;
   std::vector<CommittedEvent> log_;

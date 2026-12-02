@@ -80,7 +80,7 @@ ctest --test-dir build/mac -R marketlab
 build/mac/marketlab/atlas-marketlab
 ```
 
-Addresses and ports come from the run manifest (`scenarios/shared/configuration-v1b.json`); `--port-offset N` shifts all of them.
+Addresses and ports come from the run manifest (`scenarios/shared/configuration-v1b.json`); `--port-offset N` shifts all of them. `--scenario FILE` runs a [scripted market](scenarios/marketlab/README.md); `--journal FILE` records a run and `--replay FILE` checks that it reproduces exactly.
 
 | Endpoint | Orders (TCP) | Market data A / B (UDP) | Recovery (TCP) |
 |---|---|---|---|

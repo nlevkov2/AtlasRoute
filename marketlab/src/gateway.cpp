@@ -1,5 +1,6 @@
 #include "marketlab/gateway.hpp"
 
+#include "marketlab/digest.hpp"
 #include "marketlab/lab_segments.hpp"
 
 #include <algorithm>
@@ -88,6 +89,7 @@ std::vector<std::uint8_t> SegmentGateway::send(wire::GatewayPayload payload) {
   const wire::GatewayFrame frame{config_.run_id, 1, ready ? 0 : ++last_outbound_, config_.endpoint,
                                  std::move(payload)};
   auto bytes = must(wire::encode(frame), "gateway produced an invalid frame");
+  digest_ = chain(digest_, bytes);
   // Reports. Replay batches and account snapshots are answered afresh, never replayed.
   if (type >= 8 && type != 12 && type != 20) {
     last_report_ = last_outbound_;
@@ -114,10 +116,12 @@ std::vector<std::uint8_t> SegmentGateway::reject(ReasonCode reason, std::string 
 std::vector<std::uint8_t> SegmentGateway::refuse_handshake(ReasonCode reason, std::string detail,
                                                            std::uint64_t epoch) {
   must_close_ = true;
-  return must(
+  auto bytes = must(
       wire::encode(wire::GatewayFrame{config_.run_id, epoch, 0, config_.endpoint,
                                       wire::Reject{{}, {}, {}, code(reason), {std::move(detail)}}}),
       "handshake reject");
+  digest_ = chain(digest_, bytes);
+  return bytes;
 }
 
 std::int64_t SegmentGateway::cumulative_fee(const atlas::InstrumentSpec &spec,
@@ -222,7 +226,8 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
       next_id(), g.child_id, g.execution_id, 1, 0, 1, hash_of(body), {body}});
 }
 
-Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now) {
+Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
+                                std::optional<SimTime> observed) {
   now_ = now;
   traced_.reset();
   Frames out;
@@ -266,7 +271,7 @@ Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now
   }
   ++next_inbound_;
   if (const auto *order = std::get_if<wire::NewOrder>(&f.payload); order && trace_)
-    traced_ = {*order, trace_->node(wire::StageCode::g0_value, *order)};
+    traced_ = {*order, trace_->node(wire::StageCode::g0_value, *order, {}, {}, {}, observed)};
   inbound_hashes_.push_back(hash);
   if (inbound_hashes_.size() > config_.limits.command_capacity)
     inbound_hashes_.pop_front();
@@ -374,11 +379,18 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   case RejectReason::InvalidPrice:
   case RejectReason::PriceOutsideBand:
     return refuse(ReasonCode::invalid_price_value, "price off tick or outside the guard band");
+  case RejectReason::NotOpen:
+    break; // trading state is the engine's, checked next
   }
+  if (engine_.state(local_id(spec->id)) != TradingState::open)
+    return refuse(ReasonCode::not_open_value, "instrument is not open");
   if (!wire::validate_order(m, config_.endpoint, *catalog_))
     return refuse(ReasonCode::invalid_request_value, "order fails the shared contract");
   if (!account_->admits(m.quantity))
     return refuse(ReasonCode::capacity_exceeded_value, "account capacity reached");
+  if (const char *why = account_->financial_refusal(
+          *spec, side == Side::Buy ? request.qty : -request.qty, cumulative_fee(*spec, m.quantity)))
+    return refuse(ReasonCode::risk_refused_value, why);
 
   const wire::MoneyRecord no_fee{spec->currency.value(), 0};
   ClientOrder &o = account_->orders[m.child_id];

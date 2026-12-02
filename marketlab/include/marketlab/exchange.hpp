@@ -1,0 +1,66 @@
+#pragma once
+#include "marketlab/lab_segments.hpp"
+#include "marketlab/live_kernel.hpp"
+#include "marketlab/scenario.hpp"
+
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+
+namespace marketlab {
+
+// The whole exchange without sockets or clocks: every segment, its market-data channel, the
+// background market and the script. State changes only through the functions below, each given its
+// logical time, so the same inputs in the same order always produce the same bytes (spec §9.2).
+// Single owner thread.
+class Exchange {
+public:
+  struct Endpoint {
+    Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
+             const std::map<std::string, std::string> &definitions,
+             std::shared_ptr<FuturesAccount> account);
+    Segment segment;
+    std::unique_ptr<MarketDataPublisher> publisher;
+    std::function<void(const Packets &)> feed; // unset: packets only enter the digest
+    void publish();
+  };
+
+  // `background` applies only without a scenario, which carries its own setting.
+  Exchange(const atlas::SharedContractBundle &shared, const std::filesystem::path &bundle_file,
+           std::uint64_t seed, bool background, std::optional<Scenario> scenario = {});
+
+  std::map<std::uint32_t, Endpoint> &endpoints() { return endpoints_; }
+  bool background() const { return generator_.has_value(); }
+  const std::vector<ScenarioEvent> &script() const { return script_; }
+
+  void open(SimTime now);             // definitions, then the background opening book
+  Frames committed(std::uint32_t id); // after each gateway frame: publish, then its fences
+  void step(SimTime now);             // one background step
+  void scripted(std::uint32_t index); // one scenario event
+
+  // Live run: make the open the kernel's first event, then schedule the script and the 1 ms steps
+  // at absolute deadlines. Late steps still run at their logical time; the kernel counts them. Call
+  // before any socket is started. `kernel` must outlive the run.
+  void start(LiveKernel &kernel, LiveKernel::Clock clock);
+
+  // Apply one journaled input, discarding the gateway's replies.
+  void replay(const JournalEntry &entry);
+
+  // Digest of every report frame and market-data packet produced so far, per endpoint, as JSON.
+  std::string digests() const;
+  // Identity of this run's inputs, as JSON: the header of its input journal.
+  const std::string &identity() const { return identity_; }
+
+private:
+  void publish();
+  void schedule_step(LiveKernel &kernel, SimTime due);
+
+  std::map<std::uint32_t, Endpoint> endpoints_;
+  std::optional<BackgroundGenerator> generator_;
+  std::vector<ScenarioEvent> script_;
+  std::map<std::string, std::pair<std::uint32_t, OrderHandle>> scripted_; // endpoint and handle
+  std::string identity_;
+};
+
+} // namespace marketlab

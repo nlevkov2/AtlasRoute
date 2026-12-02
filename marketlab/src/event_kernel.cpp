@@ -15,8 +15,8 @@ bool later(const Event &a, const Event &b) {
 
 } // namespace
 
-EventKernel::EventKernel(RunId run_id, std::size_t capacity)
-    : run_id_(run_id), capacity_(capacity) {
+EventKernel::EventKernel(RunId run_id, std::size_t capacity, bool keep_log)
+    : run_id_(run_id), capacity_(capacity), keep_log_(keep_log) {
   heap_.reserve(capacity_);
 }
 
@@ -53,6 +53,12 @@ bool EventKernel::drop_cancelled_top() {
   return !heap_.empty();
 }
 
+std::optional<SimTime> EventKernel::next_time() {
+  if (!drop_cancelled_top())
+    return std::nullopt;
+  return heap_.front().time;
+}
+
 bool EventKernel::step(const Handler &handler) {
   if (in_handler_)
     throw KernelError("step: re-entrant call from a handler");
@@ -64,7 +70,9 @@ bool EventKernel::step(const Handler &handler) {
   heap_.pop_back();
   live_.erase(event.ordinal);
   now_ = event.time;
-  log_.push_back(CommittedEvent{log_.size(), event});
+  if (keep_log_)
+    log_.push_back(CommittedEvent{committed_, event});
+  ++committed_;
 
   in_handler_ = true;
   try {

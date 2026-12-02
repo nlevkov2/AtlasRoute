@@ -34,7 +34,8 @@ public:
   atlas::wire::Id node(atlas::wire::StageCode stage, const atlas::wire::NewOrder &order,
                        std::optional<atlas::wire::Id> cause = {},
                        std::optional<atlas::wire::ChannelCut> cut = {},
-                       std::string rejected = {}); // non-empty: refused, with this reason
+                       std::string rejected = {},       // non-empty: refused, with this reason
+                       std::optional<SimTime> at = {}); // when it happened, if not now
 
   // Drain the queue and stop. Returns records lost to a full queue or a file error: any loss makes
   // the trace incomplete.

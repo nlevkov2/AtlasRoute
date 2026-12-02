@@ -96,11 +96,9 @@ atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle) {
 
 std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle) {
   const auto &start = bundle.configuration.authoritative;
-  if (!start.positions.empty())
-    throw std::invalid_argument("seeded starting positions are not supported");
   const auto id = atlas::CommandId::generated(market_prefix(bundle.configuration), 1ULL << 48);
-  return std::make_shared<FuturesAccount>(id.value().bytes(), start.futures_cash.unit.value(),
-                                          start.futures_cash.coefficient);
+  return std::make_shared<FuturesAccount>(id.value().bytes(), bundle.foundation->catalog, start,
+                                          bundle.configuration.account_limits);
 }
 
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {
@@ -174,7 +172,8 @@ make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint
                           definitions.at(s.id.hex()),
                           !engine.recipes(id).empty(),
                           &engine.book(id),
-                          {}};
+                          {},
+                          [&engine, id] { return engine.state(id); }};
     if (auto [recipes, levels] = displayed_recipes(catalog, s, engine); !recipes.empty())
       i.implied_depth = [&engine, id, recipes = std::move(recipes), levels](Side aggressor) {
         return engine.implied_depth(id, aggressor, recipes, levels);

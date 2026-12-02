@@ -45,7 +45,9 @@ public:
   SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
                  SegmentEngine &engine, std::shared_ptr<FuturesAccount> account);
 
-  Frames on_frame(std::span<const std::uint8_t> frame, SimTime now);
+  // `observed`: when the frame arrived, if it then waited for its turn; only the g0 stage uses it.
+  Frames on_frame(std::span<const std::uint8_t> frame, SimTime now,
+                  std::optional<SimTime> observed = {});
   Frames on_timer(SimTime now); // heartbeats and missed-heartbeat disconnect
   void on_disconnect();
 
@@ -65,6 +67,8 @@ public:
   bool must_close() const { return must_close_; } // after sending what on_frame returned
   std::uint64_t next_inbound_sequence() const { return next_inbound_; }
   std::uint64_t last_outbound_sequence() const { return last_outbound_; }
+  // Hash chain over every frame produced, to compare a replay with its live run.
+  const atlas::wire::Hash &output_digest() const { return digest_; }
 
 private:
   class TokenBucket {
@@ -110,6 +114,7 @@ private:
   SegmentEngine &engine_;
   std::shared_ptr<FuturesAccount> account_;
   TokenBucket new_order_credits_, control_credits_;
+  atlas::wire::Hash digest_{};
   bool connected_ = false, must_close_ = false;
   SimTime now_ = 0, last_inbound_ = 0, last_send_ = 0;
   std::optional<atlas::wire::Id> session_id_, client_id_;

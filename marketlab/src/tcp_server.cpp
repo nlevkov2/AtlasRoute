@@ -40,7 +40,11 @@ public:
     socket_.shutdown(tcp::socket::shutdown_both, ignored);
     socket_.close(ignored);
     if (server_.connection_.get() == this) {
-      server_.gateway_.on_disconnect();
+      server_.admit(InputKind::Disconnect, {},
+                    [&gateway = server_.gateway_](auto, SimTime, SimTime) {
+                      gateway.on_disconnect();
+                      return true;
+                    });
       server_.connection_.reset();
     }
   }
@@ -52,43 +56,68 @@ private:
       if (ec)
         return close();
       inbox_.insert(inbox_.end(), chunk_.begin(), chunk_.begin() + static_cast<std::ptrdiff_t>(n));
-      if (!drain())
-        return close();
-      if (!closing_)
-        read();
+      drain();
     });
   }
 
-  // Hand every complete frame to the gateway. Returns false on unrecoverable framing.
-  bool drain() {
+  // Admit every complete frame; the next read waits until all of them were applied.
+  void drain() {
+    std::vector<std::vector<std::uint8_t>> frames;
     std::size_t pos = 0;
-    while (open_) {
+    for (;;) {
       const auto rest = std::span<const std::uint8_t>(inbox_).subspan(pos);
       if (rest.size() < 4)
         break;
       std::uint32_t length = 0; // LAB v1: u32 total frame length, 44-65,536 bytes
       for (std::size_t i = 0; i < 4; ++i)
         length |= static_cast<std::uint32_t>(rest[i]) << (8 * i);
-      if (length < 44 || length > 65'536)
-        return false;
+      if (length < 44 || length > 65'536) {
+        unrecoverable_ = true; // close once the valid frames before it were applied
+        break;
+      }
       if (rest.size() < length)
         break;
-      const Frames replies = server_.gateway_.on_frame(rest.first(length), server_.clock_());
-      send(replies, server_.gateway_.submission());
-      if (server_.gateway_.must_close()) { // after the refusal has been written
-        if (queue_.empty())
-          return false;
-        closing_ = true;
-        return true;
-      }
-      if (server_.gateway_.connected())
-        established = true;
-      if (server_.on_event_)
-        send(server_.on_event_());
+      frames.emplace_back(rest.begin(), rest.begin() + length);
       pos += length;
     }
     inbox_.erase(inbox_.begin(), inbox_.begin() + static_cast<std::ptrdiff_t>(pos));
-    return true;
+    waiting_ = frames.size();
+    if (waiting_ == 0)
+      return next();
+    auto self = shared_from_this();
+    for (auto &f : frames)
+      server_.admit(InputKind::Frame, std::move(f),
+                    [this, self](auto bytes, SimTime now, SimTime observed) {
+                      const bool applied = open_ && !closing_;
+                      if (applied)
+                        apply(bytes, now, observed);
+                      if (--waiting_ == 0)
+                        next();
+                      return applied;
+                    });
+  }
+
+  void next() {
+    if (!open_ || closing_)
+      return;
+    if (unrecoverable_)
+      return close();
+    read();
+  }
+
+  void apply(std::span<const std::uint8_t> frame, SimTime now, SimTime observed) {
+    const Frames replies = server_.gateway_.on_frame(frame, now, observed);
+    send(replies, server_.gateway_.submission());
+    if (server_.gateway_.must_close()) { // after the refusal has been written
+      if (queue_.empty())
+        return close();
+      closing_ = true;
+      return;
+    }
+    if (server_.gateway_.connected())
+      established = true;
+    if (server_.on_event_)
+      send(server_.on_event_());
   }
 
   void write() {
@@ -111,6 +140,8 @@ private:
   SegmentServer &server_;
   bool open_ = true;
   bool closing_ = false;
+  bool unrecoverable_ = false;
+  std::size_t waiting_ = 0; // admitted frames not applied yet
   std::array<std::uint8_t, 4096> chunk_{};
   std::vector<std::uint8_t> inbox_;
   struct Write {
@@ -142,6 +173,14 @@ void SegmentServer::stop() {
     connection_->close();
 }
 
+void SegmentServer::admit(InputKind kind, std::vector<std::uint8_t> bytes,
+                          LiveKernel::Apply apply) {
+  if (admit_)
+    return admit_(kind, std::move(bytes), std::move(apply));
+  const SimTime now = clock_();
+  apply(bytes, now, now);
+}
+
 void SegmentServer::accept() {
   acceptor_.async_accept([this](boost::system::error_code ec, tcp::socket socket) {
     if (ec == asio::error::operation_aborted)
@@ -164,13 +203,16 @@ void SegmentServer::schedule_tick() {
   timer_.async_wait([this](boost::system::error_code ec) {
     if (ec)
       return;
-    const Frames out = gateway_.on_timer(clock_());
-    if (connection_) {
-      if (connection_->established && !gateway_.connected())
-        connection_->close(); // heartbeat timeout
-      else
-        connection_->send(out);
-    }
+    admit(InputKind::Tick, {}, [this](auto, SimTime now, SimTime) {
+      const Frames out = gateway_.on_timer(now);
+      if (connection_) {
+        if (connection_->established && !gateway_.connected())
+          connection_->close(); // heartbeat timeout
+        else
+          connection_->send(out);
+      }
+      return true;
+    });
     schedule_tick();
   });
 }

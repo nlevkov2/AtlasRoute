@@ -1,5 +1,6 @@
 #pragma once
 #include "marketlab/gateway.hpp"
+#include "marketlab/live_kernel.hpp"
 
 #include <boost/asio.hpp>
 
@@ -15,8 +16,9 @@ namespace marketlab {
 // - One outbound write at a time, so frames never interleave.
 // - One client connection per segment; extra connections are closed immediately.
 // - A periodic tick drives heartbeats; a gateway-side heartbeat timeout closes the socket.
-// shortcut: wall clock is read directly, not through the event kernel's socket mode; move ingress
-// through EventKernel::admit_external when socket-mode ordering and overdue tracking are built.
+// - Frames, heartbeat ticks and disconnects go through `admit_through` when set, so a LiveKernel
+//   orders them with everything else; otherwise they apply immediately. A connection is read again
+//   only once its earlier frames were applied, which bounds each client's share of a round.
 class SegmentServer {
 public:
   using Clock = std::function<SimTime()>;
@@ -30,6 +32,9 @@ public:
   void stop();
   unsigned short port() const;
 
+  using Admit = std::function<void(InputKind, std::vector<std::uint8_t>, LiveKernel::Apply)>;
+  void admit_through(Admit admit) { admit_ = std::move(admit); } // before start()
+
   // Called after each client frame is fully processed: a complete exchange-event boundary,
   // where market data is published. The frames it returns go to the client.
   void on_event(std::function<Frames()> hook) { on_event_ = std::move(hook); }
@@ -39,6 +44,7 @@ private:
 
   void accept();
   void schedule_tick();
+  void admit(InputKind kind, std::vector<std::uint8_t> bytes, LiveKernel::Apply apply);
 
   boost::asio::ip::tcp::acceptor acceptor_;
   boost::asio::steady_timer timer_;
@@ -47,6 +53,7 @@ private:
   std::chrono::milliseconds tick_;
   std::shared_ptr<Connection> connection_;
   std::function<Frames()> on_event_;
+  Admit admit_;
 };
 
 } // namespace marketlab

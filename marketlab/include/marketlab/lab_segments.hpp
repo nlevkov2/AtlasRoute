@@ -45,7 +45,8 @@ struct Segment {
 atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle);
 atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
 
-// The run's futures account with the manifest's authoritative cash; share it between segments.
+// The run's futures account with the manifest's authoritative cash, contract positions and limits;
+// share it between segments.
 std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle);
 
 // Trace identity of the manifest's market host.

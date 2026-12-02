@@ -24,6 +24,7 @@ enum class RejectReason : std::uint8_t {
   QuantityAboveMax,
   InvalidPrice, // not on the tick grid
   PriceOutsideBand,
+  NotOpen, // trading state; decided by SegmentEngine, never by a book alone
 };
 
 struct InstrumentRules {

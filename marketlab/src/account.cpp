@@ -3,6 +3,8 @@
 #include <atlas/core/config.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace marketlab {
@@ -70,7 +72,94 @@ Json child_json(const wire::Id &run_id, const ClientOrder &o) {
     state["publication_fence"] = fence_json(*o.fence);
   return {{"accepted_semantic_hash", semantic_hash(run_id, o)}, {"state", std::move(state)}};
 }
+
+// Reserved margin and absolute reference value of one lot, in 1e-8 units of the account currency.
+struct LotCharge {
+  std::int64_t margin, gross;
+};
+LotCharge lot_charge(const atlas::Catalog &catalog, const atlas::InstrumentSpec &spec) {
+  const auto &anchors = catalog.definitions().anchors;
+  const auto anchor = std::find_if(anchors.begin(), anchors.end(),
+                                   [&](const auto &a) { return a.id == spec.admission.reference; });
+  if (anchor == anchors.end())
+    throw std::logic_error("catalog instrument has no reference price");
+  const auto value =
+      checked(atlas::to_scaled_exact(checked(atlas::multiply(anchor->value, spec.multiplier)), 8));
+  return {spec.admission.margin.coefficient, std::abs(value)};
+}
 } // namespace
+
+FuturesAccount::FuturesAccount(wire::Id id, std::shared_ptr<const atlas::Catalog> catalog,
+                               const atlas::AccountSnapshot &start, atlas::AccountLimits limits)
+    : id(id), catalog_(std::move(catalog)), limits_(std::move(limits)),
+      currency_(start.futures_cash.unit.value()), cash_(start.futures_cash.coefficient) {
+  if (!catalog_ || limits_.margin_cap.unit.value() != currency_ ||
+      limits_.gross_cap.unit.value() != currency_ || limits_.fee_cap.unit.value() != currency_)
+    throw std::invalid_argument("FuturesAccount: missing catalog or limits in another currency");
+  for (const auto &p : start.positions) {
+    if (p.domain != atlas::QuantityDomain::contract)
+      continue; // shares belong to the broker account
+    const auto *spec = catalog_->find(p.instrument);
+    if (!spec || !spec->legs.empty())
+      throw std::invalid_argument("FuturesAccount: starting position is not an outright");
+    if (p.steps != 0)
+      positions_[p.instrument.bytes()] = p.steps;
+  }
+}
+
+const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
+                                              std::int64_t signed_lots,
+                                              std::int64_t order_fee) const {
+  auto after = positions_;
+  std::vector<wire::Id> touched;
+  const auto add = [&](const atlas::InstrumentId &leg, std::int64_t lots) {
+    auto &position = after[leg.bytes()];
+    position = checked(atlas::checked_add(position, lots));
+    touched.push_back(leg.bytes());
+  };
+  if (spec.legs.empty())
+    add(spec.id, signed_lots);
+  for (const auto &leg : spec.legs)
+    add(leg.instrument, checked(atlas::checked_mul(signed_lots, leg.signed_contract_ratio)));
+
+  const auto held = [&](const wire::Id &leg) {
+    const auto p = positions_.find(leg);
+    return p == positions_.end() ? 0 : std::abs(p->second);
+  };
+  const auto find = [&](const wire::Id &leg) -> const atlas::InstrumentSpec & {
+    const auto parsed = atlas::InstrumentId::parse(atlas::id_hex(leg));
+    const auto *s = parsed ? catalog_->find(parsed.value()) : nullptr;
+    if (!s)
+      throw std::logic_error("position in an instrument outside the catalog");
+    return *s;
+  };
+  for (const auto &leg : touched)
+    if (std::abs(after[leg]) > find(leg).admission.gross_cap && std::abs(after[leg]) > held(leg))
+      return "instrument position limit";
+
+  const auto charges = [&](const std::map<wire::Id, std::int64_t> &positions) {
+    LotCharge total{0, 0};
+    for (const auto &[leg, lots] : positions) {
+      const auto lot = lot_charge(*catalog_, find(leg));
+      total.margin = checked(atlas::checked_add(
+          total.margin, checked(atlas::checked_mul(lot.margin, std::abs(lots)))));
+      total.gross = checked(
+          atlas::checked_add(total.gross, checked(atlas::checked_mul(lot.gross, std::abs(lots)))));
+    }
+    return total;
+  };
+  const LotCharge now = charges(positions_), then = charges(after);
+  if (then.margin > limits_.margin_cap.coefficient && then.margin > now.margin)
+    return "account margin limit";
+  if (then.gross > limits_.gross_cap.coefficient && then.gross > now.gross)
+    return "account gross exposure limit";
+  if (order_fee > limits_.fee_cap.coefficient - fees_)
+    return "account fee limit";
+  const std::int64_t cash = cash_ - order_fee;
+  if (cash < 0 || (then.margin > cash && then.margin > now.margin))
+    return "insufficient account cash";
+  return nullptr;
+}
 
 void FuturesAccount::post(const wire::EconomicGroup &group, wire::MoneyRecord fee_change) {
   if (fee_change.currency_id != currency_)

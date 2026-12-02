@@ -32,6 +32,8 @@ struct PublishedInstrument {
   OrderBook *book = nullptr;
   // Implied liquidity to disseminate, best first, for an aggressor side. Unset: none is displayed.
   std::function<std::vector<std::pair<Price, Qty>>(Side aggressor)> implied_depth;
+  // Current trading state. Unset: always OPEN.
+  std::function<atlas::TradingState()> state;
 };
 
 // Canonical InstrumentSpec JSON by instrument ID hex, read from the catalog file whose hash the
@@ -55,15 +57,18 @@ public:
 
   MarketDataPublisher(ChannelConfig config, std::vector<PublishedInstrument> instruments);
 
-  // Opening event: every definition, OPEN status and cleared book side. Must be published first.
+  // Opening event: every definition, its status and a cleared book side. Must be published first.
   Packets open();
-  Packets publish(); // one event from pending book changes; empty when nothing visible changed
+  Packets
+  publish(); // one event from pending book and state changes; empty when nothing visible changed
 
   // Answer one complete ALRC request frame with chunks plus SnapshotComplete, or a reject.
   // Empty means the request was malformed or not for this channel: close the connection.
   Packets recover(std::span<const std::uint8_t> request);
 
   const atlas::wire::ChannelCut &cut() const { return cut_; } // end of the last published event
+  // Hash chain over every datagram produced, to compare a replay with its live run.
+  const atlas::wire::Hash &output_digest() const { return digest_; }
 
 private:
   using Depth = std::array<std::map<Price, Qty>, 2>; // by Side
@@ -72,6 +77,8 @@ private:
     Depth displayed;         // explicit
     Depth displayed_implied; // disseminated implied
     std::uint64_t sequence = 0;
+    atlas::TradingState published = atlas::TradingState::open;
+    std::uint64_t capability_version = 1; // of the published state
   };
 
   Packets emit(std::vector<atlas::wire::MarketPayload> records);
@@ -84,6 +91,7 @@ private:
   ChannelConfig config_;
   std::vector<State> states_;
   atlas::wire::ChannelCut cut_;
+  atlas::wire::Hash digest_{};
   std::uint64_t next_snapshot_ = 1;
 };
 
