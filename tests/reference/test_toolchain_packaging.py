@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -60,6 +61,26 @@ class ToolchainPackagingTests(unittest.TestCase):
                 path.write_bytes(corrupted)
                 with self.assertRaisesRegex(SystemExit, 'HASH_MISMATCH:'):
                     VERIFY(path, entry)
+
+    def test_superseded_os_package_falls_back_to_launchpad(self):
+        """A locked URL that is gone is fetched by file name from Launchpad, or provisioning fails."""
+        fetch = runpy.run_path(str(ROOT / 'tools/bootstrap_os'))['fetch']
+        for available, asked in ((('archive', 'launchpad'), 1), (('launchpad',), 2), ((), 2)):
+            calls = []
+
+            def curl(command, available=available, calls=calls):
+                calls.append(command[4])
+                return mock.Mock(returncode=0 if any(a in command[4] for a in available) else 22)
+
+            with mock.patch('subprocess.run', curl), mock.patch('builtins.print'):
+                url = 'https://archive.ubuntu.com/ubuntu/pool/main/e/x/lib_1.2_amd64.deb'
+                if available:
+                    fetch(url, 'target')
+                else:
+                    with self.assertRaisesRegex(SystemExit, 'OS_PACKAGE_UNAVAILABLE:'):
+                        fetch(url, 'target')
+            self.assertEqual(len(calls), asked)
+            self.assertTrue(all(c.endswith('/lib_1.2_amd64.deb') for c in calls))
 
     def test_empty_offline_cache_fails(self):
         """Verify-only provisioning must reject a missing cache without downloads."""

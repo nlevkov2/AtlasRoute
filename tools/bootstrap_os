@@ -11,6 +11,19 @@ import pathlib
 import subprocess
 
 
+def fetch(url,target):
+    """Try the locked URL, then Launchpad, which keeps builds the archive drops once superseded.
+
+    The caller verifies the locked hash, so the source cannot change what is accepted.
+    """
+    launchpad='https://launchpad.net/ubuntu/+archive/primary/+files/'+url.rsplit('/',1)[1]
+    for source in (url,launchpad):
+        if subprocess.run(['curl','-fsSL','--retry','3',source,'-o',str(target)]).returncode==0:
+            return
+        print('UNAVAILABLE:'+source,flush=True)
+    raise SystemExit('OS_PACKAGE_UNAVAILABLE:'+url)
+
+
 def main():
     """Fetch only missing fixed URLs, or verify all files without network access."""
     parser=argparse.ArgumentParser()
@@ -26,7 +39,7 @@ def main():
             if args.verify_only:
                 raise SystemExit('MISSING_OS_PACKAGE:'+item['file'])
             temporary=path.with_suffix(path.suffix+'.part')
-            subprocess.run(['curl','-fsSL','--retry','3',item['url'],'-o',str(temporary)],check=True)
+            fetch(item['url'],temporary)
             if hashlib.file_digest(temporary.open('rb'),'sha256').hexdigest()!=item['sha256']:
                 raise SystemExit('OS_HASH_MISMATCH:'+item['file'])
             temporary.replace(path)
