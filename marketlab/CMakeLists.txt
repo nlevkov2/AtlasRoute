@@ -3,7 +3,7 @@
 find_package(Threads REQUIRED)
 add_library(marketlab_core
   src/event_kernel.cpp src/allocation.cpp src/order_book.cpp src/segment_engine.cpp
-  src/protocol.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
+  src/lab_segments.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
   src/md_protocol.cpp src/md_publisher.cpp src/md_transport.cpp)
 target_include_directories(marketlab_core PUBLIC include)
 target_include_directories(marketlab_core SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/boost")

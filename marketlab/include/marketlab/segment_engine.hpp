@@ -9,49 +9,52 @@ namespace marketlab {
 
 // Signed leg of a strategy instrument, referencing an outright on the same segment.
 struct Leg {
-    std::uint32_t instrument;
-    std::int32_t ratio;
+  std::uint32_t instrument;
+  std::int32_t ratio;
 };
 
 struct EngineInstrument {
-    std::uint32_t id;
-    InstrumentRules rules;
-    std::vector<Leg> legs;  // empty = outright
-    AllocationProfile allocation = AllocationProfile::F();
+  std::uint32_t id;
+  InstrumentRules rules;
+  std::vector<Leg> legs; // empty = outright
+  AllocationProfile allocation = AllocationProfile::F();
 };
 
 // First-generation implied route for acquiring the target's exposure vector from two resting
-// sources. sign +1: the aggressor lifts that source's offers (gains +v); -1: hits its bids (gains -v).
+// sources. sign +1: the aggressor lifts that source's offers (gains +v); -1: hits its bids (gains
+// -v).
 struct Recipe {
-    struct Source {
-        std::size_t slot;
-        int sign;
-    };
-    std::array<Source, 2> sources;
+  struct Source {
+    std::size_t slot;
+    int sign;
+  };
+  std::array<Source, 2> sources;
 };
 
-struct Execution {  // one aggressor execution
-    Price price;    // target-instrument price (implied: signed sum of source prices)
-    Qty qty;
-    bool implied;
-    std::size_t recipe;  // index into recipes(target) when implied
+struct Execution { // one aggressor execution
+  Price price;     // target-instrument price (implied: signed sum of source prices)
+  Qty qty;
+  bool implied;
+  std::size_t recipe;                                // index into recipes(target) when implied
+  std::array<std::uint32_t, 2> source_instruments{}; // implied only, recipe order
+  std::array<Price, 2> source_prices{};
 };
 
 struct RestingFill {
-    std::uint32_t instrument;
-    Side side;  // the resting order's side
-    Fill fill;
+  std::uint32_t instrument;
+  Side side; // the resting order's side
+  Fill fill;
 };
 
 struct EngineResult {
-    RejectReason reject = RejectReason::None;
-    OrderHandle handle = 0;
-    Qty filled = 0;
-    Qty rested = 0;
-    Qty cancelled = 0;
-    std::vector<Execution> executions;      // aggressor side, in execution order
-    std::vector<RestingFill> resting_fills;  // every resting order consumed, any book
-    bool accepted() const { return reject == RejectReason::None; }
+  RejectReason reject = RejectReason::None;
+  OrderHandle handle = 0;
+  Qty filled = 0;
+  Qty rested = 0;
+  Qty cancelled = 0;
+  std::vector<Execution> executions;      // aggressor side, in execution order
+  std::vector<RestingFill> resting_fills; // every resting order consumed, any book
+  bool accepted() const { return reject == RejectReason::None; }
 };
 
 // One market segment's matching engine (spec §9.4): owns every book on the segment and matches
@@ -74,43 +77,44 @@ struct EngineResult {
 // limits or implied MBP dissemination yet.
 class SegmentEngine {
 public:
-    explicit SegmentEngine(std::vector<EngineInstrument> instruments);
-    SegmentEngine(const SegmentEngine&) = delete;
-    SegmentEngine& operator=(const SegmentEngine&) = delete;
+  explicit SegmentEngine(std::vector<EngineInstrument> instruments);
+  SegmentEngine(const SegmentEngine &) = delete;
+  SegmentEngine &operator=(const SegmentEngine &) = delete;
 
-    bool has(std::uint32_t instrument) const;
-    OrderBook& book(std::uint32_t instrument);
-    const OrderBook& book(std::uint32_t instrument) const;
-    const std::vector<Recipe>& recipes(std::uint32_t instrument) const;
-    std::vector<std::uint32_t> instruments() const;
+  bool has(std::uint32_t instrument) const;
+  OrderBook &book(std::uint32_t instrument);
+  const OrderBook &book(std::uint32_t instrument) const;
+  const std::vector<Recipe> &recipes(std::uint32_t instrument) const;
+  std::vector<std::uint32_t> instruments() const;
 
-    EngineResult submit(std::uint32_t instrument, const OrderRequest& request);
-    std::optional<Qty> cancel(OrderHandle handle);  // any book on the segment
+  EngineResult submit(std::uint32_t instrument, const OrderRequest &request);
+  std::optional<Qty> cancel(OrderHandle handle); // any book on the segment
 
-    // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
-    std::optional<Price> best_executable(std::uint32_t instrument, Side aggressor) const;
-    // Exposure vector over the segment's outrights (index = outright order of declaration).
-    const std::vector<std::int64_t>& exposure(std::uint32_t instrument) const;
+  // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
+  std::optional<Price> best_executable(std::uint32_t instrument, Side aggressor) const;
+  // Exposure vector over the segment's outrights (index = outright order of declaration).
+  const std::vector<std::int64_t> &exposure(std::uint32_t instrument) const;
 
 private:
-    struct Slot {
-        EngineInstrument spec;
-        std::vector<std::int64_t> exposure;
-        OrderBook book;
-        std::vector<Recipe> recipes;
-    };
-    struct Quote {
-        Price price;
-        bool implied;
-        std::size_t recipe;
-    };
+  struct Slot {
+    EngineInstrument spec;
+    std::vector<std::int64_t> exposure;
+    OrderBook book;
+    std::vector<Recipe> recipes;
+  };
+  struct Quote {
+    Price price;
+    bool implied;
+    std::size_t recipe;
+  };
 
-    std::size_t slot_of(std::uint32_t instrument) const;
-    std::optional<Quote> best_quote(std::size_t target, Side aggressor) const;
-    // Source price for an aggressor-effective sign: +1 lifts offers (best ask), -1 hits bids (best bid).
-    std::optional<Price> source_price(std::size_t slot, int effective_sign) const;
+  std::size_t slot_of(std::uint32_t instrument) const;
+  std::optional<Quote> best_quote(std::size_t target, Side aggressor) const;
+  // Source price for an aggressor-effective sign: +1 lifts offers (best ask), -1 hits bids (best
+  // bid).
+  std::optional<Price> source_price(std::size_t slot, int effective_sign) const;
 
-    std::vector<Slot> slots_;
+  std::vector<Slot> slots_;
 };
 
-}  // namespace marketlab
+} // namespace marketlab

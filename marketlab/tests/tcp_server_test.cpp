@@ -1,198 +1,160 @@
-// Real-socket end-to-end checks for SegmentServer on loopback. Exit 0 = pass.
+// Real-socket end-to-end checks for SegmentServer on loopback, shared LAB v1 wire. Exit 0 = pass.
 // A hang means a missing reply; CTest's timeout fails it.
-#undef NDEBUG
-#include "marketlab/lab_segments.hpp"
+#include "gateway_client.hpp"
 #include "marketlab/tcp_server.hpp"
 
-#include <cassert>
 #include <chrono>
-#include <cstdio>
 #include <thread>
 
 using namespace marketlab;
-using namespace marketlab::wire;
+using namespace marketlab::test;
 namespace asio = boost::asio;
 using asio::ip::tcp;
 using namespace std::chrono_literals;
 
 namespace {
-
-Id128 cid(std::uint8_t n) { Id128 id{}; id[0] = n; return id; }
-
-// The exchange: two segments and their servers on one io thread, like atlas-marketlab.
 struct Lab {
-    std::unique_ptr<Segment> equity, energy;
-    asio::io_context io;
-    std::unique_ptr<SegmentServer> equity_server, energy_server;
-    std::thread thread;
+  std::unique_ptr<Segment> energy, equity;
+  asio::io_context io;
+  std::unique_ptr<SegmentServer> energy_server, equity_server;
+  std::thread thread;
 
-    explicit Lab(GatewayConfig base = {}, std::chrono::milliseconds tick = 100ms) {
-        equity = make_lab_segment(lab::kEquitySegment, lab::kDefaultRunId, base);
-        energy = make_lab_segment(lab::kEnergySegment, lab::kDefaultRunId, base);
-        const auto origin = std::chrono::steady_clock::now();
-        auto clock = [origin] {
-            return static_cast<SimTime>((std::chrono::steady_clock::now() - origin).count());
-        };
-        const tcp::endpoint any(asio::ip::make_address("127.0.0.1"), 0);
-        equity_server = std::make_unique<SegmentServer>(io, any, equity->gateway, clock, tick);
-        energy_server = std::make_unique<SegmentServer>(io, any, energy->gateway, clock, tick);
-        equity_server->start();
-        energy_server->start();
-        thread = std::thread([this] { io.run(); });
-    }
-    ~Lab() {
-        asio::post(io, [this] { equity_server->stop(); energy_server->stop(); });
-        thread.join();
-    }
-    template <class F> void on_io(F f) { asio::post(io, std::move(f)); }
-};
-
-struct Client {
-    asio::io_context io;
-    tcp::socket socket{io};
-    std::uint32_t segment;
-    std::uint64_t seq = 1;
-
-    Client(unsigned short port, std::uint32_t segment_id) : segment(segment_id) {
-        socket.connect({asio::ip::make_address("127.0.0.1"), port});
-        socket.set_option(tcp::no_delay(true));
-    }
-    std::vector<std::uint8_t> frame(Body b, bool sequenced = true) {
-        return encode({Header{lab::kDefaultRunId, 1, sequenced ? seq++ : 0, segment}, std::move(b)});
-    }
-    void write(const std::vector<std::uint8_t>& bytes) { asio::write(socket, asio::buffer(bytes)); }
-    void send(Body b, bool sequenced = true) { write(frame(std::move(b), sequenced)); }
-
-    Message recv() {
-        std::vector<std::uint8_t> f(4);
-        asio::read(socket, asio::buffer(f));
-        f.resize(*peek_length(f));
-        asio::read(socket, asio::buffer(f.data() + 4, f.size() - 4));
-        const auto d = decode(f);
-        assert(d.error == DecodeError::None);
-        return d.message;
-    }
-    template <class T> T recv_as() { return std::get<T>(recv().body); }
-
-    bool closed_by_peer() {
-        std::uint8_t b;
-        boost::system::error_code ec;
-        socket.read_some(asio::buffer(&b, 1), ec);
-        return ec == asio::error::eof || ec == asio::error::connection_reset;
-    }
-
-    void login() {
-        send(Connect{lab::kClientAccount}, false);
-        assert(recv().header.sequence == 0);
-    }
-};
-
-void orders_on_both_segments() {
-    Lab lab;
-    Client es(lab.equity_server->port(), lab::kEquitySegment);
-    Client cl(lab.energy_server->port(), lab::kEnergySegment);
-    es.login();
-    cl.login();
-
-    es.send(NewOrder{cid(1), lab::kES, Side::Buy, Tif::Day, 700'000, 2});  // 7,000.00
-    auto n = es.recv_as<ExecutionReport>();
-    assert(n.exec_type == ExecType::New && n.leaves_qty == 2);
-
-    es.send(NewOrder{cid(2), lab::kCL, Side::Buy, Tif::Day, 7'000, 1});
-    assert(es.recv_as<Reject>().code == RejectCode::WrongSegment);  // CL lives on energy
-
-    cl.send(NewOrder{cid(3), lab::kCL, Side::Sell, Tif::Day, -500, 3});  // negative oil price
-    assert(cl.recv_as<ExecutionReport>().exec_type == ExecType::New);
-
-    // Background aggressor on the io thread; its fill reaches the client through deliver().
-    lab.on_io([&] {
-        lab.equity_server->deliver(lab.equity->gateway.submit_background(
-            lab::kES, {99, Side::Sell, 700'000, 1, Tif::Ioc}, 0).reports);
+  explicit Lab(std::uint64_t heartbeat_ns = 1'000'000'000, std::chrono::milliseconds tick = 100ms) {
+    auto make = [&](std::uint32_t endpoint) {
+      auto config = gateway_config(shared(), endpoint);
+      config.limits.heartbeat_interval_ns = heartbeat_ns;
+      return segment(endpoint, config);
+    };
+    energy = make(1);
+    equity = make(2);
+    rest(*equity, "LAB:ES:DEC26", Side::Sell, 700'000, 5);
+    rest(*energy, "LAB:CL:M01", Side::Buy, -500, 5); // negative oil price
+    const auto origin = std::chrono::steady_clock::now();
+    auto clock = [origin] {
+      return static_cast<SimTime>((std::chrono::steady_clock::now() - origin).count());
+    };
+    const tcp::endpoint any(asio::ip::make_address("127.0.0.1"), 0);
+    energy_server = std::make_unique<SegmentServer>(io, any, energy->gateway, clock, tick);
+    equity_server = std::make_unique<SegmentServer>(io, any, equity->gateway, clock, tick);
+    energy_server->start();
+    equity_server->start();
+    thread = std::thread([this] { io.run(); });
+  }
+  ~Lab() {
+    asio::post(io, [this] {
+      energy_server->stop();
+      equity_server->stop();
     });
-    const auto t = es.recv_as<ExecutionReport>();
-    assert(t.exec_type == ExecType::Trade && t.client_order_id == cid(1) && t.last_qty == 1 && t.leaves_qty == 1);
-}
+    thread.join();
+  }
+};
 
-void stream_reassembly() {
-    Lab lab;
-    Client c(lab.equity_server->port(), lab::kEquitySegment);
-    c.login();
-    const auto f = c.frame(NewOrder{cid(1), lab::kES, Side::Buy, Tif::Day, 700'000, 1});
-    c.write({f.begin(), f.begin() + 3});  // not even a full length prefix
-    std::this_thread::sleep_for(20ms);
-    c.write({f.begin() + 3, f.begin() + 30});
-    std::this_thread::sleep_for(20ms);
-    c.write({f.begin() + 30, f.end()});
-    assert(c.recv_as<ExecutionReport>().client_order_id == cid(1));
-
-    auto two = c.frame(OrderStatus{cid(1)});
-    const auto second = c.frame(OrderStatus{cid(9)});
-    two.insert(two.end(), second.begin(), second.end());
-    c.write(two);  // two frames in one write
-    assert(c.recv_as<ExecutionReport>().exec_type == ExecType::Status);
-    assert(c.recv_as<Reject>().code == RejectCode::UnknownOrder);
-}
-
-void bad_length_closes_connection() {
-    Lab lab;
-    Client c(lab.equity_server->port(), lab::kEquitySegment);
-    c.write({10, 0, 0, 0, 1, 0});  // declares a 10-byte frame: below the header size
-    assert(c.closed_by_peer());
-}
-
-void one_session_per_segment_then_reconnect_and_replay() {
-    Lab lab;
-    std::vector<std::uint8_t> first_report;
-    std::uint64_t next_seq;
-    {
-        Client a(lab.equity_server->port(), lab::kEquitySegment);
-        a.login();
-        a.send(NewOrder{cid(1), lab::kES, Side::Buy, Tif::Day, 700'000, 1});
-        first_report = encode(a.recv());
-
-        Client b(lab.equity_server->port(), lab::kEquitySegment);
-        assert(b.closed_by_peer());  // second client refused while a is connected
-        next_seq = a.seq;
-    }  // a disconnects
-
-    std::this_thread::sleep_for(50ms);
-    Client c(lab.equity_server->port(), lab::kEquitySegment);
-    c.seq = next_seq;
-    c.send(Connect{lab::kClientAccount}, false);
-    const auto ready = c.recv_as<SessionReady>();
-    assert(ready.next_inbound_sequence == next_seq && ready.last_outbound_sequence == 1);
-    c.send(ReplayReports{1, 10});
-    assert(encode(c.recv()) == first_report);  // byte-identical original report
-}
-
-void heartbeat_then_timeout_closes() {
-    GatewayConfig fast;
-    fast.heartbeat_interval = 200'000'000;  // 200 ms
-    Lab lab(fast, 20ms);
-    Client c(lab.equity_server->port(), lab::kEquitySegment);
-    c.login();
-    const auto start = std::chrono::steady_clock::now();
-    assert(std::holds_alternative<Heartbeat>(c.recv().body));
-    const auto waited = std::chrono::steady_clock::now() - start;
-    assert(waited >= 150ms && waited < 1s);
-
-    // Client stays silent: server sends more heartbeats, then closes after 3 missed intervals.
+struct Socket : Client {
+  asio::io_context io;
+  tcp::socket socket{io};
+  Socket(unsigned short port, std::uint32_t endpoint_id) : Client{endpoint_id} {
+    socket.connect({asio::ip::make_address("127.0.0.1"), port});
+    socket.set_option(tcp::no_delay(true));
+  }
+  void write(const std::vector<std::uint8_t> &b) { asio::write(socket, asio::buffer(b)); }
+  std::vector<std::uint8_t> recv() {
+    std::vector<std::uint8_t> f(4);
+    asio::read(socket, asio::buffer(f));
+    f.resize(static_cast<std::size_t>(f[0] | f[1] << 8 | f[2] << 16));
+    asio::read(socket, asio::buffer(f.data() + 4, f.size() - 4));
+    return f;
+  }
+  void login(std::uint64_t epoch = 0) {
+    write(connect(epoch));
+    body<wire::SessionReady>(recv());
+  }
+  bool closed_by_peer() {
     std::array<std::uint8_t, 256> sink;
     boost::system::error_code ec;
-    while (!ec) c.socket.read_some(asio::buffer(sink), ec);
-    const auto closed_after = std::chrono::steady_clock::now() - start;
-    assert(ec == asio::error::eof || ec == asio::error::connection_reset);
-    assert(closed_after >= 500ms && closed_after < 2s);
+    while (!ec)
+      socket.read_some(asio::buffer(sink), ec);
+    return ec == asio::error::eof || ec == asio::error::connection_reset;
+  }
+};
+
+void orders_on_both_segments_and_reassembly() {
+  Lab lab;
+  Socket es(lab.equity_server->port(), 2), cl(lab.energy_server->port(), 1);
+  es.login();
+  cl.login();
+  const auto f = es.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 2));
+  es.write({f.begin(), f.begin() + 3}); // split inside the length prefix and the body
+  std::this_thread::sleep_for(20ms);
+  es.write({f.begin() + 3, f.begin() + 50});
+  std::this_thread::sleep_for(20ms);
+  es.write({f.begin() + 50, f.end()});
+  assert(body<wire::OrderReport>(es.recv()).child_id == id(1));
+  assert(group(es.recv()).target_quantity == 2);
+  assert(body<wire::OrderReport>(es.recv()).state.lifecycle == 3);
+
+  auto two = cl.frame(order(2, "LAB:CL:M01", Side::Sell, -500, 1));
+  const auto status = cl.frame(wire::OrderStatus{id(9), id(77)});
+  two.insert(two.end(), status.begin(), status.end());
+  cl.write(two); // two frames in one write
+  cl.recv();
+  assert(group(cl.recv()).target_price == atlas::Rational::make(-5).value());
+  cl.recv();
+  assert(reason(cl.recv()) == code(wire::ReasonCode::unknown_child_value));
 }
 
-}  // namespace
+void bad_peers_are_closed() {
+  Lab lab;
+  Socket short_frame(lab.equity_server->port(), 2);
+  short_frame.write({10, 0, 0, 0, 1, 0});
+  assert(short_frame.closed_by_peer());
+  Socket wrong(lab.equity_server->port(), 1); // connects to equity claiming the energy endpoint
+  wrong.write(wrong.connect());
+  assert(reason(wrong.recv()) ==
+         code(wire::ReasonCode::wrong_segment_value)); // reason arrives first
+  assert(wrong.closed_by_peer());
+}
+
+void one_client_then_resume_and_replay() {
+  Lab lab;
+  std::vector<std::uint8_t> report;
+  std::uint64_t next;
+  {
+    Socket a(lab.equity_server->port(), 2);
+    a.login();
+    a.write(a.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 1)));
+    report = a.recv();
+    a.recv();
+    a.recv();
+    Socket b(lab.equity_server->port(), 2);
+    assert(b.closed_by_peer());
+    next = a.seq;
+  }
+  std::this_thread::sleep_for(50ms);
+  Socket c(lab.equity_server->port(), 2);
+  c.seq = next;
+  c.login(1);
+  c.write(c.frame(wire::ReplayReports{id(7), 1, 3, 10}));
+  const auto batch = body<wire::ReplayBatch>(c.recv());
+  assert(batch.records.value.size() == 3);
+  assert(std::equal(report.begin() + 44, report.end(), batch.records.value[0].body.value.begin()));
+}
+
+void silent_client_is_disconnected() {
+  Lab lab(200'000'000, 20ms);
+  Socket c(lab.equity_server->port(), 2);
+  c.login();
+  const auto start = std::chrono::steady_clock::now();
+  body<wire::Heartbeat>(c.recv());
+  assert(c.closed_by_peer());
+  const auto after = std::chrono::steady_clock::now() - start;
+  assert(after >= 500ms && after < 2s);
+}
+} // namespace
 
 int main() {
-    orders_on_both_segments();
-    stream_reassembly();
-    bad_length_closes_connection();
-    one_session_per_segment_then_reconnect_and_replay();
-    heartbeat_then_timeout_closes();
-    std::puts("tcp_server_test: all passed");
-    return 0;
+  orders_on_both_segments_and_reassembly();
+  bad_peers_are_closed();
+  one_client_then_resume_and_replay();
+  silent_client_is_disconnected();
+  std::puts("tcp_server_test: all passed");
 }

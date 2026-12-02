@@ -13,10 +13,11 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.4 Allocation stages: TOP (min 3 lots, cumulative cap 40), FIFO share, pro-rata with lot quanta and min 2, threshold pro-rata, leveling, FIFO residual; profiles F/A/C/O/K per instrument; TOP tracking; checked against an independent Python oracle (`tests/reference/allocation.py`)
 - [ ] §9.4 LMM profiles T/S/Q, iceberg display quantity and refresh priority, higher-generation/ratio implied, SA/FS/AI/GD, options RFQ/UDS, FX
 - [ ] §9.5 Native matching completeness (`SIMULATOR_CAPACITY_EXCEEDED`, never false `NO_LIQUIDITY`)
-- [x] §9.6 Wire codec + segment gateway session logic: sequencing, credits, heartbeats, duplicates, replay, `SNAPSHOT_REQUIRED`
+- [x] §9.6 Segment gateway on the shared LAB v1 wire (`atlas::wire`): handshake with config/catalog hashes, sequencing with duplicate and integrity checks, credits, heartbeats, IOC orders, hashed economic groups with fees and spread legs, replay batches, `SNAPSHOT_REQUIRED`
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
-- [ ] §9.6 Remaining two segments, ingress/OME timestamps, forwarding hold, fault injection
+- [ ] §9.6 Rates and FX endpoints, account snapshots, publication fences, UDS/RFQ, ingress/OME timestamps, forwarding hold, fault injection
 - [x] §9.7 LAB market-data channel: per-event direct MBP deltas + trade prints, channel and per-instrument sequences, events spanning packets, A/B UDP unicast with per-path delay/jitter/loss, TCP snapshot service with sequence cut
+- [ ] §9.7 Port market data and snapshots from the interim `LMD1` format to the shared `ALMD`/`ALRC` wire
 - [ ] §9.7 CME SBE native subset, disseminated implied MBP and display rules, publication fence
 - [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
