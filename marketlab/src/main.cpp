@@ -1,6 +1,7 @@
-// atlas-marketlab: LAB exchange process for the energy and equity endpoints, with a seeded
-// background market at 1 ms logical steps. Everything on the wire uses the shared LAB v1 formats.
-// Usage: atlas-marketlab [--bundle scenarios/shared/bundle.json] [--port-offset 0] [--trace FILE]
+// atlas-marketlab: LAB exchange process for the energy and equity endpoints and the fractional
+// fund broker, with a seeded background market at 1 ms logical steps. Everything on the wire uses
+// the shared LAB v1 formats. Usage: atlas-marketlab [--bundle scenarios/shared/bundle.json]
+// [--port-offset 0] [--trace FILE]
 //                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
 //                        FILE]
 //        atlas-marketlab --replay FILE [--bundle FILE] [--scenario FILE]
@@ -35,6 +36,21 @@ asio::ip::address address(const atlas::EndpointBinding &b) {
   return asio::ip::make_address(b.address);
 }
 
+std::unique_ptr<SegmentServer> gateway_server(asio::io_context &io, LiveKernel &kernel,
+                                              Exchange &exchange, const atlas::EndpointBinding &at,
+                                              unsigned short offset,
+                                              const SegmentServer::Clock &clock) {
+  const std::uint32_t id = at.id.value();
+  auto server = std::make_unique<SegmentServer>(
+      io, asio::ip::tcp::endpoint(address(at), static_cast<unsigned short>(at.port + offset)),
+      exchange.gateway(id), clock);
+  server->admit_through([&kernel, id](InputKind kind, auto bytes, auto apply) {
+    kernel.admit(kind, id, std::move(bytes), std::move(apply));
+  });
+  server->on_event([&exchange, id] { return exchange.committed(id); });
+  return server;
+}
+
 // The sockets of one endpoint: gateway, market-data feed and recovery service.
 struct Network {
   Network(asio::io_context &io, LiveKernel &kernel, const atlas::SharedContractBundle &shared,
@@ -50,13 +66,7 @@ struct Network {
     if (gateway == gateways.end())
       throw std::runtime_error("run manifest has no gateway for the endpoint");
     const auto &channel = channel_binding(shared, id);
-    server = std::make_unique<SegmentServer>(
-        io, asio::ip::tcp::endpoint(address(*gateway), port(*gateway)), endpoint.segment.gateway,
-        clock);
-    server->admit_through([&kernel, id](InputKind kind, auto bytes, auto apply) {
-      kernel.admit(kind, id, std::move(bytes), std::move(apply));
-    });
-    server->on_event([&exchange, id] { return exchange.committed(id); });
+    server = gateway_server(io, kernel, exchange, *gateway, offset, clock);
     const auto rng = [&](const char *name) {
       const auto &stream = random_stream(shared, name);
       return Rng(stream.seed, stream.stream, channel.id.value());
@@ -187,13 +197,23 @@ int main(int argc, char **argv) {
           std::make_unique<Network>(io, kernel, shared, exchange, id, offset, clock));
     }
 
+    auto &broker = exchange.broker();
+    broker.gateway.trace(trace.get());
+    const auto broker_server =
+        gateway_server(io, kernel, exchange, shared.configuration.broker, offset, clock);
+    broker.reports = [&](const Frames &frames) { broker_server->push(frames); };
+    std::printf("endpoint %u: broker orders TCP %u, fund market data on channel %u\n",
+                broker.endpoint, broker_server->port(), broker.channel);
+
     exchange.start(kernel, clock);
+    broker_server->start();
     for (auto &n : networks) {
       n->server->start();
       n->recovery->start();
     }
     signals.async_wait([&](auto, int) {
       kernel.stop();
+      broker_server->stop();
       for (auto &n : networks) {
         n->recovery->stop();
         n->server->stop();

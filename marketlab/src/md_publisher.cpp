@@ -220,7 +220,7 @@ Packets MarketDataPublisher::publish() {
                                     {},
                                     t.price,
                                     static_cast<std::uint64_t>(t.qty),
-                                    code(wire::QuantityDomainCode::contract_value),
+                                    code(s.spec.domain),
                                     {},
                                     {},
                                     code(wire::VolumeRoleCode::canonical_native_value)});

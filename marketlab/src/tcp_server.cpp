@@ -151,8 +151,8 @@ private:
   std::deque<Write> queue_;
 };
 
-SegmentServer::SegmentServer(asio::io_context &io, const tcp::endpoint &endpoint,
-                             SegmentGateway &gateway, Clock clock, std::chrono::milliseconds tick)
+SegmentServer::SegmentServer(asio::io_context &io, const tcp::endpoint &endpoint, Gateway &gateway,
+                             Clock clock, std::chrono::milliseconds tick)
     : acceptor_(io, endpoint), timer_(io), gateway_(gateway), clock_(std::move(clock)),
       tick_(tick) {}
 
@@ -171,6 +171,11 @@ void SegmentServer::stop() {
   timer_.cancel();
   if (connection_)
     connection_->close();
+}
+
+void SegmentServer::push(const Frames &frames) {
+  if (connection_ && gateway_.connected())
+    connection_->send(frames);
 }
 
 void SegmentServer::admit(InputKind kind, std::vector<std::uint8_t> bytes,

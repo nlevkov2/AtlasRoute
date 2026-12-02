@@ -63,7 +63,8 @@ bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
       s.kind == atlas::InstrumentKind::strategy || s.kind == atlas::InstrumentKind::futures_uds;
   strategy = strategy && s.family != atlas::Family::outright && !s.legs.empty() &&
              std::find(std::begin(kFamilies), std::end(kFamilies), s.family) != std::end(kFamilies);
-  if ((!outright && !strategy) || s.pricing.bands.size() != 1)
+  const bool fund = s.kind == atlas::InstrumentKind::fund; // quoted at the broker
+  if ((!outright && !strategy && !fund) || s.pricing.bands.size() != 1)
     return false;
   for (const auto &l : s.legs) {
     const auto *leg = catalog.find(l.instrument);
@@ -252,6 +253,12 @@ std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &
                                           limits);
 }
 
+std::shared_ptr<BrokerAccount> make_broker_account(const atlas::SharedContractBundle &bundle) {
+  const auto id =
+      atlas::CommandId::generated(market_prefix(bundle.configuration), (1ULL << 48) + 1);
+  return std::make_shared<BrokerAccount>(id.value().bytes(), bundle.configuration.authoritative);
+}
+
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {
   const auto &run = bundle.configuration;
   const auto host = std::find_if(run.hosts.begin(), run.hosts.end(),
@@ -314,7 +321,8 @@ displayed_recipes(const atlas::Catalog &catalog, const atlas::InstrumentSpec &ta
 
 std::unique_ptr<MarketDataPublisher>
 make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
-               SegmentEngine &engine, const std::map<std::string, std::string> &definitions) {
+               SegmentEngine &engine, const std::map<std::string, std::string> &definitions,
+               FundMarket *fund) {
   const auto &catalog = *bundle.foundation->catalog;
   const auto &channel = channel_binding(bundle, endpoint);
   std::vector<PublishedInstrument> instruments;
@@ -328,13 +336,23 @@ make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint
                           !engine.recipes(id).empty(),
                           &engine.book(id),
                           {},
-                          [&engine, id] { return engine.state(id); }};
+                          [&engine, id] { return engine.state(id); },
+                          atlas::wire::QuantityDomainCode::contract_value};
     if (auto [recipes, levels] = displayed_recipes(catalog, s, engine); !recipes.empty())
       i.implied_depth = [&engine, id, recipes = std::move(recipes), levels](Side aggressor) {
         return engine.implied_depth(id, aggressor, recipes, levels);
       };
     instruments.push_back(std::move(i));
   }
+  if (fund && fund->spec.layout_channel == channel.id)
+    instruments.push_back({fund->spec.id,
+                           fund->spec.definition_version,
+                           definitions.at(fund->spec.id.hex()),
+                           false,
+                           &fund->book,
+                           {},
+                           [fund] { return fund->state; },
+                           atlas::wire::QuantityDomainCode::share_step_value});
   return std::make_unique<MarketDataPublisher>(
       ChannelConfig{bundle.configuration.run.bytes(), channel.id.value(), channel.epoch.value(),
                     catalog.definitions().epoch.value(), config_hash(bundle).bytes,

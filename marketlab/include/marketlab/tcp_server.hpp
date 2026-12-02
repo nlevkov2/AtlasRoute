@@ -9,7 +9,7 @@
 
 namespace marketlab {
 
-// TCP endpoint for one SegmentGateway (spec §9.6). Runs on the io_context's single thread, which
+// TCP endpoint for one Gateway (spec §9.6). Runs on the io_context's single thread, which
 // must be the only thread touching the gateway and its engine.
 // - Reassembles length-prefixed frames from the byte stream; an impossible declared length closes
 //   the connection because the stream cannot be resynchronized.
@@ -24,13 +24,17 @@ public:
   using Clock = std::function<SimTime()>;
 
   SegmentServer(boost::asio::io_context &io, const boost::asio::ip::tcp::endpoint &endpoint,
-                SegmentGateway &gateway, Clock clock,
+                Gateway &gateway, Clock clock,
                 std::chrono::milliseconds tick = std::chrono::milliseconds(100));
   ~SegmentServer();
 
   void start();
   void stop();
   unsigned short port() const;
+
+  // Send frames no client frame asked for. While no session is established they are dropped here;
+  // the gateway has retained its reports for replay.
+  void push(const Frames &frames);
 
   using Admit = std::function<void(InputKind, std::vector<std::uint8_t>, LiveKernel::Apply)>;
   void admit_through(Admit admit) { admit_ = std::move(admit); } // before start()
@@ -48,7 +52,7 @@ private:
 
   boost::asio::ip::tcp::acceptor acceptor_;
   boost::asio::steady_timer timer_;
-  SegmentGateway &gateway_;
+  Gateway &gateway_;
   Clock clock_;
   std::chrono::milliseconds tick_;
   std::shared_ptr<Connection> connection_;

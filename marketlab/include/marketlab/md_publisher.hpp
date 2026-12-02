@@ -34,6 +34,7 @@ struct PublishedInstrument {
   std::function<std::vector<std::pair<Price, Qty>>(Side aggressor)> implied_depth;
   // Current trading state. Unset: always OPEN.
   std::function<atlas::TradingState()> state;
+  atlas::wire::QuantityDomainCode domain = atlas::wire::QuantityDomainCode::contract_value;
 };
 
 // Canonical InstrumentSpec JSON by instrument ID hex, read from the catalog file whose hash the

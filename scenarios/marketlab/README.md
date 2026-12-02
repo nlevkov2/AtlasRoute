@@ -12,6 +12,8 @@ Top-level keys: `schema_version`, `events`, and optionally `background`, `native
 
 Every event has `time_ns`, counted from the market open. Equal times run in file order. Placing an order while its instrument is not `OPEN` fails the run.
 
+On `LAB:OIL_FUND`, `PLACE` adds a broker quote (quantity in 0.001 shares) and `STATE` `CLOSED` ends the DAY session.
+
 `background` turns the seeded background market on. It requires `seed` and accepts `shock_down_bp`, `shock_up_bp`, `add_bp`, `cancel_bp`, `marketable_bp`, `min_lots`, `max_lots`, `min_ticks`, `max_ticks`, `initial_levels` and `orders_per_level`. Without `background` only the script trades.
 
 `native_depth` is how deep the exchange composes implied routes: `0` direct only, `1` (default) or `2`. Published implied depth stays at depth 1.

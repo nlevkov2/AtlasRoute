@@ -86,3 +86,4 @@ Addresses and ports come from the run manifest (`scenarios/shared/configuration-
 |---|---|---|---|
 | 1 energy | 10001 | 12003 / 12004 | 12005 |
 | 2 equity | 10002 | 12006 / 12007 | 12008 |
+| 5 fund broker | 10005 | on channel 1 | on channel 1 |

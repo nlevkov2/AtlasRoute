@@ -45,13 +45,13 @@ std::string refusal(const Frames &replies) {
 }
 } // namespace
 
-SegmentGateway::TokenBucket::TokenBucket(std::int64_t per_second, std::int64_t burst)
+Gateway::TokenBucket::TokenBucket(std::int64_t per_second, std::int64_t burst)
     : per_second_(per_second), burst_(burst), nano_tokens_(burst * kNs) {
   if (per_second <= 0 || burst <= 0)
     throw std::invalid_argument("TokenBucket: rate and burst must be positive");
 }
 
-bool SegmentGateway::TokenBucket::take(SimTime now) {
+bool Gateway::TokenBucket::take(SimTime now) {
   if (now > last_) {
     const std::int64_t cap = burst_ * kNs;
     // Clamp elapsed time first so the multiply cannot overflow on long idle gaps.
@@ -65,10 +65,10 @@ bool SegmentGateway::TokenBucket::take(SimTime now) {
   return true;
 }
 
-SegmentGateway::SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-                               SegmentEngine &engine, std::shared_ptr<FuturesAccount> account)
-    : config_(std::move(config)), catalog_(std::move(catalog)), engine_(engine),
-      account_(std::move(account)),
+Gateway::Gateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
+                 std::shared_ptr<Account> account, std::string_view capabilities)
+    : config_(std::move(config)), catalog_(std::move(catalog)), account_(std::move(account)),
+      capabilities_(capabilities),
       new_order_credits_(config_.limits.new_rate, config_.limits.new_burst),
       control_credits_(config_.limits.control_rate, config_.limits.control_burst) {
   if (!catalog_ || !account_ || config_.endpoint == 0 || config_.producer_prefix == 0 ||
@@ -77,13 +77,13 @@ SegmentGateway::SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas
     throw std::invalid_argument("GatewayConfig: missing catalog, identity or limits");
 }
 
-wire::Id SegmentGateway::next_id() {
+wire::Id Gateway::next_id() {
   // Run-wide uniqueness across endpoints sharing the market prefix: endpoint in the top byte.
   const std::uint64_t counter = (static_cast<std::uint64_t>(config_.endpoint) << 56) | next_id_++;
   return must(atlas::CommandId::generated(config_.producer_prefix, counter), "ID space").bytes();
 }
 
-std::vector<std::uint8_t> SegmentGateway::send(wire::GatewayPayload payload) {
+std::vector<std::uint8_t> Gateway::send(wire::GatewayPayload payload) {
   const bool ready = std::holds_alternative<wire::SessionReady>(payload);
   const auto type = static_cast<std::uint16_t>(payload.index() + 1);
   const wire::GatewayFrame frame{config_.run_id, 1, ready ? 0 : ++last_outbound_, config_.endpoint,
@@ -106,15 +106,15 @@ std::vector<std::uint8_t> SegmentGateway::send(wire::GatewayPayload payload) {
   return bytes;
 }
 
-std::vector<std::uint8_t> SegmentGateway::reject(ReasonCode reason, std::string detail,
-                                                 std::uint64_t command_seq,
-                                                 std::optional<wire::Id> request,
-                                                 std::optional<wire::Id> child) {
+std::vector<std::uint8_t> Gateway::reject(ReasonCode reason, std::string detail,
+                                          std::uint64_t command_seq,
+                                          std::optional<wire::Id> request,
+                                          std::optional<wire::Id> child) {
   return send(wire::Reject{request, child, command_seq, code(reason), {std::move(detail)}});
 }
 
-std::vector<std::uint8_t> SegmentGateway::refuse_handshake(ReasonCode reason, std::string detail,
-                                                           std::uint64_t epoch) {
+std::vector<std::uint8_t> Gateway::refuse_handshake(ReasonCode reason, std::string detail,
+                                                    std::uint64_t epoch) {
   must_close_ = true;
   auto bytes = must(
       wire::encode(wire::GatewayFrame{config_.run_id, epoch, 0, config_.endpoint,
@@ -124,8 +124,8 @@ std::vector<std::uint8_t> SegmentGateway::refuse_handshake(ReasonCode reason, st
   return bytes;
 }
 
-std::int64_t SegmentGateway::cumulative_fee(const atlas::InstrumentSpec &spec,
-                                            std::uint64_t quantity) const {
+std::int64_t Gateway::cumulative_fee(const atlas::InstrumentSpec &spec,
+                                     std::uint64_t quantity) const {
   if (quantity == 0)
     return 0;
   const auto &fees = catalog_->definitions().fees;
@@ -134,7 +134,10 @@ std::int64_t SegmentGateway::cumulative_fee(const atlas::InstrumentSpec &spec,
   if (f == fees.end())
     throw std::logic_error("catalog fee policy missing");
   const auto lots =
-      must(atlas::Rational::make(static_cast<std::int64_t>(quantity)), "fee quantity");
+      must(atlas::multiply(
+               must(atlas::Rational::make(static_cast<std::int64_t>(quantity)), "fee quantity"),
+               spec.quantity.step), // shares, for a share-step quantity
+           "fee quantity");
   const auto raw = std::max(f->minimum, must(atlas::multiply(f->per_unit, lots), "fee overflow"));
   const auto scale = must(atlas::from_scaled(1, f->posting_scale), "fee scale");
   return must(atlas::to_scaled_exact(
@@ -142,9 +145,9 @@ std::int64_t SegmentGateway::cumulative_fee(const atlas::InstrumentSpec &spec,
               "fee representation");
 }
 
-std::vector<std::uint8_t> SegmentGateway::order_report(const ClientOrder &o,
-                                                       std::optional<std::uint64_t> command_seq,
-                                                       std::optional<wire::Id> request) {
+std::vector<std::uint8_t> Gateway::order_report(const ClientOrder &o,
+                                                std::optional<std::uint64_t> command_seq,
+                                                std::optional<wire::Id> request) {
   return send(
       wire::OrderReport{next_id(), o.request.child_id, request, command_seq, o.state, o.fence});
 }
@@ -270,8 +273,12 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
                                  static_cast<std::uint8_t>(wire::AllocationRoleCode::leg_value)});
   }
 
+  return post(g, fee_change);
+}
+
+std::vector<std::uint8_t> Gateway::post(const wire::EconomicGroup &g, std::int64_t fee_change) {
   const auto body = must(wire::encode(g), "economic group");
-  account_->post(g, {spec.currency.value(), fee_change});
+  account_->post(g, {g.cumulative_fees.value.at(0).currency_id, fee_change});
   if (body.size() > 60'000)
     throw std::logic_error(
         "economic group needs fragmentation"); // unreachable: at most 128 postings and views
@@ -279,8 +286,8 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
       next_id(), g.child_id, g.execution_id, 1, 0, 1, hash_of(body), {body}});
 }
 
-Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
-                                std::optional<SimTime> observed) {
+Frames Gateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
+                         std::optional<SimTime> observed) {
   now_ = now;
   traced_.reset();
   Frames out;
@@ -361,7 +368,7 @@ Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now
   return out;
 }
 
-void SegmentGateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
+void Gateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
   const auto &m = std::get<wire::Connect>(f.payload);
   auto refuse = [&](ReasonCode r, const char *why) {
     out.push_back(refuse_handshake(r, why, f.session_epoch));
@@ -387,24 +394,29 @@ void SegmentGateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
   }
   connected_ = true;
   last_inbound_ = now_;
-  static constexpr std::string_view kCapabilities =
-      "marketlab-v1:IOC:OUTRIGHT,SP,SD,AQ,BF,CF,RATIO,EA,SA,FS";
   out.push_back(send(wire::SessionReady{*session_id_, account_->id, next_inbound_, last_report_,
                                         catalog_->definitions().epoch.value(),
-                                        atlas::sha256(kCapabilities).bytes, config_.limits}));
+                                        atlas::sha256(capabilities_).bytes, config_.limits}));
 }
 
-void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
-  auto refuse = [&](ReasonCode r, const char *why) {
+bool Gateway::known_child(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
+  const auto existing = account_->orders.find(m.child_id);
+  if (existing == account_->orders.end())
+    return false;
+  if (existing->second.endpoint == config_.endpoint && same_order(existing->second.request, m))
+    out.push_back(order_report(existing->second, seq, m.request_id)); // idempotent duplicate
+  else
+    out.push_back(reject(ReasonCode::integrity_fault_value, "child ID reused with different terms",
+                         seq, m.request_id, m.child_id));
+  return true;
+}
+
+const atlas::InstrumentSpec *Gateway::order_instrument(std::uint64_t seq, const wire::NewOrder &m,
+                                                       Frames &out) {
+  const auto refuse = [&](ReasonCode r, const char *why) -> const atlas::InstrumentSpec * {
     out.push_back(reject(r, why, seq, m.request_id, m.child_id));
+    return nullptr;
   };
-  if (const auto existing = account_->orders.find(m.child_id); existing != account_->orders.end()) {
-    if (existing->second.endpoint == config_.endpoint && same_order(existing->second.request, m))
-      out.push_back(order_report(existing->second, seq, m.request_id)); // idempotent duplicate
-    else
-      refuse(ReasonCode::integrity_fault_value, "child ID reused with different terms");
-    return;
-  }
   const auto id = atlas::InstrumentId::parse(atlas::id_hex(m.instrument_id));
   const atlas::InstrumentSpec *spec = id ? catalog_->find(id.value()) : nullptr;
   if (!spec)
@@ -419,11 +431,54 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   if (std::find(spec->time_in_force.begin(), spec->time_in_force.end(), tif) ==
       spec->time_in_force.end())
     return refuse(ReasonCode::unsupported_tif_value, "time in force not permitted");
+  return spec;
+}
+
+ClientOrder &Gateway::accept(std::uint64_t seq, const wire::NewOrder &m,
+                             const atlas::InstrumentSpec &spec) {
+  return account_->orders[m.child_id] =
+             ClientOrder{m,
+                         seq,
+                         {m.quantity,
+                          0,
+                          m.quantity,
+                          static_cast<std::uint8_t>(wire::GatewayLifecycleCode::accepted_value),
+                          {},
+                          static_cast<std::uint8_t>(wire::CancellationCode::none_value),
+                          {spec.currency.value(), 0}},
+                         config_.endpoint,
+                         *session_id_,
+                         {}};
+}
+
+void Gateway::terminal(const ClientOrder &o) {
+  if (o.state.filled > 0)
+    unfenced_.push_back({o.request.child_id, last_outbound_,
+                         traced_ && traced_->first.child_id == o.request.child_id
+                             ? std::optional(traced_->second)
+                             : std::nullopt});
+}
+
+SegmentGateway::SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
+                               SegmentEngine &engine, std::shared_ptr<FuturesAccount> account)
+    : Gateway(std::move(config), std::move(catalog), account,
+              "marketlab-v1:IOC:OUTRIGHT,SP,SD,AQ,BF,CF,RATIO,EA,SA,FS"),
+      engine_(engine), futures_(std::move(account)) {}
+
+void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
+  auto refuse = [&](ReasonCode r, const char *why) {
+    out.push_back(reject(r, why, seq, m.request_id, m.child_id));
+  };
+  if (known_child(seq, m, out))
+    return;
+  const atlas::InstrumentSpec *spec = order_instrument(seq, m, out);
+  if (!spec)
+    return;
   if (!engine_.has(local_id(spec->id)))
     return refuse(ReasonCode::unsupported_definition_value, "instrument not matched by this build");
   const Side side = m.side == code(wire::SideCode::buy_value) ? Side::Buy : Side::Sell;
   const OrderRequest request{config_.endpoint, side, m.limit_price, static_cast<Qty>(m.quantity),
-                             tif == atlas::TimeInForce::ioc ? Tif::Ioc : Tif::Day};
+                             m.tif == code(wire::TIFCode::ioc_value) ? Tif::Ioc : Tif::Day};
   switch (engine_.book(local_id(spec->id)).validate(request)) {
   case RejectReason::None:
     break;
@@ -442,24 +497,11 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
     return refuse(ReasonCode::invalid_request_value, "order fails the shared contract");
   if (!account_->admits(m.quantity))
     return refuse(ReasonCode::capacity_exceeded_value, "account capacity reached");
-  if (const char *why = account_->financial_refusal(
+  if (const char *why = futures_->financial_refusal(
           *spec, side == Side::Buy ? request.qty : -request.qty, cumulative_fee(*spec, m.quantity)))
     return refuse(ReasonCode::risk_refused_value, why);
 
-  const wire::MoneyRecord no_fee{spec->currency.value(), 0};
-  ClientOrder &o = account_->orders[m.child_id];
-  o = {m,
-       seq,
-       {m.quantity,
-        0,
-        m.quantity,
-        static_cast<std::uint8_t>(wire::GatewayLifecycleCode::accepted_value),
-        {},
-        static_cast<std::uint8_t>(wire::CancellationCode::none_value),
-        no_fee},
-       config_.endpoint,
-       *session_id_,
-       {}};
+  ClientOrder &o = accept(seq, m, *spec);
   out.push_back(order_report(o, seq, m.request_id));
 
   stage(wire::StageCode::g1_value);
@@ -481,9 +523,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
       code(r.cancelled > 0 ? wire::TerminalReasonCode::ioc_remainder_cancelled_value
                            : wire::TerminalReasonCode::filled_value);
   out.push_back(order_report(o, seq, m.request_id));
-  if (o.state.filled > 0)
-    unfenced_.push_back(
-        {m.child_id, last_outbound_, traced_ ? std::optional(traced_->second) : std::nullopt});
+  terminal(o);
 }
 
 void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames &out) {
@@ -494,7 +534,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frame
                        m.child_id));
 }
 
-void SegmentGateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frames &out) {
+void Gateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frames &out) {
   if (!m.child_id) {
     for (const auto &[child, o] : account_->orders)
       if (o.endpoint == config_.endpoint)
@@ -509,7 +549,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frame
       reject(ReasonCode::unknown_child_value, "unknown order", seq, m.request_id, m.child_id));
 }
 
-void SegmentGateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Frames &out) {
+void Gateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Frames &out) {
   if (m.first_report_seq <= evicted_through_) {
     out.push_back(
         send(wire::RecoveryRequired{m.request_id, code(ReasonCode::snapshot_required_value), {}}));
@@ -535,7 +575,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Fra
     out.push_back(send(std::move(batch)));
 }
 
-void SegmentGateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, Frames &out) {
+void Gateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, Frames &out) {
   if (m.after_report_seq && *m.after_report_seq > last_report_) {
     out.push_back(reject(ReasonCode::invalid_request_value, "requested report is in the future",
                          seq, m.request_id));
@@ -560,18 +600,18 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::AccountSnapshotReques
   }
 }
 
-const ClientOrder *SegmentGateway::find_order(const wire::Id &child) const {
+const ClientOrder *Gateway::find_order(const wire::Id &child) const {
   const auto it = account_->orders.find(child);
   return it != account_->orders.end() && it->second.endpoint == config_.endpoint ? &it->second
                                                                                  : nullptr;
 }
 
-void SegmentGateway::stage(wire::StageCode stage, std::string rejected) {
+void Gateway::stage(wire::StageCode stage, std::string rejected) {
   if (traced_)
     traced_->second = trace_->node(stage, traced_->first, traced_->second, {}, std::move(rejected));
 }
 
-std::function<void()> SegmentGateway::submission() const {
+std::function<void()> Gateway::submission() const {
   if (!traced_)
     return {};
   return [trace = trace_, traced = *traced_] {
@@ -579,13 +619,13 @@ std::function<void()> SegmentGateway::submission() const {
   };
 }
 
-void SegmentGateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
+void Gateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
   for (auto &u : unfenced_)
     if (u.node)
       u.node = trace_->node(stage, account_->orders.at(u.child).request, u.node, cut);
 }
 
-Frames SegmentGateway::fence(const wire::ChannelCut &cut) {
+Frames Gateway::fence(const wire::ChannelCut &cut) {
   Frames out;
   for (const auto &[child, report, node] : unfenced_) {
     auto &order = account_->orders.at(child);
@@ -596,7 +636,7 @@ Frames SegmentGateway::fence(const wire::ChannelCut &cut) {
   return out;
 }
 
-Frames SegmentGateway::on_timer(SimTime now) {
+Frames Gateway::on_timer(SimTime now) {
   now_ = now;
   Frames out;
   if (!connected_)
@@ -611,7 +651,7 @@ Frames SegmentGateway::on_timer(SimTime now) {
   return out;
 }
 
-void SegmentGateway::on_disconnect() {
+void Gateway::on_disconnect() {
   connected_ = false;
   must_close_ = false;
 }

@@ -23,7 +23,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [ ] §9.6 Rates and FX endpoints, UDS/RFQ, forwarding hold, fault injection
 - [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth and catalog-permitted implied depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
 - [ ] §9.7 CME SBE native subset
-- [ ] §9.8 Fractional broker and synthetic futures fund (NAV + premium/discount)
+- [x] §9.8 Fractional broker on endpoint 5 (`BrokerGateway`): own cash and shares, limit DAY orders in 0.001-share steps, partial fills at the quotes, working remainders reconsidered on every quote change, unsolicited reports with replay while the client is away, cancels, session end, reservations, minimum notional, cumulative fees and cent settlement, `BROKER` account snapshots. Synthetic fund (`FundMarket`): NAV from its dated holdings at live CL prices, accrual and expense, seeded premium, quotes and trades published on channel 1
+- [ ] §9.8 Delayed or stale holdings publication (with fault injection and REST), fund stress rows
 - [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
 - [ ] §9.10 Run manifest, fault injection as kernel events, run sealing
 

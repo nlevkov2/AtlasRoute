@@ -1,4 +1,5 @@
 #pragma once
+#include "marketlab/fund_market.hpp"
 #include "marketlab/gateway.hpp"
 #include "marketlab/md_publisher.hpp"
 #include "marketlab/segment_engine.hpp"
@@ -32,7 +33,7 @@ struct NativeOptions {
 // unless `option` is set. Throws if a parameter has no exact representation here.
 AllocationProfile allocation_profile(const atlas::MatchingPolicy &policy, bool option);
 
-// Every instrument on `endpoint` this engine can match: futures outrights with one tick band,
+// Every instrument on `endpoint` this build trades: funds, futures outrights with one tick band,
 // and SP, SD, AQ, BF, CF, RATIO, EA, SA and FS strategies on them. Implied matching follows the
 // catalog: IN where a profile of the strategy has its native recipe, OUT where that profile allows
 // it, except for SA, FS and EA. Orders for other instruments are rejected.
@@ -66,6 +67,9 @@ atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
 std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle,
                                              bool gross_cap = true);
 
+// The broker account with the manifest's authoritative cash and share positions.
+std::shared_ptr<BrokerAccount> make_broker_account(const atlas::SharedContractBundle &bundle);
+
 // A named random stream of the run manifest. Throws unless it is PCG32 version 1.
 const atlas::PrngStream &random_stream(const atlas::SharedContractBundle &bundle,
                                        std::string_view name);
@@ -73,10 +77,12 @@ const atlas::PrngStream &random_stream(const atlas::SharedContractBundle &bundle
 // Trace identity of the manifest's market host.
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle);
 
-// Publisher for an endpoint's manifest channel. `definitions` comes from load_definitions().
+// Publisher for an endpoint's manifest channel, also carrying `fund` if the catalog puts it there.
+// `definitions` comes from load_definitions().
 std::unique_ptr<MarketDataPublisher>
 make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
-               SegmentEngine &engine, const std::map<std::string, std::string> &definitions);
+               SegmentEngine &engine, const std::map<std::string, std::string> &definitions,
+               FundMarket *fund = nullptr);
 
 // The manifest channel carrying a segment's market data; throws if there is none.
 const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,

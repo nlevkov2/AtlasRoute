@@ -44,9 +44,13 @@ std::string semantic_hash(const wire::Id &run_id, const ClientOrder &o) {
   return atlas::hash_hex(atlas::sha256(bytes.substr(44 + 16)));
 }
 
-Json child_json(const wire::Id &run_id, const ClientOrder &o) {
-  const bool filled =
-      o.state.terminal_reason == static_cast<std::uint16_t>(wire::TerminalReasonCode::filled_value);
+Json child_json(const wire::Id &run_id, const ClientOrder &o, const char *domain) {
+  static constexpr const char *kCancel[] = {"NONE", "REQUESTED", "PENDING", "CONFIRMED",
+                                            "REJECTED"};
+  static constexpr const char *kReason[] = {
+      "FILLED",   "IOC_REMAINDER_CANCELLED", "USER_CANCELLED",   "DAY_EXPIRED",
+      "REJECTED", "SESSION_RESET",           "INSTRUMENT_CLOSED"};
+  const std::string leaves = std::to_string(o.state.leaves);
   Json state{
       {"child_id", atlas::id_hex(o.request.child_id)},
       // Placeholder: the schema needs a nonzero parent, but the wire never tells the exchange one.
@@ -56,18 +60,21 @@ Json child_json(const wire::Id &run_id, const ClientOrder &o) {
       {"endpoint_id", o.endpoint},
       {"session_id", atlas::id_hex(o.session)},
       {"session_epoch", "1"},
-      {"quantity_domain", "CONTRACT"},
+      {"quantity_domain", domain},
       {"original_quantity", std::to_string(o.state.original)},
       {"filled_quantity", std::to_string(o.state.filled)},
-      {"leaves_quantity", "0"},
-      {"maximum_still_fillable", "0"},
-      {"lifecycle", "TERMINAL"},
-      {"terminal_reason", filled ? "FILLED" : "IOC_REMAINDER_CANCELLED"},
-      {"cancellation", "NONE"},
+      {"leaves_quantity", leaves},
+      {"maximum_still_fillable", leaves},
+      {"lifecycle", o.state.terminal_reason ? "TERMINAL" : "WORKING"},
+      {"cancellation", kCancel[o.state.cancel_state - 1]},
       {"execution_certainty", "KNOWN"},
       {"pending_request_ids", Json::array()},
       {"cumulative_fee", money(o.state.cumulative_fee.amount, o.state.cumulative_fee.currency_id)},
-      {"reconciliation", o.fence ? "PRIVATE_RESOLVED_PUBLIC_PENDING" : "RECONCILED"}};
+      {"reconciliation", !o.state.terminal_reason ? "OPEN"
+                         : o.fence                ? "PRIVATE_RESOLVED_PUBLIC_PENDING"
+                                                  : "RECONCILED"}};
+  if (o.state.terminal_reason)
+    state["terminal_reason"] = kReason[*o.state.terminal_reason - 1];
   if (o.fence)
     state["publication_fence"] = fence_json(*o.fence);
   return {{"accepted_semantic_hash", semantic_hash(run_id, o)}, {"state", std::move(state)}};
@@ -91,8 +98,8 @@ LotCharge lot_charge(const atlas::Catalog &catalog, const atlas::InstrumentSpec 
 
 FuturesAccount::FuturesAccount(wire::Id id, std::shared_ptr<const atlas::Catalog> catalog,
                                const atlas::AccountSnapshot &start, atlas::AccountLimits limits)
-    : id(id), catalog_(std::move(catalog)), limits_(std::move(limits)),
-      currency_(start.futures_cash.unit.value()), cash_(start.futures_cash.coefficient) {
+    : Account(id, "FUTURES", start.futures_cash), catalog_(std::move(catalog)),
+      limits_(std::move(limits)) {
   if (!catalog_ || limits_.margin_cap.unit.value() != currency_ ||
       limits_.gross_cap.unit.value() != currency_ || limits_.fee_cap.unit.value() != currency_)
     throw std::invalid_argument("FuturesAccount: missing catalog or limits in another currency");
@@ -198,7 +205,39 @@ const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
   return nullptr;
 }
 
-void FuturesAccount::post(const wire::EconomicGroup &group, wire::MoneyRecord fee_change) {
+BrokerAccount::BrokerAccount(wire::Id id, const atlas::AccountSnapshot &start)
+    : Account(id, "BROKER", start.broker_cash) {
+  for (const auto &p : start.positions) {
+    if (p.domain == atlas::QuantityDomain::contract)
+      continue;
+    if (p.steps < 0)
+      throw std::invalid_argument("BrokerAccount: short starting position");
+    if (p.steps != 0)
+      positions_[p.instrument.bytes()] = p.steps;
+  }
+}
+
+std::int64_t BrokerAccount::free_cash() const {
+  std::int64_t free = cash_;
+  for (const auto &[child, w] : working)
+    free = checked(atlas::checked_add(free, -w.cash));
+  return free;
+}
+
+std::int64_t BrokerAccount::free_shares(const wire::Id &instrument) const {
+  std::int64_t free = position(instrument);
+  for (const auto &[child, w] : working)
+    if (orders.at(child).request.instrument_id == instrument)
+      free -= w.shares;
+  return free;
+}
+
+std::int64_t Account::position(const wire::Id &instrument) const {
+  const auto p = positions_.find(instrument);
+  return p == positions_.end() ? 0 : p->second;
+}
+
+void Account::post(const wire::EconomicGroup &group, wire::MoneyRecord fee_change) {
   if (fee_change.currency_id != currency_)
     throw std::logic_error("fee currency differs from the account currency");
   for (const auto &p : group.postings.value) {
@@ -207,30 +246,36 @@ void FuturesAccount::post(const wire::EconomicGroup &group, wire::MoneyRecord fe
     if (position == 0)
       positions_.erase(p.instrument_id);
   }
+  for (const auto &s : group.settlements.value) {
+    if (s.currency_id != currency_)
+      throw std::logic_error("settlement currency differs from the account currency");
+    cash_ = checked(atlas::checked_add(cash_, s.rounded.amount));
+  }
   fees_ = checked(atlas::checked_add(fees_, fee_change.amount));
   cash_ = checked(atlas::checked_add(cash_, -fee_change.amount));
   executions_.push_back({group.execution_id, group.child_id, group.group_version});
   ++revision_;
 }
 
-std::string FuturesAccount::snapshot_json(const wire::Id &run_id, const wire::Hash &config_hash,
-                                          const wire::RecoveryCut &cut) const {
+std::string Account::snapshot_json(const wire::Id &run_id, const wire::Hash &config_hash,
+                                   const wire::RecoveryCut &cut) const {
+  const char *domain = futures() ? "CONTRACT" : "SHARE_STEP";
   Json children = Json::array(), executions = Json::array(), positions = Json::array();
   // The contract orders children by canonical hex, which is the map's byte order.
   for (const auto &[child, o] : orders)
-    children.push_back(child_json(run_id, o));
+    children.push_back(child_json(run_id, o, domain));
   for (const auto &e : executions_)
     executions.push_back({{"execution_id", atlas::id_hex(e.execution)},
                           {"child_id", atlas::id_hex(e.child)},
                           {"group_version", e.version}});
   for (const auto &[instrument, steps] : positions_)
     positions.push_back({{"instrument", atlas::id_hex(instrument)},
-                         {"domain", "CONTRACT"},
+                         {"domain", domain},
                          {"steps", std::to_string(steps)}});
   return Json{{"format_version", 1},
               {"run_id", atlas::id_hex(run_id)},
               {"account_id", atlas::id_hex(id)},
-              {"account_scope", "FUTURES"},
+              {"account_scope", scope_},
               {"config_hash", atlas::hash_hex({config_hash})},
               {"cut",
                {{"session_id", atlas::id_hex(cut.session_id)},

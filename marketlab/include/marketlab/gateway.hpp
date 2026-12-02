@@ -10,6 +10,8 @@
 #include <map>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace marketlab {
@@ -27,7 +29,7 @@ struct GatewayConfig {
 
 using Frames = std::vector<std::vector<std::uint8_t>>;
 
-// One market-segment order-entry endpoint on the shared LAB v1 wire (spec §9.6,
+// The session half of one order-entry endpoint on the shared LAB v1 wire (spec §9.6,
 // docs/specs/01b-shared-contracts.md §7). Transport independent: feed it complete frames and clock
 // ticks, send back what it returns, and close the transport when must_close() is set. Single owner.
 //
@@ -36,14 +38,15 @@ using Frames = std::vector<std::vector<std::uint8_t>>;
 // is a duplicate delivery and is ignored; different bytes are an integrity fault. A gap is rejected
 // and nothing past it is admitted. One session per endpoint and run: reconnects must resume it.
 //
-// The catalog permits only IOC orders on the instruments matched here, so every accepted order is
-// terminal when its command completes and client orders never rest.
-// shortcut: no resting client orders, UDS or RFQ yet; the unsupported
-// requests are rejected explicitly.
-class SegmentGateway {
+// Orders and cancels are the subclass's: SegmentGateway for futures, BrokerGateway for the fund.
+// shortcut: no UDS or RFQ yet; they are rejected explicitly.
+class Gateway {
 public:
-  SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-                 SegmentEngine &engine, std::shared_ptr<FuturesAccount> account);
+  Gateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
+          std::shared_ptr<Account> account, std::string_view capabilities);
+  virtual ~Gateway() = default;
+  Gateway(const Gateway &) = delete;
+  Gateway &operator=(const Gateway &) = delete;
 
   // `observed`: when the frame arrived, if it then waited for its turn; only the g0 stage uses it.
   Frames on_frame(std::span<const std::uint8_t> frame, SimTime now,
@@ -51,9 +54,10 @@ public:
   Frames on_timer(SimTime now); // heartbeats and missed-heartbeat disconnect
   void on_disconnect();
 
-  // Call once the trades of the last frame are published: `cut` ends their market-data event.
-  // Returns one PublicationFence per order that traded. The client may clear consumed-liquidity
-  // holds only after committing public data through the cut, never on the fence alone.
+  // Call once all trades so far are published: `cut` ends their market-data event. Returns one
+  // PublicationFence per order that traded and has become terminal. The client may clear
+  // consumed-liquidity holds only after committing public data through the cut, never on the fence
+  // alone.
   Frames fence(const atlas::wire::ChannelCut &cut);
 
   // Optional stage recording; `trace` must outlive the gateway.
@@ -70,7 +74,7 @@ public:
   // Hash chain over every frame produced, to compare a replay with its live run.
   const atlas::wire::Hash &output_digest() const { return digest_; }
 
-private:
+protected:
   class TokenBucket {
   public:
     TokenBucket(std::int64_t per_second, std::int64_t burst);
@@ -93,29 +97,33 @@ private:
   std::vector<std::uint8_t> order_report(const ClientOrder &order,
                                          std::optional<std::uint64_t> command_seq,
                                          std::optional<atlas::wire::Id> request);
-  std::vector<std::uint8_t> execution(const ClientOrder &order, const atlas::InstrumentSpec &spec,
-                                      const Execution &e, std::int64_t fee_change);
+  // Post an execution to the account and report it.
+  std::vector<std::uint8_t> post(const atlas::wire::EconomicGroup &group, std::int64_t fee_change);
+  // The catalog instrument of a new order, or null after refusing it for a reason that holds on
+  // every endpoint: unknown, elsewhere, stale or with a time in force it does not permit.
+  const atlas::InstrumentSpec *order_instrument(std::uint64_t seq, const atlas::wire::NewOrder &m,
+                                                Frames &out);
+  // Whether this child ID is already known; if so, answers the duplicate or conflicting order.
+  bool known_child(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out);
+  ClientOrder &accept(std::uint64_t seq, const atlas::wire::NewOrder &m,
+                      const atlas::InstrumentSpec &spec);
+  // The order just became terminal in the report sent last: fence its trades, if any.
+  void terminal(const ClientOrder &order);
   const ClientOrder *find_order(const atlas::wire::Id &child) const; // this endpoint's only
   atlas::wire::Id next_id();
   std::int64_t cumulative_fee(const atlas::InstrumentSpec &spec, std::uint64_t quantity) const;
-  // Leg prices of a direct strategy trade, in leg order, by the strategy's allocation policy.
-  std::vector<atlas::Rational> direct_leg_prices(const atlas::InstrumentSpec &spec,
-                                                 const atlas::Rational &price) const;
-  // Last trade, else midpoint, else the frozen reference.
-  atlas::Rational anchor_price(const atlas::InstrumentSpec &leg) const;
-
   void stage(atlas::wire::StageCode stage, std::string rejected = {}); // of the traced order
   void handle_connect(const atlas::wire::GatewayFrame &f, Frames &out);
-  void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out);
-  void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out);
+  virtual void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out) = 0;
+  virtual void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out) = 0;
   void handle(std::uint64_t seq, const atlas::wire::OrderStatus &m, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::ReplayReports &m, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::AccountSnapshotRequest &m, Frames &out);
 
   GatewayConfig config_;
   std::shared_ptr<const atlas::Catalog> catalog_;
-  SegmentEngine &engine_;
-  std::shared_ptr<FuturesAccount> account_;
+  std::shared_ptr<Account> account_;
+  std::string capabilities_;
   TokenBucket new_order_credits_, control_credits_;
   atlas::wire::Hash digest_{};
   bool connected_ = false, must_close_ = false;
@@ -135,6 +143,29 @@ private:
   StageTrace *trace_ = nullptr;
   // The order in the frame being handled, and its latest trace stage.
   std::optional<std::pair<atlas::wire::NewOrder, atlas::wire::Id>> traced_;
+};
+
+// One futures market segment. The catalog permits only IOC orders on the instruments matched here,
+// so every accepted order is terminal when its command completes and client orders never rest.
+class SegmentGateway : public Gateway {
+public:
+  SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
+                 SegmentEngine &engine, std::shared_ptr<FuturesAccount> account);
+
+private:
+  using Gateway::handle;
+  void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out) override;
+  void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out) override;
+  std::vector<std::uint8_t> execution(const ClientOrder &order, const atlas::InstrumentSpec &spec,
+                                      const Execution &e, std::int64_t fee_change);
+  // Leg prices of a direct strategy trade, in leg order, by the strategy's allocation policy.
+  std::vector<atlas::Rational> direct_leg_prices(const atlas::InstrumentSpec &spec,
+                                                 const atlas::Rational &price) const;
+  // Last trade, else midpoint, else the frozen reference.
+  atlas::Rational anchor_price(const atlas::InstrumentSpec &leg) const;
+
+  SegmentEngine &engine_;
+  std::shared_ptr<FuturesAccount> futures_;
 };
 
 } // namespace marketlab

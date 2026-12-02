@@ -84,16 +84,18 @@ struct Live {
   Live(const std::filesystem::path &file, Scenario scenario)
       : exchange(shared(), kBundle, scenario.generator.seed, false, std::move(scenario)),
         journal(file, exchange.identity()), kernel(io, {}, clock, &journal) {
-    for (auto &[id, e] : exchange.endpoints()) {
+    for (auto &[id, e] : exchange.endpoints())
       e.feed = [this](const Packets &p) { packets.insert(packets.end(), p.begin(), p.end()); };
+    for (const std::uint32_t id : {1u, 2u, 5u}) {
       auto &s = servers[id] =
           std::make_unique<SegmentServer>(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0),
-                                          e.segment.gateway, clock, 20ms);
-      s->admit_through([this, id = id](InputKind kind, auto bytes, auto apply) {
+                                          exchange.gateway(id), clock, 20ms);
+      s->admit_through([this, id](InputKind kind, auto bytes, auto apply) {
         kernel.admit(kind, id, std::move(bytes), std::move(apply));
       });
-      s->on_event([this, id = id] { return exchange.committed(id); });
+      s->on_event([this, id] { return exchange.committed(id); });
     }
+    exchange.broker().reports = [this](const Frames &f) { servers.at(5)->push(f); };
     exchange.start(kernel, clock);
     for (auto &[id, s] : servers)
       s->start();
@@ -403,6 +405,51 @@ void pooled_matching_over_tcp() {
   std::filesystem::remove(path);
 }
 
+// A fund order works across quote changes, and its fills reach the client unasked.
+void broker_over_tcp() {
+  const auto path = temp("marketlab_broker_scenario.json");
+  std::ofstream(path) << R"({"schema_version":"marketlab-scenario/1","events":[
+    {"time_ns":"0","type":"PLACE","ref":"a","instrument":"LAB:OIL_FUND","side":"SELL",
+     "price":"25.01","quantity":"1500","tif":"DAY"},
+    {"time_ns":"1500000000","type":"PLACE","ref":"b","instrument":"LAB:OIL_FUND","side":"SELL",
+     "price":"25","quantity":"700","tif":"DAY"},
+    {"time_ns":"2000000000","type":"STATE","instrument":"LAB:OIL_FUND","state":"CLOSED"}]})";
+  const Scenario script = load_scenario(path, *catalog());
+  const auto file = temp("marketlab_broker_test.journal");
+  Live live(file, script);
+  Socket c(live, 5);
+  c.write(c.connect());
+  body<wire::SessionReady>(c.recv());
+  auto o = order(1, "LAB:OIL_FUND", Side::Buy, 2'501, 3'000);
+  o.tif = 2;
+  body<wire::OrderReport>(c.ask(o));
+  assert(group(c.recv()).target_quantity == 1'500);
+  assert(body<wire::OrderReport>(c.recv()).state.lifecycle == 2);
+  const auto better = group(c.recv()); // unsolicited
+  assert(better.target_quantity == 700 && better.target_price == atlas::Rational::make(25).value());
+  const auto end = body<wire::OrderReport>(c.recv());
+  assert(end.state.filled == 2'200 && end.state.lifecycle == 3 &&
+         *end.state.terminal_reason ==
+             static_cast<std::uint16_t>(wire::TerminalReasonCode::day_expired_value));
+  assert(body<wire::PublicationFence>(c.recv()).fence.watermarks.value.at(0).channel_id == 1);
+  const std::string digests = live.finish();
+  const auto fund = instrument(*catalog(), "LAB:OIL_FUND").id.bytes();
+  std::vector<std::uint64_t> trades;
+  for (const auto &p : live.packets) {
+    const auto packet = wire::decode_market(p);
+    assert(packet);
+    for (const auto &m : packet.frame->messages)
+      if (const auto *t = std::get_if<wire::Trade>(&m.payload); t && t->instrument_id == fund) {
+        assert(t->quantity_domain == 2); // share steps
+        trades.push_back(t->quantity);
+      }
+  }
+  assert((trades == std::vector<std::uint64_t>{1'500, 700}));
+  assert(replayed(file, script) == digests);
+  std::filesystem::remove(file);
+  std::filesystem::remove(path);
+}
+
 void bad_scenarios() {
   const auto path = temp("marketlab_bad_scenario.json");
   const auto refused = [&](const std::string &events, const std::string &extra = "") {
@@ -450,5 +497,6 @@ int main() {
   background_run_over_tcp();
   families_over_tcp();
   pooled_matching_over_tcp();
+  broker_over_tcp();
   std::puts("exchange_test: all passed");
 }

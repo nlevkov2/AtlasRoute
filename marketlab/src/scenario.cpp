@@ -131,6 +131,8 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
       if (a == kAlgorithms.end())
         fail("matching/" + m.key() + " is not a matching algorithm");
       const auto &spec = find_instrument(m.key(), "matching");
+      if (spec.kind == atlas::InstrumentKind::fund)
+        fail("matching does not apply to a fund");
       const auto loaded = engine_instruments(catalog, spec.endpoint.value());
       if (std::none_of(loaded.begin(), loaded.end(),
                        [&](const auto &i) { return i.id == local_id(spec.id); }))
