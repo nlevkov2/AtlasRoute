@@ -85,9 +85,11 @@ inline wire::NewOrder order(std::uint64_t child, const char *alias, Side side, P
           price};
 }
 
-inline std::unique_ptr<Segment> segment(std::uint32_t endpoint, GatewayConfig config) {
+inline std::unique_ptr<Segment>
+segment(std::uint32_t endpoint, GatewayConfig config,
+        std::shared_ptr<FuturesAccount> account = make_account(shared())) {
   config.endpoint = endpoint;
-  return std::make_unique<Segment>(std::move(config), catalog());
+  return std::make_unique<Segment>(std::move(config), catalog(), std::move(account));
 }
 inline std::unique_ptr<Segment> segment(std::uint32_t endpoint) {
   return segment(endpoint, gateway_config(shared(), endpoint));

@@ -29,9 +29,10 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
 
 // One segment: its matching engine and gateway. Not movable: the gateway references the engine.
 struct Segment {
-  Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog)
+  Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
+          std::shared_ptr<FuturesAccount> account)
       : engine(engine_instruments(*catalog, config.endpoint)),
-        gateway(std::move(config), std::move(catalog), engine) {}
+        gateway(std::move(config), std::move(catalog), engine, std::move(account)) {}
   Segment(const Segment &) = delete;
   Segment &operator=(const Segment &) = delete;
 
@@ -43,6 +44,9 @@ struct Segment {
 // artifact of the shared bundle and the CATALOG artifact of the foundation bundle.
 atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle);
 atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
+
+// The run's futures account with the manifest's authoritative cash; share it between segments.
+std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle);
 
 // Publisher for an endpoint's manifest channel. `definitions` comes from load_definitions().
 std::unique_ptr<MarketDataPublisher>

@@ -240,6 +240,27 @@ void rebuild_and_snapshot_recovery() {
   assert(late.packet == first.packet && late.levels == first.levels && first.trades > 100);
 }
 
+// Private fill first, then public data, then a fence naming exactly the event with its trades.
+void fence_covers_the_order_trades() {
+  Market m(kEnergy);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  Client c{kEnergy};
+  m.segment->gateway.on_frame(c.connect(), 0);
+  rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
+  rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
+  ref.apply_all(m.md->publish());
+  m.segment->gateway.on_frame(c.frame(order(1, "LAB:SP:LAB", Side::Buy, 202, 2)), 0);
+  const auto event = m.md->publish();
+  const auto f = body<wire::PublicationFence>(m.segment->gateway.fence(m.md->cut())[0]);
+  const auto &mark = f.fence.watermarks.value.at(0);
+  ref.apply_all(event);
+  assert(ref.trades == 3 && ref.levels.empty()); // everything the order consumed
+  assert(mark.event_ordinal == ref.event && mark.packet_sequence == ref.packet);
+  const auto last = datagram(event.back()).messages.at(mark.message_ordinal).payload;
+  assert(std::holds_alternative<wire::EventEnd>(last));
+}
+
 void recovery_requests() {
   Market m(kEquity);
   const auto rejected = [&](const Packets &p) {
@@ -335,6 +356,7 @@ int main() {
   implied_trade_is_one_event_on_three_books();
   depth_is_the_best_ten_levels();
   rebuild_and_snapshot_recovery();
+  fence_covers_the_order_trades();
   recovery_requests();
   ab_feed_over_udp();
   recovery_over_tcp();

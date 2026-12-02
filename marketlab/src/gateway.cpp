@@ -13,8 +13,8 @@ using wire::ReasonCode;
 namespace {
 constexpr std::int64_t kNs = 1'000'000'000;
 constexpr std::size_t kHeaderBytes = 44;
-constexpr std::size_t kMaxOrders =
-    65'536; // accepted_child_capacity in scenarios/shared/limits.json
+// admitted_recovery_bytes in scenarios/shared/limits.json
+constexpr std::size_t kMaxSnapshot = 1'048'576, kSnapshotChunk = 60'000;
 
 wire::Hash hash_of(std::span<const std::uint8_t> bytes) {
   return atlas::sha256({reinterpret_cast<const char *>(bytes.data()), bytes.size()}).bytes;
@@ -58,11 +58,12 @@ bool SegmentGateway::TokenBucket::take(SimTime now) {
 }
 
 SegmentGateway::SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-                               SegmentEngine &engine)
+                               SegmentEngine &engine, std::shared_ptr<FuturesAccount> account)
     : config_(std::move(config)), catalog_(std::move(catalog)), engine_(engine),
+      account_(std::move(account)),
       new_order_credits_(config_.limits.new_rate, config_.limits.new_burst),
       control_credits_(config_.limits.control_rate, config_.limits.control_burst) {
-  if (!catalog_ || config_.endpoint == 0 || config_.producer_prefix == 0 ||
+  if (!catalog_ || !account_ || config_.endpoint == 0 || config_.producer_prefix == 0 ||
       config_.limits.heartbeat_interval_ns == 0 || config_.limits.missed_intervals == 0 ||
       config_.limits.retained_reports == 0 || config_.limits.replay_max_records == 0)
     throw std::invalid_argument("GatewayConfig: missing catalog, identity or limits");
@@ -80,7 +81,8 @@ std::vector<std::uint8_t> SegmentGateway::send(wire::GatewayPayload payload) {
   const wire::GatewayFrame frame{config_.run_id, 1, ready ? 0 : ++last_outbound_, config_.endpoint,
                                  std::move(payload)};
   auto bytes = must(wire::encode(frame), "gateway produced an invalid frame");
-  if (type >= 8 && type != 12) { // reports; ReplayBatch itself is never replayed
+  // Reports. Replay batches and account snapshots are answered afresh, never replayed.
+  if (type >= 8 && type != 12 && type != 20) {
     last_report_ = last_outbound_;
     retained_.push_back(
         {last_outbound_,
@@ -132,7 +134,8 @@ std::int64_t SegmentGateway::cumulative_fee(const atlas::InstrumentSpec &spec,
 std::vector<std::uint8_t> SegmentGateway::order_report(const ClientOrder &o,
                                                        std::optional<std::uint64_t> command_seq,
                                                        std::optional<wire::Id> request) {
-  return send(wire::OrderReport{next_id(), o.request.child_id, request, command_seq, o.state, {}});
+  return send(
+      wire::OrderReport{next_id(), o.request.child_id, request, command_seq, o.state, o.fence});
 }
 
 atlas::Rational SegmentGateway::anchor_price(const atlas::InstrumentSpec &leg) const {
@@ -151,7 +154,7 @@ atlas::Rational SegmentGateway::anchor_price(const atlas::InstrumentSpec &leg) c
 
 std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
                                                     const atlas::InstrumentSpec &spec,
-                                                    const Execution &e) {
+                                                    const Execution &e, std::int64_t fee_change) {
   const std::int64_t signed_qty =
       o.request.side == code(wire::SideCode::buy_value) ? e.qty : -e.qty;
   const std::uint32_t policy =
@@ -205,6 +208,7 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
   }
 
   const auto body = must(wire::encode(g), "economic group");
+  account_->post(g, {spec.currency.value(), fee_change});
   if (body.size() > 60'000)
     throw std::logic_error("economic group needs fragmentation"); // unreachable with two legs
   return send(wire::ExecutionFragment{
@@ -274,9 +278,6 @@ Frames SegmentGateway::on_frame(std::span<const std::uint8_t> frame, SimTime now
           } else {
             handle(f.wire_sequence, m, out);
           }
-        } else if constexpr (std::is_same_v<M, wire::AccountSnapshotRequest>) {
-          out.push_back(send(wire::RecoveryRequired{
-              m.request_id, code(ReasonCode::recovery_incomplete_value), {}}));
         } else if constexpr (std::is_same_v<M, wire::CreateUDS> || std::is_same_v<M, wire::RFQ>) {
           out.push_back(reject(ReasonCode::unsupported_definition_value,
                                "not supported by this build", f.wire_sequence, m.request_id));
@@ -317,9 +318,7 @@ void SegmentGateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
   connected_ = true;
   last_inbound_ = now_;
   static constexpr std::string_view kCapabilities = "marketlab-v1:IOC:OUTRIGHT,SP";
-  const wire::Id account =
-      must(atlas::CommandId::generated(config_.producer_prefix, 1ULL << 48), "account ID").bytes();
-  out.push_back(send(wire::SessionReady{*session_id_, account, next_inbound_, last_report_,
+  out.push_back(send(wire::SessionReady{*session_id_, account_->id, next_inbound_, last_report_,
                                         catalog_->definitions().epoch.value(),
                                         atlas::sha256(kCapabilities).bytes, config_.limits}));
 }
@@ -328,8 +327,8 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   auto refuse = [&](ReasonCode r, const char *why) {
     out.push_back(reject(r, why, seq, m.request_id, m.child_id));
   };
-  if (const auto existing = orders_.find(m.child_id); existing != orders_.end()) {
-    if (same_order(existing->second.request, m))
+  if (const auto existing = account_->orders.find(m.child_id); existing != account_->orders.end()) {
+    if (existing->second.endpoint == config_.endpoint && same_order(existing->second.request, m))
       out.push_back(order_report(existing->second, seq, m.request_id)); // idempotent duplicate
     else
       refuse(ReasonCode::integrity_fault_value, "child ID reused with different terms");
@@ -366,11 +365,11 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   }
   if (!wire::validate_order(m, config_.endpoint, *catalog_))
     return refuse(ReasonCode::invalid_request_value, "order fails the shared contract");
-  if (orders_.size() >= kMaxOrders)
-    return refuse(ReasonCode::capacity_exceeded_value, "accepted order capacity reached");
+  if (!account_->admits(m.quantity))
+    return refuse(ReasonCode::capacity_exceeded_value, "account capacity reached");
 
   const wire::MoneyRecord no_fee{spec->currency.value(), 0};
-  ClientOrder &o = orders_[m.child_id];
+  ClientOrder &o = account_->orders[m.child_id];
   o = {m,
        seq,
        {m.quantity,
@@ -379,7 +378,10 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
         static_cast<std::uint8_t>(wire::GatewayLifecycleCode::accepted_value),
         {},
         static_cast<std::uint8_t>(wire::CancellationCode::none_value),
-        no_fee}};
+        no_fee},
+       config_.endpoint,
+       *session_id_,
+       {}};
   out.push_back(order_report(o, seq, m.request_id));
 
   const EngineResult r = engine_.submit(local_id(spec->id), request);
@@ -388,8 +390,9 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   for (const Execution &e : r.executions) {
     o.state.filled += static_cast<std::uint64_t>(e.qty);
     o.state.leaves = o.state.original - o.state.filled;
-    o.state.cumulative_fee.amount = cumulative_fee(*spec, o.state.filled);
-    out.push_back(execution(o, *spec, e));
+    const std::int64_t fee = cumulative_fee(*spec, o.state.filled);
+    out.push_back(execution(o, *spec, e, fee - o.state.cumulative_fee.amount));
+    o.state.cumulative_fee.amount = fee;
   }
   o.state.leaves = 0;
   o.state.lifecycle = static_cast<std::uint8_t>(wire::GatewayLifecycleCode::terminal_value);
@@ -397,11 +400,13 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
       code(r.cancelled > 0 ? wire::TerminalReasonCode::ioc_remainder_cancelled_value
                            : wire::TerminalReasonCode::filled_value);
   out.push_back(order_report(o, seq, m.request_id));
+  if (o.state.filled > 0)
+    unfenced_.emplace_back(m.child_id, last_outbound_);
 }
 
 void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames &out) {
   // IOC orders are terminal before any cancel can arrive.
-  const bool known = orders_.contains(m.child_id);
+  const bool known = find_order(m.child_id) != nullptr;
   out.push_back(reject(known ? ReasonCode::cancel_rejected_value : ReasonCode::unknown_child_value,
                        known ? "order already terminal" : "unknown order", seq, m.request_id,
                        m.child_id));
@@ -409,12 +414,13 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frame
 
 void SegmentGateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frames &out) {
   if (!m.child_id) {
-    for (const auto &[child, o] : orders_)
-      out.push_back(order_report(o, o.command_seq, m.request_id));
-    if (!orders_.empty())
+    for (const auto &[child, o] : account_->orders)
+      if (o.endpoint == config_.endpoint)
+        out.push_back(order_report(o, o.command_seq, m.request_id));
+    if (!out.empty())
       return;
-  } else if (const auto it = orders_.find(*m.child_id); it != orders_.end()) {
-    out.push_back(order_report(it->second, it->second.command_seq, m.request_id));
+  } else if (const ClientOrder *o = find_order(*m.child_id)) {
+    out.push_back(order_report(*o, o->command_seq, m.request_id));
     return;
   }
   out.push_back(
@@ -445,6 +451,48 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Fra
                          seq, m.request_id));
   else
     out.push_back(send(std::move(batch)));
+}
+
+void SegmentGateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, Frames &out) {
+  if (m.after_report_seq && *m.after_report_seq > last_report_) {
+    out.push_back(reject(ReasonCode::invalid_request_value, "requested report is in the future",
+                         seq, m.request_id));
+    return;
+  }
+  const wire::RecoveryCut cut{*session_id_, 1, seq, last_report_, account_->revision()};
+  const std::string json = account_->snapshot_json(config_.run_id, config_.config_hash, cut);
+  if (json.size() > kMaxSnapshot) {
+    // shortcut: about 1,000 orders per run fit; raise the admitted recovery bytes for longer runs.
+    out.push_back(
+        send(wire::RecoveryRequired{m.request_id, code(ReasonCode::capacity_exceeded_value), {}}));
+    return;
+  }
+  const wire::Id id = next_id();
+  const wire::Hash whole = atlas::sha256(json).bytes;
+  const auto count =
+      static_cast<std::uint16_t>((json.size() + kSnapshotChunk - 1) / kSnapshotChunk);
+  for (std::uint16_t k = 0; k < count; ++k) {
+    const std::string part = json.substr(k * kSnapshotChunk, kSnapshotChunk);
+    out.push_back(send(wire::RecoverySnapshotChunk{
+        m.request_id, id, cut, k, count, whole, {{part.begin(), part.end()}}}));
+  }
+}
+
+const ClientOrder *SegmentGateway::find_order(const wire::Id &child) const {
+  const auto it = account_->orders.find(child);
+  return it != account_->orders.end() && it->second.endpoint == config_.endpoint ? &it->second
+                                                                                 : nullptr;
+}
+
+Frames SegmentGateway::fence(const wire::ChannelCut &cut) {
+  Frames out;
+  for (const auto &[child, report] : unfenced_) {
+    auto &order = account_->orders.at(child);
+    order.fence = wire::Fence{next_id(), {{cut}}};
+    out.push_back(send(wire::PublicationFence{child, report, *order.fence}));
+  }
+  unfenced_.clear();
+  return out;
 }
 
 Frames SegmentGateway::on_timer(SimTime now) {

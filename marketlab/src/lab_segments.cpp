@@ -94,6 +94,15 @@ atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle) {
   return artifact_hash(bundle.foundation->artifacts, "CATALOG");
 }
 
+std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle) {
+  const auto &start = bundle.configuration.authoritative;
+  if (!start.positions.empty())
+    throw std::invalid_argument("seeded starting positions are not supported");
+  const auto id = atlas::CommandId::generated(market_prefix(bundle.configuration), 1ULL << 48);
+  return std::make_shared<FuturesAccount>(id.value().bytes(), start.futures_cash.unit.value(),
+                                          start.futures_cash.coefficient);
+}
+
 const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,
                                              std::uint32_t segment) {
   for (const auto &c : bundle.configuration.channels)

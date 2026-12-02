@@ -30,8 +30,9 @@ asio::ip::address address(const atlas::EndpointBinding &b) {
 struct Endpoint {
   Endpoint(asio::io_context &io, const atlas::SharedContractBundle &shared, std::uint32_t id,
            const std::map<std::string, std::string> &definitions, unsigned short offset,
-           std::uint64_t seed, const SegmentServer::Clock &clock)
-      : segment(gateway_config(shared, id), shared.foundation->catalog),
+           std::shared_ptr<FuturesAccount> account, std::uint64_t seed,
+           const SegmentServer::Clock &clock)
+      : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account)),
         publisher(make_publisher(shared, id, segment.engine, definitions)) {
     const auto port = [offset](const atlas::EndpointBinding &b) {
       return static_cast<unsigned short>(b.port + offset);
@@ -108,8 +109,9 @@ int main(int argc, char **argv) {
 
     asio::io_context io;
     asio::signal_set signals(io, SIGINT, SIGTERM); // before ports open, so no signal is missed
-    Endpoint energy(io, shared, cl1.endpoint.value(), definitions, offset, seed, clock);
-    Endpoint equity(io, shared, es.endpoint.value(), definitions, offset, seed, clock);
+    const auto account = make_account(shared);
+    Endpoint energy(io, shared, cl1.endpoint.value(), definitions, offset, account, seed, clock);
+    Endpoint equity(io, shared, es.endpoint.value(), definitions, offset, account, seed, clock);
     const auto publish = [&] {
       energy.publish();
       equity.publish();
@@ -161,7 +163,10 @@ int main(int argc, char **argv) {
 
     for (Endpoint *e : {&energy, &equity}) {
       e->feed->send(e->publisher->open());
-      e->server->on_event(publish);
+      e->server->on_event([&publish, e] { // publish first, so the fence names an existing event
+        publish();
+        return e->segment.gateway.fence(e->publisher->cut());
+      });
       e->server->start();
       e->recovery->start();
     }

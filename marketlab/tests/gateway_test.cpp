@@ -1,6 +1,8 @@
 // Assert-based self-checks for the segment gateway on the shared LAB v1 wire. Exit 0 = pass.
 #include "gateway_client.hpp"
 
+#include <nlohmann/json.hpp>
+
 using namespace marketlab;
 using namespace marketlab::test;
 using wire::ReasonCode;
@@ -174,8 +176,6 @@ void order_rejections_and_idempotency() {
          code(ReasonCode::unknown_child_value));
   assert(reason(only(s->gateway.on_frame(c.frame(wire::RFQ{id(5), good.instrument_id}), 0),
                      1)[0]) == code(ReasonCode::unsupported_definition_value));
-  body<wire::RecoveryRequired>(
-      only(s->gateway.on_frame(c.frame(wire::AccountSnapshotRequest{id(6), {}}), 0), 1)[0]);
 }
 
 void sequencing() {
@@ -262,6 +262,122 @@ void heartbeats() {
   s->gateway.on_timer(5 * kSec); // three missed intervals
   assert(!s->gateway.connected());
 }
+
+// Reassemble and validate an account snapshot exactly as an engine would.
+nlohmann::json account_snapshot(const Frames &frames) {
+  wire::ChunkAssembly assembly(32, 1'048'576); // admitted bounds in scenarios/shared/limits.json
+  wire::RecoveryCut cut;
+  for (const auto &f : frames) {
+    const auto c = body<wire::RecoverySnapshotChunk>(f);
+    assert(
+        assembly.add(c.snapshot_id, c.chunk_index, c.chunk_count, c.total_hash, c.content.value));
+    cut = c.cut;
+  }
+  const auto whole = assembly.complete();
+  assert(whole);
+  const auto json =
+      wire::validate_account_snapshot(whole.value(), shared().configuration.run.bytes(), cut);
+  assert(json);
+  return nlohmann::json::parse(json.value());
+}
+
+void publication_fences() {
+  auto s = segment(kEquity);
+  Client c{kEquity};
+  login(s->gateway, c);
+  const wire::ChannelCut cut{kEquity, 1, 7, 2, 3};
+  only(s->gateway.on_frame(c.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 1)), 0), 2);
+  assert(s->gateway.fence(cut).empty()); // no trade, nothing public to wait for
+
+  rest(*s, "LAB:ES:DEC26", Side::Sell, 700'000, 1);
+  const auto filled =
+      only(s->gateway.on_frame(c.frame(order(2, "LAB:ES:DEC26", Side::Buy, 700'000, 1)), 0), 3);
+  assert(!body<wire::OrderReport>(filled[2]).publication_fence); // not public yet
+  const auto sent = only(s->gateway.fence(cut), 1);
+  const auto f = body<wire::PublicationFence>(sent[0]);
+  assert(f.child_id == id(2) && f.terminal_report_seq == decode(filled[2]).wire_sequence);
+  assert(f.fence.watermarks.value.size() == 1 && f.fence.watermarks.value[0].packet_sequence == 7);
+  assert(s->gateway.fence(cut).empty()); // once only
+
+  const auto status = body<wire::OrderReport>(
+      only(s->gateway.on_frame(c.frame(wire::OrderStatus{id(4), id(2)}), 0), 1)[0]);
+  assert(status.publication_fence->fence_id == f.fence.fence_id);
+  const std::uint64_t seq = decode(sent[0]).wire_sequence; // fences are replayable reports
+  const auto batch = body<wire::ReplayBatch>(
+      only(s->gateway.on_frame(c.frame(wire::ReplayReports{id(7), seq, seq, 1}), 0), 1)[0]);
+  assert(batch.records.value[0].type == 14);
+}
+
+void account_snapshots_cover_both_endpoints() {
+  const auto account = make_account(shared());
+  auto energy = segment(kEnergy, gateway_config(shared(), kEnergy), account);
+  auto equity = segment(kEquity, gateway_config(shared(), kEquity), account);
+  Client cl{kEnergy}, es{kEquity};
+  login(energy->gateway, cl);
+  login(equity->gateway, es);
+  const auto snapshot = [](Segment &s, Client &c) {
+    return account_snapshot(
+        s.gateway.on_frame(c.frame(wire::AccountSnapshotRequest{id(6), {}}), 0));
+  };
+  auto j = snapshot(*equity, es);
+  assert(j["children"].empty() && j["positions"].empty() &&
+         j["balances"][0]["amount"] == "1000000");
+  assert(j["cut"]["account_revision"] == "1");
+
+  rest(*energy, "LAB:SP:LAB", Side::Sell, 200, 2);
+  rest(*equity, "LAB:ES:DEC26", Side::Sell, 700'000, 1);
+  energy->gateway.on_frame(cl.frame(order(2, "LAB:SP:LAB", Side::Buy, 200, 2)), 0);
+  energy->gateway.fence({kEnergy, 1, 5, 0, 2});
+  const auto fill =
+      equity->gateway.on_frame(es.frame(order(1, "LAB:ES:DEC26", Side::Buy, 700'000, 3)), 0);
+  j = snapshot(*equity, es);
+  assert(j["children"].size() == 2 && j["executions"].size() == 2);
+  const auto &first = j["children"][0]["state"], &second = j["children"][1]["state"];
+  assert(first["endpoint_id"] == 2 && first["filled_quantity"] == "1" &&
+         first["terminal_reason"] == "IOC_REMAINDER_CANCELLED");
+  assert(second["endpoint_id"] == 1 && second.contains("publication_fence"));
+  assert(j["positions"].size() == 3 && j["cumulative_fees"][0]["amount"] == "3"); // ES and two legs
+  assert(j["balances"][0]["amount"] == "999997" && j["cut"]["account_revision"] == "3");
+  assert(j["cut"]["included_report_seq"] == std::to_string(decode(fill.back()).wire_sequence));
+
+  rest(*equity, "LAB:ES:DEC26", Side::Buy, 699'975, 1);
+  equity->gateway.on_frame(es.frame(order(3, "LAB:ES:DEC26", Side::Sell, 699'975, 1)), 0);
+  assert(snapshot(*equity, es)["positions"].size() == 2); // a flat position disappears
+
+  // Child IDs are run-wide: the other endpoint can neither reuse nor read one.
+  assert(reason(equity->gateway.on_frame(es.frame(order(2, "LAB:ES:DEC26", Side::Buy, 700'000, 1)),
+                                         0)[0]) == code(ReasonCode::integrity_fault_value));
+  assert(reason(equity->gateway.on_frame(es.frame(wire::OrderStatus{id(4), id(2)}), 0)[0]) ==
+         code(ReasonCode::unknown_child_value));
+  assert(reason(equity->gateway.on_frame(es.frame(wire::AccountSnapshotRequest{id(6), 999}),
+                                         0)[0]) == code(ReasonCode::invalid_request_value));
+}
+
+void large_account_snapshots() {
+  auto s = segment(kEquity);
+  Client c{kEquity};
+  login(s->gateway, c);
+  SimTime now = 0;
+  const auto fill_to = [&](std::uint64_t last) {
+    static std::uint64_t child = 1;
+    for (; child <= last; ++child)
+      only(s->gateway.on_frame(c.frame(order(child, "LAB:ES:DEC26", Side::Buy, 700'000, 1)),
+                               now += kSec / 1000),
+           2);
+  };
+  const auto request = [&] {
+    return s->gateway.on_frame(c.frame(wire::AccountSnapshotRequest{id(6), {}}), now += kSec / 10);
+  };
+  fill_to(200);
+  const auto chunks = request();
+  assert(chunks.size() > 1 && account_snapshot(chunks)["children"].size() == 200);
+  const std::uint64_t last = decode(chunks.back()).wire_sequence; // chunks are never replayed
+  assert(reason(s->gateway.on_frame(c.frame(wire::ReplayReports{id(7), last, last, 1}), now)[0]) ==
+         code(ReasonCode::invalid_request_value));
+  fill_to(2'000);
+  assert(body<wire::RecoveryRequired>(only(request(), 1)[0]).reason ==
+         code(ReasonCode::capacity_exceeded_value)); // refused whole, never truncated
+}
 } // namespace
 
 int main() {
@@ -274,5 +390,8 @@ int main() {
   credits();
   replay_resume_and_retention();
   heartbeats();
+  publication_fences();
+  account_snapshots_cover_both_endpoints();
+  large_account_snapshots();
   std::puts("gateway_test: all passed");
 }

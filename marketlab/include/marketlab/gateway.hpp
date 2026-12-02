@@ -1,4 +1,5 @@
 #pragma once
+#include "marketlab/account.hpp"
 #include "marketlab/event_kernel.hpp"
 #include "marketlab/segment_engine.hpp"
 
@@ -36,16 +37,21 @@ using Frames = std::vector<std::vector<std::uint8_t>>;
 //
 // The catalog permits only IOC orders on the instruments matched here, so every accepted order is
 // terminal when its command completes and client orders never rest.
-// shortcut: no resting client orders, UDS, RFQ, account snapshots, publication fences or
-// gateway/OME timestamps yet; the unsupported requests are rejected explicitly.
+// shortcut: no resting client orders, UDS, RFQ or gateway/OME timestamps yet; the unsupported
+// requests are rejected explicitly.
 class SegmentGateway {
 public:
   SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-                 SegmentEngine &engine);
+                 SegmentEngine &engine, std::shared_ptr<FuturesAccount> account);
 
   Frames on_frame(std::span<const std::uint8_t> frame, SimTime now);
   Frames on_timer(SimTime now); // heartbeats and missed-heartbeat disconnect
   void on_disconnect();
+
+  // Call once the trades of the last frame are published: `cut` ends their market-data event.
+  // Returns one PublicationFence per order that traded. The client may clear consumed-liquidity
+  // holds only after committing public data through the cut, never on the fence alone.
+  Frames fence(const atlas::wire::ChannelCut &cut);
 
   bool connected() const { return connected_; }
   bool must_close() const { return must_close_; } // after sending what on_frame returned
@@ -64,12 +70,6 @@ private:
     SimTime last_ = 0;
   };
 
-  struct ClientOrder {
-    atlas::wire::NewOrder request;
-    std::uint64_t command_seq = 0;
-    atlas::wire::OrderState state;
-  };
-
   // Encode and sequence one frame; report types are retained for replay.
   std::vector<std::uint8_t> send(atlas::wire::GatewayPayload payload);
   std::vector<std::uint8_t> reject(atlas::wire::ReasonCode reason, std::string detail,
@@ -82,7 +82,8 @@ private:
                                          std::optional<std::uint64_t> command_seq,
                                          std::optional<atlas::wire::Id> request);
   std::vector<std::uint8_t> execution(const ClientOrder &order, const atlas::InstrumentSpec &spec,
-                                      const Execution &e);
+                                      const Execution &e, std::int64_t fee_change);
+  const ClientOrder *find_order(const atlas::wire::Id &child) const; // this endpoint's only
   atlas::wire::Id next_id();
   std::int64_t cumulative_fee(const atlas::InstrumentSpec &spec, std::uint64_t quantity) const;
   // Leg prices for a direct spread trade: first leg anchored, second solved from the quote.
@@ -93,10 +94,12 @@ private:
   void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::OrderStatus &m, Frames &out);
   void handle(std::uint64_t seq, const atlas::wire::ReplayReports &m, Frames &out);
+  void handle(std::uint64_t seq, const atlas::wire::AccountSnapshotRequest &m, Frames &out);
 
   GatewayConfig config_;
   std::shared_ptr<const atlas::Catalog> catalog_;
   SegmentEngine &engine_;
+  std::shared_ptr<FuturesAccount> account_;
   TokenBucket new_order_credits_, control_credits_;
   bool connected_ = false, must_close_ = false;
   SimTime now_ = 0, last_inbound_ = 0, last_send_ = 0;
@@ -105,8 +108,8 @@ private:
   std::uint64_t next_id_ = 1, next_heartbeat_ = 1;
   std::deque<atlas::wire::Hash> inbound_hashes_; // newest applied inbound frames, for duplicates
   std::deque<atlas::wire::OriginalReport> retained_;
-  std::uint64_t evicted_through_ = 0;             // highest report sequence no longer retained
-  std::map<atlas::wire::Id, ClientOrder> orders_; // by child ID
+  std::uint64_t evicted_through_ = 0; // highest report sequence no longer retained
+  std::vector<std::pair<atlas::wire::Id, std::uint64_t>> unfenced_; // child, terminal report
 };
 
 } // namespace marketlab
