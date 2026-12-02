@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <tuple>
 #include <unordered_set>
+#include <utility>
 
 namespace marketlab {
 
@@ -59,7 +60,8 @@ Shape shape(const Recipe &r) {
 }
 } // namespace
 
-SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth) {
+SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth,
+                             bool reverse_ties) {
   if (instruments.size() >= (1u << 16) - 1 || depth > 2)
     throw std::invalid_argument("SegmentEngine: too many instruments or unsupported depth");
   std::unordered_set<std::uint32_t> ids;
@@ -104,6 +106,8 @@ SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned
   std::size_t total = 0;
   for (std::size_t t = 0; t < slots_.size(); ++t) {
     check_and_order(t, outrights);
+    if (reverse_ties)
+      std::reverse(slots_[t].recipes.begin(), slots_[t].recipes.end());
     total += slots_[t].recipes.size();
   }
   if (total > kMaxRecipes)
@@ -328,7 +332,15 @@ TradingState SegmentEngine::state(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].state;
 }
 void SegmentEngine::set_state(std::uint32_t instrument, TradingState state) {
-  slots_[slot_of(instrument)].state = state;
+  const std::size_t t = slot_of(instrument);
+  const TradingState before = std::exchange(slots_[t].state, state);
+  if (state != TradingState::open || before == TradingState::open)
+    return;
+  uncross(t);
+  for (std::size_t s = 0; s < slots_.size(); ++s)
+    for (const Leg &leg : slots_[s].spec.legs)
+      if (leg.instrument == instrument)
+        uncross(s);
 }
 std::vector<std::uint32_t> SegmentEngine::instruments() const {
   std::vector<std::uint32_t> out;
@@ -374,13 +386,14 @@ bool SegmentEngine::book_bundle(const Slot &target, const Recipe &recipe, Side a
 }
 
 std::optional<SegmentEngine::Quote> SegmentEngine::best_quote(std::size_t target, Side aggressor,
-                                                              Qty qty) const {
+                                                              Qty qty, bool direct) const {
   const Slot &t = slots_[target];
   if (t.state != TradingState::open)
     return std::nullopt;
   std::optional<Quote> best;
-  if (const auto direct = aggressor == Side::Buy ? t.book.best_ask() : t.book.best_bid())
-    best = Quote{*direct, false, 0};
+  if (const auto own = aggressor == Side::Buy ? t.book.best_ask() : t.book.best_bid();
+      own && direct)
+    best = Quote{*own, false, 0};
   Bundle b;
   for (std::size_t r = 0; r < t.recipes.size(); ++r)
     if (t.recipes[r].quantum <= qty && book_bundle(t, t.recipes[r], aggressor, b) &&
@@ -547,6 +560,32 @@ Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price,
   if (filled == 0)
     throw std::logic_error("pooled level: no progress");
   return filled;
+}
+
+void SegmentEngine::uncross(std::size_t target) {
+  Slot &t = slots_[target];
+  if (t.state != TradingState::open)
+    return;
+  Transaction tx;
+  for (const Side side : {Side::Buy, Side::Sell})
+    for (bool traded = true; traded;) {
+      traded = false;
+      const auto price = side == Side::Buy ? t.book.best_bid() : t.book.best_ask();
+      if (!price)
+        break;
+      for (const AllocOrder &o : t.book.displayed_orders(side, *price)) {
+        const auto q = best_quote(target, side, o.qty, false);
+        if (!q || !crosses(q->price, *price, side))
+          continue; // a smaller order may be unable to take an indivisible bundle
+        const Qty filled = execute(target, q->recipe, side, o.qty, tx, true);
+        const Allocation own{o.handle, filled, AllocStage::Fifo};
+        t.book.apply(side, *price, {&own, 1});
+        traded = true;
+        break;
+      }
+    }
+  for (const auto &p : tx.prints)
+    slots_[p.slot].book.print_trade(p.print);
 }
 
 EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest &r) {

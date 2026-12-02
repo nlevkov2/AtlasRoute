@@ -149,6 +149,39 @@ void delayed_reports_and_forwarding_hold() {
   assert(timed(2) >= 145ms);
 }
 
+// A hold delays every frame equally: the second does not wait for the first to finish.
+void hold_is_a_pipeline() {
+  Run r(fault("200000000", R"("fault":"FORWARDING_HOLD","endpoint":"2","delay_ns":"300000000")"));
+  Socket es(r.live, 2);
+  login(es);
+  std::this_thread::sleep_for(400ms);
+  const auto begin = std::chrono::steady_clock::now();
+  for (std::uint64_t child = 1; child <= 4; ++child) {
+    es.write(es.frame(order(child, "LAB:MES:DEC26", Side::Buy, 700'000, 1)));
+    std::this_thread::sleep_for(50ms);
+  }
+  es.socket.shutdown(tcp::socket::shutdown_send); // frames already sent still apply first
+  int filled = 0;
+  while (filled < 4)
+    filled += std::holds_alternative<wire::ExecutionFragment>(decode(es.recv()).payload);
+  const auto took = std::chrono::steady_clock::now() - begin;
+  assert(took >= 440ms && took < 900ms); // one hold, not four
+}
+
+void duplicated_reports_are_recognizable() {
+  Run r(fault("200000000", R"("fault":"REPORT_DUPLICATE","endpoint":"2","count":"1")"));
+  Socket es(r.live, 2);
+  login(es);
+  std::this_thread::sleep_for(400ms);
+  es.write(es.frame(order(1, "LAB:MES:DEC26", Side::Buy, 700'000, 1)));
+  Frames got;
+  for (int k = 0; k < 7; ++k) // acceptance, fill and terminal twice, then one fence
+    got.push_back(es.recv());
+  for (std::size_t k = 0; k < 3; ++k)
+    assert(got[k] == got[k + 3]); // same sequence, same bytes, same execution
+  assert(body<wire::PublicationFence>(got[6]).child_id == id(1));
+}
+
 void held_frames_keep_their_order() {
   asio::io_context io;
   SimTime clock = 0;
@@ -283,6 +316,8 @@ int main() {
   one_segment_fails_while_the_other_trades();
   lost_and_cut_reports_are_replayed();
   delayed_reports_and_forwarding_hold();
+  hold_is_a_pipeline();
+  duplicated_reports_are_recognizable();
   feed_loss_and_truth();
   sealing();
   std::puts("faults_test: all passed");

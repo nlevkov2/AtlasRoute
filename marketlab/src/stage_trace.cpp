@@ -59,7 +59,7 @@ void StageTrace::append(wire::JournalPayload payload, wire::Id id, std::uint64_t
       });
 }
 
-wire::Id StageTrace::node(wire::StageCode stage, const wire::NewOrder &order,
+wire::Id StageTrace::node(wire::StageCode stage, const wire::Id &child, const wire::Id &request,
                           std::optional<wire::Id> cause, std::optional<wire::ChannelCut> cut,
                           std::string rejected, std::optional<SimTime> at) {
   // Clock 2 is the process monotonic clock; the shared registry only names the virtual clock 1.
@@ -76,12 +76,11 @@ wire::Id StageTrace::node(wire::StageCode stage, const wire::NewOrder &order,
   n.node_id = id;
   n.producer_id = identity_.producer;
   n.owner_sequence = ++sequence_;
-  n.trace_id = order.child_id;
+  n.trace_id = child;
   n.stage = static_cast<std::uint16_t>(stage);
   n.stamp = now;
-  n.entities.value = {
-      {static_cast<std::uint16_t>(wire::EntityKindCode::command_value), order.request_id},
-      {static_cast<std::uint16_t>(wire::EntityKindCode::child_value), order.child_id}};
+  n.entities.value = {{static_cast<std::uint16_t>(wire::EntityKindCode::command_value), request},
+                      {static_cast<std::uint16_t>(wire::EntityKindCode::child_value), child}};
   n.outcome = static_cast<std::uint16_t>(rejected.empty() ? wire::TraceOutcomeCode::ok_value
                                                           : wire::TraceOutcomeCode::rejected_value);
   n.reason.value = std::move(rejected);

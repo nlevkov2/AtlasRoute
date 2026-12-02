@@ -71,6 +71,7 @@ Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
       {"OUTAGE", {K::Outage, {"endpoint", "duration_ns"}}},
       {"REPORT_DELAY", {K::ReportDelay, {"endpoint", "delay_ns"}}},
       {"REPORT_DROP", {K::ReportDrop, {"endpoint", "count"}}},
+      {"REPORT_DUPLICATE", {K::ReportDuplicate, {"endpoint", "count"}}},
       {"PARTIAL_WRITE", {K::PartialWrite, {"endpoint"}}},
       {"FORWARDING_HOLD", {K::ForwardingHold, {"endpoint", "delay_ns"}}},
       {"STALE_HOLDINGS", {K::StaleHoldings, {"stale"}}},
@@ -140,10 +141,12 @@ GeneratorConfig generator(const Json &j) {
                                                         {"min_ticks", &c.min_ticks},
                                                         {"max_ticks", &c.max_ticks},
                                                         {"initial_levels", &c.initial_levels},
-                                                        {"orders_per_level", &c.orders_per_level}};
+                                                        {"orders_per_level", &c.orders_per_level},
+                                                        {"add_latency_ms", &c.add_latency_ms}};
   keys(j, {"seed"},
        {"shock_down_bp", "shock_up_bp", "add_bp", "cancel_bp", "marketable_bp", "min_lots",
-        "max_lots", "min_ticks", "max_ticks", "initial_levels", "orders_per_level"},
+        "max_lots", "min_ticks", "max_ticks", "initial_levels", "orders_per_level",
+        "add_latency_ms"},
        where);
   const auto seed = atlas::parse_u64(text(j, "seed", where));
   if (!seed)
@@ -169,7 +172,9 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   if (j.is_discarded())
     fail("not valid JSON");
   keys(j, {"schema_version", "events"},
-       {"background", "description", "native_depth", "matching", "public_feeds"}, "scenario");
+       {"background", "description", "native_depth", "matching", "public_feeds",
+        "implied_tie_order"},
+       "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
   if (!j.at("events").is_array())
@@ -189,6 +194,12 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     s.native.depth = static_cast<unsigned>(depth);
   }
 
+  if (j.contains("implied_tie_order")) {
+    const std::string order = text(j, "implied_tie_order", "scenario");
+    if (order != "STANDARD" && order != "REVERSED")
+      fail("implied_tie_order is not STANDARD or REVERSED");
+    s.native.reverse_ties = order == "REVERSED";
+  }
   if (j.contains("public_feeds")) {
     const Json &f = j.at("public_feeds");
     keys(f, {"profile"}, {"interval_ns", "delay_ns", "jitter_ns"}, "public_feeds");
@@ -248,6 +259,22 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     if (type == "FAULT") {
       out.kind = ScenarioEvent::Kind::Fault;
       out.fault = fault(e, where, 5, {1, 2}); // the endpoints and channels this build runs
+      s.events.push_back(std::move(out));
+      continue;
+    }
+    if (type == "CORRECT") {
+      keys(e, {"time_ns", "type", "endpoint"}, {"price"}, where);
+      const std::int64_t endpoint = integer(e, "endpoint", where);
+      if (endpoint != 1 && endpoint != 2 && endpoint != 5)
+        fail(where + " names an endpoint this build does not run");
+      out.kind = ScenarioEvent::Kind::Correct;
+      out.endpoint = static_cast<std::uint32_t>(endpoint);
+      if (e.contains("price")) {
+        const auto price = atlas::parse_decimal(text(e, "price", where), 8);
+        if (!price)
+          fail(where + " has an invalid price");
+        out.price = atlas::from_scaled(price.value(), 8).value();
+      }
       s.events.push_back(std::move(out));
       continue;
     }

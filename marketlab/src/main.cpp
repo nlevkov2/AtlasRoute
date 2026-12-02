@@ -5,6 +5,8 @@
 //                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
 //                        FILE]
 //                        [--truth FILE] [--result FILE]
+//        atlas-marketlab --virtual MS [--bundle FILE] [--scenario FILE] [--seed N] [--journal FILE]
+//                        [--truth FILE]
 //        atlas-marketlab --replay FILE [--bundle FILE] [--scenario FILE]
 // --trace records each order's gateway, matcher and publication stages as an ATJR trace file.
 // The background seed defaults to the manifest's. --no-gross-cap drops the provisional account
@@ -12,12 +14,14 @@
 // --scenario runs a scripted market, which brings its own background settings and seed.
 // --journal records every applied input. --replay applies such a file without sockets and fails
 // unless the reports and market data are byte-identical to the live run's.
+// --virtual runs the market for that many simulated milliseconds without sockets or waiting.
 // SIGINT or SIGTERM seals the run: no new orders, working orders end, reports drain. --truth writes
 // hidden simulator truth, never to be shown to the engine. --result writes the shared RunResult
 // with every artifact's hash, after all of them are complete. Addresses, gateway ports and
 // market-data A/B and recovery ports come from the run manifest;
 // --port-offset is added to every port so several runs can coexist.
 #include "marketlab/live_exchange.hpp"
+#include "marketlab/virtual_run.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -63,6 +67,7 @@ int main(int argc, char **argv) {
   std::string trace_path, scenario_path, journal_path, replay_path, truth_path, result_path;
   unsigned short offset = 0;
   std::optional<std::uint64_t> seed;
+  SimTime virtual_time = 0;
   bool background = true, market_flags = false, gross_cap = true;
   for (int i = 1; i < argc; ++i) {
     const bool has_value = i + 1 < argc;
@@ -81,6 +86,8 @@ int main(int argc, char **argv) {
       scenario_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--journal"))
       journal_path = argv[++i];
+    else if (has_value && !std::strcmp(argv[i], "--virtual"))
+      virtual_time = std::strtoll(argv[++i], nullptr, 10) * 1'000'000;
     else if (has_value && !std::strcmp(argv[i], "--truth"))
       truth_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--result"))
@@ -97,6 +104,11 @@ int main(int argc, char **argv) {
   }
   if (market_flags && !scenario_path.empty()) {
     std::fprintf(stderr, "--seed and --no-background come from the scenario file\n");
+    return 2;
+  }
+  if (virtual_time != 0 && (virtual_time < 0 || !replay_path.empty() || !trace_path.empty() ||
+                            !result_path.empty() || offset != 0)) {
+    std::fprintf(stderr, "--virtual takes a positive time in ms and no sockets, trace or result\n");
     return 2;
   }
   if (!replay_path.empty() &&
@@ -139,6 +151,21 @@ int main(int argc, char **argv) {
     std::unique_ptr<TruthLog> truth;
     if (!truth_path.empty())
       truth = std::make_unique<TruthLog>(truth_path);
+
+    if (virtual_time > 0) {
+      if (truth)
+        exchange.truth([&](const std::string &line) { truth->write(line); });
+      const std::uint64_t applied =
+          run_virtual(exchange, shared.configuration.run.bytes(), virtual_time, {}, journal.get());
+      if (journal)
+        journal->finish(exchange.digests());
+      if (truth)
+        truth->finish();
+      std::printf("virtual run: %lld ms, %llu inputs, %s\n",
+                  static_cast<long long>(virtual_time / 1'000'000),
+                  static_cast<unsigned long long>(applied), exchange.digests().c_str());
+      return 0;
+    }
 
     asio::io_context io;
     asio::signal_set signals(io, SIGINT, SIGTERM); // before ports open, so no signal is missed

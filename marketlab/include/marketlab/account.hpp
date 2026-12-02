@@ -32,11 +32,17 @@ public:
 
   // Whether one more order with at most `executions` fills fits both capacities.
   bool admits(std::uint64_t executions) const {
-    return orders.size() < kCapacity && executions_.size() + executions <= kCapacity;
+    return orders.size() < kCapacity &&
+           executions_.size() + corrections_.size() + executions <= kCapacity;
   }
-  bool executions_full() const { return executions_.size() >= kCapacity; }
+  bool executions_full() const { return executions_.size() + corrections_.size() >= kCapacity; }
   // Applies postings, rounded settlements and the order's fee change.
   void post(const atlas::wire::EconomicGroup &group, atlas::wire::MoneyRecord fee_change);
+
+  // Undo a posted group's positions and settlements, not its fees. Throws std::runtime_error if it
+  // was already corrected or if undoing it would leave the broker short.
+  void reverse(const atlas::wire::EconomicGroup &group, const atlas::wire::Id &correction,
+               std::optional<atlas::wire::Id> replacement);
 
   std::uint64_t revision() const { return revision_; }
   // Canonical AccountRecovery JSON (contracts/account-recovery-v1.schema.json) for the whole
@@ -61,6 +67,12 @@ private:
     atlas::wire::Id execution, child;
     std::uint32_t version;
   };
+  struct Corrected {
+    atlas::wire::Id correction, prior;
+    std::uint32_t version;
+    std::optional<atlas::wire::Id> replacement;
+  };
+  std::vector<Corrected> corrections_;
   std::uint64_t revision_ = 1;
   std::vector<Executed> executions_;
 };

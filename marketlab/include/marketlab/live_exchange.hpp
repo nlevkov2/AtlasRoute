@@ -59,6 +59,7 @@ public:
   std::string result(const std::vector<RunArtifact> &artifacts, bool trace_complete) const;
 
 private:
+  std::string health(); // shared Health record
   void apply(const Fault &fault);
   void drained(SimTime until);
   void close();
@@ -75,6 +76,7 @@ private:
   std::map<std::uint32_t, std::unique_ptr<RecoveryServer>> recoveries_;
   std::unique_ptr<PublicFeeds> public_;
   std::function<void()> done_;
+  std::uint64_t health_sequence_ = 0;
   bool sealing_ = false, sealed_ = false, closed_ = false, undelivered_ = false;
 };
 

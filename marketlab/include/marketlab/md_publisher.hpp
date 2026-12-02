@@ -1,4 +1,5 @@
 #pragma once
+#include "marketlab/event_kernel.hpp"
 #include "marketlab/order_book.hpp"
 
 #include <atlas/wire/codec.hpp>
@@ -50,7 +51,7 @@ std::map<std::string, std::string> load_definitions(const std::filesystem::path 
 // unknown to clients, not empty. Implied liquidity is disseminated
 // separately where the catalog permits it; it may overlap explicit liquidity on other books.
 // Recovery answers from the displayed state, so every snapshot is cut exactly at the last published
-// event. shortcut: no trade IDs or source times yet.
+// event. Trades carry an ID of this channel and the exchange's logical time, set with time().
 class MarketDataPublisher {
 public:
   static constexpr std::size_t kDisplayedLevels = 10;
@@ -58,6 +59,7 @@ public:
 
   MarketDataPublisher(ChannelConfig config, std::vector<PublishedInstrument> instruments);
 
+  void time(SimTime now) { now_ = now; }
   // Opening event: every definition, its status and a cleared book side. Must be published first.
   Packets open();
   Packets
@@ -93,7 +95,8 @@ private:
   std::vector<State> states_;
   atlas::wire::ChannelCut cut_;
   atlas::wire::Hash digest_{};
-  std::uint64_t next_snapshot_ = 1;
+  std::uint64_t next_snapshot_ = 1, next_trade_ = 1;
+  SimTime now_ = 0;
 };
 
 } // namespace marketlab

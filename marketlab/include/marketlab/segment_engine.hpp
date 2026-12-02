@@ -131,7 +131,9 @@ class SegmentEngine {
 public:
   static constexpr std::size_t kMaxRecipes = 16'384;
 
-  explicit SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth = 1);
+  // `reverse_ties`: the opposite implied comparator order, to measure how much that choice matters.
+  explicit SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth = 1,
+                         bool reverse_ties = false);
   SegmentEngine(const SegmentEngine &) = delete;
   SegmentEngine &operator=(const SegmentEngine &) = delete;
 
@@ -146,6 +148,11 @@ public:
 
   // Instruments start OPEN. Only OPEN instruments match, as a target or as an implied source.
   // Resting orders survive a state change and can still be cancelled (LAB policy).
+  // Reopening may leave resting orders crossed with implied liquidity that moved meanwhile.
+  // Side-effect trading, LAB_REOPEN_V1: the reopened instrument, then each strategy on it, bids
+  // before offers: the best resting order trades as the aggressor against implied routes only, at
+  // their price, so the improvement is its own. It repeats until the best level has nothing left to
+  // trade.
   TradingState state(std::uint32_t instrument) const;
   void set_state(std::uint32_t instrument, TradingState state);
 
@@ -187,7 +194,9 @@ private:
   void compile_depth_one();
   void compile_depth_two();
   void check_and_order(std::size_t target, const std::vector<std::size_t> &outrights);
-  std::optional<Quote> best_quote(std::size_t target, Side aggressor, Qty qty) const;
+  std::optional<Quote> best_quote(std::size_t target, Side aggressor, Qty qty,
+                                  bool direct = true) const;
+  void uncross(std::size_t target);
   // `take(slot, resting side, need, slices)` fills the slices and returns the best level's whole
   // quantity, or 0 when `need` lots are not there.
   template <class Take>

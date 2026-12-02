@@ -156,6 +156,7 @@ void Exchange::truth(std::function<void(const std::string &)> sink) {
 }
 
 void Exchange::seal(SimTime now) {
+  at(now);
   sealed_ = true;
   for (auto &[id, e] : endpoints_)
     e.segment.gateway.stop_admission();
@@ -163,9 +164,14 @@ void Exchange::seal(SimTime now) {
   Frames out = broker_->gateway.end(now);
   for (auto &f : committed(broker_->endpoint))
     out.push_back(std::move(f));
-  if (broker_->reports && !out.empty())
-    broker_->reports(std::move(out));
+  if (on_reports && !out.empty())
+    on_reports(broker_->endpoint, std::move(out));
   publish();
+}
+
+void Exchange::at(SimTime now) {
+  for (auto &[id, e] : endpoints_)
+    e.publisher->time(now);
 }
 
 void Exchange::publish() {
@@ -174,6 +180,7 @@ void Exchange::publish() {
 }
 
 void Exchange::open(SimTime now) {
+  at(now);
   for (auto &[id, e] : endpoints_) {
     const Packets packets = e.publisher->open();
     if (e.feed)
@@ -193,13 +200,14 @@ void Exchange::settle_broker(SimTime now) {
   Frames out = broker_->gateway.on_market(now); // private first, then the public change it made
   for (auto &f : committed(broker_->endpoint))
     out.push_back(std::move(f));
-  if (broker_->reports && !out.empty())
-    broker_->reports(std::move(out));
+  if (on_reports && !out.empty())
+    on_reports(broker_->endpoint, std::move(out));
 }
 
 Frames Exchange::committed(std::uint32_t id) {
   Endpoint &e = endpoints_.at(id == broker_->endpoint ? broker_->channel : id);
   Gateway &gateway = this->gateway(id);
+  e.publisher->time(gateway.now());
   const Packets packets = e.publisher->publish(); // first, so the fence names an existing event
   gateway.published(atlas::wire::StageCode::m0_value, e.publisher->cut());
   if (e.feed)
@@ -209,6 +217,7 @@ Frames Exchange::committed(std::uint32_t id) {
 }
 
 void Exchange::step(SimTime now) {
+  at(now);
   if (!generator_)
     throw std::logic_error("Exchange: no background market in this run");
   generator_->step(now);
@@ -218,6 +227,7 @@ void Exchange::step(SimTime now) {
 }
 
 void Exchange::scripted(std::uint32_t index, SimTime now) {
+  at(now);
   const ScenarioEvent &s = script_.at(index);
   const bool fund = s.endpoint == broker_->endpoint;
   switch (s.kind) {
@@ -252,6 +262,12 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
     if (on_fault)
       on_fault(s.fault);
     return;
+  case ScenarioEvent::Kind::Correct: {
+    Frames out = gateway(s.endpoint).correct(now, s.price);
+    if (on_reports)
+      on_reports(s.endpoint, std::move(out));
+    return;
+  }
   case ScenarioEvent::Kind::State:
     if (fund)
       broker_->fund.state = s.state;

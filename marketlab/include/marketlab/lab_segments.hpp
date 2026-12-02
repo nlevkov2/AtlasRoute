@@ -27,6 +27,7 @@ struct NativeOptions {
   unsigned depth = 1; // composition depth of implied matching
   // Matching algorithm by local instrument ID, instead of the one the catalog assigns.
   std::map<std::uint32_t, atlas::MatchingAlgorithm> matching = {};
+  bool reverse_ties = false; // sensitivity run: the opposite implied comparator order
 };
 
 // Allocation stages of a catalog matching policy. LMM stages marked options_only are left out
@@ -47,7 +48,8 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
 struct Segment {
   Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
           std::shared_ptr<FuturesAccount> account, const NativeOptions &native = {})
-      : engine(engine_instruments(*catalog, config.endpoint, native), native.depth),
+      : engine(engine_instruments(*catalog, config.endpoint, native), native.depth,
+               native.reverse_ties),
         gateway(std::move(config), std::move(catalog), engine, std::move(account)) {}
   Segment(const Segment &) = delete;
   Segment &operator=(const Segment &) = delete;

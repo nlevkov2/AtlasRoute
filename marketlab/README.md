@@ -7,6 +7,9 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
 - [x] §9.2 Event kernel, socket mode (`LiveKernel`): gateway frames, heartbeat ticks, disconnects, background steps and script events in one time/ordinal order, bounded batches between socket polls, late inputs clamped, timer lateness counted; `--journal` records applied inputs with credentials removed, `--replay` must reproduce every report and market-data byte
 - [x] §9.2 Feed delay, jitter and loss settings change as ordered script events; every per-packet decision is in the truth file (they affect delivery only, so they are not replay inputs)
+- [x] §9.2 Virtual runs without sockets or waiting (`--virtual MS`, `run_virtual`), with chosen input ties
+- [x] §9.6 Gateway command queue: up to 4,096 frames wait per connection, then TCP pushes back; a forwarding hold delays frames in parallel; cancels are traced
+- [x] §9.7 Trade IDs and logical event times
 - [x] §9.1 Account admission: margin with no offsets, per-instrument position cap, account gross reference value, fee cap and cash, all from the manifest and catalog; contract starting positions
 - [x] §9.1 Stress rows: limits in USD, coefficients in USD per native contract of net factor exposure, both signs; `--no-gross-cap` drops the provisional account gross cap for one run and is journaled
 - [x] §9.2 PCG32 version 1 from the manifest streams (`background`, `a-faults`, `b-faults`), with derived substreams per instrument and channel
@@ -16,7 +19,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.4 Direct single-instrument FIFO book (profile F): limit DAY/IOC, cancel, tick/lot/band validation
 - [x] §9.4 SegmentEngine: multi-book transactional matching with N-leg and ratio implied routes (IN and OUT), indivisible bundles over several price levels, native depth 0, 1 or 2 (scenario `native_depth`, default 1), versioned source comparator, direct before implied at equal price, outward-rounded quotes with exact source economics; SP, SD, AQ, BF, CF, RATIO, EA, SA (up to 26 legs) and FS on the CL curve; direct leg allocation by catalog policy; checked against an independent exhaustive matcher (`tests/reference/implied.py`)
 - [x] §9.4 Allocation stages: TOP (min 3 lots, cumulative cap 40), LMM entitlements with a one-lot minimum, FIFO share, pro-rata with lot and bundle quanta and min 2, threshold pro-rata, leveling, FIFO residual; profiles F/A/C/O/K/Q/S/T built from the catalog policies; TOP tracking; display quantity with hidden reserve and lost priority on refresh; on non-FIFO targets direct orders and non-overlapping implied slices share one pool; checked against independent Python references (`tests/reference/allocation.py`, `implied.py`)
-- [ ] §9.4 LMM in a live run (the catalog limits it to options), a pro-rata threshold (the catalog policies O and Q state none), alternative implied tie orders as a sensitivity run, BF from two calendars (the catalog has only one), AI/GD, mixed ticks, options RFQ/UDS, FX
+- [x] §8.3 Side-effect trading on reopening (`LAB_REOPEN_V1`) and a reversed implied tie order as a sensitivity run
+- [ ] §9.4 LMM in a live run (the catalog limits it to options), a pro-rata threshold (the catalog policies O and Q state none), BF from two calendars (the catalog has only one), AI/GD, mixed ticks, options RFQ/UDS, FX
 - [x] §9.5 Native matching completeness: every quote examines every recipe, so there is no search cutoff to mistake for `NO_LIQUIDITY`; a universe above 16,384 recipes fails at startup with `SIMULATOR_CAPACITY_EXCEEDED`
 - [x] §9.6 Segment gateway on the shared LAB v1 wire (`atlas::wire`): handshake with config/catalog hashes, sequencing with duplicate and integrity checks, credits, heartbeats, IOC orders, hashed economic groups with fees and spread legs, replay batches, `SNAPSHOT_REQUIRED`, publication fences, run-wide futures account with validated account snapshots (up to 1 MiB), `--trace` ATJR file with g0/g1/o0/o1/a0/a1/m0/m1 per order
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
@@ -26,10 +30,11 @@ Independent process. The engine sees it only through network protocols; it never
 - [ ] §9.7 CME SBE native subset
 - [x] §9.8 Fractional broker on endpoint 5 (`BrokerGateway`): own cash and shares, limit DAY orders in 0.001-share steps, partial fills at the quotes, working remainders reconsidered on every quote change, unsolicited reports with replay while the client is away, cancels, session end, reservations, minimum notional, cumulative fees and cent settlement, `BROKER` account snapshots. Synthetic fund (`FundMarket`): NAV from its dated holdings at live CL prices, accrual and expense, seeded premium, quotes and trades published on channel 1
 - [x] §9.8 Fund record (holdings, NAV, as-of time) over WebSocket and REST, with a stale-holdings fault
-- [ ] §9.8 Fund stress rows
+- [x] §9.8 Fund stress rows through the futures behind the shares
 - [x] §9.9 WebSocket stream and REST snapshot rebuilt only from published packets; PRECISE (every event with its cut) and CONFLATED (merged per interval, no identities) profiles, seeded delay and jitter; LAB JSON, because the shared contracts define no WS/REST payload
 - [x] §9.10 Fault script (simulator format until the shared contracts admit events), run sealing with drained reports, shared-schema `RunResult` (`--result`) with artifact hashes and final cuts, restricted truth file (`--truth`)
-- [ ] §9.10 Capture failure (the collector's), queue-capacity overload beyond `STALL`, readiness signal
+- [x] §9.10 Readiness as the shared `Health` record (`GET /health/ready`); scripted trade busts and price corrections; duplicated reports
+- [ ] §9.10 Capture failure (the collector's); automatic DAY session end; account snapshots above 1 MiB (about 1,000 orders)
 
 Week 1 gate (§12.2): event kernel, gateway protocol, direct matcher.
 

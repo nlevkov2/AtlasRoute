@@ -165,9 +165,29 @@ void capacity_fails_run_and_bad_config_rejected() {
   assert(threw);
 }
 
+// Additions on their way count toward the population target, so a delay cannot bypass it.
+void delayed_additions_respect_the_target() {
+  auto seg = make_lab_segment(lab::kEquitySegment);
+  GeneratorConfig c;
+  c.add_latency_ms = 50;
+  c.add_bp = 8'000;
+  c.cancel_bp = 0;
+  c.marketable_bp = 0;
+  BackgroundGenerator gen(c, {{lab::kES, 1, 700'000, 25, &seg->engine, {}}});
+  gen.initialize(0);
+  std::size_t lowest = c.target_live;
+  for (int i = 1; i <= 2'000; ++i) {
+    gen.step(i * 1'000'000);
+    assert(gen.live_orders(lab::kES) <= c.target_live);
+    lowest = std::min(lowest, gen.live_orders(lab::kES));
+  }
+  assert(lowest < c.target_live); // replacements really are late
+}
+
 } // namespace
 
 int main() {
+  delayed_additions_respect_the_target();
   rounding_policies();
   opening_book();
   deterministic_by_seed();

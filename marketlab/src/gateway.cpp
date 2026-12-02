@@ -279,6 +279,7 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
 std::vector<std::uint8_t> Gateway::post(const wire::EconomicGroup &g, std::int64_t fee_change) {
   const auto body = must(wire::encode(g), "economic group");
   account_->post(g, {g.cumulative_fees.value.at(0).currency_id, fee_change});
+  last_group_ = g;
   if (body.size() > 60'000)
     throw std::logic_error(
         "economic group needs fragmentation"); // unreachable: at most 128 postings and views
@@ -330,8 +331,16 @@ Frames Gateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
     return out;
   }
   ++next_inbound_;
-  if (const auto *order = std::get_if<wire::NewOrder>(&f.payload); order && trace_)
-    traced_ = {*order, trace_->node(wire::StageCode::g0_value, *order, {}, {}, {}, observed)};
+  if (trace_) {
+    const auto begin = [&](const wire::Id &child, const wire::Id &request) {
+      traced_ = {child, request,
+                 trace_->node(wire::StageCode::g0_value, child, request, {}, {}, {}, observed)};
+    };
+    if (const auto *order = std::get_if<wire::NewOrder>(&f.payload))
+      begin(order->child_id, order->request_id);
+    else if (const auto *cancel = std::get_if<wire::CancelOrder>(&f.payload))
+      begin(cancel->child_id, cancel->request_id);
+  }
   inbound_hashes_.push_back(hash);
   if (inbound_hashes_.size() > config_.limits.command_capacity)
     inbound_hashes_.pop_front();
@@ -399,6 +408,48 @@ void Gateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
                                         atlas::sha256(capabilities_).bytes, config_.limits}));
 }
 
+Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
+  if (!last_group_)
+    throw std::runtime_error("no client execution to correct on this endpoint");
+  now_ = now;
+  traced_.reset();
+  const wire::EconomicGroup prior = *last_group_;
+  wire::EconomicGroup next = prior;
+  if (price) {
+    if (prior.postings.value.size() != 1)
+      throw std::runtime_error("only single-instrument executions can be repriced");
+    const auto *spec =
+        catalog_->find(must(atlas::InstrumentId::parse(atlas::id_hex(prior.instrument_id)), "ID"));
+    next.execution_id = next_id();
+    next.target_price = next.postings.value[0].allocated_price = *price;
+    for (auto &s : next.settlements.value) { // cash for shares, rounded to the cent on its own
+      const auto shares =
+          must(atlas::multiply(
+                   must(atlas::Rational::make(-prior.postings.value[0].position_change), "steps"),
+                   spec->quantity.step),
+               "shares");
+      s.exact = must(atlas::multiply(shares, *price), "consideration");
+      const auto cents = must(atlas::round_to_step(s.exact, must(atlas::from_scaled(1, 2), "cent"),
+                                                   atlas::Rounding::nearest_ties_even),
+                              "cents");
+      s.rounded.amount = must(atlas::to_scaled_exact(cents, 8), "cents");
+      s.residual = must(atlas::subtract(s.exact, cents), "residual");
+    }
+  }
+  const wire::Id correction = next_id();
+  account_->reverse(prior, correction, price ? std::optional(next.execution_id) : std::nullopt);
+  Frames out;
+  out.push_back(send(
+      wire::Correction{next_id(), prior.child_id, correction, prior.execution_id,
+                       prior.group_version, price ? std::optional(next.execution_id) : std::nullopt,
+                       code(price ? wire::CorrectionReasonCode::price_adjustment_value
+                                  : wire::CorrectionReasonCode::trade_bust_value)}));
+  last_group_.reset();
+  if (price)
+    out.push_back(post(next, 0));
+  return out;
+}
+
 bool Gateway::known_child(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
   const auto existing = account_->orders.find(m.child_id);
   if (existing == account_->orders.end())
@@ -456,8 +507,8 @@ ClientOrder &Gateway::accept(std::uint64_t seq, const wire::NewOrder &m,
 void Gateway::terminal(const ClientOrder &o) {
   if (o.state.filled > 0)
     unfenced_.push_back({o.request.child_id, last_outbound_,
-                         traced_ && traced_->first.child_id == o.request.child_id
-                             ? std::optional(traced_->second)
+                         traced_ && traced_->child == o.request.child_id
+                             ? std::optional(traced_->node)
                              : std::nullopt});
 }
 
@@ -612,21 +663,23 @@ const ClientOrder *Gateway::find_order(const wire::Id &child) const {
 
 void Gateway::stage(wire::StageCode stage, std::string rejected) {
   if (traced_)
-    traced_->second = trace_->node(stage, traced_->first, traced_->second, {}, std::move(rejected));
+    traced_->node = trace_->node(stage, traced_->child, traced_->request, traced_->node, {},
+                                 std::move(rejected));
 }
 
 std::function<void()> Gateway::submission() const {
   if (!traced_)
     return {};
   return [trace = trace_, traced = *traced_] {
-    trace->node(wire::StageCode::a1_value, traced.first, traced.second);
+    trace->node(wire::StageCode::a1_value, traced.child, traced.request, traced.node);
   };
 }
 
 void Gateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
   for (auto &u : unfenced_)
     if (u.node)
-      u.node = trace_->node(stage, account_->orders.at(u.child).request, u.node, cut);
+      u.node = trace_->node(stage, u.child, account_->orders.at(u.child).request.request_id, u.node,
+                            cut);
 }
 
 Frames Gateway::fence(const wire::ChannelCut &cut) {

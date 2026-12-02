@@ -167,6 +167,31 @@ void admission() {
   assert(d.refused(d.order(12, Side::Buy, 2'500, 100)) == code(R::not_open_value));
 }
 
+// 200 and 100 futures stand behind a million shares, so 5,000 shares carry one near contract.
+void fund_stress() {
+  Desk d;
+  const auto &row = d.fund.spec.admission.stress_rows.at(0);
+  assert(d.fund.exposure(row.factor, 5'000'000) == atlas::Rational::make(1).value());
+  auto data = catalog()->definitions();
+  for (auto &i : data.instruments)
+    if (i.aliases.front() == kFund)
+      i.admission.stress_rows.at(0).coefficient = atlas::Rational::make(100'000'000).value();
+  const auto strict = atlas::Catalog::create(data); // limit 1,000,000: 0.01 contracts, 50 shares
+  assert(strict);
+  FundMarket fund(
+      *strict.value(), instrument(*strict.value(), kFund),
+      engine_instruments(*strict.value(), kBroker).at(0).rules,
+      [](const auto &) { return atlas::Rational::make(70).value(); },
+      random_stream(shared(), "broker"));
+  BrokerGateway g(gateway_config(shared(), kBroker), strict.value(), fund,
+                  std::make_shared<BrokerAccount>(id(1), shared().configuration.authoritative));
+  Client c{kBroker};
+  g.on_frame(c.connect(), 0);
+  assert(reason(g.on_frame(c.frame(d.order(1, Side::Buy, 2'500, 50'001)), 1).at(0)) ==
+         code(ReasonCode::risk_refused_value));
+  assert(g.on_frame(c.frame(d.order(2, Side::Buy, 2'500, 50'000)), 2).size() == 2);
+}
+
 void cancel_and_fill_race() {
   for (const bool fill_first : {true, false}) {
     Desk d;
@@ -323,6 +348,7 @@ int main() {
   nav_accrues();
   fractional_fills_then_work_and_improve();
   admission();
+  fund_stress();
   cancel_and_fill_race();
   session_end();
   recovery();

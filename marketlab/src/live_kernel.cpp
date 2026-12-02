@@ -121,6 +121,7 @@ void LiveKernel::at(SimTime deadline, InputKind kind, std::uint32_t source, Appl
 
 void LiveKernel::add(Ordinal ordinal, Pending pending) {
   pending_.emplace(ordinal, std::move(pending));
+  stats_.max_pending = std::max(stats_.max_pending, pending_.size());
   if (!running_) // the pump re-arms itself after the events it is running
     wake();
 }
@@ -168,6 +169,7 @@ void LiveKernel::run(const Event &e) {
     ++stats_.timers;
     stats_.late += late > 1'000'000;
     stats_.max_late = std::max(stats_.max_late, late);
+    stats_.last_late = late;
   }
   running_ = e.ordinal;
   const bool applied = p.apply(p.bytes, e.time, p.requested);

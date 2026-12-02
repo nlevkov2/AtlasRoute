@@ -68,6 +68,13 @@ public:
   // Around publishing the last frame's trades: produced (m0), then handed to the sockets (m1).
   void published(atlas::wire::StageCode stage, const atlas::wire::ChannelCut &cut);
 
+  // Correct the endpoint's latest client execution (spec §13.3): bust it, or with `price` replace
+  // it at that quote, in whole units. Reverses its postings and settlements once; fees and the
+  // order's progress stay (LAB policy). Throws std::runtime_error when there is nothing to correct.
+  Frames correct(SimTime now, std::optional<atlas::Rational> price);
+
+  SimTime now() const { return now_; }
+  std::size_t command_capacity() const { return config_.limits.command_capacity; }
   // End of the run: refuse orders not seen before. Status, replay and snapshots keep working.
   void stop_admission() { stopped_ = true; }
 
@@ -144,9 +151,13 @@ protected:
     std::optional<atlas::wire::Id> node; // latest public trace stage
   };
   std::vector<Unfenced> unfenced_;
+  std::optional<atlas::wire::EconomicGroup> last_group_; // latest uncorrected client execution
   StageTrace *trace_ = nullptr;
-  // The order in the frame being handled, and its latest trace stage.
-  std::optional<std::pair<atlas::wire::NewOrder, atlas::wire::Id>> traced_;
+  // The order or cancel in the frame being handled, and its latest trace stage.
+  struct Traced {
+    atlas::wire::Id child, request, node;
+  };
+  std::optional<Traced> traced_;
 };
 
 // One futures market segment. The catalog permits only IOC orders on the instruments matched here,

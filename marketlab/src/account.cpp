@@ -257,10 +257,32 @@ void Account::post(const wire::EconomicGroup &group, wire::MoneyRecord fee_chang
   ++revision_;
 }
 
+void Account::reverse(const wire::EconomicGroup &group, const wire::Id &correction,
+                      std::optional<wire::Id> replacement) {
+  for (const auto &c : corrections_)
+    if (c.prior == group.execution_id)
+      throw std::runtime_error("execution already corrected");
+  if (!futures())
+    for (const auto &p : group.postings.value)
+      if (position(p.instrument_id) < p.position_change)
+        throw std::runtime_error("correction would leave the broker account short");
+  for (const auto &p : group.postings.value) {
+    auto &position = positions_[p.instrument_id];
+    position = checked(atlas::checked_add(position, -p.position_change));
+    if (position == 0)
+      positions_.erase(p.instrument_id);
+  }
+  for (const auto &s : group.settlements.value)
+    cash_ = checked(atlas::checked_add(cash_, -s.rounded.amount));
+  corrections_.push_back({correction, group.execution_id, group.group_version, replacement});
+  ++revision_;
+}
+
 std::string Account::snapshot_json(const wire::Id &run_id, const wire::Hash &config_hash,
                                    const wire::RecoveryCut &cut) const {
   const char *domain = futures() ? "CONTRACT" : "SHARE_STEP";
-  Json children = Json::array(), executions = Json::array(), positions = Json::array();
+  Json children = Json::array(), executions = Json::array(), positions = Json::array(),
+       corrections = Json::array();
   // The contract orders children by canonical hex, which is the map's byte order.
   for (const auto &[child, o] : orders)
     children.push_back(child_json(run_id, o, domain));
@@ -268,6 +290,13 @@ std::string Account::snapshot_json(const wire::Id &run_id, const wire::Hash &con
     executions.push_back({{"execution_id", atlas::id_hex(e.execution)},
                           {"child_id", atlas::id_hex(e.child)},
                           {"group_version", e.version}});
+  for (const auto &c : corrections_) {
+    corrections.push_back({{"correction_id", atlas::id_hex(c.correction)},
+                           {"prior_execution_id", atlas::id_hex(c.prior)},
+                           {"prior_group_version", c.version}});
+    if (c.replacement)
+      corrections.back()["replacement_execution_id"] = atlas::id_hex(*c.replacement);
+  }
   for (const auto &[instrument, steps] : positions_)
     positions.push_back({{"instrument", atlas::id_hex(instrument)},
                          {"domain", domain},
@@ -285,7 +314,7 @@ std::string Account::snapshot_json(const wire::Id &run_id, const wire::Hash &con
                 {"account_revision", std::to_string(cut.account_revision)}}},
               {"children", std::move(children)},
               {"executions", std::move(executions)},
-              {"corrections", Json::array()},
+              {"corrections", std::move(corrections)},
               {"balances", {money(cash_, currency_)}},
               {"positions", std::move(positions)},
               {"cumulative_fees", {money(fees_, currency_)}},

@@ -246,6 +246,73 @@ void bundles_are_indivisible() {
   assert(e.book(kA + 5).depth_at(Side::Sell, 102) == 3);
 }
 
+// LAB_REOPEN_V1: what moved while an instrument was halted trades when it reopens, at the implied
+// price, for the resting order's benefit.
+void reopening_trades_crossed_interest() {
+  SegmentEngine e(reference_universe()); // A, B, C, SP = A - B, BF, RATIO, SA = average
+  const auto bid = e.submit(kA, buy(100, 5)), weak = e.submit(kA, buy(97, 5));
+  e.set_state(kA, TradingState::halted);
+  e.submit(kA + 3, sell(1, 2)); // SP offered at 1 and B at 98: A is offered at 99
+  e.submit(kA + 1, sell(98, 9));
+  assert(e.book(kA).remaining(bid.handle) == 5); // nothing happens while halted
+  for (const auto i : e.instruments())
+    e.book(i).take_changes();
+  e.set_state(kA, TradingState::open);
+  assert(e.book(kA).remaining(bid.handle) == 3 && e.book(kA).remaining(weak.handle) == 5);
+  const auto prints = e.book(kA).take_changes().trades;
+  assert(prints.size() == 1 && prints[0].price == 99 && prints[0].qty == 2 &&
+         prints[0].aggressor == Side::Buy);
+  assert(e.book(kA + 3).depth_at(Side::Sell, 1) == 0 &&
+         e.book(kA + 1).depth_at(Side::Sell, 98) == 7);
+  e.set_state(kA, TradingState::open); // not a reopening
+  assert(e.book(kA).remaining(bid.handle) == 3);
+
+  // A strip implies no legs, so it is checked itself when one of its legs reopens.
+  SegmentEngine f(reference_universe());
+  f.submit(kA, sell(100, 1));
+  f.set_state(kA, TradingState::halted);
+  f.submit(kA + 1, sell(98, 1));
+  f.submit(kA + 2, sell(97, 1));
+  const auto strip = f.submit(kA + 6, buy(99, 1)); // the legs average 98.33
+  assert(strip.rested == 1);
+  f.set_state(kA, TradingState::open);
+  assert(!f.book(kA + 6).remaining(strip.handle) && f.book(kA).resting_orders() == 0);
+
+  // Random books: after a reopening no best-priced order can still trade against implied liquidity.
+  Rng rng(17, 1);
+  const Price center[] = {100, 98, 97, 2, 1, 102, 98};
+  std::size_t traded = 0;
+  for (int round = 0; round < 400; ++round) {
+    SegmentEngine g(reference_universe());
+    const auto fill = [&] {
+      for (std::uint32_t k = 0; k < 7; ++k)
+        for (const Side side : {Side::Buy, Side::Sell})
+          if (rng.below(2))
+            g.submit(kA + k, {kBg, side, center[k] + static_cast<Price>(rng.below(5)) - 2,
+                              static_cast<Qty>(rng.below(5)) + 1, Tif::Day});
+    };
+    fill();
+    const std::uint32_t halted = kA + static_cast<std::uint32_t>(rng.below(3));
+    g.set_state(halted, TradingState::halted);
+    fill();
+    for (const auto i : g.instruments())
+      g.book(i).take_changes();
+    g.set_state(halted, TradingState::open);
+    for (const auto i : g.instruments())
+      traded += g.book(i).take_changes().trades.size();
+    const auto &b = g.book(halted);
+    const std::vector<std::pair<Side, std::optional<Price>>> tops{{Side::Buy, b.best_bid()},
+                                                                  {Side::Sell, b.best_ask()}};
+    for (const auto &[side, price] : tops)
+      if (price)
+        for (const auto &o : b.displayed_orders(side, *price)) {
+          const auto other = g.best_executable(halted, side, o.qty);
+          assert(!other || (side == Side::Buy ? *other > *price : *other < *price));
+        }
+  }
+  assert(traded > 50);
+}
+
 void oversized_universe_is_refused() {
   std::vector<EngineInstrument> many;
   for (std::uint32_t k = 1; k <= 26; ++k)
@@ -399,6 +466,7 @@ int main() {
   matches_the_python_reference();
   shared_capacity_example();
   bundles_are_indivisible();
+  reopening_trades_crossed_interest();
   oversized_universe_is_refused();
   randomized_identities_and_no_cross();
   generator_on_curve();

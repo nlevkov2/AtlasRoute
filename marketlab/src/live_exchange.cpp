@@ -99,8 +99,8 @@ LiveExchange::LiveExchange(asio::io_context &io, const atlas::SharedContractBund
         });
   }
   serve(run.broker);
-  auto &broker = exchange_.broker();
-  broker.reports = [this, id = broker.endpoint](const Frames &f) { servers_.at(id)->push(f); };
+  exchange_.on_reports = [this](std::uint32_t id, const Frames &f) { servers_.at(id)->push(f); };
+  public_->health = [this] { return health(); };
   exchange_.on_fault = [this](const Fault &f) { apply(f); };
   if (truth_)
     exchange_.truth([this](const std::string &line) { truth_->write(line); });
@@ -130,6 +130,8 @@ void LiveExchange::apply(const Fault &f) {
     return servers_.at(f.endpoint)->outage(f.duration);
   case K::ReportDelay:
     return servers_.at(f.endpoint)->delay_reports(f.delay);
+  case K::ReportDuplicate:
+    return servers_.at(f.endpoint)->duplicate_reports(f.count);
   case K::ReportDrop:
     return servers_.at(f.endpoint)->drop_reports(f.count);
   case K::PartialWrite:
@@ -142,6 +144,47 @@ void LiveExchange::apply(const Fault &f) {
     std::this_thread::sleep_for(std::chrono::nanoseconds(f.duration));
     return;
   }
+}
+
+std::string LiveExchange::health() {
+  const auto &run = shared_.configuration;
+  const auto identity = trace_identity(shared_);
+  const auto &stats = kernel_.stats();
+  const bool behind = stats.last_late > 10'000'000;
+  Json out{{"run_id", atlas::id_hex(run.run.bytes())},
+           {"boot_id", atlas::id_hex(identity.boot)},
+           {"producer_id", identity.producer},
+           {"health_sequence", std::to_string(++health_sequence_)},
+           {"observed",
+            {{"host_id", atlas::id_hex(identity.host)},
+             {"boot_id", atlas::id_hex(identity.boot)},
+             {"clock_id", 2}, // the process monotonic clock, as in the stage trace
+             {"clock_epoch", "1"},
+             {"domain", "LOCAL_MONOTONIC"},
+             {"value_ns", std::to_string(clock_())}}},
+           {"component", "marketlab"},
+           {"scope", "exchange"},
+           {"state", sealing_ ? "STOPPING"
+                     : behind ? "DEGRADED"
+                              : "READY"},
+           {"reason", sealing_ ? "run is being sealed"
+                      : behind ? "the latest timer ran more than 10 ms late"
+                               : ""},
+           {"queue_high_water", std::to_string(stats.max_pending)},
+           {"pool_high_water", "0"},
+           {"loss_count", "0"},
+           {"last_sealed_watermark", "0"},
+           {"spool_bytes", "0"},
+           {"upload_state", "IDLE"},
+           {"captured_length", nullptr},
+           {"original_length", nullptr},
+           {"capture_drops", nullptr},
+           {"counter_unavailable_reason", "the simulator captures no packets"},
+           {"clock_quality", "EXACT_LOCAL"}};
+  const auto checked = atlas::validate_shared_json("Health", out.dump());
+  if (!checked)
+    throw std::logic_error("health record does not match its shared schema");
+  return checked.value();
 }
 
 void LiveExchange::seal(SimTime drain, std::function<void()> done) {

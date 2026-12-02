@@ -35,7 +35,6 @@ public:
     std::uint32_t endpoint, channel;
     FundMarket fund;
     BrokerGateway gateway;
-    std::function<void(Frames)> reports; // unsolicited; unset: they only enter the digest
   };
 
   // `background` applies only without a scenario, which carries its own setting.
@@ -55,6 +54,8 @@ public:
   void scripted(std::uint32_t index, SimTime now); // one scenario event
   void seal(SimTime now); // stop order admission and the market, end working orders, publish
 
+  // Reports no client frame asked for, by endpoint. Unset: they only enter the digest.
+  std::function<void(std::uint32_t endpoint, Frames)> on_reports;
   // Faults act outside this class. Unset: ignored, as in a replay.
   std::function<void(const Fault &)> on_fault;
   // Simulator truth as JSON lines: hidden match sources, background orders, faults. Restricted: it
@@ -77,6 +78,7 @@ public:
 
 private:
   void publish();
+  void at(SimTime now);            // logical time of everything published from here on
   void settle_broker(SimTime now); // after the fund's quotes or state may have changed
   void schedule_step(LiveKernel &kernel, SimTime due);
 

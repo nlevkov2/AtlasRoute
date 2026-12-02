@@ -28,6 +28,9 @@ public:
 
   std::int64_t nav_per_share(SimTime now) const; // 1e-8 USD, rounded down
   void step(SimTime now);                        // one background step
+  // Net contracts of one factor that a holding of `steps` represents, through the fund's own
+  // futures.
+  atlas::Rational exposure(atlas::FactorId factor, std::int64_t steps) const;
   std::int64_t premium() const { return premium_; }
 
   const atlas::InstrumentSpec &spec;
@@ -39,6 +42,7 @@ private:
     const atlas::InstrumentSpec *future;
     std::int64_t lots;
     atlas::Rational reference;
+    const atlas::ExposureBasis *basis;
   };
   std::vector<Holding> holdings_;
   std::int64_t initial_, per_day_, shares_; // 1e-8 USD, 1e-8 USD, whole shares

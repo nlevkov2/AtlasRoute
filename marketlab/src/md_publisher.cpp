@@ -203,6 +203,13 @@ Packets MarketDataPublisher::publish() {
     throw std::logic_error("MarketDataPublisher: open the channel first");
   std::vector<wire::MarketPayload> records;
   bool changed = false;
+  const auto trade_id =
+      [this] { // the channel's third part of the ID space, after gateway and snapshot
+        const std::uint64_t counter =
+            (static_cast<std::uint64_t>(config_.channel) << 56) | (1ULL << 54) | next_trade_++;
+        return must(atlas::CommandId::generated(config_.producer_prefix, counter), "trade ID")
+            .bytes();
+      };
   for (auto &s : states_) // before any book record of the same event
     if (const auto now = current(s.spec); now != s.published) {
       changed = true;
@@ -214,16 +221,17 @@ Packets MarketDataPublisher::publish() {
       continue;
     changed = true;
     for (const auto &t : s.spec.book->take_changes().trades)
-      records.push_back(wire::Trade{s.spec.id.bytes(),
-                                    s.spec.definition_version,
-                                    ++s.sequence,
-                                    {},
-                                    t.price,
-                                    static_cast<std::uint64_t>(t.qty),
-                                    code(s.spec.domain),
-                                    {},
-                                    {},
-                                    code(wire::VolumeRoleCode::canonical_native_value)});
+      records.push_back(wire::Trade{
+          s.spec.id.bytes(),
+          s.spec.definition_version,
+          ++s.sequence,
+          trade_id(),
+          t.price,
+          static_cast<std::uint64_t>(t.qty),
+          code(s.spec.domain),
+          wire::SourceTime{1, 1, code(wire::ClockDomainCode::virtual_logical_value), now_},
+          {},
+          code(wire::VolumeRoleCode::canonical_native_value)});
     Depth now;
     for (const auto &l : s.spec.book->levels()) // best first per side
       if (auto &side = now[static_cast<std::size_t>(l.side)]; side.size() < kDisplayedLevels)

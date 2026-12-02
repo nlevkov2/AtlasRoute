@@ -264,6 +264,10 @@ private:
       response_.body() = feeds_.profile_.conflated ? feeds_.snapshot_ : feeds_.view_.snapshot(true);
     } else if (request.target() == "/v1/fund") {
       response_.body() = feeds_.fund_;
+    } else if (request.target() == "/health/ready" && feeds_.health) {
+      response_.body() = feeds_.health();
+      if (Json::parse(response_.body()).at("state") == "STOPPING")
+        response_.result(http::status::service_unavailable);
     } else {
       response_.result(http::status::not_found);
       response_.body() = R"({"error":"unknown resource"})";

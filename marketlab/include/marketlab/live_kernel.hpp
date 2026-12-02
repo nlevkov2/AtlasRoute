@@ -79,7 +79,8 @@ public:
 
   struct Stats { // timers only; every late one still runs at its logical time
     std::uint64_t timers = 0, late = 0; // late: more than 1 ms past the deadline
-    SimTime max_late = 0;
+    SimTime max_late = 0, last_late = 0;
+    std::size_t max_pending = 0; // inputs and timers waiting at once
   };
   const Stats &stats() const { return stats_; }
   SimTime now() const { return kernel_.now(); }

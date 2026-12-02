@@ -164,6 +164,9 @@ void precise_stream_continues_a_snapshot() {
   }
   assert(book == later && trades > 0);
 
+  const Json health = rest.get("/health/ready");
+  assert(health["component"] == "marketlab" && health["queue_high_water"] != "0" &&
+         (health["state"] == "READY" || health["state"] == "DEGRADED"));
   assert(rest.ask("/nothing").result() == http::status::not_found);
   assert(rest.ask("/v1/fund", http::verb::post).result() == http::status::method_not_allowed);
   live.finish();

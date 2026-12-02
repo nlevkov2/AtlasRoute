@@ -53,10 +53,12 @@ private:
 // A WebSocket text message holds one or more JSON objects, each ending in a newline.
 // WebSocket: PRECISE sends every event with its channel cut; CONFLATED one merged message per
 // interval. Each message can be delayed, with seeded jitter, and order is kept. A `fund` record
-// follows every second. REST: GET /v1/market/snapshot and GET /v1/fund. A CONFLATED snapshot is
-// rebuilt once per interval and has no cuts. A client first opens the stream, then reads a snapshot
-// and skips events up to its cut. Stale holdings freeze the fund record: only its as_of shows it.
-// Limits: 32 connections in all, 1 MiB queued per WebSocket client, then that client is dropped.
+// follows every second. REST: GET /v1/market/snapshot, GET /v1/fund and GET
+// /health/ready (the shared Health record; 503 while the run is being sealed). A CONFLATED snapshot
+// is rebuilt once per interval and has no cuts. A client first opens the stream, then reads a
+// snapshot and skips events up to its cut. Stale holdings freeze the fund record: only its as_of
+// shows it. Limits: 32 connections in all, 1 MiB queued per WebSocket client, then that client is
+// dropped.
 class PublicFeeds {
 public:
   using Clock = std::function<SimTime()>;
@@ -69,6 +71,7 @@ public:
   void stop();
   void publish(const Packets &packets); // every packet the exchange publishes, in order
   void stale_holdings(bool stale) { stale_ = stale; }
+  std::function<std::string()> health; // JSON; unset: no health resource
   unsigned short websocket_port() const { return websocket_.local_endpoint().port(); }
   unsigned short rest_port() const { return rest_.local_endpoint().port(); }
 

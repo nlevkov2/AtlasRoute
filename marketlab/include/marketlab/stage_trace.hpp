@@ -18,7 +18,8 @@ namespace marketlab {
 // (docs/specs/01b-shared-contracts.md §8). Stamps are this process's monotonic clock: simulated
 // gateway and matcher times, never CME measurements. The owner thread only encodes and enqueues;
 // one writer thread does the file I/O.
-// shortcut: new-order commands only, and no forwarding hold; add both with fault injection.
+// Orders and cancels are recorded; g0 is when a frame arrived and g1 when it left a forwarding
+// hold.
 class StageTrace {
 public:
   struct Identity {
@@ -31,8 +32,8 @@ public:
   ~StageTrace() { finish(); }
 
   // Append one stage now, with an edge from its direct cause. Returns the node's ID.
-  atlas::wire::Id node(atlas::wire::StageCode stage, const atlas::wire::NewOrder &order,
-                       std::optional<atlas::wire::Id> cause = {},
+  atlas::wire::Id node(atlas::wire::StageCode stage, const atlas::wire::Id &child,
+                       const atlas::wire::Id &request, std::optional<atlas::wire::Id> cause = {},
                        std::optional<atlas::wire::ChannelCut> cut = {},
                        std::string rejected = {},       // non-empty: refused, with this reason
                        std::optional<SimTime> at = {}); // when it happened, if not now

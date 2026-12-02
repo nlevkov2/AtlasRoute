@@ -15,7 +15,8 @@ namespace marketlab {
 // in which the exchange applies them. Orders are kept while the fund is HALTED; CLOSED is the
 // session end and expires them, EXPIRED ends them as INSTRUMENT_CLOSED. Cash settles per fill to
 // the cent, cumulatively per order, so an order's total rounding never exceeds half a cent.
-// shortcut: the fund's stress rows are not applied; one share is 0.0003 contracts, far below them.
+// The fund's stress rows bound a buy's resulting holding, in USD: coefficient (USD per contract)
+// times the futures contracts behind the shares.
 class BrokerGateway : public Gateway {
 public:
   BrokerGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,

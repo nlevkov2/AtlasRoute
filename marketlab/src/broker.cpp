@@ -76,6 +76,11 @@ void BrokerGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &o
     return refuse(ReasonCode::risk_refused_value, "insufficient broker cash");
   if (buy && held + steps > spec->admission.gross_cap)
     return refuse(ReasonCode::risk_refused_value, "instrument position limit");
+  if (buy)
+    for (const auto &row : spec->admission.stress_rows)
+      if (must(atlas::multiply(row.coefficient, market_.exposure(row.factor, held + steps))) >
+          row.limit)
+        return refuse(ReasonCode::risk_refused_value, "instrument stress limit");
   if (!buy && steps > held)
     return refuse(ReasonCode::risk_refused_value, "sale not covered by free shares");
   // The proceeds of a sale may not cover its own fee: the fee needs cash of its own.
@@ -185,8 +190,11 @@ void BrokerGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames
                known ? "order already terminal" : "unknown order", seq, m.request_id, m.child_id));
     return;
   }
+  for (const auto s : {wire::StageCode::g1_value, wire::StageCode::o0_value})
+    stage(s);
   broker_->orders.at(m.child_id).state.cancel_state =
       static_cast<std::uint8_t>(wire::CancellationCode::confirmed_value);
+  stage(wire::StageCode::o1_value);
   finish(*w, wire::TerminalReasonCode::user_cancelled_value, out, seq, m.request_id);
   working_.erase(w);
 }

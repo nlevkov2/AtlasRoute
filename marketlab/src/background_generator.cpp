@@ -133,6 +133,15 @@ void BackgroundGenerator::add_passive(State &s, Side side, Price price, SimTime 
   emit({now, s.spec.instrument, GeneratorAction::Kind::Add, side, price, qty, r.handle, r.filled});
 }
 
+// Passive means it must not cross: stay one tick off the best executable price on the other side,
+// direct or implied.
+void BackgroundGenerator::place_passive(State &s, Side side, Price price, SimTime now) {
+  const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
+  if (const auto touch = s.spec.engine->best_executable(s.spec.instrument, side))
+    price = side == Side::Buy ? std::min(price, *touch - tick) : std::max(price, *touch + tick);
+  add_passive(s, side, price, now);
+}
+
 void BackgroundGenerator::cancel_random(State &s, SimTime now) {
   if (s.live.empty())
     return;
@@ -190,20 +199,24 @@ void BackgroundGenerator::step(SimTime now) {
 
   for (auto &s : states_) {
     prune(s);
+    while (!s.additions.empty() && s.additions.front().due <= now) {
+      const auto a = s.additions.front();
+      s.additions.pop_front();
+      place_passive(s, a.side, a.price, now);
+    }
     const auto u = s.draws.below(10'000);
     if (u < config_.add_bp) {
-      if (s.live.size() >= config_.target_live)
+      if (s.live.size() + s.additions.size() >= config_.target_live)
         cancel_random(s, now); // cancel-then-replace
       const Side side = s.draws.below(2) ? Side::Sell : Side::Buy;
       const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
       const Price away = draw_ticks(s) * tick;
       const Price mid = snap_to_tick(s.factor, tick);
-      // Passive means it must not cross: stay one tick off the best executable price on the
-      // other side, direct or implied.
-      Price price = side == Side::Buy ? mid - away : mid + away;
-      if (const auto touch = s.spec.engine->best_executable(s.spec.instrument, side))
-        price = side == Side::Buy ? std::min(price, *touch - tick) : std::max(price, *touch + tick);
-      add_passive(s, side, price, now);
+      const Price price = side == Side::Buy ? mid - away : mid + away;
+      if (config_.add_latency_ms == 0)
+        place_passive(s, side, price, now);
+      else
+        s.additions.push_back({now + config_.add_latency_ms * SimTime{1'000'000}, side, price});
     } else if (u < config_.add_bp + config_.cancel_bp) {
       cancel_random(s, now);
     } else if (u < config_.add_bp + config_.cancel_bp + config_.marketable_bp) {

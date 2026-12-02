@@ -29,8 +29,11 @@ public:
     }
     due_ = std::max(due_, server_.clock_() + server_.report_delay_);
     Write w{{}, std::move(on_submit), due_};
-    for (const auto &f : frames)
-      w.bytes.insert(w.bytes.end(), f.begin(), f.end());
+    const bool twice = established && !heartbeat && server_.duplicates_ > 0;
+    server_.duplicates_ -= twice;
+    for (int copy = 0; copy <= twice; ++copy)
+      for (const auto &f : frames)
+        w.bytes.insert(w.bytes.end(), f.begin(), f.end());
     queue_.push_back(std::move(w));
     if (queue_.size() == 1)
       write();
@@ -62,15 +65,19 @@ public:
 private:
   void read() {
     auto self = shared_from_this();
+    reading_ = true;
     socket_.async_read_some(asio::buffer(chunk_), [this, self](auto ec, std::size_t n) {
-      if (ec)
-        return close();
+      reading_ = false;
+      if (ec) {
+        ended_ = true; // what arrived before still applies first
+        return next();
+      }
       inbox_.insert(inbox_.end(), chunk_.begin(), chunk_.begin() + static_cast<std::ptrdiff_t>(n));
       drain();
     });
   }
 
-  // Admit every complete frame; the next read waits until all of them were applied.
+  // Admit every complete frame, then read on while the queue has room.
   void drain() {
     std::vector<std::vector<std::uint8_t>> frames;
     std::size_t pos = 0;
@@ -91,9 +98,7 @@ private:
       pos += length;
     }
     inbox_.erase(inbox_.begin(), inbox_.begin() + static_cast<std::ptrdiff_t>(pos));
-    waiting_ = frames.size();
-    if (waiting_ == 0)
-      return next();
+    waiting_ += frames.size();
     auto self = shared_from_this();
     for (auto &f : frames)
       server_.admit(InputKind::Frame, std::move(f),
@@ -101,18 +106,22 @@ private:
                       const bool applied = open_ && !closing_;
                       if (applied)
                         apply(bytes, now, observed);
-                      if (--waiting_ == 0)
-                        next();
+                      --waiting_;
+                      next();
                       return applied;
                     });
+    next();
   }
 
   void next() {
     if (!open_ || closing_)
       return;
-    if (unrecoverable_)
-      return close();
-    read();
+    if (ended_ || unrecoverable_) {
+      if (waiting_ == 0)
+        close();
+    } else if (!reading_ && waiting_ < server_.gateway_.command_capacity()) {
+      read();
+    }
   }
 
   void apply(std::span<const std::uint8_t> frame, SimTime now, SimTime observed) {
@@ -167,7 +176,7 @@ private:
   SimTime due_ = 0; // of the latest write, so delayed writes keep their order
   bool open_ = true;
   bool closing_ = false;
-  bool unrecoverable_ = false;
+  bool unrecoverable_ = false, ended_ = false, reading_ = false;
   std::size_t waiting_ = 0; // admitted frames not applied yet
   std::array<std::uint8_t, 4096> chunk_{};
   std::vector<std::uint8_t> inbox_;
@@ -211,6 +220,7 @@ void SegmentServer::outage(SimTime duration) {
 }
 void SegmentServer::delay_reports(SimTime delay) { report_delay_ = delay; }
 void SegmentServer::drop_reports(std::uint32_t count) { drops_ = count; }
+void SegmentServer::duplicate_reports(std::uint32_t count) { duplicates_ = count; }
 void SegmentServer::break_next_write() { break_next_ = true; }
 bool SegmentServer::idle() const { return !connection_ || connection_->idle(); }
 

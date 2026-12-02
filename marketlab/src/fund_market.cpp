@@ -40,7 +40,11 @@ FundMarket::FundMarket(const atlas::Catalog &catalog, const atlas::InstrumentSpe
                                 [&](const auto &x) { return x.id == future->admission.reference; });
     if (a == data.anchors.end())
       throw std::invalid_argument("fund holding has no reference price");
-    holdings_.push_back({future, h.signed_contract_ratio, a->value});
+    const auto b = std::find_if(data.bases.begin(), data.bases.end(),
+                                [&](const auto &x) { return x.id == future->exposure_basis; });
+    if (b == data.bases.end())
+      throw std::invalid_argument("fund holding has no exposure basis");
+    holdings_.push_back({future, h.signed_contract_ratio, a->value, &*b});
   }
 }
 
@@ -54,6 +58,18 @@ std::int64_t FundMarket::nav_per_share(SimTime now) const {
     total = must(atlas::checked_add(total, must(atlas::to_scaled_exact(value, 8))));
   }
   return floor_of(total, shares_);
+}
+
+atlas::Rational FundMarket::exposure(atlas::FactorId factor, std::int64_t steps) const {
+  atlas::Rational contracts;
+  for (const auto &h : holdings_)
+    for (std::size_t k = 0; k < h.basis->factors.size(); ++k)
+      if (h.basis->factors[k] == factor)
+        contracts = must(atlas::add(
+            contracts, must(atlas::multiply(h.basis->direction[k],
+                                            must(atlas::Rational::make(h.lots, shares_))))));
+  const auto shares = must(atlas::multiply(must(atlas::Rational::make(steps)), spec.quantity.step));
+  return must(atlas::multiply(contracts, shares));
 }
 
 void FundMarket::step(SimTime now) {

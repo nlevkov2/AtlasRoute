@@ -3,6 +3,7 @@
 #include "marketlab/rng.hpp"
 #include "marketlab/segment_engine.hpp"
 
+#include <deque>
 #include <functional>
 #include <stdexcept>
 #include <vector>
@@ -31,8 +32,9 @@ struct GeneratorConfig {
   std::uint32_t min_ticks = 1, max_ticks = 5; // displacement from the factor price / touch
   std::uint32_t initial_levels = 10;
   std::uint32_t orders_per_level = 2;
-  std::size_t target_live = 40;    // background orders per instrument
-  std::size_t max_resting = 8'192; // all resting orders (background + client) across books
+  std::uint32_t add_latency_ms = 0; // between deciding on an addition and placing it
+  std::size_t target_live = 40;     // background orders per instrument
+  std::size_t max_resting = 8'192;  // all resting orders (background + client) across books
 };
 
 struct GeneratorInstrument {
@@ -67,8 +69,8 @@ public:
 // Independent RNG streams: one per factor group (common shock), and per instrument one for its
 // idiosyncratic shock and one for participant draws, so adding an instrument or changing one
 // instrument's settings never reshuffles another instrument's path.
-// shortcut: additions take effect immediately, so "scheduled additions" in the population target
-// are always zero; count them once additions get modeled latency.
+// Additions on their way count toward the population target. Their price is kept passive when they
+// are placed, not when they are decided.
 class BackgroundGenerator {
 public:
   using ActionSink = std::function<void(const GeneratorAction &)>;
@@ -89,6 +91,12 @@ private:
     Rng idio;
     Rng draws;
     std::vector<OrderHandle> live; // background orders believed resting
+    struct Addition {
+      SimTime due;
+      Side side;
+      Price price;
+    };
+    std::deque<Addition> additions = {}; // decided, not placed yet
   };
 
   std::int64_t shock(Rng &rng);
@@ -96,6 +104,7 @@ private:
   Price draw_ticks(State &s);
   void prune(State &s);
   void add_passive(State &s, Side side, Price price, SimTime now);
+  void place_passive(State &s, Side side, Price price, SimTime now); // never crossing
   void cancel_random(State &s, SimTime now);
   void marketable(State &s, SimTime now);
   void check_capacity() const;
