@@ -406,7 +406,8 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
   std::map<std::pair<std::size_t, Side>, Qty> consumed; // lots, best first
   const auto take = [&](std::size_t slot, Side resting, Qty need, Slices &slices) {
     const auto c = consumed.find({slot, resting});
-    return slots_[slot].book.sweep(resting, need, slices, c == consumed.end() ? 0 : c->second);
+    return slots_[slot].book.sweep(resting, need, slices, c == consumed.end() ? 0 : c->second,
+                                   false);
   };
   std::vector<std::pair<Price, Qty>> out;
   Bundle bundle, best;
@@ -430,41 +431,36 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
   }
 }
 
-EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest &r) {
-  const std::size_t t = slot_of(instrument);
-  Slot &target = slots_[t];
+struct SegmentEngine::Transaction {
   EngineResult result;
-  result.reject =
-      target.state == TradingState::open ? target.book.validate(r) : RejectReason::NotOpen;
-  if (!result.accepted())
-    return result;
-  result.handle = target.book.allocate_handle();
-
-  const int d = direction(r.side);
   std::vector<PendingPrint> prints;
+};
+
+Qty SegmentEngine::execute_direct(std::size_t target, Side aggressor,
+                                  const std::vector<Fill> &fills, Transaction &tx) {
+  Qty filled = 0;
+  for (const Fill &f : fills) {
+    filled += f.qty;
+    tx.result.executions.push_back(Execution{f.price, f.qty, false, 0, ratio(f.price), {}});
+    tx.result.resting_fills.push_back({slots_[target].spec.id, opposite(aggressor), f});
+    add_print(tx.prints, target, aggressor, f.price, f.qty, 1);
+  }
+  return filled;
+}
+
+Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor, Qty lots,
+                           Transaction &tx, bool once) {
+  const Slot &t = slots_[target];
+  const Recipe &recipe = t.recipes[index];
+  const int d = direction(aggressor);
+  const bool strategy = !t.spec.legs.empty();
   Bundle bundle;
-  Qty left = r.qty;
-  while (left > 0) {
-    const auto q = best_quote(t, r.side, left);
-    if (!q || !crosses(q->price, r.price, r.side))
-      break;
-
-    if (!q->implied) {
-      for (const Fill &f : target.book.consume(opposite(r.side), q->price, left)) {
-        left -= f.qty;
-        result.executions.push_back(Execution{f.price, f.qty, false, 0, ratio(f.price), {}});
-        result.resting_fills.push_back({target.spec.id, opposite(r.side), f});
-        add_print(prints, t, r.side, f.price, f.qty, 1);
-      }
-      continue;
-    }
-
-    const Recipe &recipe = target.recipes[q->recipe];
-    if (!book_bundle(target, recipe, r.side, bundle))
+  Qty done = 0;
+  while (lots - done >= recipe.quantum) {
+    if (!book_bundle(t, recipe, aggressor, bundle))
       throw std::logic_error("implied bundle: source capacity changed mid-transaction");
-    const Qty bundles = std::min(bundle.repeat, left / recipe.quantum);
-    Execution e{bundle.price, bundles * recipe.quantum, true, q->recipe, bundle.exact, {}};
-    const bool strategy = !target.spec.legs.empty();
+    const Qty bundles = std::min(bundle.repeat, (lots - done) / recipe.quantum);
+    Execution e{bundle.price, bundles * recipe.quantum, true, index, bundle.exact, {}};
     std::vector<Rational> average(recipe.sources.size());
     std::uint32_t source_orders = 0;
     for (std::size_t j = 0; j < recipe.sources.size(); ++j) {
@@ -477,8 +473,8 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
         for (const Fill &f : slots_[s.slot].book.consume(resting, price, want)) {
           taken += f.qty;
           ++source_orders;
-          result.resting_fills.push_back({slots_[s.slot].spec.id, resting, f});
-          add_print(prints, s.slot, opposite(resting), f.price, f.qty, 1);
+          tx.result.resting_fills.push_back({slots_[s.slot].spec.id, resting, f});
+          add_print(tx.prints, s.slot, opposite(resting), f.price, f.qty, 1);
         }
         if (taken != want)
           throw std::logic_error("implied bundle: source level not fully allocated");
@@ -495,9 +491,86 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
             atlas::add(price, exact(atlas::multiply(term.coefficient, average[term.source]))));
       e.legs.push_back({slots_[part.slot].spec.id, d * part.sign * part.quantity * bundles, price});
     }
-    left -= e.qty;
-    add_print(prints, t, r.side, e.price, e.qty, source_orders);
-    result.executions.push_back(std::move(e));
+    done += e.qty;
+    add_print(tx.prints, target, aggressor, e.price, e.qty, source_orders);
+    tx.result.executions.push_back(std::move(e));
+    if (once)
+      break;
+  }
+  return done;
+}
+
+Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price, Qty left,
+                                Transaction &tx) {
+  Slot &t = slots_[target];
+  const Side resting = opposite(aggressor);
+  std::vector<AllocOrder> pool = t.book.displayed_orders(resting, price);
+
+  std::map<std::pair<std::size_t, Side>, Qty> reserved;
+  const auto take = [&](std::size_t slot, Side side, Qty need, Slices &slices) {
+    const auto r = reserved.find({slot, side});
+    return slots_[slot].book.sweep(side, need, slices, r == reserved.end() ? 0 : r->second);
+  };
+  std::vector<std::size_t> routes;
+  Bundle bundle;
+  for (std::size_t r = 0; r < t.recipes.size(); ++r) {
+    const Recipe &recipe = t.recipes[r];
+    if (recipe.quantum > left)
+      continue;
+    Qty size = 0; // the whole capacity at this price, which is what pro-rata shares
+    while (price_bundle(t, recipe, aggressor, take, bundle) && bundle.price == price) {
+      size += bundle.repeat * recipe.quantum;
+      for (const auto &s : recipe.sources)
+        reserved[{s.slot, direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy}] +=
+            s.quantity * bundle.repeat;
+    }
+    if (size > 0) {
+      pool.push_back({~static_cast<AllocHandle>(routes.size()), size, false, 0, 0, recipe.quantum});
+      routes.push_back(r);
+    }
+  }
+
+  std::vector<Allocation> orders;
+  std::vector<Qty> implied(routes.size(), 0);
+  for (const Allocation &a : allocate(pool, left, t.book.allocation(), t.book.rules().lot_step)) {
+    const auto route = static_cast<std::size_t>(~a.handle);
+    if (route < routes.size())
+      implied[route] += a.qty;
+    else
+      orders.push_back(a);
+  }
+  Qty filled = 0;
+  if (!orders.empty())
+    filled += execute_direct(target, aggressor, t.book.apply(resting, price, orders), tx);
+  for (std::size_t k = 0; k < routes.size(); ++k)
+    filled += execute(target, routes[k], aggressor, implied[k], tx);
+  if (filled == 0)
+    throw std::logic_error("pooled level: no progress");
+  return filled;
+}
+
+EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest &r) {
+  const std::size_t t = slot_of(instrument);
+  Slot &target = slots_[t];
+  Transaction tx;
+  EngineResult &result = tx.result;
+  result.reject =
+      target.state == TradingState::open ? target.book.validate(r) : RejectReason::NotOpen;
+  if (!result.accepted())
+    return std::move(tx.result);
+  result.handle = target.book.allocate_handle();
+
+  Qty left = r.qty;
+  while (left > 0) {
+    const auto q = best_quote(t, r.side, left);
+    if (!q || !crosses(q->price, r.price, r.side))
+      break;
+    if (!target.book.allocation().direct_first)
+      left -= execute_pool(t, r.side, q->price, left, tx);
+    else if (q->implied)
+      left -= execute(t, q->recipe, r.side, left, tx, true);
+    else
+      left -= execute_direct(t, r.side, target.book.consume(opposite(r.side), q->price, left), tx);
   }
 
   result.filled = r.qty - left;
@@ -505,13 +578,13 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
     if (r.tif == Tif::Ioc) {
       result.cancelled = left;
     } else {
-      target.book.rest(result.handle, r.owner, r.side, r.price, left);
+      target.book.rest(result.handle, r.owner, r.side, r.price, left, r.display, r.maker);
       result.rested = left;
     }
   }
-  for (const auto &p : prints)
+  for (const auto &p : tx.prints)
     slots_[p.slot].book.print_trade(p.print);
-  return result;
+  return std::move(tx.result);
 }
 
 std::optional<Qty> SegmentEngine::cancel(OrderHandle handle) {

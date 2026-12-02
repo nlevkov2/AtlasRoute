@@ -18,7 +18,7 @@ template <class Levels> Qty level_qty(const Levels &levels, Price price) {
     return 0;
   Qty total = 0;
   for (const auto &o : it->second)
-    total += o.remaining;
+    total += o.displayed;
   return total;
 }
 
@@ -39,6 +39,8 @@ RejectReason OrderBook::validate(const OrderRequest &r) const {
     return RejectReason::InvalidQuantity;
   if (r.qty > rules_.max_order_qty)
     return RejectReason::QuantityAboveMax;
+  if (r.display < 0 || r.display % rules_.lot_step != 0)
+    return RejectReason::InvalidQuantity;
   if (r.price % rules_.tick != 0)
     return RejectReason::InvalidPrice; // also exact for negatives
   if (r.price < rules_.min_price || r.price > rules_.max_price)
@@ -76,7 +78,7 @@ MatchResult OrderBook::submit(const OrderRequest &r) {
     result.cancelled = left;
     return result;
   }
-  rest(result.handle, r.owner, r.side, r.price, left);
+  rest(result.handle, r.owner, r.side, r.price, left, r.display, r.maker);
   result.rested = left;
   return result;
 }
@@ -93,65 +95,96 @@ void OrderBook::forget(OrderHandle handle) {
     top_ask_.reset();
 }
 
-void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty) {
+void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
+                     Qty display, unsigned maker) {
   const auto current = side == Side::Buy ? best_bid() : best_ask();
   if (!current || (side == Side::Buy ? price > *current : price < *current))
     (side == Side::Buy ? top_bid_ : top_ask_) = handle; // betters the market
   Level &level = side == Side::Buy ? bids_[price] : asks_[price];
-  index_.emplace(handle, level.insert(level.end(), RestingOrder{handle, owner, side, price, qty,
-                                                                next_entry_++}));
+  index_.emplace(
+      handle, level.insert(level.end(),
+                           RestingOrder{handle, owner, side, price, qty, next_entry_++,
+                                        display ? std::min(display, qty) : qty, display, maker}));
   dirty_.emplace_back(side, price);
 }
 
-std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty) {
-  std::vector<Fill> fills;
-  auto take = [&](auto &levels) {
+std::vector<AllocOrder> OrderBook::displayed_orders(Side side, Price price) const {
+  std::vector<AllocOrder> out;
+  const auto collect = [&](const auto &levels) {
+    const auto it = levels.find(price);
+    if (it == levels.end())
+      return;
+    const auto top = top_order(side);
+    for (const auto &o : it->second) // list order is time priority
+      out.push_back({o.handle, o.displayed, top == o.handle, o.top_used, o.maker});
+  };
+  side == Side::Buy ? collect(bids_) : collect(asks_);
+  return out;
+}
+
+std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
+                                   std::span<const Allocation> allocations) {
+  std::vector<Fill> fills; // one per order, in the order the stages first reached it
+  for (const Allocation &a : allocations) {
+    RestingOrder &o = *index_.at(a.handle);
+    if (o.side != resting_side || o.price != price || a.qty > o.displayed)
+      throw std::logic_error("OrderBook: allocation does not fit the level");
+    o.remaining -= a.qty;
+    o.displayed -= a.qty;
+    if (a.stage == AllocStage::Top)
+      o.top_used += a.qty;
+    const auto f = std::find_if(fills.begin(), fills.end(),
+                                [&](const Fill &x) { return x.resting == a.handle; });
+    if (f == fills.end()) {
+      fills.push_back(Fill{o.handle, o.owner, o.price, a.qty, o.remaining});
+    } else {
+      f->qty += a.qty;
+      f->resting_left = o.remaining;
+    }
+  }
+  const auto settle = [&](auto &levels) {
     const auto it = levels.find(price);
     if (it == levels.end())
       return;
     Level &level = it->second;
-    const auto top = top_order(resting_side);
-    std::vector<AllocOrder> orders;
-    std::vector<Level::iterator> where;
-    for (auto o = level.begin(); o != level.end(); ++o) { // list order is time priority
-      orders.push_back({o->handle, o->remaining, top == o->handle, o->top_used});
-      where.push_back(o);
-    }
-    // One fill per order, in the order the stages first reached it.
-    std::vector<std::pair<std::size_t, Qty>> per_order;
-    for (const Allocation &a : allocate(orders, max_qty, allocation_, rules_.lot_step)) {
-      const auto k = static_cast<std::size_t>(
-          std::find_if(orders.begin(), orders.end(),
-                       [&](const AllocOrder &o) { return o.handle == a.handle; }) -
-          orders.begin());
-      if (a.stage == AllocStage::Top)
-        where[k]->top_used += a.qty;
-      auto slot = std::find_if(per_order.begin(), per_order.end(),
-                               [&](const auto &e) { return e.first == k; });
-      if (slot == per_order.end())
-        per_order.emplace_back(k, a.qty);
-      else
-        slot->second += a.qty;
-    }
-    for (const auto &[k, q] : per_order) {
-      RestingOrder &o = *where[k];
-      o.remaining -= q;
-      fills.push_back(Fill{o.handle, o.owner, o.price, q, o.remaining});
-    }
-    for (const auto &[k, q] : per_order)
-      if (where[k]->remaining == 0) {
-        forget(where[k]->handle);
-        level.erase(where[k]);
+    // In time priority, so slices that run out together refresh in that order.
+    std::vector<Level::iterator> spent;
+    for (auto o = level.begin(); o != level.end(); ++o)
+      if (o->displayed == 0)
+        spent.push_back(o);
+    for (const auto o : spent) {
+      if (o->remaining == 0) {
+        forget(o->handle);
+        level.erase(o);
+        continue;
       }
+      o->displayed = std::min(o->display, o->remaining);
+      o->entry = next_entry_++;
+      for (auto *top : {&top_bid_, &top_ask_})
+        if (*top == o->handle)
+          top->reset();
+      level.splice(level.end(), level, o);
+    }
     if (level.empty())
       levels.erase(it);
-    dirty_.emplace_back(resting_side, price);
   };
-  if (resting_side == Side::Buy)
-    take(bids_);
-  else
-    take(asks_);
+  resting_side == Side::Buy ? settle(bids_) : settle(asks_);
+  dirty_.emplace_back(resting_side, price);
   return fills;
+}
+
+std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty) {
+  std::vector<Fill> fills;
+  for (;;) {
+    const auto orders = displayed_orders(resting_side, price);
+    const auto allocations = allocate(orders, max_qty, allocation_, rules_.lot_step);
+    if (allocations.empty())
+      return fills;
+    for (const Fill &f : apply(resting_side, price, allocations)) {
+      max_qty -= f.qty;
+      fills.push_back(f);
+    }
+  }
 }
 
 std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
@@ -191,7 +224,7 @@ BookChanges OrderBook::take_changes() {
       level = &it->second;
     if (level)
       for (const auto &o : *level) {
-        state.qty += o.remaining;
+        state.qty += o.displayed;
         ++state.orders;
       }
     out.levels.push_back(state);
@@ -207,7 +240,7 @@ std::vector<LevelState> OrderBook::levels() const {
   auto add = [&out](Side side, Price price, const Level &level) {
     LevelState state{side, price, 0, 0};
     for (const auto &o : level) {
-      state.qty += o.remaining;
+      state.qty += o.displayed;
       ++state.orders;
     }
     out.push_back(state);
@@ -229,13 +262,14 @@ std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
 std::optional<Price> OrderBook::best_bid() const { return best(bids_); }
 std::optional<Price> OrderBook::best_ask() const { return best(asks_); }
 
-Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip) const {
+Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip,
+                     bool reserve) const {
   const auto walk = [&](const auto &levels) -> Qty {
     Qty best = 0;
     for (auto l = levels.begin(); l != levels.end() && need > 0; ++l) {
       Qty total = 0;
       for (const auto &o : l->second)
-        total += o.remaining;
+        total += reserve ? o.remaining : o.displayed;
       const Qty gone = std::min(skip, total);
       skip -= gone;
       if ((total -= gone) == 0)

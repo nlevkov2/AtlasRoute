@@ -5,6 +5,7 @@
 
 #include <atlas/core/config.hpp>
 
+#include <map>
 #include <memory>
 #include <string_view>
 
@@ -20,20 +21,32 @@ const atlas::InstrumentSpec &instrument(const atlas::Catalog &catalog, std::stri
 // Frozen catalog reference price as a scaled book price.
 Price reference_price(const atlas::Catalog &catalog, const atlas::InstrumentSpec &spec);
 
-// Every instrument on `endpoint` this engine can match: FIFO futures outrights with one tick band,
+// What a run may change about native matching without touching the frozen catalog.
+struct NativeOptions {
+  unsigned depth = 1; // composition depth of implied matching
+  // Matching algorithm by local instrument ID, instead of the one the catalog assigns.
+  std::map<std::uint32_t, atlas::MatchingAlgorithm> matching = {};
+};
+
+// Allocation stages of a catalog matching policy. LMM stages marked options_only are left out
+// unless `option` is set. Throws if a parameter has no exact representation here.
+AllocationProfile allocation_profile(const atlas::MatchingPolicy &policy, bool option);
+
+// Every instrument on `endpoint` this engine can match: futures outrights with one tick band,
 // and SP, SD, AQ, BF, CF, RATIO, EA, SA and FS strategies on them. Implied matching follows the
 // catalog: IN where a profile of the strategy has its native recipe, OUT where that profile allows
 // it, except for SA, FS and EA. Orders for other instruments are rejected.
-// shortcut: other families, matching policies and tick tables are not admitted; extend this with
-// the engine support they need.
+// shortcut: other families and tick tables are not admitted; extend this with the engine support
+// they need.
 std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
-                                                 std::uint32_t endpoint);
+                                                 std::uint32_t endpoint,
+                                                 const NativeOptions &options = {});
 
 // One segment: its matching engine and gateway. Not movable: the gateway references the engine.
 struct Segment {
   Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
-          std::shared_ptr<FuturesAccount> account, unsigned native_depth = 1)
-      : engine(engine_instruments(*catalog, config.endpoint), native_depth),
+          std::shared_ptr<FuturesAccount> account, const NativeOptions &native = {})
+      : engine(engine_instruments(*catalog, config.endpoint, native), native.depth),
         gateway(std::move(config), std::move(catalog), engine, std::move(account)) {}
   Segment(const Segment &) = delete;
   Segment &operator=(const Segment &) = delete;

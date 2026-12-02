@@ -1,7 +1,5 @@
 #include "marketlab/scenario.hpp"
 
-#include "marketlab/lab_segments.hpp"
-
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -91,7 +89,8 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   const Json j = Json::parse(bytes, nullptr, false);
   if (j.is_discarded())
     fail("not valid JSON");
-  keys(j, {"schema_version", "events"}, {"background", "description", "native_depth"}, "scenario");
+  keys(j, {"schema_version", "events"}, {"background", "description", "native_depth", "matching"},
+       "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
   if (!j.at("events").is_array())
@@ -108,7 +107,36 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     const std::int64_t depth = integer(j, "native_depth", "scenario");
     if (depth > 2)
       fail("native_depth is above 2");
-    s.native_depth = static_cast<unsigned>(depth);
+    s.native.depth = static_cast<unsigned>(depth);
+  }
+
+  const auto find_instrument = [&](const std::string &alias,
+                                   const std::string &where) -> const auto & {
+    for (const auto &i : catalog.definitions().instruments)
+      if (std::find(i.aliases.begin(), i.aliases.end(), alias) != i.aliases.end())
+        return i;
+    fail(where + " names unknown instrument " + alias);
+  };
+  if (j.contains("matching")) {
+    static const std::map<std::string, atlas::MatchingAlgorithm> kAlgorithms{
+        {"F", atlas::MatchingAlgorithm::f}, {"A", atlas::MatchingAlgorithm::a},
+        {"C", atlas::MatchingAlgorithm::c}, {"O", atlas::MatchingAlgorithm::o},
+        {"K", atlas::MatchingAlgorithm::k}, {"Q", atlas::MatchingAlgorithm::q},
+        {"S", atlas::MatchingAlgorithm::s}, {"T", atlas::MatchingAlgorithm::t}};
+    if (!j.at("matching").is_object())
+      fail("matching is not an object");
+    for (const auto &m : j.at("matching").items()) {
+      const auto a = m.value().is_string() ? kAlgorithms.find(m.value().get<std::string>())
+                                           : kAlgorithms.end();
+      if (a == kAlgorithms.end())
+        fail("matching/" + m.key() + " is not a matching algorithm");
+      const auto &spec = find_instrument(m.key(), "matching");
+      const auto loaded = engine_instruments(catalog, spec.endpoint.value());
+      if (std::none_of(loaded.begin(), loaded.end(),
+                       [&](const auto &i) { return i.id == local_id(spec.id); }))
+        fail("matching names an instrument this build does not match");
+      s.native.matching[local_id(spec.id)] = a->second;
+    }
   }
 
   std::map<std::string, SimTime> placed;
@@ -134,20 +162,14 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     }
     const bool place = type == "PLACE";
     if (place)
-      keys(e, {"time_ns", "type", "ref", "instrument", "side", "price", "quantity", "tif"}, {},
-           where);
+      keys(e, {"time_ns", "type", "ref", "instrument", "side", "price", "quantity", "tif"},
+           {"display", "lmm"}, where);
     else if (type == "STATE")
       keys(e, {"time_ns", "type", "instrument", "state"}, {}, where);
     else
       fail(where + " has unknown type " + type);
 
-    const atlas::InstrumentSpec *spec = nullptr;
-    const std::string alias = text(e, "instrument", where);
-    for (const auto &i : catalog.definitions().instruments)
-      if (std::find(i.aliases.begin(), i.aliases.end(), alias) != i.aliases.end())
-        spec = &i;
-    if (!spec)
-      fail(where + " names unknown instrument " + alias);
+    const auto *spec = &find_instrument(text(e, "instrument", where), where);
     out.endpoint = spec->endpoint.value();
     out.instrument = local_id(spec->id);
     auto [engine, added] = engines.try_emplace(out.endpoint);
@@ -183,6 +205,14 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
       fail(where + " has an invalid side, tif or price");
     out.order = {kScriptOwner, side == "BUY" ? Side::Buy : Side::Sell, price.value(),
                  integer(e, "quantity", where), tif == "DAY" ? Tif::Day : Tif::Ioc};
+    if (e.contains("display"))
+      out.order.display = integer(e, "display", where);
+    if (e.contains("lmm")) {
+      const std::int64_t maker = integer(e, "lmm", where);
+      if (maker < 1 || maker > 2)
+        fail(where + " has an unknown lmm");
+      out.order.maker = static_cast<unsigned>(maker);
+    }
     if (OrderBook(loaded->rules).validate(out.order) != RejectReason::None)
       fail(where + " breaks the instrument's tick, guard or quantity rules");
     s.events.push_back(std::move(out));

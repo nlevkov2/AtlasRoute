@@ -70,10 +70,7 @@ bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
         leg->pricing.scale != s.pricing.scale || leg->multiplier != s.multiplier)
       return false;
   }
-  const auto &policies = catalog.definitions().matching;
-  const auto m = std::find_if(policies.begin(), policies.end(),
-                              [&](const auto &p) { return p.id == s.matching_policy; });
-  return m != policies.end() && m->algorithm == atlas::MatchingAlgorithm::f;
+  return true;
 }
 
 // The strategy's IN recipe, if a profile of the strategy lets the exchange match it.
@@ -150,8 +147,45 @@ Price reference_price(const atlas::Catalog &catalog, const atlas::InstrumentSpec
   throw std::invalid_argument("catalog instrument has no reference price");
 }
 
+AllocationProfile allocation_profile(const atlas::MatchingPolicy &policy, bool option) {
+  AllocationProfile p;
+  p.direct_first = policy.direct_before_implied_at_equal_price;
+  const auto whole = [](const atlas::Rational &value, std::int64_t scale) {
+    const auto v = atlas::multiply(value, atlas::Rational::make(scale).value());
+    if (!v || v.value().denominator() != 1 || v.value().numerator() < 0 ||
+        v.value().numerator() > scale)
+      throw std::invalid_argument("matching policy fraction is not representable");
+    return static_cast<std::uint32_t>(v.value().numerator());
+  };
+  for (const auto &stage : policy.stages) {
+    if (stage.options_only && !option)
+      continue;
+    if (stage.stage == "TOP") {
+      p.top = true;
+      p.top_min_lots = stage.minimum_displayed;
+      p.top_cap_lots = stage.top_cap;
+    } else if (stage.stage == "LMM") {
+      for (const auto &e : stage.lmm_entitlements)
+        p.lmm_bp.push_back(whole(e, 10'000));
+    } else if (stage.stage == "SPLIT") {
+      p.fifo_share_pct = whole(stage.fraction, 100);
+    } else if (stage.stage == "PRO_RATA" || stage.stage == "THRESHOLD_PRO_RATA") {
+      p.pro_rata = true;
+      p.pro_rata_min_lots = stage.minimum_allocation;
+      p.pro_rata_threshold_lots = stage.minimum_displayed;
+    } else if (stage.stage == "LEVELING") {
+      p.leveling = true;
+    } else if (stage.stage != "FIFO") {
+      throw std::invalid_argument("matching policy has an unknown stage " + stage.stage);
+    }
+  }
+  return p;
+}
+
 std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
-                                                 std::uint32_t endpoint) {
+                                                 std::uint32_t endpoint,
+                                                 const NativeOptions &options) {
+  const auto &policies = catalog.definitions().matching;
   std::vector<EngineInstrument> out;
   for (const auto &s : catalog.definitions().instruments) {
     if (s.endpoint.value() != endpoint || !supported(catalog, s))
@@ -164,7 +198,14 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
     std::vector<Leg> legs;
     for (const auto &l : s.legs)
       legs.push_back({local_id(l.instrument), static_cast<std::int32_t>(l.signed_contract_ratio)});
-    EngineInstrument i{local_id(s.id), rules, std::move(legs), AllocationProfile::F()};
+    const auto chosen = options.matching.find(local_id(s.id));
+    const auto policy = std::find_if(policies.begin(), policies.end(), [&](const auto &p) {
+      return chosen == options.matching.end() ? p.id == s.matching_policy
+                                              : p.algorithm == chosen->second;
+    });
+    if (policy == policies.end())
+      throw std::invalid_argument("catalog has no such matching policy");
+    EngineInstrument i{local_id(s.id), rules, std::move(legs), allocation_profile(*policy, false)};
     if (!s.legs.empty()) {
       if (!strategy_quote(catalog, s, i.weights, i.divisor))
         continue;

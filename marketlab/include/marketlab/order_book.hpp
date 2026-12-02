@@ -6,6 +6,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -41,6 +42,8 @@ struct OrderRequest {
   Price price;
   Qty qty;
   Tif tif;
+  Qty display = 0;    // largest displayed slice of a resting remainder; 0 shows everything
+  unsigned maker = 0; // LMM number of the owner, 0 for none
 };
 
 struct Fill {
@@ -51,7 +54,7 @@ struct Fill {
   Qty resting_left; // resting order's remaining quantity after this fill
 };
 
-// Aggregate state of one price level after a change; qty 0 means the level is gone.
+// Aggregate displayed state of one price level after a change; qty 0 means the level is gone.
 struct LevelState {
   Side side;
   Price price;
@@ -89,8 +92,11 @@ struct MatchResult {
 // AllocationProfile (F = FIFO by default). TOP: the order that betters its side's best price (or
 // opens an empty side) becomes that side's TOP order; it loses TOP when filled, cancelled, or
 // another order betters the market. Single owner thread.
-// shortcut: no display/iceberg quantity (no participant can submit one yet), so displayed size =
-// remaining size; add it with the wire field and refresh-priority rules.
+//
+// An order with a display quantity shows one slice at a time. When the slice is gone the next one
+// joins the back of its level without TOP status, after everything displayed there has traded.
+// Reserve quantity can be traded but is never published. The LAB wire has no display field, so only
+// background and scripted participants use it.
 class OrderBook {
 public:
   // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
@@ -104,9 +110,14 @@ public:
   // trade prints are added explicitly with print_trade().
   RejectReason validate(const OrderRequest &request) const;
   OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
-  // Consume up to max_qty from one price level on `resting_side`, allocated by the profile.
+  // Consume up to max_qty from one price level on `resting_side`, allocated by the profile, taking
+  // refreshed slices while quantity is left.
   std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
-  void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty);
+  // The displayed orders of one level in time priority, and the fills of one allocation of them.
+  std::vector<AllocOrder> displayed_orders(Side side, Price price) const;
+  std::vector<Fill> apply(Side resting_side, Price price, std::span<const Allocation> allocations);
+  void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
+            Qty display = 0, unsigned maker = 0);
   void print_trade(const TradePrint &print) {
     trades_.push_back(print);
     last_trade_ = print.price;
@@ -116,20 +127,24 @@ public:
   // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
   std::optional<Qty> cancel(OrderHandle handle);
 
-  // Remaining quantity of a resting order, or nullopt once it is filled or cancelled.
+  // Remaining quantity of a resting order, reserve included, or nullopt once it is filled or
+  // cancelled.
   std::optional<Qty> remaining(OrderHandle handle) const;
 
   // Drain the changes since the last call. Call at each complete exchange-event boundary.
   BookChanges take_changes();
   bool has_changes() const { return !dirty_.empty() || !trades_.empty(); }
-  std::vector<LevelState> levels() const; // full depth: bids best-first, then asks best-first
+  std::vector<LevelState>
+  levels() const; // full displayed depth: bids best-first, then asks best-first
 
   std::optional<Price> best_bid() const;
   std::optional<Price> best_ask() const;
-  Qty depth_at(Side side, Price price) const; // aggregate MBP quantity at one level
+  Qty depth_at(Side side, Price price) const; // displayed MBP quantity at one level
   // Append the best levels holding `need` lots, best first, as if `skip` lots were already gone.
   // Returns what is left of the first of those levels, or 0 when the side is too thin.
-  Qty sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip = 0) const;
+  // `reserve`: count hidden quantity, which is behind everything displayed at its price.
+  Qty sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip = 0,
+            bool reserve = true) const;
   std::size_t resting_orders() const { return index_.size(); }
   const InstrumentRules &rules() const { return rules_; }
   const AllocationProfile &allocation() const { return allocation_; }
@@ -142,6 +157,9 @@ public:
     Price price;
     Qty remaining;
     std::uint64_t entry; // priority ordinal; new liquidity always gets a new one
+    Qty displayed = 0;   // of `remaining`; the rest is reserve
+    Qty display = 0;     // slice size, 0 for a fully displayed order
+    unsigned maker = 0;  // LMM number
     Qty top_used = 0;    // quantity received from the TOP stage
   };
   using Level = std::list<RestingOrder>;

@@ -202,7 +202,7 @@ void strategy_allocations() {
 // At depth 2 a leg taken through another route still gets one exact price and the quote holds.
 void depth_two_postings() {
   const auto account = make_account(shared());
-  Segment deep(gateway_config(shared(), kEnergy), catalog(), account, 2);
+  Segment deep(gateway_config(shared(), kEnergy), catalog(), account, {2});
   std::size_t recipes = 0;
   for (const auto i : deep.engine.instruments())
     recipes += deep.engine.recipes(i).size();

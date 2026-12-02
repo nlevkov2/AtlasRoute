@@ -143,7 +143,16 @@ void matches_the_python_reference() {
       assert(f >> v);
       return v;
     };
-    SegmentEngine e(reference_universe(), static_cast<unsigned>(next()));
+    std::string policy;
+    f >> policy;
+    auto universe = reference_universe();
+    if (policy != "F")
+      for (auto &i : universe) {
+        // The reference gives no order TOP status, so K runs without that stage here.
+        i.allocation = policy == "C" ? AllocationProfile::C() : AllocationProfile::K();
+        i.allocation.top = i.allocation.direct_first = false;
+      }
+    SegmentEngine e(std::move(universe), static_cast<unsigned>(next()));
     for (auto n = next(); n > 0; --n) {
       const auto id = kA + static_cast<std::uint32_t>(next());
       const Side side = side_of(static_cast<int>(next()));
@@ -182,7 +191,7 @@ void matches_the_python_reference() {
       }
     assert(left == 0);
   }
-  assert(cases == 900);
+  assert(cases == 1'500);
 }
 
 // Spec §8.4 shared-capacity example, in hundredths: deeper routes exist only at depth 2.

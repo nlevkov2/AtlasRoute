@@ -355,6 +355,54 @@ void families_over_tcp() {
   std::filesystem::remove(path);
 }
 
+// A scenario can give an instrument another catalog policy and hide part of an order: the published
+// depth shows one slice, and the client's order is shared pro-rata before it is FIFO.
+void pooled_matching_over_tcp() {
+  const auto path = temp("marketlab_pooled_scenario.json");
+  const auto place = [](const char *ref, const char *qty, const char *extra) {
+    return std::string(R"({"time_ns":"0","type":"PLACE","tif":"DAY","side":"SELL","price":"70",)") +
+           R"("instrument":"LAB:CL:M01","ref":")" + ref + R"(","quantity":")" + qty + "\"" + extra +
+           "}";
+  };
+  std::ofstream(path) << R"({"schema_version":"marketlab-scenario/1",)"
+                      << R"("matching":{"LAB:CL:M01":"C"},"events":[)" << place("old", "2", "")
+                      << "," << place("large", "18", "") << ","
+                      << place("iceberg", "30", R"(,"display":"10")") << "]}";
+  const Scenario script = load_scenario(path, *catalog());
+  const auto file = temp("marketlab_pooled_test.journal");
+  Live live(file, script);
+  Socket c(live, 1);
+  c.write(c.connect());
+  body<wire::SessionReady>(c.recv());
+  body<wire::OrderReport>(c.ask(order(1, "LAB:CL:M01", Side::Buy, 7'000, 10)));
+  std::map<Qty, int>
+      fills; // 10 over 2, 18 and 10 shown: pro-rata 0, 6 and 3, then FIFO 1 to the oldest
+  for (;;) {
+    const auto f = c.recv();
+    if (std::holds_alternative<wire::OrderReport>(decode(f).payload)) {
+      assert(body<wire::OrderReport>(f).state.filled == 10);
+      break;
+    }
+    ++fills[static_cast<Qty>(group(f).target_quantity)];
+  }
+  assert((fills == std::map<Qty, int>{{1, 1}, {3, 1}, {6, 1}}));
+  const std::string digests = live.finish();
+  const auto m01 = instrument(*catalog(), "LAB:CL:M01").id.bytes();
+  std::vector<std::uint64_t> shown;
+  for (const auto &p : live.packets) {
+    const auto packet = wire::decode_market(p);
+    assert(packet);
+    for (const auto &m : packet.frame->messages)
+      if (const auto *b = std::get_if<wire::BookDelta>(&m.payload);
+          b && b->instrument_id == m01 && b->domain == 1 && b->quantity)
+        shown.push_back(*b->quantity);
+  }
+  assert((shown == std::vector<std::uint64_t>{2, 20, 30, 20})); // never the 20 lots in reserve
+  assert(replayed(file, script) == digests);
+  std::filesystem::remove(file);
+  std::filesystem::remove(path);
+}
+
 void bad_scenarios() {
   const auto path = temp("marketlab_bad_scenario.json");
   const auto refused = [&](const std::string &events, const std::string &extra = "") {
@@ -386,6 +434,10 @@ void bad_scenarios() {
   assert(refused(R"({"time_ns":"1","type":"STATE","instrument":"LAB:CL:M01","state":"ODD"})"));
   assert(refused(R"({"time_ns":1,"type":"CANCEL","ref":"a"})"));
   assert(refused("", R"("background":{},)"));
+  assert(!refused("", R"("matching":{"LAB:CL:M01":"K"},"native_depth":"2",)"));
+  assert(refused("", R"("matching":{"LAB:CL:M01":"Z"},)") &&
+         refused("", R"("matching":{"LAB:VERTICAL:PAIR":"K"},)") &&
+         refused("", R"("native_depth":"3",)"));
   std::filesystem::remove(path);
 }
 } // namespace
@@ -397,5 +449,6 @@ int main() {
   scripted_run_over_tcp();
   background_run_over_tcp();
   families_over_tcp();
+  pooled_matching_over_tcp();
   std::puts("exchange_test: all passed");
 }

@@ -5,8 +5,10 @@ the exposure identity, prices are cash per target lot in Fractions, and matching
 at a time after examining every route. Regenerate the cases with:
     python3 tests/reference/implied.py > tests/reference/implied_cases.txt
 Line format:
-  depth n (slot side price qty)*n  target side limit qty ->
+  policy depth n (slot side price qty)*n  target side limit qty ->
   filled cost_num cost_den  m (rounded_price qty)*m  k (slot side price qty)*k
+policy F puts direct orders before implied ones at a price. C and K pool the direct level, oldest
+first, with non-overlapping implied slices in comparator order, and share it by allocation.py.
 side is 1 for buy and -1 for sell; cost is the sum of exact target price times quantity; the prices
 are the executions in order, adjacent equal prices merged; the last list is what still rests.
 """
@@ -14,6 +16,8 @@ from fractions import Fraction
 from itertools import product
 from math import ceil, floor, gcd, lcm
 import random
+
+from allocation import allocate
 
 # slot: (exposure over A, B, C; cash value of one lot at quote 1; OUT allowed; comparator rank)
 UNIVERSE = [
@@ -84,7 +88,55 @@ def routes(target, depth):
     return [(r, q) for _, r, q in sorted(ranked, key=lambda x: x[0])]
 
 
-def match(books, target, side, limit, qty, depth):
+def bundle(books, target, side, route, quantum):
+    """(shown price, exact price) of one bundle from the best lots, or None."""
+    cash = Fraction(0)
+    for slot, lots in route.items():
+        queue = books[slot][-1 if side * lots > 0 else 1]
+        if len(queue) < abs(lots):
+            return None
+        cash += (1 if lots > 0 else -1) * UNIVERSE[slot][1] * sum(queue[:abs(lots)])
+    exact = cash / (quantum * UNIVERSE[target][1])
+    return (ceil if side > 0 else floor)(exact / TICK) * TICK, exact
+
+
+def consume(books, side, route):
+    for slot, lots in route.items():
+        del books[slot][-1 if side * lots > 0 else 1][:abs(lots)]
+
+
+def pooled_pass(books, target, side, price, left, universe, policy, orders):
+    """One allocation pass at `price`. Returns the executions [(shown, exact, qty)]."""
+    level = [o for o in orders if o[0] == target and o[1] == -side and o[2] == price and o[3]]
+    scratch = [{s: list(q) for s, q in b.items()} for b in books]
+    slices = []
+    for route, quantum in universe:
+        size = 0
+        while quantum <= left:
+            quote = bundle(scratch, target, side, route, quantum)
+            if quote is None or quote[0] != price:
+                break
+            consume(scratch, side, route)
+            size += quantum
+        if size:
+            slices.append((route, quantum, size))
+    got = allocate(policy, 1, left, [o[3] for o in level] + [s[2] for s in slices],
+                   quanta=[1] * len(level) + [s[1] for s in slices])
+    done = []
+    for o, n in zip(level, got):
+        o[3] -= n
+        del books[target][-side][:n]           # the best level is this one price
+        if n:
+            done.append((price, Fraction(price), n))
+    for (route, quantum, _), n in zip(slices, got[len(level):]):
+        for _ in range(n // quantum):
+            shown, exact = bundle(books, target, side, route, quantum)
+            consume(books, side, route)
+            done.append((shown, exact, quantum))
+    return done
+
+
+def match(books, target, side, limit, qty, depth, policy='F', orders=()):
     """books[slot][resting side] = sorted lots, best first. Mutated."""
     universe, left, cost, prints = routes(target, depth), qty, Fraction(0), []
     while left:
@@ -95,36 +147,38 @@ def match(books, target, side, limit, qty, depth):
         for order, (route, quantum) in enumerate(universe, 1):
             if quantum > left:
                 continue
-            cash = Fraction(0)
-            for slot, lots in route.items():
-                queue = books[slot][-1 if side * lots > 0 else 1]
-                if len(queue) < abs(lots):
-                    break
-                cash += (1 if lots > 0 else -1) * UNIVERSE[slot][1] * sum(queue[:abs(lots)])
-            else:
-                exact = cash / (quantum * UNIVERSE[target][1])
-                shown = (ceil if side > 0 else floor)(exact / TICK) * TICK
-                candidate = (side * shown, order, exact, route, quantum)
+            quote = bundle(books, target, side, route, quantum)
+            if quote:
+                candidate = (side * quote[0], order, quote[1], route, quantum)
                 if best is None or candidate[:2] < best[:2]:
                     best = candidate
         if best is None or best[0] > side * limit:
             break
-        price, _, exact, route, quantum = best
-        for slot, lots in route.items():
-            del books[slot][-1 if side * lots > 0 else 1][:abs(lots)]
-        cost += exact * quantum
-        left -= quantum
-        if prints and prints[-1][0] == side * price:
-            prints[-1][1] += quantum
+        price, order, exact, route, quantum = best
+        if policy != 'F':
+            done = pooled_pass(books, target, side, side * price, left, universe, policy, orders)
+        elif order:
+            consume(books, side, route)
+            done = [(side * price, exact, quantum)]
         else:
-            prints.append([side * price, quantum])
+            del books[target][-side][:1]
+            done = [(side * price, exact, 1)]
+        assert done
+        for shown, exact, n in done:
+            cost += exact * n
+            left -= n
+            if prints and prints[-1][0] == shown:
+                prints[-1][1] += n
+            else:
+                prints.append([shown, n])
     return qty - left, cost, prints
 
 
 def cases():
     rng = random.Random(20261202)
     center = [100, 98, 97, 2, 1, 102, 98]
-    for n in range(900):
+    for n in range(1500):
+        policy = 'F' if n < 900 else rng.choice('CK')
         depth = (1, 2, 1, 0, 2)[n % 5]
         books = [{1: [], -1: []} for _ in UNIVERSE]
         rested = []
@@ -137,17 +191,18 @@ def cases():
                 books[slot][side].sort(reverse=side > 0)
         target, side = rng.randrange(len(UNIVERSE)), rng.choice((1, -1))
         limit, qty = center[target] + side * rng.randint(-2, 8), rng.randint(1, 9)
-        yield depth, rested, books, target, side, limit, qty
+        yield policy, depth, rested, books, target, side, limit, qty
 
 
 if __name__ == '__main__':
-    for depth, rested, books, target, side, limit, qty in cases():
-        filled, cost, prints = match(books, target, side, limit, qty, depth)
+    for policy, depth, rested, books, target, side, limit, qty in cases():
+        filled, cost, prints = match(books, target, side, limit, qty, depth, policy,
+                                     [list(o) for o in rested])
         left = []
         for slot, book in enumerate(books):
             for s in (1, -1):
                 for price in sorted(set(book[s]), reverse=s > 0):
                     left.append((slot, s, price, book[s].count(price)))
         flat = lambda rows: [v for row in rows for v in row]
-        print(depth, len(rested), *flat(rested), target, side, limit, qty, '->', filled,
+        print(policy, depth, len(rested), *flat(rested), target, side, limit, qty, '->', filled,
               cost.numerator, cost.denominator, len(prints), *flat(prints), len(left), *flat(left))

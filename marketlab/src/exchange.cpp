@@ -15,9 +15,8 @@ constexpr SimTime kStep = 1'000'000; // 1 ms
 
 Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
                              const std::map<std::string, std::string> &definitions,
-                             std::shared_ptr<FuturesAccount> account, unsigned native_depth)
-    : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account),
-              native_depth),
+                             std::shared_ptr<FuturesAccount> account, const NativeOptions &native)
+    : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account), native),
       publisher(make_publisher(shared, id, segment.engine, definitions)) {}
 
 void Exchange::Endpoint::publish() {
@@ -40,7 +39,7 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   const auto account = make_account(shared);
   for (const std::uint32_t id : {cl1.endpoint.value(), es.endpoint.value()})
     endpoints_.try_emplace(id, shared, id, definitions, account,
-                           scenario ? scenario->native_depth : 1);
+                           scenario ? scenario->native : NativeOptions{});
 
   GeneratorConfig settings;
   settings.seed = seed;

@@ -2,11 +2,11 @@
 
 Scripted markets for `atlas-marketlab --scenario FILE`, format `marketlab-scenario/1`. They belong to the simulator, not to the frozen v1 contracts: `fault_script` and `workload` there admit no events. The engine never reads these files.
 
-Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth` and `description`. Unknown keys are refused. Integers are decimal strings.
+Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth`, `matching` and `description`. Unknown keys are refused. Integers are decimal strings.
 
 | Event `type` | Other keys |
 |---|---|
-| `PLACE` | `ref` (unique order name), `instrument` (catalog alias), `side` `BUY`/`SELL`, `price` (decimal quote), `quantity`, `tif` `DAY`/`IOC` |
+| `PLACE` | `ref` (unique order name), `instrument` (catalog alias), `side` `BUY`/`SELL`, `price` (decimal quote), `quantity`, `tif` `DAY`/`IOC`; optional `display` (largest visible slice) and `lmm` (market maker `1` or `2`) |
 | `CANCEL` | `ref` of an earlier `PLACE`; cancelling an order that already filled does nothing |
 | `STATE` | `instrument`, `state` `CLOSED`/`PREOPEN`/`OPEN`/`HALTED`/`EXPIRED` |
 
@@ -15,5 +15,7 @@ Every event has `time_ns`, counted from the market open. Equal times run in file
 `background` turns the seeded background market on. It requires `seed` and accepts `shock_down_bp`, `shock_up_bp`, `add_bp`, `cancel_bp`, `marketable_bp`, `min_lots`, `max_lots`, `min_ticks`, `max_ticks`, `initial_levels` and `orders_per_level`. Without `background` only the script trades.
 
 `native_depth` is how deep the exchange composes implied routes: `0` direct only, `1` (default) or `2`. Published implied depth stays at depth 1.
+
+`matching` maps catalog aliases to the matching algorithm to use instead of the assigned one, for example `{"LAB:CL:M01": "K"}`. The stages come from the catalog policy of that name. Published definitions still name the assigned policy, so use this only to exercise the exchange.
 
 Record a run with `--journal FILE`. Check that it reproduces exactly with `--replay FILE --scenario SCENARIO`.

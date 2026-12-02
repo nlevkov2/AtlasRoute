@@ -120,7 +120,13 @@ public:
 // - Every executed unit prints a trade on each book it touched (target at the rounded implied
 //   price, sources at their own prices).
 // Each source level is allocated by its own book's profile.
-// shortcut: no LMM stages, and implied liquidity does not share a target level's pro-rata stage.
+// - On a target whose profile is not direct-first, the best price is one pool: its displayed direct
+//   orders, then one slice per implied recipe in comparator order. Each slice reserves its sources
+//   before the next is sized, so slices never overlap. The pool is allocated by the profile's
+//   stages (implied slices get no TOP or LMM share), unused reservations lapse, and the next pass
+//   starts from the resulting books. A lapsed reservation can let a later slice fill better than
+//   the pool's price.
+// - Native matching uses reserve quantity behind each displayed level; published depth does not.
 class SegmentEngine {
 public:
   static constexpr std::size_t kMaxRecipes = 16'384;
@@ -188,6 +194,15 @@ private:
   bool price_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
                     Bundle &out) const;
   bool book_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Bundle &out) const;
+
+  // Execute whole bundles of one recipe, at most `lots` target lots, at the books' current prices;
+  // `once` stops when those prices change. Returns the target lots filled.
+  struct Transaction;
+  Qty execute(std::size_t target, std::size_t recipe, Side aggressor, Qty lots, Transaction &tx,
+              bool once = false);
+  Qty execute_direct(std::size_t target, Side aggressor, const std::vector<Fill> &fills,
+                     Transaction &tx);
+  Qty execute_pool(std::size_t target, Side aggressor, Price price, Qty left, Transaction &tx);
 
   std::vector<Slot> slots_;
 };

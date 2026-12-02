@@ -1,5 +1,6 @@
 #pragma once
 #include "marketlab/background_generator.hpp"
+#include "marketlab/lab_segments.hpp"
 
 #include <atlas/core/catalog.hpp>
 #include <atlas/core/config.hpp>
@@ -28,7 +29,7 @@ struct ScenarioEvent {
 struct Scenario {
   atlas::ContentHash hash{}; // of the file bytes
   bool background = false;
-  unsigned native_depth = 1; // of every segment's implied matching, 0 to 2
+  NativeOptions native;
   GeneratorConfig generator;
   std::vector<ScenarioEvent> events; // file order, which breaks time ties
 };
