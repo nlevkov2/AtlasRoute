@@ -59,10 +59,14 @@ struct Client {
   }
   std::vector<std::uint8_t> frame(wire::GatewayPayload p) { return encode(std::move(p), 1, seq++); }
   std::vector<std::uint8_t> connect(std::uint64_t epoch = 0) const {
-    return encode(
-        wire::Connect{
-            id(900), id(901), epoch, 0, shared().root.bytes, shared().foundation->root.bytes, {}},
-        epoch, 0);
+    return encode(wire::Connect{id(900),
+                                id(901),
+                                epoch,
+                                0,
+                                config_hash(shared()).bytes,
+                                catalog_hash(shared()).bytes,
+                                {}},
+                  epoch, 0);
   }
 };
 

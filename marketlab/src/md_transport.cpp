@@ -54,35 +54,72 @@ void ABFeed::send_on(Path &path, std::shared_ptr<const std::vector<std::uint8_t>
   });
 }
 
-SnapshotServer::SnapshotServer(asio::io_context &io, const tcp::endpoint &endpoint,
-                               std::function<Packets()> take_snapshot)
-    : acceptor_(io, endpoint), take_snapshot_(std::move(take_snapshot)) {}
+class RecoveryServer::Connection : public std::enable_shared_from_this<Connection> {
+public:
+  Connection(tcp::socket socket, Answer answer)
+      : socket_(std::move(socket)), answer_(std::move(answer)) {}
 
-unsigned short SnapshotServer::port() const { return acceptor_.local_endpoint().port(); }
+  // ALRC: magic at 0, u32 total length at 4, 56-byte header, at most 65,536 bytes.
+  void read() {
+    request_.resize(56);
+    asio::async_read(socket_, asio::buffer(request_),
+                     [self = shared_from_this()](boost::system::error_code ec, std::size_t) {
+                       if (ec)
+                         return;
+                       std::uint32_t length = 0;
+                       for (std::size_t i = 0; i < 4; ++i)
+                         length |= static_cast<std::uint32_t>(self->request_[4 + i]) << (8 * i);
+                       if (length < 56 || length > 65'536)
+                         return; // dropping the last reference closes the socket
+                       self->request_.resize(length);
+                       self->read_body();
+                     });
+  }
 
-void SnapshotServer::start() { accept(); }
+private:
+  void read_body() {
+    asio::async_read(socket_, asio::buffer(request_.data() + 56, request_.size() - 56),
+                     [self = shared_from_this()](boost::system::error_code ec, std::size_t) {
+                       if (ec)
+                         return;
+                       self->reply_.clear();
+                       for (const auto &f : self->answer_(self->request_))
+                         self->reply_.insert(self->reply_.end(), f.begin(), f.end());
+                       if (!self->reply_.empty())
+                         self->write();
+                     });
+  }
+  void write() {
+    asio::async_write(socket_, asio::buffer(reply_),
+                      [self = shared_from_this()](boost::system::error_code ec, std::size_t) {
+                        if (!ec)
+                          self->read();
+                      });
+  }
 
-void SnapshotServer::stop() {
+  tcp::socket socket_;
+  Answer answer_;
+  std::vector<std::uint8_t> request_, reply_;
+};
+
+RecoveryServer::RecoveryServer(asio::io_context &io, const tcp::endpoint &endpoint, Answer answer)
+    : acceptor_(io, endpoint), answer_(std::move(answer)) {}
+
+unsigned short RecoveryServer::port() const { return acceptor_.local_endpoint().port(); }
+
+void RecoveryServer::start() { accept(); }
+
+void RecoveryServer::stop() {
   boost::system::error_code ignored;
   acceptor_.close(ignored);
 }
 
-void SnapshotServer::accept() {
+void RecoveryServer::accept() {
   acceptor_.async_accept([this](boost::system::error_code ec, tcp::socket socket) {
     if (ec == asio::error::operation_aborted)
       return;
-    if (!ec) {
-      auto s = std::make_shared<tcp::socket>(std::move(socket));
-      auto bytes = std::make_shared<std::vector<std::uint8_t>>();
-      for (const auto &p : take_snapshot_())
-        bytes->insert(bytes->end(), p.begin(), p.end());
-      asio::async_write(*s, asio::buffer(*bytes),
-                        [s, bytes](boost::system::error_code, std::size_t) {
-                          boost::system::error_code ignored;
-                          s->shutdown(tcp::socket::shutdown_both, ignored);
-                          s->close(ignored);
-                        });
-    }
+    if (!ec)
+      std::make_shared<Connection>(std::move(socket), answer_)->read();
     accept();
   });
 }

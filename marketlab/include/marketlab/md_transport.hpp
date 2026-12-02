@@ -1,4 +1,5 @@
 #pragma once
+#include "marketlab/event_kernel.hpp"
 #include "marketlab/md_publisher.hpp"
 #include "marketlab/rng.hpp"
 
@@ -48,22 +49,25 @@ private:
   Path a_, b_;
 };
 
-// TCP snapshot service: each accepted connection receives one complete snapshot (a stream of
-// self-delimiting LAB packets) and is then closed. The snapshot is taken on the io thread, which
-// owns the books, so it is always cut at a complete event boundary.
-class SnapshotServer {
+// TCP recovery service on the shared ALRC framing. Each connection may send requests one after
+// another; `answer` returns the reply frames, or nothing to close the connection. Runs on the io
+// thread that owns the publisher, so answers always fall between complete events.
+class RecoveryServer {
 public:
-  SnapshotServer(boost::asio::io_context &io, const boost::asio::ip::tcp::endpoint &endpoint,
-                 std::function<Packets()> take_snapshot);
+  using Answer = std::function<Packets(std::span<const std::uint8_t> request)>;
+
+  RecoveryServer(boost::asio::io_context &io, const boost::asio::ip::tcp::endpoint &endpoint,
+                 Answer answer);
   void start();
   void stop();
   unsigned short port() const;
 
 private:
+  class Connection;
   void accept();
 
   boost::asio::ip::tcp::acceptor acceptor_;
-  std::function<Packets()> take_snapshot_;
+  Answer answer_;
 };
 
 } // namespace marketlab

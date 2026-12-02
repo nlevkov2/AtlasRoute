@@ -1,7 +1,6 @@
 // Assert-based self-checks for the segment engine's implied matching. Exit 0 = pass.
 #undef NDEBUG
 #include "marketlab/background_generator.hpp"
-#include "marketlab/md_publisher.hpp"
 #include "marketlab/rng.hpp"
 #include "test_catalog.hpp"
 
@@ -46,12 +45,10 @@ void recipe_universe() {
 
 void implied_in_spread_from_legs() {
   SegmentEngine e(catalog(kEnergySegment));
-  MarketDataPublisher md(
-      2, kEnergySegment,
-      {{kCL, {}, &e.book(kCL)}, {kCL2, {}, &e.book(kCL2)}, {kCL12, {}, &e.book(kCL12)}});
   const auto a = e.submit(kCL, sell(7'001, 3));
   const auto b = e.submit(kCL2, buy(7'099, 2));
-  md.publish(0);
+  for (const auto id : {kCL, kCL2, kCL12})
+    e.book(id).take_changes();
   assert(e.best_executable(kCL12, Side::Buy) == -98); // CL1 ask - CL2 bid
   assert(e.best_executable(kCL12, Side::Sell) == std::nullopt);
 
@@ -66,11 +63,10 @@ void implied_in_spread_from_legs() {
          r.resting_fills[1].fill.resting == b.handle);
 
   // One economic execution prints on all three books.
-  std::map<std::uint32_t, md::Trade> trades;
-  for (const auto &bytes : md.publish(1))
-    for (const auto &m : md::decode(bytes).packet.messages)
-      if (const auto *t = std::get_if<md::Trade>(&m))
-        trades[t->instrument] = *t;
+  std::map<std::uint32_t, TradePrint> trades;
+  for (const auto id : {kCL, kCL2, kCL12})
+    for (const auto &t : e.book(id).take_changes().trades)
+      trades[id] = t;
   assert(trades.size() == 3);
   assert(trades[kCL12].price == -98 && trades[kCL12].qty == 2 &&
          trades[kCL12].aggressor == Side::Buy);

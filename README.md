@@ -80,8 +80,9 @@ ctest --test-dir build/mac -R marketlab
 build/mac/marketlab/atlas-marketlab
 ```
 
-| Port | What |
-|---|---|
-| TCP 9101 / 9102 | Order entry: equity / energy |
-| UDP 9211 + 9212 / 9221 + 9222 | Market data A + B: equity / energy (sent to `--md-host`) |
-| TCP 9311 / 9321 | Snapshots: equity / energy |
+Addresses and ports come from the run manifest (`scenarios/shared/configuration-v1b.json`); `--port-offset N` shifts all of them.
+
+| Endpoint | Orders (TCP) | Market data A / B (UDP) | Recovery (TCP) |
+|---|---|---|---|
+| 1 energy | 10001 | 12003 / 12004 | 12005 |
+| 2 equity | 10002 | 12006 / 12007 | 12008 |

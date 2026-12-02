@@ -27,6 +27,20 @@ bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
                               [&](const auto &p) { return p.id == s.matching_policy; });
   return m != policies.end() && m->algorithm == atlas::MatchingAlgorithm::f;
 }
+atlas::ContentHash artifact_hash(const std::vector<atlas::ArtifactReference> &artifacts,
+                                 std::string_view role) {
+  for (const auto &a : artifacts)
+    if (a.role == role)
+      return a.hash;
+  throw std::invalid_argument("bundle has no artifact " + std::string(role));
+}
+
+std::uint64_t market_prefix(const atlas::RunManifest &run) {
+  for (const auto &p : run.producers)
+    if (p.owner == "market")
+      return p.prefix;
+  throw std::invalid_argument("run manifest has no market producer prefix");
+}
 } // namespace
 
 std::uint32_t local_id(const atlas::InstrumentId &id) {
@@ -73,19 +87,48 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
   return out;
 }
 
+atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle) {
+  return artifact_hash(bundle.artifacts, "CONFIGURATION");
+}
+atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle) {
+  return artifact_hash(bundle.foundation->artifacts, "CATALOG");
+}
+
+const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,
+                                             std::uint32_t segment) {
+  for (const auto &c : bundle.configuration.channels)
+    if (c.segment.value() == segment)
+      return c;
+  throw std::invalid_argument("run manifest has no market-data channel for the segment");
+}
+
+std::unique_ptr<MarketDataPublisher>
+make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
+               SegmentEngine &engine, const std::map<std::string, std::string> &definitions) {
+  const auto &catalog = *bundle.foundation->catalog;
+  const auto &channel = channel_binding(bundle, endpoint);
+  std::vector<PublishedInstrument> instruments;
+  for (const auto &s : catalog.definitions().instruments)
+    if (s.endpoint.value() == endpoint && engine.has(local_id(s.id)))
+      instruments.push_back({s.id, s.definition_version, definitions.at(s.id.hex()),
+                             !engine.recipes(local_id(s.id)).empty(),
+                             &engine.book(local_id(s.id))});
+  return std::make_unique<MarketDataPublisher>(
+      ChannelConfig{bundle.configuration.run.bytes(), channel.id.value(), channel.epoch.value(),
+                    catalog.definitions().epoch.value(), config_hash(bundle).bytes,
+                    catalog_hash(bundle).bytes, market_prefix(bundle.configuration)},
+      std::move(instruments));
+}
+
 GatewayConfig gateway_config(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint) {
   const auto &run = bundle.configuration;
   const auto &t = run.transport;
   GatewayConfig c;
   c.run_id = run.run.bytes();
   c.endpoint = endpoint;
-  c.config_hash = bundle.root.bytes;
-  c.catalog_hash = bundle.foundation->root.bytes;
-  const auto market = std::find_if(run.producers.begin(), run.producers.end(),
-                                   [](const auto &p) { return p.owner == "market"; });
-  if (market == run.producers.end())
-    throw std::invalid_argument("run manifest has no market producer prefix");
-  c.producer_prefix = market->prefix;
+  c.config_hash = config_hash(bundle).bytes;
+  c.catalog_hash = catalog_hash(bundle).bytes;
+  c.producer_prefix = market_prefix(run);
   c.limits.heartbeat_interval_ns = static_cast<std::uint64_t>(t.heartbeat.value());
   c.limits.missed_intervals = static_cast<std::uint16_t>(t.heartbeat_misses);
   c.limits.new_rate = t.new_credit_rate;

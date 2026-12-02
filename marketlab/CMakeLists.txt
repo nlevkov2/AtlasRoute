@@ -4,9 +4,10 @@ find_package(Threads REQUIRED)
 add_library(marketlab_core
   src/event_kernel.cpp src/allocation.cpp src/order_book.cpp src/segment_engine.cpp
   src/lab_segments.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
-  src/md_protocol.cpp src/md_publisher.cpp src/md_transport.cpp)
+  src/md_publisher.cpp src/md_transport.cpp)
 target_include_directories(marketlab_core PUBLIC include)
 target_include_directories(marketlab_core SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/boost")
+target_include_directories(marketlab_core SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
 target_link_libraries(marketlab_core PUBLIC atlas::wire Threads::Threads)
 atlas_target(marketlab_core)
 
@@ -23,5 +24,6 @@ if(BUILD_TESTING)
     add_test(NAME marketlab-${t} COMMAND ${t}_test)
     set_tests_properties(marketlab-${t} PROPERTIES TIMEOUT 120)
   endforeach()
+  target_include_directories(market_data_test SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
   add_test(NAME marketlab-mdp3-inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/test_mdp3_inspect.py")
 endif()

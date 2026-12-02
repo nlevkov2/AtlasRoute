@@ -1,5 +1,6 @@
 #pragma once
 #include "marketlab/gateway.hpp"
+#include "marketlab/md_publisher.hpp"
 #include "marketlab/segment_engine.hpp"
 
 #include <atlas/core/config.hpp>
@@ -38,8 +39,21 @@ struct Segment {
   SegmentGateway gateway;
 };
 
-// Gateway settings from the shared bundle. LAB binding of the Connect hashes: config_hash is the
-// shared bundle root and catalog_hash the foundation bundle root.
+// The identities messages bind to, as in scenarios/shared/market-snapshot.json: the CONFIGURATION
+// artifact of the shared bundle and the CATALOG artifact of the foundation bundle.
+atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle);
+atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
+
+// Publisher for an endpoint's manifest channel. `definitions` comes from load_definitions().
+std::unique_ptr<MarketDataPublisher>
+make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
+               SegmentEngine &engine, const std::map<std::string, std::string> &definitions);
+
+// The manifest channel carrying a segment's market data; throws if there is none.
+const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,
+                                             std::uint32_t segment);
+
+// Gateway settings from the shared bundle.
 GatewayConfig gateway_config(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint);
 
 } // namespace marketlab

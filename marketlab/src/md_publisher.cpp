@@ -1,88 +1,282 @@
 #include "marketlab/md_publisher.hpp"
 
+#include <atlas/core/config.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 namespace marketlab {
 
-using namespace md;
-
-MarketDataPublisher::MarketDataPublisher(std::uint16_t channel, std::uint32_t segment,
-                                         std::vector<PublishedInstrument> instruments)
-    : channel_(channel), segment_(segment), instruments_(std::move(instruments)),
-      rpt_seq_(instruments_.size(), 0) {
-  for (const auto &i : instruments_)
-    if (!i.book)
-      throw std::invalid_argument("MarketDataPublisher: missing book");
-}
+namespace wire = atlas::wire;
+using Json = nlohmann::json; // sorted keys: dump() is the canonical compact form
 
 namespace {
-// Split one event's messages into packets of at most kMaxPacketBytes; EventEnd closes the event.
-// Incremental events advance *sequence and *event; snapshots pass nullptr and carry 0.
-Packets packetize(std::uint16_t channel, std::vector<Message> messages, SimTime now,
-                  std::uint64_t *sequence, std::uint64_t *event) {
-  messages.push_back(EventEnd{event ? ++*event : 0});
-  Packets out;
-  Packet packet{{channel, 0, now}, {}};
-  std::size_t size = kPacketHeaderBytes;
-  auto flush = [&] {
-    packet.header.sequence = sequence ? ++*sequence : 0;
-    out.push_back(encode(packet));
-    packet.messages.clear();
-    size = kPacketHeaderBytes;
-  };
-  for (auto &m : messages) {
-    if (size + encoded_size(m) > kMaxPacketBytes)
-      flush();
-    size += encoded_size(m);
-    packet.messages.push_back(std::move(m));
-  }
-  flush();
-  return out;
+constexpr std::size_t kDatagramHeader = 50;
+constexpr std::size_t kDefinitionChunk = 1'024;
+constexpr std::size_t kSnapshotChunk = 60'000;
+
+constexpr std::uint8_t code(auto value) { return static_cast<std::uint8_t>(value); }
+
+template <class T, class E> T must(atlas::Result<T, E> r, const char *what) {
+  if (!r)
+    throw std::logic_error(what);
+  return r.value();
 }
+
+wire::Hash hash_of(std::string_view bytes) { return atlas::sha256(bytes).bytes; }
+
+std::uint8_t side_code(Side s) {
+  return code(s == Side::Buy ? wire::SideCode::buy_value : wire::SideCode::sell_value);
+}
+
+// Permission bits: order admission, implication, proxy reference valid.
+std::uint16_t permissions(const PublishedInstrument &i) {
+  return static_cast<std::uint16_t>(0b101 | (i.implied ? 0b010 : 0));
+}
+
+Json id_json(const atlas::InstrumentId &id) { return id.hex(); }
 } // namespace
 
-Packets MarketDataPublisher::definitions(SimTime now) {
-  std::vector<Message> messages;
-  for (std::size_t k = 0; k < instruments_.size(); ++k) {
-    const auto &i = instruments_[k];
-    const InstrumentRules &r = i.book->rules();
-    messages.push_back(
-        Definition{i.instrument, segment_, r.tick, r.lot_step, r.min_price, r.max_price, i.symbol});
-    messages.push_back(Status{i.instrument, rpt_seq_[k], TradingState::Open});
-  }
-  return packetize(channel_, std::move(messages), now, &last_sequence_, &last_event_);
+std::map<std::string, std::string> load_definitions(const std::filesystem::path &catalog_file,
+                                                    const atlas::ContentHash &expected) {
+  std::ifstream in(catalog_file, std::ios::binary);
+  const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+  if (!in || atlas::sha256(bytes) != expected)
+    throw std::runtime_error("catalog file does not match the bundle: " + catalog_file.string());
+  std::map<std::string, std::string> out;
+  const Json catalog = Json::parse(bytes);
+  for (const auto &i : catalog.at("instruments"))
+    out.emplace(i.at("id").get<std::string>(), i.dump());
+  return out;
 }
 
-Packets MarketDataPublisher::publish(SimTime now) {
-  std::vector<Message> messages;
-  for (std::size_t k = 0; k < instruments_.size(); ++k) {
-    const auto &i = instruments_[k];
-    const BookChanges c = i.book->take_changes();
-    for (const auto &t : c.trades)
-      messages.push_back(Trade{i.instrument, ++rpt_seq_[k], t.aggressor, t.price, t.qty, t.orders});
-    for (const auto &l : c.levels)
-      messages.push_back(BookDelta{i.instrument, ++rpt_seq_[k], l.side, l.price, l.qty, l.orders});
+MarketDataPublisher::MarketDataPublisher(ChannelConfig config,
+                                         std::vector<PublishedInstrument> instruments)
+    : config_(config) {
+  if (config_.channel == 0 || config_.epoch == 0 || instruments.empty())
+    throw std::invalid_argument("MarketDataPublisher: missing channel identity or instruments");
+  for (auto &i : instruments) {
+    if (!i.book || !i.id.valid() || i.definition_json.empty())
+      throw std::invalid_argument("MarketDataPublisher: incomplete instrument");
+    states_.push_back({std::move(i), {}, 0});
   }
-  if (messages.empty())
+  cut_.channel_id = config_.channel;
+  cut_.channel_epoch = config_.epoch;
+}
+
+// Split one event's records into datagrams; EventEnd closes the event and moves the cut.
+Packets MarketDataPublisher::emit(std::vector<wire::MarketPayload> records) {
+  const std::uint64_t ordinal = cut_.event_ordinal + 1;
+  records.push_back(
+      wire::EventEnd{static_cast<std::uint32_t>(records.size()), config_.catalog_epoch});
+  Packets out;
+  wire::MarketDatagram datagram{
+      config_.run_id, config_.channel, config_.epoch, cut_.packet_sequence + 1, {}};
+  std::size_t size = kDatagramHeader;
+  auto flush = [&] {
+    out.push_back(must(wire::encode(datagram, kMaxDatagram), "invalid market datagram"));
+    cut_.message_ordinal = static_cast<std::uint32_t>(datagram.messages.size() - 1);
+    cut_.packet_sequence = datagram.packet_sequence++;
+    datagram.messages.clear();
+    size = kDatagramHeader;
+  };
+  for (auto &r : records) {
+    const wire::MarketDatagram single{
+        config_.run_id, config_.channel, config_.epoch, datagram.packet_sequence, {{ordinal, r}}};
+    const std::size_t bytes =
+        must(wire::encode(single, kMaxDatagram), "invalid market record").size() - kDatagramHeader;
+    if (size + bytes > kMaxDatagram)
+      flush();
+    size += bytes;
+    datagram.messages.push_back({ordinal, std::move(r)});
+  }
+  flush();
+  cut_.event_ordinal = ordinal;
+  return out;
+}
+
+Packets MarketDataPublisher::open() {
+  if (cut_.event_ordinal != 0)
+    throw std::logic_error("MarketDataPublisher: channel already open");
+  std::vector<wire::MarketPayload> records;
+  for (const auto &s : states_) {
+    const std::string &json = s.spec.definition_json;
+    const auto count =
+        static_cast<std::uint16_t>((json.size() + kDefinitionChunk - 1) / kDefinitionChunk);
+    for (std::uint16_t k = 0; k < count; ++k) {
+      const std::string part = json.substr(k * kDefinitionChunk, kDefinitionChunk);
+      records.push_back(wire::DefinitionChunk{
+          s.spec.id.bytes(), k, count, hash_of(json), {{part.begin(), part.end()}}});
+    }
+  }
+  for (auto &s : states_) {
+    records.push_back(wire::SecurityStatus{s.spec.id.bytes(),
+                                           {},
+                                           code(wire::TradingStateCode::open_value),
+                                           code(wire::TradingStateCode::open_value),
+                                           permissions(s.spec),
+                                           {},
+                                           1});
+    for (const Side side : {Side::Buy, Side::Sell}) // gives even an empty book a sequence to cut at
+      records.push_back(wire::BookDelta{s.spec.id.bytes(),
+                                        s.spec.definition_version,
+                                        ++s.sequence,
+                                        code(wire::BookDomainCode::explicit_value),
+                                        side_code(side),
+                                        code(wire::BookOperationCode::clear_side_value),
+                                        {},
+                                        {},
+                                        {}});
+  }
+  return emit(std::move(records));
+}
+
+Packets MarketDataPublisher::publish() {
+  if (cut_.event_ordinal == 0)
+    throw std::logic_error("MarketDataPublisher: open the channel first");
+  std::vector<wire::MarketPayload> records;
+  for (auto &s : states_) {
+    if (!s.spec.book->has_changes())
+      continue;
+    for (const auto &t : s.spec.book->take_changes().trades)
+      records.push_back(wire::Trade{s.spec.id.bytes(),
+                                    s.spec.definition_version,
+                                    ++s.sequence,
+                                    {},
+                                    t.price,
+                                    static_cast<std::uint64_t>(t.qty),
+                                    code(wire::QuantityDomainCode::contract_value),
+                                    {},
+                                    {},
+                                    code(wire::VolumeRoleCode::canonical_native_value)});
+    Depth now;
+    for (const auto &l : s.spec.book->levels()) // best first per side
+      if (auto &side = now[static_cast<std::size_t>(l.side)]; side.size() < kDisplayedLevels)
+        side.emplace(l.price, l.qty);
+    for (const Side side : {Side::Buy, Side::Sell}) {
+      auto &before = s.displayed[static_cast<std::size_t>(side)];
+      auto &after = now[static_cast<std::size_t>(side)];
+      auto delta = [&](wire::BookOperationCode op, Price price, std::optional<std::uint64_t> qty) {
+        records.push_back(wire::BookDelta{s.spec.id.bytes(),
+                                          s.spec.definition_version,
+                                          ++s.sequence,
+                                          code(wire::BookDomainCode::explicit_value),
+                                          side_code(side),
+                                          code(op),
+                                          {},
+                                          price,
+                                          qty});
+      };
+      for (const auto &[price, qty] : before)
+        if (!after.contains(price))
+          delta(wire::BookOperationCode::delete_price_value, price, {});
+      for (const auto &[price, qty] : after)
+        if (const auto old = before.find(price); old == before.end() || old->second != qty)
+          delta(wire::BookOperationCode::upsert_price_value, price,
+                static_cast<std::uint64_t>(qty));
+      before = std::move(after);
+    }
+  }
+  if (records.empty())
     return {};
-  return packetize(channel_, std::move(messages), now, &last_sequence_, &last_event_);
+  return emit(std::move(records));
 }
 
-Packets MarketDataPublisher::snapshot(SimTime now) const {
-  std::vector<Message> messages{SnapshotCut{last_sequence_}};
-  for (std::size_t k = 0; k < instruments_.size(); ++k) {
-    const auto &i = instruments_[k];
-    if (i.book->has_changes())
-      throw std::logic_error("snapshot: unpublished book changes; not at an event boundary");
-    const InstrumentRules &r = i.book->rules();
-    messages.push_back(
-        Definition{i.instrument, segment_, r.tick, r.lot_step, r.min_price, r.max_price, i.symbol});
-    messages.push_back(Status{i.instrument, rpt_seq_[k], TradingState::Open});
-    // Snapshot deltas carry the instrument's current rpt_seq: the next incremental is rpt_seq+1.
-    for (const auto &l : i.book->levels())
-      messages.push_back(BookDelta{i.instrument, rpt_seq_[k], l.side, l.price, l.qty, l.orders});
+std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
+                                               const std::vector<const State *> &scope) const {
+  Json definitions = Json::array(), states = Json::array(), depth = Json::array(),
+       cuts = Json::array();
+  for (const State *s : scope) {
+    definitions.push_back({{"capability_version", "1"},
+                           {"instrument", Json::parse(s->spec.definition_json)},
+                           {"source_namespace", "LAB"}});
+    states.push_back({{"capability_version", "1"},
+                      {"implication_permission", s->spec.implied},
+                      {"instrument_id", id_json(s->spec.id)},
+                      {"normalized_state", "OPEN"},
+                      {"order_permission", true},
+                      {"proxy_reference_valid", true},
+                      {"raw_state", "OPEN"}});
+    const std::string sequence = std::to_string(s->sequence);
+    cuts.push_back({{"instrument_id", id_json(s->spec.id)}, {"instrument_sequence", sequence}});
+    for (const Side side : {Side::Buy, Side::Sell})
+      for (const auto &[price, qty] : s->displayed[static_cast<std::size_t>(side)])
+        depth.push_back({{"action", "UPSERT_PRICE"},
+                         {"definition_version", std::to_string(s->spec.definition_version)},
+                         {"domain", "EXPLICIT"},
+                         {"instrument_id", id_json(s->spec.id)},
+                         {"instrument_sequence", sequence},
+                         {"price", std::to_string(price)},
+                         {"quantity", std::to_string(qty)},
+                         {"side", side == Side::Buy ? "BUY" : "SELL"}});
   }
-  return packetize(channel_, std::move(messages), now, nullptr, nullptr);
+  return Json{{"format_version", 1},
+              {"snapshot_id", atlas::id_hex(snapshot_id)},
+              {"run_id", atlas::id_hex(config_.run_id)},
+              {"config_hash", atlas::hash_hex({config_.config_hash})},
+              {"catalog_hash", atlas::hash_hex({config_.catalog_hash})},
+              {"cut",
+               {{"channel_id", cut_.channel_id},
+                {"channel_epoch", std::to_string(cut_.channel_epoch)},
+                {"packet_sequence", std::to_string(cut_.packet_sequence)},
+                {"message_ordinal", cut_.message_ordinal},
+                {"event_ordinal", std::to_string(cut_.event_ordinal)}}},
+              {"definitions", std::move(definitions)},
+              {"states", std::move(states)},
+              {"direct_depth", std::move(depth)},
+              {"implied_depth", Json::array()},
+              {"instrument_cuts", std::move(cuts)}}
+      .dump();
+}
+
+Packets MarketDataPublisher::recover(std::span<const std::uint8_t> request) {
+  const auto d = wire::decode_recovery(request);
+  if (!d || d.consumed != request.size() || d.frame->run_id != config_.run_id ||
+      d.frame->channel_id != config_.channel || d.frame->channel_epoch != config_.epoch)
+    return {};
+  const auto *m = std::get_if<wire::SnapshotRequest>(&d.frame->payload);
+  if (!m)
+    return {};
+  auto frame = [&](wire::RecoveryPayload payload) {
+    return must(wire::encode(wire::RecoveryFrame{config_.run_id, config_.channel, config_.epoch,
+                                                 d.frame->request_id, std::move(payload)}),
+                "invalid recovery frame");
+  };
+  auto reject = [&](wire::ReasonCode reason, const char *why) {
+    return Packets{frame(wire::RecoveryReject{static_cast<std::uint16_t>(reason), {why}})};
+  };
+  if (cut_.event_ordinal == 0)
+    return reject(wire::ReasonCode::session_not_ready_value, "channel not open");
+  if (m->after_cut && m->after_cut->event_ordinal > cut_.event_ordinal)
+    return reject(wire::ReasonCode::invalid_request_value, "requested cut is in the future");
+  std::vector<const State *> scope;
+  for (const auto &s : states_)
+    if (m->scope.value.empty() || std::find(m->scope.value.begin(), m->scope.value.end(),
+                                            s.spec.id.bytes()) != m->scope.value.end())
+      scope.push_back(&s);
+  if (!m->scope.value.empty() && scope.size() != m->scope.value.size())
+    return reject(wire::ReasonCode::unsupported_definition_value, "instrument not on this channel");
+
+  // Snapshot IDs use their own half of the channel's counter space (gateway IDs use the other).
+  const std::uint64_t counter =
+      (static_cast<std::uint64_t>(config_.channel) << 56) | (1ULL << 55) | next_snapshot_++;
+  const wire::Id id =
+      must(atlas::CommandId::generated(config_.producer_prefix, counter), "snapshot ID").bytes();
+  const std::string json = snapshot_json(id, scope);
+  const wire::Hash whole = hash_of(json);
+  const auto count =
+      static_cast<std::uint16_t>((json.size() + kSnapshotChunk - 1) / kSnapshotChunk);
+  Packets out;
+  for (std::uint16_t k = 0; k < count; ++k) {
+    const std::string part = json.substr(k * kSnapshotChunk, kSnapshotChunk);
+    out.push_back(
+        frame(wire::SnapshotChunk{id, cut_, k, count, whole, {{part.begin(), part.end()}}}));
+  }
+  out.push_back(frame(wire::SnapshotComplete{id, cut_, whole}));
+  return out;
 }
 
 } // namespace marketlab

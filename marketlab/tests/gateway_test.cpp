@@ -43,9 +43,10 @@ void handshake() {
   refused(c.encode(wire::Heartbeat{1, {}}, 1, 1), ReasonCode::session_not_ready_value);
   refused(Client{kEnergy}.connect(), ReasonCode::wrong_segment_value);
   refused(c.connect(1), ReasonCode::session_not_ready_value); // nothing to resume
-  wire::Connect bad{id(900), id(901), 0, 0, shared().root.bytes, shared().root.bytes, {}};
+  wire::Connect bad{
+      id(900), id(901), 0, 0, config_hash(shared()).bytes, config_hash(shared()).bytes, {}};
   refused(c.encode(bad, 0, 0), ReasonCode::config_mismatch_value);
-  bad.catalog_hash = shared().foundation->root.bytes;
+  bad.catalog_hash = catalog_hash(shared()).bytes;
   bad.credential.value = {1, 2, 3};
   refused(c.encode(bad, 0, 0), ReasonCode::session_not_ready_value);
 
