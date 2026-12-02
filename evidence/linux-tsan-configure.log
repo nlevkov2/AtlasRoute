@@ -1,0 +1,9 @@
+Preset CMake variables:
+
+  ATLAS_SANITIZER="thread"
+  CMAKE_BUILD_TYPE="Debug"
+  CMAKE_TOOLCHAIN_FILE:FILEPATH="/workspace/cmake/linux-toolchain.cmake"
+
+-- Configuring done (5.7s)
+-- Generating done (0.1s)
+-- Build files have been written to: /workspace/build/linux-tsan

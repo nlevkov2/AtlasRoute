@@ -1,0 +1,42 @@
+[0/2] Re-checking globbed directories...
+[1/56] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[2/52] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[3/49] Generating CXX dyndep file CMakeFiles/atlas-contract-probe.dir/CXX.dd
+[4/48] Generating CXX dyndep file CMakeFiles/engine-foundation-consumer.dir/CXX.dd
+[5/47] Generating CXX dyndep file CMakeFiles/simulator-foundation-consumer.dir/CXX.dd
+[6/46] Generating CXX dyndep file CMakeFiles/api_data-foundation-consumer.dir/CXX.dd
+[7/45] Generating CXX dyndep file CMakeFiles/foundation-tests.dir/CXX.dd
+[8/44] Generating CXX dyndep file CMakeFiles/numeric-probe.dir/CXX.dd
+[9/42] Scanning /workspace/core/src/catalog.cpp for CXX dependencies
+[10/42] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[11/42] Scanning /workspace/build/linux-release/header_bounded_vector.cpp for CXX dependencies
+[12/42] Scanning /workspace/build/linux-release/header_catalog.cpp for CXX dependencies
+[13/42] Scanning /workspace/build/linux-release/header_config.cpp for CXX dependencies
+[14/42] Scanning /workspace/build/linux-release/header_identity.cpp for CXX dependencies
+[15/42] Scanning /workspace/build/linux-release/header_numeric.cpp for CXX dependencies
+[16/42] Scanning /workspace/build/linux-release/header_quantity.cpp for CXX dependencies
+[17/42] Generating CXX dyndep file CMakeFiles/header-bounded_vector.dir/CXX.dd
+[18/42] Scanning /workspace/build/linux-release/header_result.cpp for CXX dependencies
+[19/42] Generating CXX dyndep file CMakeFiles/header-catalog.dir/CXX.dd
+[20/42] Generating CXX dyndep file CMakeFiles/header-config.dir/CXX.dd
+[21/42] Generating CXX dyndep file CMakeFiles/header-identity.dir/CXX.dd
+[22/42] Scanning /workspace/build/linux-release/header_ticks.cpp for CXX dependencies
+[23/42] Generating CXX dyndep file CMakeFiles/header-numeric.dir/CXX.dd
+[24/42] Generating CXX dyndep file CMakeFiles/header-quantity.dir/CXX.dd
+[25/42] Generating CXX dyndep file CMakeFiles/header-result.dir/CXX.dd
+[26/42] Generating CXX dyndep file CMakeFiles/header-ticks.dir/CXX.dd
+[27/42] Building CXX object CMakeFiles/header-bounded_vector.dir/header_bounded_vector.cpp.o
+[28/42] Building CXX object CMakeFiles/header-catalog.dir/header_catalog.cpp.o
+[29/42] Building CXX object CMakeFiles/header-identity.dir/header_identity.cpp.o
+[30/42] Building CXX object CMakeFiles/header-config.dir/header_config.cpp.o
+[31/42] Building CXX object CMakeFiles/header-result.dir/header_result.cpp.o
+[32/42] Building CXX object CMakeFiles/header-numeric.dir/header_numeric.cpp.o
+[33/42] Building CXX object CMakeFiles/header-quantity.dir/header_quantity.cpp.o
+[34/42] Building CXX object CMakeFiles/header-ticks.dir/header_ticks.cpp.o
+[35/42] Building CXX object CMakeFiles/atlas_contracts.dir/core/src/catalog.cpp.o
+[36/42] Linking CXX static library libatlas_contracts.a
+[37/42] Linking CXX executable engine-foundation-consumer
+[38/42] Linking CXX executable simulator-foundation-consumer
+[39/42] Linking CXX executable atlas-contract-probe
+[40/42] Linking CXX executable api_data-foundation-consumer
+[41/42] Linking CXX executable foundation-tests

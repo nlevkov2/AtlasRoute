@@ -64,8 +64,8 @@ std::vector<std::uint8_t> SegmentGateway::reject(std::uint64_t ref_sequence, con
 std::vector<std::uint8_t> SegmentGateway::report(const ClientOrder& o, ExecType type,
                                                  Price last_price, Qty last_qty) {
     Id128 exec_id{};  // run-scoped: segment ID in bytes 0-3, counter in bytes 8-15
-    for (int i = 0; i < 4; ++i) exec_id[i] = static_cast<std::uint8_t>(config_.segment_id >> (8 * i));
-    for (int i = 0; i < 8; ++i) exec_id[8 + i] = static_cast<std::uint8_t>(next_exec_ >> (8 * i));
+    for (std::size_t i = 0; i < 4; ++i) exec_id[i] = static_cast<std::uint8_t>(config_.segment_id >> (8 * i));
+    for (std::size_t i = 0; i < 8; ++i) exec_id[8 + i] = static_cast<std::uint8_t>(next_exec_ >> (8 * i));
     ++next_exec_;
     return send(ExecutionReport{o.request.client_order_id, exec_id, o.request.instrument, type,
                                 o.state, o.request.side, last_price, last_qty, o.cum, o.leaves},

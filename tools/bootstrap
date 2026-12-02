@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Explicitly provision the locked archive cache. Builds never invoke this downloader.
+
+Every downloaded artifact is checked against the measured lock before use. Existing
+corrupt cache entries fail closed; remove one deliberately before retrying acquisition.
+Retained source-audit archives are deliberately verified too, even though the
+Docker installation context includes only dev/archives.sha256's runtime inputs.
+Download directly to the cache: never stage a second copy for the image build.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import subprocess
+
+
+def verify(path, entry):
+    """Check exact length and SHA-256 of one immutable locked artifact."""
+    if path.stat().st_size != entry['size']:
+        raise SystemExit(f'HASH_MISMATCH:{path}')
+    with path.open('rb') as archive:
+        if hashlib.file_digest(archive, 'sha256').hexdigest() != entry['sha256']:
+            raise SystemExit(f'HASH_MISMATCH:{path}')
+
+
+def main():
+    """Download only on explicit bootstrap, or verify an already provisioned offline cache."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--verify-only', action='store_true')
+    parser.add_argument('--cache-dir', type=pathlib.Path)
+    args = parser.parse_args()
+    root = pathlib.Path(__file__).resolve().parent.parent
+    lock=json.loads((root/'dependencies.lock.json').read_text())
+    system=lock['system_package_lock']
+    with (root/system['path']).open('rb') as system_lock:
+        if hashlib.file_digest(system_lock,'sha256').hexdigest()!=system['sha256']:
+            raise SystemExit('SYSTEM_LOCK_MISMATCH:'+system['path'])
+    cache = args.cache_dir or root / '.cache/archives'
+    cache.mkdir(parents=True, exist_ok=True)
+    total_bytes = 0
+    for entry in lock['artifacts']:
+        path = cache / entry['file']
+        if not path.exists():
+            if args.verify_only:
+                raise SystemExit(f'MISSING_DEPENDENCY:{path}')
+            temporary = path.with_suffix(path.suffix + '.part')
+            subprocess.run(['curl', '-fsSL', '--retry', '3', entry['url'], '-o', str(temporary)], check=True)
+            verify(temporary, entry)
+            temporary.replace(path)
+        verify(path, entry)
+        total_bytes += path.stat().st_size
+        print('VERIFIED:'+entry['file'], flush=True)
+    print(f'LOCKED_CACHE_BYTES:{total_bytes} (includes retained source-audit archives)')
+    print('LOCKED_CACHE_OK')
+
+
+if __name__ == '__main__':
+    main()

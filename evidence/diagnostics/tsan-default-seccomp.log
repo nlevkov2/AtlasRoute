@@ -1,0 +1,180 @@
+Test project /workspace/build/linux-tsan
+    Start 1: consumer-engine
+1/6 Test #1: consumer-engine ..................***Exception: SegFault  0.05 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3472)
+
+    Start 2: consumer-simulator
+2/6 Test #2: consumer-simulator ...............***Exception: SegFault  0.02 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3473)
+
+    Start 3: consumer-api_data
+3/6 Test #3: consumer-api_data ................***Exception: SegFault  0.03 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3474)
+
+    Start 4: foundations
+4/6 Test #4: foundations ......................***Exception: SegFault  0.02 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3475)
+
+    Start 5: python-reference
+5/6 Test #5: python-reference .................***Failed    8.64 sec
+test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range. ... ERROR
+test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow. ... ERROR
+test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties. ... ERROR
+test_variable_ticks (test_arithmetic.Arithmetic.test_variable_ticks)
+Enumerate all legal grid points independently, then choose directional extrema. ... ERROR
+test_catalog_economics (test_economics.Economics.test_catalog_economics)
+Check literal economics, original leg order, fund holdings and independent classes. ... ok
+test_worked_values (test_economics.Economics.test_worked_values)
+Recompute expected master examples independently of generated expected arrays. ... ok
+test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes. ... ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3481)
+ERROR
+test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity. ... ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3482)
+ERROR
+test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector. ... ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3483)
+ERROR
+test_type_rejections (test_identity_hashes.Identities.test_type_rejections)
+Reject Money/Price, shares/contracts, epochs/sequences and private/order-price substitutions. ... ok
+
+======================================================================
+ERROR: test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 102, in test_decimal_grammar_precision_rescale
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 55, in test_fraction_arithmetic
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 67, in test_signed_rounding
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_variable_ticks (test_arithmetic.Arithmetic.test_variable_ticks)
+Enumerate all legal grid points independently, then choose directional extrema.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 84, in test_variable_ticks
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 42, in test_bundle_root
+    output = json.loads(subprocess.check_output([str(BUILD/'atlas-contract-probe'), str(base/'bundle.json')]))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '/workspace/scenarios/foundations/bundle.json']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 51, in test_semantic_identity
+    self.assertNotEqual(self.probe('--sha256', a), self.probe('--sha256', b))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_identity_hashes.py", line 23, in probe
+    return subprocess.check_output([str(BUILD/'atlas-contract-probe'), mode], input=text).decode().strip()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '--sha256']' died with <Signals.SIGSEGV: 11>.
+
+======================================================================
+ERROR: test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 28, in test_sha256_block_boundaries
+    self.assertEqual(self.probe('--sha256', data), hashlib.sha256(data).hexdigest())
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_identity_hashes.py", line 23, in probe
+    return subprocess.check_output([str(BUILD/'atlas-contract-probe'), mode], input=text).decode().strip()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '--sha256']' died with <Signals.SIGSEGV: 11>.
+
+----------------------------------------------------------------------
+Ran 10 tests in 8.337s
+
+FAILED (errors=7)
+
+    Start 6: contract-fixtures
+6/6 Test #6: contract-fixtures ................***Failed    1.24 sec
+Traceback (most recent call last):
+  File "/workspace/tools/check_contracts", line 168, in <module>
+    main()
+  File "/workspace/tools/check_contracts", line 161, in main
+    check_positive(probe)
+  File "/workspace/tools/check_contracts", line 64, in check_positive
+    raise AssertionError(result.stderr)
+AssertionError: ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=3575)
+
+
+
+0% tests passed, 6 tests failed out of 6
+
+Total Test time (real) =  10.09 sec
+
+The following tests FAILED:
+	  1 - consumer-engine (SEGFAULT)
+	  2 - consumer-simulator (SEGFAULT)
+	  3 - consumer-api_data (SEGFAULT)
+	  4 - foundations (SEGFAULT)
+	  5 - python-reference (Failed)
+	  6 - contract-fixtures (Failed)
+Errors while running CTest

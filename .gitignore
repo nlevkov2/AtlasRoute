@@ -1,4 +1,5 @@
 build/
+.cache/
 .DS_Store
 *.pcapng
 
@@ -9,3 +10,5 @@ data/
 *.pcap.gz
 *.pcapng.gz
 *.zst
+__pycache__/
+*.pyc

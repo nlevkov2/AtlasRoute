@@ -1,0 +1,131 @@
+[0/2] Re-checking globbed directories...
+[1/146] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/144] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/140] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[4/140] Scanning /workspace/core/src/contracts/domain.cpp for CXX dependencies
+[5/140] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[6/140] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[7/140] Scanning /workspace/core/src/contracts/api.cpp for CXX dependencies
+[8/140] Scanning /workspace/core/src/contracts/codec.cpp for CXX dependencies
+[9/140] Scanning /workspace/core/src/contracts/journal_json.cpp for CXX dependencies
+[10/140] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[11/140] Generating CXX dyndep file CMakeFiles/atlas_wire.dir/CXX.dd
+[12/140] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[13/140] Scanning /workspace/core/src/contracts/export.cpp for CXX dependencies
+[14/140] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/domain.cpp.o
+[15/140] Building CXX object CMakeFiles/atlas_wire.dir/core/src/contracts/journal_json.cpp.o
+[16/140] Generating CXX dyndep file CMakeFiles/atlas_trace.dir/CXX.dd
+[17/140] Scanning /workspace/tests/shared/contracts.cpp for CXX dependencies
+[18/140] Building CXX object CMakeFiles/atlas_wire.dir/core/src/contracts/codec.cpp.o
+[19/140] Scanning /workspace/tools/shared/trace_export.cpp for CXX dependencies
+[20/140] Scanning /workspace/tools/shared/wire_probe.cpp for CXX dependencies
+[21/140] Scanning /workspace/tests/shared/simulator_consumer.cpp for CXX dependencies
+[22/140] Scanning /workspace/tests/shared/engine_consumer.cpp for CXX dependencies
+[23/140] Scanning /workspace/tests/fuzz/wire.cpp for CXX dependencies
+[24/140] Scanning /workspace/tests/shared/api_consumer.cpp for CXX dependencies
+[25/140] Generating CXX dyndep file CMakeFiles/engine-foundation-consumer.dir/CXX.dd
+[26/139] Generating CXX dyndep file CMakeFiles/atlas-contract-probe.dir/CXX.dd
+[27/138] Generating CXX dyndep file CMakeFiles/simulator-foundation-consumer.dir/CXX.dd
+[28/137] Generating CXX dyndep file CMakeFiles/api_data-foundation-consumer.dir/CXX.dd
+[29/136] Generating CXX dyndep file CMakeFiles/foundation-tests.dir/CXX.dd
+[30/135] Generating CXX dyndep file CMakeFiles/numeric-probe.dir/CXX.dd
+[31/133] Scanning /workspace/build/linux-fuzz/header_bounded_vector.cpp for CXX dependencies
+[32/133] Scanning /workspace/build/linux-fuzz/header_catalog.cpp for CXX dependencies
+[33/133] Scanning /workspace/build/linux-fuzz/header_identity.cpp for CXX dependencies
+[34/133] Scanning /workspace/build/linux-fuzz/header_config.cpp for CXX dependencies
+[35/133] Scanning /workspace/build/linux-fuzz/header_numeric.cpp for CXX dependencies
+[36/133] Scanning /workspace/build/linux-fuzz/header_quantity.cpp for CXX dependencies
+[37/133] Scanning /workspace/build/linux-fuzz/header_result.cpp for CXX dependencies
+[38/133] Generating CXX dyndep file CMakeFiles/fuzz-decimal.dir/CXX.dd
+[39/132] Generating CXX dyndep file CMakeFiles/fuzz-config.dir/CXX.dd
+[40/131] Scanning /workspace/build/linux-fuzz/header_ticks.cpp for CXX dependencies
+[41/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_api.hpp.cpp for CXX dependencies
+[42/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_candidate.hpp.cpp for CXX dependencies
+[43/131] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/api.cpp.o
+[44/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_dispatch.hpp.cpp for CXX dependencies
+[45/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_common.hpp.cpp for CXX dependencies
+[46/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_execution.hpp.cpp for CXX dependencies
+[47/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_market.hpp.cpp for CXX dependencies
+[48/131] Scanning /workspace/build/linux-fuzz/header_atlas_contracts_observability.hpp.cpp for CXX dependencies
+[49/131] Scanning /workspace/build/linux-fuzz/header_atlas_queues_pool.hpp.cpp for CXX dependencies
+[50/131] Scanning /workspace/build/linux-fuzz/header_atlas_wire_codec.hpp.cpp for CXX dependencies
+[51/131] Scanning /workspace/build/linux-fuzz/header_atlas_wire_export.hpp.cpp for CXX dependencies
+[52/131] Scanning /workspace/build/linux-fuzz/header_atlas_queues_spsc.hpp.cpp for CXX dependencies
+[53/131] Scanning /workspace/build/linux-fuzz/header_atlas_wire_primitives.hpp.cpp for CXX dependencies
+[54/131] Generating CXX dyndep file CMakeFiles/shared-contract-tests.dir/CXX.dd
+[55/131] Scanning /workspace/build/linux-fuzz/header_atlas_wire_records.hpp.cpp for CXX dependencies
+[56/131] Generating CXX dyndep file CMakeFiles/atlas-trace-export.dir/CXX.dd
+[57/131] Generating CXX dyndep file CMakeFiles/shared-wire-probe.dir/CXX.dd
+[58/131] Generating CXX dyndep file CMakeFiles/engine-contract-consumer.dir/CXX.dd
+[59/131] Generating CXX dyndep file CMakeFiles/simulator-contract-consumer.dir/CXX.dd
+[60/131] Generating CXX dyndep file CMakeFiles/api-contract-consumer.dir/CXX.dd
+[61/131] Generating CXX dyndep file CMakeFiles/fuzz-wire.dir/CXX.dd
+[62/131] Generating CXX dyndep file CMakeFiles/header-bounded_vector.dir/CXX.dd
+[63/131] Generating CXX dyndep file CMakeFiles/header-catalog.dir/CXX.dd
+[64/131] Generating CXX dyndep file CMakeFiles/header-config.dir/CXX.dd
+[65/131] Generating CXX dyndep file CMakeFiles/header-identity.dir/CXX.dd
+[66/131] Generating CXX dyndep file CMakeFiles/header-numeric.dir/CXX.dd
+[67/131] Generating CXX dyndep file CMakeFiles/header-quantity.dir/CXX.dd
+[68/131] Generating CXX dyndep file CMakeFiles/header-result.dir/CXX.dd
+[69/131] Generating CXX dyndep file CMakeFiles/header-ticks.dir/CXX.dd
+[70/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_api.hpp.dir/CXX.dd
+[71/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_candidate.hpp.dir/CXX.dd
+[72/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_common.hpp.dir/CXX.dd
+[73/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_dispatch.hpp.dir/CXX.dd
+[74/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_execution.hpp.dir/CXX.dd
+[75/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_market.hpp.dir/CXX.dd
+[76/131] Generating CXX dyndep file CMakeFiles/header-atlas_queues_pool.hpp.dir/CXX.dd
+[77/131] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_observability.hpp.dir/CXX.dd
+[78/131] Generating CXX dyndep file CMakeFiles/header-atlas_queues_spsc.hpp.dir/CXX.dd
+[79/131] Generating CXX dyndep file CMakeFiles/header-atlas_wire_codec.hpp.dir/CXX.dd
+[80/131] Generating CXX dyndep file CMakeFiles/header-atlas_wire_export.hpp.dir/CXX.dd
+[81/131] Generating CXX dyndep file CMakeFiles/header-atlas_wire_primitives.hpp.dir/CXX.dd
+[82/131] Generating CXX dyndep file CMakeFiles/header-atlas_wire_records.hpp.dir/CXX.dd
+[83/131] Building CXX object CMakeFiles/atlas-trace-export.dir/tools/shared/trace_export.cpp.o
+[84/131] Building CXX object CMakeFiles/shared-wire-probe.dir/tools/shared/wire_probe.cpp.o
+[85/131] Building CXX object CMakeFiles/atlas_trace.dir/core/src/contracts/export.cpp.o
+[86/131] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[87/131] Linking CXX static library libatlas_config.a
+[88/131] Linking CXX static library libatlas_operational.a
+[89/131] Linking CXX static library libatlas_wire.a
+[90/131] Linking CXX static library libatlas_trace.a
+[91/131] Building CXX object CMakeFiles/engine-contract-consumer.dir/tests/shared/engine_consumer.cpp.o
+[92/131] Building CXX object CMakeFiles/simulator-contract-consumer.dir/tests/shared/simulator_consumer.cpp.o
+[93/131] Linking CXX executable atlas-contract-probe
+[94/131] Linking CXX executable engine-foundation-consumer
+[95/131] Building CXX object CMakeFiles/fuzz-wire.dir/tests/fuzz/wire.cpp.o
+[96/131] Building CXX object CMakeFiles/api-contract-consumer.dir/tests/shared/api_consumer.cpp.o
+[97/131] Linking CXX executable api_data-foundation-consumer
+[98/131] Linking CXX executable simulator-foundation-consumer
+[99/131] Linking CXX executable foundation-tests
+[100/131] Building CXX object CMakeFiles/header-bounded_vector.dir/header_bounded_vector.cpp.o
+[101/131] Building CXX object CMakeFiles/header-catalog.dir/header_catalog.cpp.o
+[102/131] Building CXX object CMakeFiles/header-identity.dir/header_identity.cpp.o
+[103/131] Building CXX object CMakeFiles/header-config.dir/header_config.cpp.o
+[104/131] Building CXX object CMakeFiles/header-numeric.dir/header_numeric.cpp.o
+[105/131] Building CXX object CMakeFiles/header-result.dir/header_result.cpp.o
+[106/131] Building CXX object CMakeFiles/header-quantity.dir/header_quantity.cpp.o
+[107/131] Linking CXX executable fuzz-decimal
+[108/131] Building CXX object CMakeFiles/header-ticks.dir/header_ticks.cpp.o
+[109/131] Linking CXX executable fuzz-config
+[110/131] Building CXX object CMakeFiles/header-atlas_contracts_common.hpp.dir/header_atlas_contracts_common.hpp.cpp.o
+[111/131] Building CXX object CMakeFiles/header-atlas_contracts_candidate.hpp.dir/header_atlas_contracts_candidate.hpp.cpp.o
+[112/131] Building CXX object CMakeFiles/header-atlas_contracts_api.hpp.dir/header_atlas_contracts_api.hpp.cpp.o
+[113/131] Building CXX object CMakeFiles/shared-contract-tests.dir/tests/shared/contracts.cpp.o
+[114/131] Building CXX object CMakeFiles/header-atlas_contracts_market.hpp.dir/header_atlas_contracts_market.hpp.cpp.o
+[115/131] Building CXX object CMakeFiles/header-atlas_contracts_execution.hpp.dir/header_atlas_contracts_execution.hpp.cpp.o
+[116/131] Building CXX object CMakeFiles/header-atlas_contracts_dispatch.hpp.dir/header_atlas_contracts_dispatch.hpp.cpp.o
+[117/131] Building CXX object CMakeFiles/header-atlas_contracts_observability.hpp.dir/header_atlas_contracts_observability.hpp.cpp.o
+[118/131] Building CXX object CMakeFiles/header-atlas_queues_spsc.hpp.dir/header_atlas_queues_spsc.hpp.cpp.o
+[119/131] Building CXX object CMakeFiles/header-atlas_queues_pool.hpp.dir/header_atlas_queues_pool.hpp.cpp.o
+[120/131] Building CXX object CMakeFiles/header-atlas_wire_codec.hpp.dir/header_atlas_wire_codec.hpp.cpp.o
+[121/131] Linking CXX executable shared-contract-tests
+[122/131] Building CXX object CMakeFiles/header-atlas_wire_export.hpp.dir/header_atlas_wire_export.hpp.cpp.o
+[123/131] Building CXX object CMakeFiles/header-atlas_wire_primitives.hpp.dir/header_atlas_wire_primitives.hpp.cpp.o
+[124/131] Linking CXX executable shared-wire-probe
+[125/131] Linking CXX executable atlas-trace-export
+[126/131] Building CXX object CMakeFiles/header-atlas_wire_records.hpp.dir/header_atlas_wire_records.hpp.cpp.o
+[127/131] Linking CXX executable engine-contract-consumer
+[128/131] Linking CXX executable simulator-contract-consumer
+[129/131] Linking CXX executable api-contract-consumer
+[130/131] Linking CXX executable fuzz-wire

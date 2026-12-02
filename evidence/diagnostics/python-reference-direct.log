@@ -1,0 +1,23 @@
+test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range. ... ok
+test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow. ... ok
+test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties. ... ok
+test_catalog_economics (test_economics.Economics.test_catalog_economics)
+Check literal economics, original leg order, fund holdings and independent classes. ... ok
+test_worked_values (test_economics.Economics.test_worked_values)
+Recompute expected master examples independently of generated expected arrays. ... ok
+test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes. ... ok
+test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity. ... ok
+test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector. ... ok
+test_type_rejections (test_identity_hashes.Identities.test_type_rejections)
+Reject Money/Price, shares/contracts, epochs/sequences and private/order-price substitutions. ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 6.462s
+
+OK

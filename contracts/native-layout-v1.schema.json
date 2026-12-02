@@ -1,0 +1,5 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atlasroute.invalid/contracts/native-layout-v1.schema.json",
+  "$ref": "shared-v1.schema.json#/$defs/NativeLayout"
+}

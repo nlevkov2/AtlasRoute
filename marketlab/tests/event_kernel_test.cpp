@@ -113,7 +113,7 @@ void reentrant_step_rejected() {
 std::vector<CommittedEvent> random_run(std::uint64_t seed) {
     EventKernel k(kRun);
     Rng rng(seed, 0);
-    for (int i = 0; i < 50; ++i) k.schedule(static_cast<SimTime>(rng.below(100)), 0, i);
+    for (int i = 0; i < 50; ++i) k.schedule(static_cast<SimTime>(rng.below(100)), 0, static_cast<std::uint32_t>(i));
     k.run([&rng](const Event& e, EventKernel& kk) {
         if (kk.log().size() < 500)
             kk.schedule(e.time + static_cast<SimTime>(rng.below(10)), 1, e.source, 0, {e.ordinal});

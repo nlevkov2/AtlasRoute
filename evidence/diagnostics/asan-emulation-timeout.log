@@ -1,0 +1,22 @@
+Test project /workspace/build/linux-asan-ubsan
+    Start 1: consumer-engine
+1/6 Test #1: consumer-engine ..................   Passed    9.17 sec
+    Start 2: consumer-simulator
+2/6 Test #2: consumer-simulator ...............   Passed    7.52 sec
+    Start 3: consumer-api_data
+3/6 Test #3: consumer-api_data ................   Passed    7.82 sec
+    Start 4: foundations
+4/6 Test #4: foundations ......................   Passed    8.51 sec
+    Start 5: python-reference
+5/6 Test #5: python-reference .................   Passed   12.70 sec
+    Start 6: contract-fixtures
+6/6 Test #6: contract-fixtures ................***Timeout 180.01 sec
+
+
+83% tests passed, 1 tests failed out of 6
+
+Total Test time (real) = 225.78 sec
+
+The following tests FAILED:
+	  6 - contract-fixtures (Timeout)
+Errors while running CTest

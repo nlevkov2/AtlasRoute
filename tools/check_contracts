@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Validate the released Task 1A subset using independent 2020-12 schemas and C++.
+
+All negative inputs are derived in a temporary bundle with fresh exact hashes, so
+semantic tests cannot accidentally pass merely because an unrelated hash failed.
+This entry point names its scope and never silently counts pending 1B/1C checks.
+"""
+import argparse
+import copy
+import hashlib
+import importlib.metadata
+import json
+import pathlib
+import shutil
+import subprocess
+import tempfile
+from jsonschema import Draft202012Validator
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BASE = ROOT/'scenarios/foundations'
+
+
+def compact(value):
+    """Encode the restricted sorted UTF-8 project representation independently of C++."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def reseal(folder):
+    """Refresh immutable artifact hashes/root after an intentional semantic fixture mutation."""
+    bundle = json.loads((folder/'bundle.json').read_bytes())
+    for artifact in bundle['artifacts']:
+        data = (folder/artifact['path']).read_bytes()
+        artifact.update(length=str(len(data)), sha256=hashlib.sha256(data).hexdigest())
+    index = [{k: a[k] for k in ('path','length','sha256')} for a in sorted(bundle['artifacts'], key=lambda a:a['path'].encode())]
+    bundle['root'] = hashlib.sha256(compact(index)).hexdigest()
+    (folder/'bundle.json').write_bytes(compact(bundle)+b'\n')
+
+
+def replace(document, pointer, value):
+    """Set an existing JSON pointer in a deliberately invalid fixture."""
+    parts = pointer.strip('/').split('/')
+    current = document
+    for part in parts[:-1]:
+        current = current[int(part)] if isinstance(current,list) else current[part]
+    if isinstance(current,list):
+        current[int(parts[-1])] = value
+    else:
+        current[parts[-1]] = value
+
+
+def check_positive(probe):
+    """Validate every owned artifact with Python's full schema engine and the typed loader."""
+    schema = json.loads((ROOT/'contracts/schemas/foundations.schema.json').read_bytes())
+    Draft202012Validator.check_schema(schema)
+    descriptor = json.loads((BASE/'bundle.json').read_bytes())
+    Draft202012Validator(schema).validate(descriptor)
+    role_defs = {'CATALOG':'catalog','RULES':'rules','PROFILES':'profiles','EVIDENCE':'evidence','CALENDARS':'calendars','FEES_MARGIN':'fees_margin','HOLDINGS_SCENARIOS':'holdings_scenarios','VOLUME_PROFILES':'volume_profiles','FIXTURES':'fixtures','WORKLOAD':'workload','FAULT_SCRIPT':'fault_script','CONFIGURATION':'configuration'}
+    for artifact in descriptor['artifacts']:
+        if artifact['role'] in role_defs:
+            selected = dict(schema, **{'$ref':'#/$defs/'+role_defs[artifact['role']]})
+            Draft202012Validator(selected).validate(json.loads((BASE/artifact['path']).read_bytes()))
+    result = subprocess.run([str(probe),str(BASE/'bundle.json')],text=True,capture_output=True)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    observed = json.loads(result.stdout)
+    assert observed['scope']=='CONTRACT_ONLY' and observed['root']==descriptor['root']
+    return schema
+
+
+def check_negative(probe):
+    """Require deterministic code/path rejection and no partial normalized output."""
+    catalog = json.loads((BASE/'catalog.json').read_bytes())
+    by_alias = {v['aliases'][0]: i for i,v in enumerate(catalog['instruments'])}
+    ai, uds = by_alias['LAB:AI:FOUR'], by_alias['LAB:UDS:FUTURES_DIRECT']
+    huge_pricing=copy.deepcopy(catalog['instruments'][0]['pricing'])
+    huge_pricing['upper']={'n':'1000000000','d':'1'}
+    huge_pricing['bands'][-1]['upper']=huge_pricing['upper']
+    cases = [
+        ('unknown-field','catalog.json','/instruments/0/unexpected',True,'UNKNOWN_FIELD','/instruments/0/unexpected'),
+        ('zero-id','catalog.json','/instruments/0/id','0'*32,'DOMAIN','/instruments/0/id'),
+        ('duplicate-id','catalog.json','/instruments/1/id',catalog['instruments'][0]['id'],'DUPLICATE_ID','/instruments/1/id'),
+        ('duplicate-alias','catalog.json','/instruments/1/aliases',catalog['instruments'][0]['aliases'],'DUPLICATE_ALIAS','/instruments/1/aliases'),
+        ('unknown-currency','catalog.json','/instruments/0/currency',999,'UNKNOWN_REFERENCE','/instruments/0/currency'),
+        ('wrong-segment','catalog.json','/instruments/0/group','EQUITY','SEGMENT_MAPPING','/instruments/0/group'),
+        ('negative-step','catalog.json','/instruments/0/quantity/step',{'n':'-1','d':'1'},'QUANTITY_DOMAIN','/instruments/0/quantity'),
+        ('zero-divisor','catalog.json','/instruments/0/quantity/step/d','0','DIVIDE_BY_ZERO','/instruments/0/quantity/step'),
+        ('unknown-policy','catalog.json','/instruments/0/quote_policy',999,'UNKNOWN_REFERENCE','/instruments/0/quote_policy'),
+        ('unsupported-tag','catalog.json','/quotes/0/tag','EXPRESSION','SCHEMA_VARIANT','/quotes/0'),
+        ('tick-zero','catalog.json','/instruments/0/pricing/bands/0/step/n','0','TICK_DOMAIN','/instruments/0/pricing/bands'),
+        ('tick-hole','catalog.json','/instruments/0/pricing/bands/0/lower/n','-99999','TICK_DOMAIN','/instruments/0/pricing/bands'),
+        ('bad-date','catalog.json','/instruments/0/lifecycle/maturity','2026-02-30','LIFECYCLE','/instruments/0/lifecycle'),
+        ('invalid-progress','catalog.json','/bases/0/progress_functional/0/n','2','PROGRESS_MAPPING','/bases/1'),
+        ('27-legs','catalog.json',f'/instruments/{ai}/legs',catalog['instruments'][ai]['legs']*7,'SCHEMA_BOUND',f'/instruments/{ai}/legs'),
+        ('cross-segment','catalog.json',f'/instruments/{ai}/legs/0/instrument_id',catalog['instruments'][0]['id'],'CROSS_SEGMENT','/instruments/legs'),
+        ('self-cycle','catalog.json','/instruments/0/legs',[{'instrument_id':catalog['instruments'][0]['id'],'signed_contract_ratio':'1'}],'DEFINITION_CYCLE','/instruments/legs'),
+        ('unknown-leg','catalog.json','/instruments/0/legs',[{'instrument_id':'f'*32,'signed_contract_ratio':'1'}],'UNKNOWN_REFERENCE','/instruments/legs/instrument_id'),
+        ('wrong-quantity-unit','catalog.json','/instruments/0/quantity/domain','SHARE_STEP','QUANTITY_DOMAIN','/instruments/0/quantity'),
+        ('overflow-money','catalog.json','/instruments/0/admission/margin/amount','92233720369','OVERFLOW','/instruments/0/admission/margin/amount'),
+        ('gd-groups','catalog.json',f"/instruments/{by_alias['LAB:GD:OPTIONS']}/groups/0/divisor",{'n':'2','d':'1'},'POLICY_PARAMETERS',f"/instruments/{by_alias['LAB:GD:OPTIONS']}/groups"),
+        ('conditional-option','catalog.json',f"/instruments/{by_alias['LAB:CL_OPTION:0']}/kind",'FUTURE','SCHEMA_CONDITION',f"/instruments/{by_alias['LAB:CL_OPTION:0']}/option"),
+        ('monetary-domain','catalog.json','/instruments/0/pricing',huge_pricing,'OVERFLOW','/instruments/quantity/maximum'),
+        ('quote-overflow','catalog.json',f"/quotes/{by_alias['LAB:SP:LAB']}/parameters/weights/0/n",'9223372036854775807','OVERFLOW',f"/quotes/{by_alias['LAB:SP:LAB']+1}"),
+        ('holdings-mismatch','holdings-scenarios.json','/holdings/0/holdings/0/signed_contract_ratio','201','HOLDINGS','/substitutions/nominal'),
+        ('margin-cap','configuration.json','/account_limits/margin_cap/amount','250001','ACCOUNT_LIMIT','/account_limits/margin_cap'),
+        ('negative-margin','catalog.json','/instruments/0/admission/margin/amount','-1','FINANCIAL_ADMISSION','/instruments/0/admission'),
+        ('runtime-promotion','configuration.json','/qualification','CAPTURED_QUALIFICATION','CONTRACT_ONLY','/qualification'),
+        ('bound','configuration.json','/bounds/strategy_legs',27,'BOUND_EXCEEDED','/bounds/strategy_legs'),
+        ('frame-bound','configuration.json','/bounds/frame_bytes','45','BOUND_EXCEEDED','/bounds/frame_bytes'),
+        ('pool-bound','configuration.json','/bounds/pool_bytes','134217729','BOUND_EXCEEDED','/bounds/pool_bytes'),
+        ('prefix-collision','configuration.json','/producers/1/prefix','1','PRODUCER_PREFIX','/producers'),
+        ('secret-value','configuration.json','/secret_references',['actual-token-value'],'SECRET_REFERENCE','/secret_references'),
+        ('session-collision','configuration.json','/segments/1/session',1,'SEGMENT_MAPPING','/segments'),
+        ('option-recursion','profiles.json','/profiles/3/allow_recursive',True,'PROFILE_ELIGIBILITY','/profiles/4'),
+        ('fx-recursion','profiles.json','/profiles/4/allow_recursive',True,'PROFILE_ELIGIBILITY','/profiles/5'),
+        ('ab-implied','profiles.json','/profiles/5/native_depth',1,'PROFILE_ELIGIBILITY','/profiles/6'),
+        ('futures-uds-implied','catalog.json',f'/instruments/{uds}/lab_implied_eligibility',True,'PROFILE_ELIGIBILITY',f'/instruments/{uds}'),
+        ('ai-mixed-ticks','catalog.json','/instruments/'+str(by_alias['LAB:SR3:M1'])+'/pricing/bands/0/step',{'n':'1','d':'200'},'PROFILE_ELIGIBILITY','/instruments/legs'),
+        ('ai-5-legs','catalog.json',f'/instruments/{ai}/legs',catalog['instruments'][ai]['legs']+[catalog['instruments'][ai]['legs'][0]],'PROFILE_ELIGIBILITY',f'/instruments/{ai}'),
+    ]
+    with tempfile.TemporaryDirectory(prefix='atlas-negative-') as temporary:
+        folder = pathlib.Path(temporary)
+        for name,file,pointer,value,code,path in cases:
+            for source in BASE.iterdir():
+                if source.is_file():
+                    shutil.copyfile(source,folder/source.name)
+            document = json.loads((folder/file).read_bytes())
+            replace(document,pointer,copy.deepcopy(value))
+            (folder/file).write_bytes(compact(document)+b'\n')
+            reseal(folder)
+            result = subprocess.run([str(probe),str(folder/'bundle.json')],capture_output=True,text=True)
+            assert result.returncode==1 and result.stdout=='', (name,result.returncode,result.stdout,result.stderr)
+            assert result.stderr.startswith(code+':'+path+':'), (name,result.stderr,code,path)
+        parser_cases = [
+            ('duplicate', b'{"quantity":"1","quantity":"2"}', 'DUPLICATE_KEY'),
+            ('unicode', b'{"quantity":"\xff"}', 'INVALID_JSON'),
+            ('surrogate', b'{"x":"\\ud800"}', 'INVALID_JSON'),
+            ('nesting', ('['*34+'0'+']'*34).encode(),'NESTING_LIMIT'),
+            ('negative-zero',b'{"quantity":"-0"}','PARSE'),
+            ('exponent',b'{"quantity":"1e2"}','PARSE')]
+        for name,data,code in parser_cases:
+            result = subprocess.run([str(probe),'--semantic'],input=data,capture_output=True)
+            assert result.returncode==1 and result.stdout==b'' and result.stderr.startswith(code.encode()+b':'), (name,result)
+        for source in BASE.iterdir():
+            if source.is_file():
+                shutil.copyfile(source,folder/source.name)
+        (folder/'catalog.json').write_bytes((folder/'catalog.json').read_bytes()+b' ')
+        result = subprocess.run([str(probe),str(folder/'bundle.json')],capture_output=True,text=True)
+        assert result.returncode==1 and result.stderr.startswith('HASH_MISMATCH:/artifacts/catalog.json:'), result
+        # Missing future operational artifacts cannot form a partially valid trading manifest.
+        run = json.loads((BASE/'configuration.json').read_bytes())
+        run['kind']='RUN_MANIFEST'
+        run['qualification']='CAPTURED_QUALIFICATION'
+        run['artifacts']=json.loads((BASE/'bundle.json').read_bytes())['artifacts']
+        (folder/'catalog.json').write_bytes((BASE/'catalog.json').read_bytes())
+        # Replace the early config reference with an explicitly missing 1B schema reference.
+        run['artifacts'] += [{'role':'LAB_SCHEMA','path':'not-supplied-by-1a.json','length':'1','sha256':'a'*64}]
+        (folder/'run.json').write_bytes(compact(run))
+        result = subprocess.run([str(probe),'--run-manifest',str(folder/'run.json')],capture_output=True,text=True)
+        assert result.returncode==1 and result.stderr.startswith('MISSING_ARTIFACT:/artifacts/not-supplied-by-1a.json:'), result
+    return len(cases)+len(parser_cases)+2
+
+
+def main():
+    """Enforce pinned schema tooling and report only the implemented release subset."""
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--build',type=pathlib.Path,default=ROOT/'build/linux-debug')
+    parser.add_argument('--subset',choices=('foundations','shared','all'),default='all')
+    args=parser.parse_args()
+    for name,version in [('jsonschema','4.23.0'),('attrs','24.2.0'),('jsonschema-specifications','2024.10.1'),('referencing','0.35.1'),('rpds-py','0.20.0')]:
+        assert importlib.metadata.version(name)==version, f'PIN_MISMATCH:{name}'
+    probe=args.build.resolve()/'atlas-contract-probe'
+    if args.subset in ('foundations','all'):
+        check_positive(probe)
+        count=check_negative(probe)
+        print(f'PASS Task 1A CONTRACT_ONLY: 14 hashed artifacts; {count} negative checks')
+    if args.subset in ('shared','all'):
+        subprocess.run([str(pathlib.Path(__import__('sys').executable)),str(ROOT/'tools/shared/check_shared.py'),'--build',str(args.build)],check=True)
+    print('PENDING: native Linux qualification/TSan, 1C comprehensive checks and affected-consumer review')
+
+
+if __name__=='__main__':
+    main()

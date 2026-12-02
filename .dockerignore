@@ -1,0 +1,31 @@
+# Only offline installation inputs belong in the context. In particular, exclude
+# retained source-audit archives, partial downloads, builds, Git and evidence.
+# Keep the archive allowlist in sync with dev/archives.sha256 (tested in CI).
+**
+!.cache/
+# Re-exclude descendants after admitting each parent directory: a directory
+# exception alone also admits its contents under Docker's matching rules.
+.cache/**
+!.cache/archives/
+.cache/archives/**
+!.cache/archives/llvm.tar.xz
+!.cache/archives/cmake.tar.gz
+!.cache/archives/ninja.zip
+!.cache/archives/boost.tar.bz2
+!.cache/archives/json.tar.xz
+!.cache/archives/python.tar.xz
+!.cache/archives/jsonschema-4.23.0-py3-none-any.whl
+!.cache/archives/attrs-24.2.0-py3-none-any.whl
+!.cache/archives/jsonschema_specifications-2024.10.1-py3-none-any.whl
+!.cache/archives/referencing-0.35.1-py3-none-any.whl
+!.cache/archives/rpds_py-0.20.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+!.cache/os/
+.cache/os/**
+!.cache/os/*.deb
+!dev/
+dev/**
+!dev/Dockerfile
+!dev/os.sha256
+!dev/archives.sha256
+!dev/python-requirements.lock
+!dev/install-toolchain.sh

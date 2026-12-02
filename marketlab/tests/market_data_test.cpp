@@ -269,7 +269,7 @@ void snapshot_over_tcp() {
     // Split the stream using each packet's length field (header bytes 24-25).
     Packets ps;
     for (std::size_t pos = 0; pos < all.size();) {
-        const std::size_t len = all[pos + 24] | (all[pos + 25] << 8);
+        const std::size_t len = static_cast<std::size_t>(all[pos + 24]) | (static_cast<std::size_t>(all[pos + 25]) << 8);
         ps.emplace_back(all.begin() + static_cast<std::ptrdiff_t>(pos), all.begin() + static_cast<std::ptrdiff_t>(pos + len));
         pos += len;
     }

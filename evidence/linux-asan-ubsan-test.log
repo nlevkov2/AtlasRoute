@@ -1,0 +1,17 @@
+Test project /workspace/build/linux-asan-ubsan
+    Start 1: consumer-engine
+1/6 Test #1: consumer-engine ..................   Passed    1.08 sec
+    Start 2: consumer-simulator
+2/6 Test #2: consumer-simulator ...............   Passed    1.07 sec
+    Start 3: consumer-api_data
+3/6 Test #3: consumer-api_data ................   Passed    1.19 sec
+    Start 4: foundations
+4/6 Test #4: foundations ......................   Passed    1.27 sec
+    Start 5: python-reference
+5/6 Test #5: python-reference .................   Passed    8.74 sec
+    Start 6: contract-fixtures
+6/6 Test #6: contract-fixtures ................   Passed   40.16 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =  53.55 sec
