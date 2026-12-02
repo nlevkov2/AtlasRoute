@@ -48,6 +48,85 @@ std::int64_t integer(const Json &j, const char *key, const std::string &where) {
   return v.value();
 }
 
+constexpr SimTime kLongest = 3'600'000'000'000; // one hour: longer delays are script errors
+SimTime optional_time(const Json &j, const char *key, const std::string &where, SimTime otherwise) {
+  if (!j.contains(key))
+    return otherwise;
+  const std::int64_t v = integer(j, key, where);
+  if (v > kLongest)
+    fail(where + "/" + key + " is above one hour");
+  return v;
+}
+
+Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
+            const std::set<std::uint32_t> &gateways) {
+  using K = Fault::Kind;
+  struct Form {
+    K kind;
+    std::vector<const char *> keys; // besides time_ns, type and fault
+  };
+  static const std::map<std::string, Form> kForms{
+      {"FEED", {K::Feed, {"channel", "path", "loss_bp", "delay_ns", "jitter_ns"}}},
+      {"DISCONNECT", {K::Disconnect, {"endpoint"}}},
+      {"OUTAGE", {K::Outage, {"endpoint", "duration_ns"}}},
+      {"REPORT_DELAY", {K::ReportDelay, {"endpoint", "delay_ns"}}},
+      {"REPORT_DROP", {K::ReportDrop, {"endpoint", "count"}}},
+      {"PARTIAL_WRITE", {K::PartialWrite, {"endpoint"}}},
+      {"FORWARDING_HOLD", {K::ForwardingHold, {"endpoint", "delay_ns"}}},
+      {"STALE_HOLDINGS", {K::StaleHoldings, {"stale"}}},
+      {"STALL", {K::Stall, {"duration_ns"}}}};
+  Fault f;
+  f.name = text(e, "fault", where);
+  const auto form = kForms.find(f.name);
+  if (form == kForms.end())
+    fail(where + " has an unknown fault " + f.name);
+  f.kind = form->second.kind;
+  std::set<std::string> allowed{"time_ns", "type", "fault"};
+  for (const char *k : form->second.keys) {
+    if (!e.contains(k))
+      fail(where + " lacks " + k);
+    allowed.insert(k);
+  }
+  for (const auto &item : e.items())
+    if (!allowed.contains(item.key()))
+      fail(where + " has unknown key " + item.key());
+
+  f.delay = optional_time(e, "delay_ns", where, 0);
+  f.jitter = optional_time(e, "jitter_ns", where, 0);
+  f.duration = optional_time(e, "duration_ns", where, 0);
+  const auto small = [&](const char *key, std::int64_t most) -> std::uint32_t {
+    if (!e.contains(key))
+      return 0;
+    const std::int64_t v = integer(e, key, where);
+    if (v > most)
+      fail(where + "/" + key + " is out of range");
+    return static_cast<std::uint32_t>(v);
+  };
+  f.loss_bp = small("loss_bp", 10'000);
+  f.count = small("count", 1'000'000);
+  if (f.kind == K::Feed) {
+    f.endpoint = small("channel", 1'000);
+    const std::string path = text(e, "path", where);
+    f.path_a = path == "A" || path == "BOTH";
+    f.path_b = path == "B" || path == "BOTH";
+    if ((!f.path_a && !f.path_b) || !gateways.contains(f.endpoint))
+      fail(where + " names an unknown path or channel");
+  } else if (e.contains("endpoint")) {
+    f.endpoint = small("endpoint", 1'000);
+    if (f.endpoint != broker && !gateways.contains(f.endpoint))
+      fail(where + " names an endpoint this build does not run");
+  }
+  if (f.kind == K::StaleHoldings) {
+    const std::string stale = text(e, "stale", where);
+    if (stale != "TRUE" && stale != "FALSE")
+      fail(where + "/stale is not TRUE or FALSE");
+    f.stale = stale == "TRUE";
+  }
+  if (f.kind == K::Stall && f.duration > 5'000'000'000)
+    fail(where + " stalls for more than 5 s");
+  return f;
+}
+
 GeneratorConfig generator(const Json &j) {
   const std::string where = "background";
   GeneratorConfig c;
@@ -89,8 +168,8 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   const Json j = Json::parse(bytes, nullptr, false);
   if (j.is_discarded())
     fail("not valid JSON");
-  keys(j, {"schema_version", "events"}, {"background", "description", "native_depth", "matching"},
-       "scenario");
+  keys(j, {"schema_version", "events"},
+       {"background", "description", "native_depth", "matching", "public_feeds"}, "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
   if (!j.at("events").is_array())
@@ -108,6 +187,20 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     if (depth > 2)
       fail("native_depth is above 2");
     s.native.depth = static_cast<unsigned>(depth);
+  }
+
+  if (j.contains("public_feeds")) {
+    const Json &f = j.at("public_feeds");
+    keys(f, {"profile"}, {"interval_ns", "delay_ns", "jitter_ns"}, "public_feeds");
+    const std::string profile = text(f, "profile", "public_feeds");
+    if (profile != "PRECISE" && profile != "CONFLATED")
+      fail("public_feeds has an unknown profile");
+    s.feeds.conflated = profile == "CONFLATED";
+    s.feeds.interval = optional_time(f, "interval_ns", "public_feeds", s.feeds.interval);
+    s.feeds.delay = optional_time(f, "delay_ns", "public_feeds", 0);
+    s.feeds.jitter = optional_time(f, "jitter_ns", "public_feeds", 0);
+    if (s.feeds.interval < 1'000'000)
+      fail("public_feeds interval is below 1 ms");
   }
 
   const auto find_instrument = [&](const std::string &alias,
@@ -152,6 +245,12 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     ScenarioEvent out;
     out.time = integer(e, "time_ns", where);
 
+    if (type == "FAULT") {
+      out.kind = ScenarioEvent::Kind::Fault;
+      out.fault = fault(e, where, 5, {1, 2}); // the endpoints and channels this build runs
+      s.events.push_back(std::move(out));
+      continue;
+    }
     if (type == "CANCEL") {
       keys(e, {"time_ns", "type", "ref"}, {}, where);
       out.kind = ScenarioEvent::Kind::Cancel;

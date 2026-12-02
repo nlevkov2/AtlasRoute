@@ -87,3 +87,5 @@ Addresses and ports come from the run manifest (`scenarios/shared/configuration-
 | 1 energy | 10001 | 12003 / 12004 | 12005 |
 | 2 equity | 10002 | 12006 / 12007 | 12008 |
 | 5 fund broker | 10005 | on channel 1 | on channel 1 |
+
+Public WebSocket stream: 14000. REST: `GET /v1/market/snapshot` and `GET /v1/fund` on 14001. The first SIGINT or SIGTERM seals the run; `--result FILE` then writes the shared `RunResult`, and `--truth FILE` keeps hidden simulator truth, which must never reach the engine.

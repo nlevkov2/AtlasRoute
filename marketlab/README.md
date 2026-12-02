@@ -6,7 +6,7 @@ Independent process. The engine sees it only through network protocols; it never
 
 - [x] §9.2 Event kernel, virtual mode: (time, ordinal) order, cancel/compact, causal parents, commit log, seeded RNG streams
 - [x] §9.2 Event kernel, socket mode (`LiveKernel`): gateway frames, heartbeat ticks, disconnects, background steps and script events in one time/ordinal order, bounded batches between socket polls, late inputs clamped, timer lateness counted; `--journal` records applied inputs with credentials removed, `--replay` must reproduce every report and market-data byte
-- [ ] §9.2 Feed delay and loss samples as kernel events and in the journal (with fault injection)
+- [x] §9.2 Feed delay, jitter and loss settings change as ordered script events; every per-packet decision is in the truth file (they affect delivery only, so they are not replay inputs)
 - [x] §9.1 Account admission: margin with no offsets, per-instrument position cap, account gross reference value, fee cap and cash, all from the manifest and catalog; contract starting positions
 - [x] §9.1 Stress rows: limits in USD, coefficients in USD per native contract of net factor exposure, both signs; `--no-gross-cap` drops the provisional account gross cap for one run and is journaled
 - [x] §9.2 PCG32 version 1 from the manifest streams (`background`, `a-faults`, `b-faults`), with derived substreams per instrument and channel
@@ -20,13 +20,16 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.5 Native matching completeness: every quote examines every recipe, so there is no search cutoff to mistake for `NO_LIQUIDITY`; a universe above 16,384 recipes fails at startup with `SIMULATOR_CAPACITY_EXCEEDED`
 - [x] §9.6 Segment gateway on the shared LAB v1 wire (`atlas::wire`): handshake with config/catalog hashes, sequencing with duplicate and integrity checks, credits, heartbeats, IOC orders, hashed economic groups with fees and spread legs, replay batches, `SNAPSHOT_REQUIRED`, publication fences, run-wide futures account with validated account snapshots (up to 1 MiB), `--trace` ATJR file with g0/g1/o0/o1/a0/a1/m0/m1 per order
 - [x] §9.6 TCP transport (Boost.Asio): frame reassembly, ordered writes, one session per segment, heartbeat-timeout close; equity + energy endpoints
-- [ ] §9.6 Rates and FX endpoints, UDS/RFQ, forwarding hold, fault injection
+- [x] §9.6 Forwarding hold and transport faults: disconnect, outage, delayed or lost reports, partial write
+- [ ] §9.6 Rates and FX endpoints, UDS/RFQ
 - [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth and catalog-permitted implied depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
 - [ ] §9.7 CME SBE native subset
 - [x] §9.8 Fractional broker on endpoint 5 (`BrokerGateway`): own cash and shares, limit DAY orders in 0.001-share steps, partial fills at the quotes, working remainders reconsidered on every quote change, unsolicited reports with replay while the client is away, cancels, session end, reservations, minimum notional, cumulative fees and cent settlement, `BROKER` account snapshots. Synthetic fund (`FundMarket`): NAV from its dated holdings at live CL prices, accrual and expense, seeded premium, quotes and trades published on channel 1
-- [ ] §9.8 Delayed or stale holdings publication (with fault injection and REST), fund stress rows
-- [ ] §9.9 WebSocket stream + REST snapshot with delay/conflation profiles
-- [ ] §9.10 Run manifest, fault injection as kernel events, run sealing
+- [x] §9.8 Fund record (holdings, NAV, as-of time) over WebSocket and REST, with a stale-holdings fault
+- [ ] §9.8 Fund stress rows
+- [x] §9.9 WebSocket stream and REST snapshot rebuilt only from published packets; PRECISE (every event with its cut) and CONFLATED (merged per interval, no identities) profiles, seeded delay and jitter; LAB JSON, because the shared contracts define no WS/REST payload
+- [x] §9.10 Fault script (simulator format until the shared contracts admit events), run sealing with drained reports, shared-schema `RunResult` (`--result`) with artifact hashes and final cuts, restricted truth file (`--truth`)
+- [ ] §9.10 Capture failure (the collector's), queue-capacity overload beyond `STALL`, readiness signal
 
 Week 1 gate (§12.2): event kernel, gateway protocol, direct matcher.
 

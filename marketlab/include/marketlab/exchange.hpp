@@ -53,6 +53,14 @@ public:
   Frames committed(std::uint32_t id); // after each gateway frame: publish, then its fences
   void step(SimTime now);             // one background step
   void scripted(std::uint32_t index, SimTime now); // one scenario event
+  void seal(SimTime now); // stop order admission and the market, end working orders, publish
+
+  // Faults act outside this class. Unset: ignored, as in a replay.
+  std::function<void(const Fault &)> on_fault;
+  // Simulator truth as JSON lines: hidden match sources, background orders, faults. Restricted: it
+  // must never reach the engine.
+  void truth(std::function<void(const std::string &)> sink);
+  const PublicFeedProfile &feeds() const { return feeds_; }
 
   // Live run: make the open the kernel's first event, then schedule the script and the 1 ms steps
   // at absolute deadlines. Late steps still run at their logical time; the kernel counts them. Call
@@ -78,6 +86,9 @@ private:
   std::vector<ScenarioEvent> script_;
   std::map<std::string, std::pair<std::uint32_t, OrderHandle>> scripted_; // endpoint and handle
   std::string identity_;
+  PublicFeedProfile feeds_;
+  bool sealed_ = false;
+  std::function<void(const std::string &)> truth_;
 };
 
 } // namespace marketlab

@@ -7,6 +7,7 @@
 #include <atlas/wire/codec.hpp>
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -67,6 +68,9 @@ public:
   // Around publishing the last frame's trades: produced (m0), then handed to the sockets (m1).
   void published(atlas::wire::StageCode stage, const atlas::wire::ChannelCut &cut);
 
+  // End of the run: refuse orders not seen before. Status, replay and snapshots keep working.
+  void stop_admission() { stopped_ = true; }
+
   bool connected() const { return connected_; }
   bool must_close() const { return must_close_; } // after sending what on_frame returned
   std::uint64_t next_inbound_sequence() const { return next_inbound_; }
@@ -126,7 +130,7 @@ protected:
   std::string capabilities_;
   TokenBucket new_order_credits_, control_credits_;
   atlas::wire::Hash digest_{};
-  bool connected_ = false, must_close_ = false;
+  bool connected_ = false, must_close_ = false, stopped_ = false;
   SimTime now_ = 0, last_inbound_ = 0, last_send_ = 0;
   std::optional<atlas::wire::Id> session_id_, client_id_;
   std::uint64_t next_inbound_ = 1, last_outbound_ = 0, last_report_ = 0;
@@ -151,6 +155,9 @@ class SegmentGateway : public Gateway {
 public:
   SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
                  SegmentEngine &engine, std::shared_ptr<FuturesAccount> account);
+
+  // Simulator truth: every client order with what the engine did, hidden sources included.
+  std::function<void(const ClientOrder &, const EngineResult &, SimTime)> on_match;
 
 private:
   using Gateway::handle;

@@ -1,8 +1,6 @@
 // The live process path over real sockets: event ordering, scenario, journal and exact replay.
 // Exit 0 = pass. A hang means a missing reply.
-#include "gateway_client.hpp"
-#include "marketlab/exchange.hpp"
-#include "marketlab/tcp_server.hpp"
+#include "live_harness.hpp"
 
 #include <chrono>
 #include <fstream>
@@ -10,18 +8,11 @@
 
 using namespace marketlab;
 using namespace marketlab::test;
-namespace asio = boost::asio;
-using asio::ip::tcp;
 using namespace std::chrono_literals;
 
 namespace {
 constexpr SimTime kMs = 1'000'000;
-const std::filesystem::path kBundle = ATLAS_SOURCE_DIR "/scenarios/shared/bundle.json";
 const std::filesystem::path kScript = ATLAS_SOURCE_DIR "/scenarios/marketlab/implied-halt.json";
-
-std::filesystem::path temp(const char *name) {
-  return std::filesystem::temp_directory_path() / name;
-}
 
 // Inputs and timers run in (time, ordinal) order; late inputs take the committed time.
 void kernel_order() {
@@ -66,82 +57,21 @@ void sockets_are_polled_between_batches() {
   asio::post(io, [&] { seen = ran; });
   io.run();
   assert(ran == 3 * LiveKernel::kBatch && seen == LiveKernel::kBatch);
-}
 
-struct Live {
-  Exchange exchange;
-  InputJournal journal;
-  asio::io_context io;
-  std::chrono::steady_clock::time_point origin = std::chrono::steady_clock::now();
-  SegmentServer::Clock clock = [this] {
-    return static_cast<SimTime>((std::chrono::steady_clock::now() - origin).count());
-  };
-  LiveKernel kernel;
-  std::map<std::uint32_t, std::unique_ptr<SegmentServer>> servers;
-  std::thread thread;
-  Packets packets; // everything published; read it after finish()
-
-  Live(const std::filesystem::path &file, Scenario scenario)
-      : exchange(shared(), kBundle, scenario.generator.seed, false, std::move(scenario)),
-        journal(file, exchange.identity()), kernel(io, {}, clock, &journal) {
-    for (auto &[id, e] : exchange.endpoints())
-      e.feed = [this](const Packets &p) { packets.insert(packets.end(), p.begin(), p.end()); };
-    for (const std::uint32_t id : {1u, 2u, 5u}) {
-      auto &s = servers[id] =
-          std::make_unique<SegmentServer>(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0),
-                                          exchange.gateway(id), clock, 20ms);
-      s->admit_through([this, id](InputKind kind, auto bytes, auto apply) {
-        kernel.admit(kind, id, std::move(bytes), std::move(apply));
-      });
-      s->on_event([this, id] { return exchange.committed(id); });
-    }
-    exchange.broker().reports = [this](const Frames &f) { servers.at(5)->push(f); };
-    exchange.start(kernel, clock);
-    for (auto &[id, s] : servers)
-      s->start();
-    thread = std::thread([this] { io.run(); });
-  }
-  std::string finish() {
-    asio::post(io, [this] {
-      kernel.stop();
-      for (auto &[id, s] : servers)
-        s->stop();
-      io.stop();
+  // Slow events end the round by time, long before the count.
+  LiveKernel slow(io, {}, [&] { return clock; });
+  ran = seen = 0;
+  for (int i = 0; i < 20; ++i)
+    slow.at(clock, InputKind::Step, 0, [&](auto, SimTime, SimTime) {
+      ++ran;
+      clock += LiveKernel::kRound / 2;
+      return true;
     });
-    thread.join();
-    journal.finish(exchange.digests());
-    return exchange.digests();
-  }
-};
-
-struct Socket : Client {
-  asio::io_context io;
-  tcp::socket socket{io};
-  std::uint64_t next_beat = 1;
-  Socket(Live &live, std::uint32_t endpoint_id) : Client{endpoint_id} {
-    socket.connect({asio::ip::make_address("127.0.0.1"), live.servers.at(endpoint_id)->port()});
-    socket.set_option(tcp::no_delay(true));
-  }
-  void write(const std::vector<std::uint8_t> &b) { asio::write(socket, asio::buffer(b)); }
-  std::vector<std::uint8_t> recv() { // answers heartbeats and skips them
-    for (;;) {
-      std::vector<std::uint8_t> f(4);
-      asio::read(socket, asio::buffer(f));
-      f.resize(static_cast<std::size_t>(f[0] | f[1] << 8 | f[2] << 16));
-      asio::read(socket, asio::buffer(f.data() + 4, f.size() - 4));
-      const auto d = decode(f);
-      const auto *beat = std::get_if<wire::Heartbeat>(&d.payload);
-      if (!beat)
-        return f;
-      if (!beat->echo_id)
-        write(frame(wire::Heartbeat{next_beat++, beat->heartbeat_id}));
-    }
-  }
-  std::vector<std::uint8_t> ask(const wire::NewOrder &o) {
-    write(frame(o));
-    return recv();
-  }
-};
+  asio::post(io, [&] { seen = ran; });
+  io.restart();
+  io.run();
+  assert(ran == 20 && seen == 2);
+}
 
 std::string replayed(const std::filesystem::path &file, std::optional<Scenario> scenario) {
   const auto run = InputJournal::read(file);

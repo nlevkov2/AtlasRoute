@@ -75,10 +75,11 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   if (scenario) {
     background = scenario->background;
     settings = scenario->generator;
+    feeds_ = scenario->feeds;
     script_ = std::move(scenario->events);
     for (const auto &e : script_)
-      if (e.kind != ScenarioEvent::Kind::Cancel && e.endpoint != broker &&
-          !endpoints_.contains(e.endpoint))
+      if ((e.kind == ScenarioEvent::Kind::Place || e.kind == ScenarioEvent::Kind::State) &&
+          e.endpoint != broker && !endpoints_.contains(e.endpoint))
         throw std::invalid_argument("scenario uses an endpoint this build does not run");
   }
   identity_ = Json{{"format", "marketlab-journal/1"},
@@ -107,7 +108,64 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   generator_.emplace(settings,
                      std::vector{participant(es, 1), participant(cl1, 2), participant(cl2, 2),
                                  participant(cl3, 2), spread},
-                     [this](const GeneratorAction &) { publish(); });
+                     [this](const GeneratorAction &a) {
+                       if (truth_)
+                         truth_(Json{{"type", "background"},
+                                     {"time_ns", std::to_string(a.time)},
+                                     {"instrument", a.instrument},
+                                     {"action", a.kind == GeneratorAction::Kind::Add      ? "ADD"
+                                                : a.kind == GeneratorAction::Kind::Cancel ? "CANCEL"
+                                                                                          : "TAKE"},
+                                     {"side", a.side == Side::Buy ? "BUY" : "SELL"},
+                                     {"price", std::to_string(a.price)},
+                                     {"quantity", std::to_string(a.qty)},
+                                     {"order", std::to_string(a.handle)},
+                                     {"filled", std::to_string(a.filled)}}
+                                    .dump());
+                       publish();
+                     });
+}
+
+void Exchange::truth(std::function<void(const std::string &)> sink) {
+  truth_ = std::move(sink);
+  for (auto &[id, e] : endpoints_)
+    e.segment.gateway.on_match = [this](const ClientOrder &o, const EngineResult &r, SimTime now) {
+      if (!truth_)
+        return;
+      Json executions = Json::array(), sources = Json::array();
+      for (const auto &x : r.executions)
+        executions.push_back({{"price", std::to_string(x.price)},
+                              {"quantity", std::to_string(x.qty)},
+                              {"implied", x.implied},
+                              {"recipe", x.recipe}});
+      for (const auto &f : r.resting_fills)
+        sources.push_back({{"instrument", f.instrument},
+                           {"side", f.side == Side::Buy ? "BUY" : "SELL"},
+                           {"order", std::to_string(f.fill.resting)},
+                           {"owner", f.fill.resting_owner},
+                           {"price", std::to_string(f.fill.price)},
+                           {"quantity", std::to_string(f.fill.qty)}});
+      truth_(Json{{"type", "match"},
+                  {"time_ns", std::to_string(now)},
+                  {"child_id", atlas::id_hex(o.request.child_id)},
+                  {"instrument_id", atlas::id_hex(o.request.instrument_id)},
+                  {"executions", std::move(executions)},
+                  {"sources", std::move(sources)}}
+                 .dump());
+    };
+}
+
+void Exchange::seal(SimTime now) {
+  sealed_ = true;
+  for (auto &[id, e] : endpoints_)
+    e.segment.gateway.stop_admission();
+  broker_->gateway.stop_admission();
+  Frames out = broker_->gateway.end(now);
+  for (auto &f : committed(broker_->endpoint))
+    out.push_back(std::move(f));
+  if (broker_->reports && !out.empty())
+    broker_->reports(std::move(out));
+  publish();
 }
 
 void Exchange::publish() {
@@ -184,6 +242,16 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
       endpoints_.at(endpoint).segment.engine.cancel(handle);
     break;
   }
+  case ScenarioEvent::Kind::Fault:
+    if (truth_)
+      truth_(Json{{"type", "fault"},
+                  {"time_ns", std::to_string(now)},
+                  {"fault", s.fault.name},
+                  {"script_index", index}}
+                 .dump());
+    if (on_fault)
+      on_fault(s.fault);
+    return;
   case ScenarioEvent::Kind::State:
     if (fund)
       broker_->fund.state = s.state;
@@ -197,6 +265,8 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
 
 void Exchange::schedule_step(LiveKernel &kernel, SimTime due) {
   kernel.at(due, InputKind::Step, 0, [this, &kernel](auto, SimTime now, SimTime) {
+    if (sealed_)
+      return false;
     step(now);
     schedule_step(kernel, now + kStep);
     return true;
@@ -212,6 +282,8 @@ void Exchange::start(LiveKernel &kernel, LiveKernel::Clock clock) {
                  for (std::uint32_t k = 0; k < script_.size(); ++k)
                    kernel.at(opened + script_[k].time, InputKind::Scenario, k,
                              [this, k](auto, SimTime at, SimTime) {
+                               if (sealed_)
+                                 return false;
                                scripted(k, at);
                                return true;
                              });
@@ -239,6 +311,8 @@ void Exchange::replay(const JournalEntry &e) {
     return step(e.effective);
   case InputKind::Scenario:
     return scripted(e.source, e.effective);
+  case InputKind::Seal:
+    return seal(e.effective);
   }
 }
 

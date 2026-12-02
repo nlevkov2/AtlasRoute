@@ -25,6 +25,9 @@ public:
   // away they are sequenced and retained for its replay.
   Frames on_market(SimTime now);
 
+  // End of the run: every working order ends as SESSION_RESET.
+  Frames end(SimTime now);
+
 private:
   struct Order {
     atlas::wire::Id child;

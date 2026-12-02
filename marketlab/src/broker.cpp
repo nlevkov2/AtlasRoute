@@ -191,6 +191,16 @@ void BrokerGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames
   working_.erase(w);
 }
 
+Frames BrokerGateway::end(SimTime now) {
+  now_ = now;
+  traced_.reset();
+  Frames out;
+  for (Order &order : working_)
+    finish(order, wire::TerminalReasonCode::session_reset_value, out);
+  working_.clear();
+  return out;
+}
+
 Frames BrokerGateway::on_market(SimTime now) {
   now_ = now;
   traced_.reset();

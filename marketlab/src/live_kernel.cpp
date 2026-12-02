@@ -78,7 +78,7 @@ InputJournal::Contents InputJournal::read(const std::filesystem::path &file) {
     std::uint16_t kind = 0;
     std::string hex;
     if (!(fields >> e.effective >> e.requested >> e.handled >> kind >> e.source >> hex) ||
-        kind < 1 || kind > 6 || (hex != "-" && hex.size() % 2 != 0))
+        kind < 1 || kind > 7 || (hex != "-" && hex.size() % 2 != 0))
       throw std::runtime_error("input journal: malformed line");
     e.kind = static_cast<InputKind>(kind);
     if (hex != "-")
@@ -100,8 +100,18 @@ std::vector<Ordinal> LiveKernel::parents() const {
 void LiveKernel::admit(InputKind kind, std::uint32_t source, std::vector<std::uint8_t> bytes,
                        Apply apply) {
   const SimTime observed = clock_();
-  add(kernel_.admit_external(observed, static_cast<std::uint16_t>(kind), source, 0, parents()),
+  SimTime effective = observed;
+  if (kind == InputKind::Frame || kind == InputKind::Disconnect)
+    if (const auto h = holds_.find(source); h != holds_.end())
+      effective = h->second.last = std::max(observed + h->second.delay, h->second.last);
+  add(kernel_.admit_external(effective, static_cast<std::uint16_t>(kind), source, 0, parents()),
       {observed, false, std::move(bytes), std::move(apply)});
+}
+
+void LiveKernel::hold(std::uint32_t source, SimTime delay) {
+  if (delay < 0)
+    throw std::invalid_argument("LiveKernel: negative hold");
+  holds_[source].delay = delay;
 }
 
 void LiveKernel::at(SimTime deadline, InputKind kind, std::uint32_t source, Apply apply) {
@@ -129,6 +139,7 @@ void LiveKernel::stop() {
 
 void LiveKernel::pump() {
   posted_ = false;
+  const SimTime round = clock_();
   for (std::size_t n = 0; !stopped_; ++n) {
     const auto next = kernel_.next_time();
     if (!next)
@@ -142,7 +153,7 @@ void LiveKernel::pump() {
       });
       return;
     }
-    if (n == kBatch)
+    if (n == kBatch || (n > 0 && clock_() - round >= kRound))
       return wake();
     kernel_.step([this](const Event &e, EventKernel &) { run(e); });
   }

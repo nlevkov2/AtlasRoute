@@ -417,6 +417,8 @@ const atlas::InstrumentSpec *Gateway::order_instrument(std::uint64_t seq, const 
     out.push_back(reject(r, why, seq, m.request_id, m.child_id));
     return nullptr;
   };
+  if (stopped_)
+    return refuse(ReasonCode::session_not_ready_value, "the run is ending");
   const auto id = atlas::InstrumentId::parse(atlas::id_hex(m.instrument_id));
   const atlas::InstrumentSpec *spec = id ? catalog_->find(id.value()) : nullptr;
   if (!spec)
@@ -510,6 +512,8 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   stage(wire::StageCode::o1_value);
   if (!r.accepted() || r.rested != 0)
     throw std::logic_error("validated IOC order was rejected or rested");
+  if (on_match)
+    on_match(o, r, now_);
   for (const Execution &e : r.executions) {
     o.state.filled += static_cast<std::uint64_t>(e.qty);
     o.state.leaves = o.state.original - o.state.filled;

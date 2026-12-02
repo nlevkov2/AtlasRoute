@@ -4,6 +4,7 @@
 // [--port-offset 0] [--trace FILE]
 //                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
 //                        FILE]
+//                        [--truth FILE] [--result FILE]
 //        atlas-marketlab --replay FILE [--bundle FILE] [--scenario FILE]
 // --trace records each order's gateway, matcher and publication stages as an ATJR trace file.
 // The background seed defaults to the manifest's. --no-gross-cap drops the provisional account
@@ -11,12 +12,12 @@
 // --scenario runs a scripted market, which brings its own background settings and seed.
 // --journal records every applied input. --replay applies such a file without sockets and fails
 // unless the reports and market data are byte-identical to the live run's.
-// Addresses, gateway ports and market-data A/B and recovery ports come from the run manifest;
+// SIGINT or SIGTERM seals the run: no new orders, working orders end, reports drain. --truth writes
+// hidden simulator truth, never to be shown to the engine. --result writes the shared RunResult
+// with every artifact's hash, after all of them are complete. Addresses, gateway ports and
+// market-data A/B and recovery ports come from the run manifest;
 // --port-offset is added to every port so several runs can coexist.
-#include "marketlab/exchange.hpp"
-#include "marketlab/md_transport.hpp"
-#include "marketlab/stage_trace.hpp"
-#include "marketlab/tcp_server.hpp"
+#include "marketlab/live_exchange.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -32,63 +33,6 @@ using namespace marketlab;
 namespace asio = boost::asio;
 
 namespace {
-asio::ip::address address(const atlas::EndpointBinding &b) {
-  return asio::ip::make_address(b.address);
-}
-
-std::unique_ptr<SegmentServer> gateway_server(asio::io_context &io, LiveKernel &kernel,
-                                              Exchange &exchange, const atlas::EndpointBinding &at,
-                                              unsigned short offset,
-                                              const SegmentServer::Clock &clock) {
-  const std::uint32_t id = at.id.value();
-  auto server = std::make_unique<SegmentServer>(
-      io, asio::ip::tcp::endpoint(address(at), static_cast<unsigned short>(at.port + offset)),
-      exchange.gateway(id), clock);
-  server->admit_through([&kernel, id](InputKind kind, auto bytes, auto apply) {
-    kernel.admit(kind, id, std::move(bytes), std::move(apply));
-  });
-  server->on_event([&exchange, id] { return exchange.committed(id); });
-  return server;
-}
-
-// The sockets of one endpoint: gateway, market-data feed and recovery service.
-struct Network {
-  Network(asio::io_context &io, LiveKernel &kernel, const atlas::SharedContractBundle &shared,
-          Exchange &exchange, std::uint32_t id, unsigned short offset,
-          const SegmentServer::Clock &clock) {
-    auto &endpoint = exchange.endpoints().at(id);
-    const auto port = [offset](const atlas::EndpointBinding &b) {
-      return static_cast<unsigned short>(b.port + offset);
-    };
-    const auto &gateways = shared.configuration.segments;
-    const auto gateway = std::find_if(gateways.begin(), gateways.end(),
-                                      [&](const auto &b) { return b.id.value() == id; });
-    if (gateway == gateways.end())
-      throw std::runtime_error("run manifest has no gateway for the endpoint");
-    const auto &channel = channel_binding(shared, id);
-    server = gateway_server(io, kernel, exchange, *gateway, offset, clock);
-    const auto rng = [&](const char *name) {
-      const auto &stream = random_stream(shared, name);
-      return Rng(stream.seed, stream.stream, channel.id.value());
-    };
-    feed = std::make_unique<ABFeed>(io, FeedPath{{address(channel.path_a), port(channel.path_a)}},
-                                    FeedPath{{address(channel.path_b), port(channel.path_b)}},
-                                    rng("a-faults"), rng("b-faults"));
-    endpoint.feed = [this](const Packets &packets) { feed->send(packets); };
-    recovery = std::make_unique<RecoveryServer>(
-        io, asio::ip::tcp::endpoint(address(channel.recovery), port(channel.recovery)),
-        [&endpoint](std::span<const std::uint8_t> request) {
-          return endpoint.publisher->recover(request);
-        });
-    std::printf("endpoint %u: orders TCP %u, market data UDP A %u / B %u, recovery TCP %u\n", id,
-                server->port(), port(channel.path_a), port(channel.path_b), recovery->port());
-  }
-
-  std::unique_ptr<ABFeed> feed;
-  std::unique_ptr<SegmentServer> server;
-  std::unique_ptr<RecoveryServer> recovery;
-};
-
 std::optional<Scenario> scenario(const std::string &path, const atlas::Catalog &catalog) {
   if (path.empty())
     return std::nullopt;
@@ -116,7 +60,7 @@ void replay(const std::string &journal, const std::string &bundle_path,
 
 int main(int argc, char **argv) {
   std::string bundle_path = "scenarios/shared/bundle.json";
-  std::string trace_path, scenario_path, journal_path, replay_path;
+  std::string trace_path, scenario_path, journal_path, replay_path, truth_path, result_path;
   unsigned short offset = 0;
   std::optional<std::uint64_t> seed;
   bool background = true, market_flags = false, gross_cap = true;
@@ -137,6 +81,10 @@ int main(int argc, char **argv) {
       scenario_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--journal"))
       journal_path = argv[++i];
+    else if (has_value && !std::strcmp(argv[i], "--truth"))
+      truth_path = argv[++i];
+    else if (has_value && !std::strcmp(argv[i], "--result"))
+      result_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--replay"))
       replay_path = argv[++i];
     else if (has_value && !std::strcmp(argv[i], "--seed")) {
@@ -152,7 +100,8 @@ int main(int argc, char **argv) {
     return 2;
   }
   if (!replay_path.empty() &&
-      (market_flags || !gross_cap || !trace_path.empty() || !journal_path.empty())) {
+      (market_flags || !gross_cap || !trace_path.empty() || !journal_path.empty() ||
+       !truth_path.empty() || !result_path.empty())) {
     std::fprintf(stderr, "--replay takes only --bundle and --scenario\n");
     return 2;
   }
@@ -187,39 +136,37 @@ int main(int argc, char **argv) {
     if (!trace_path.empty())
       trace = std::make_unique<StageTrace>(trace_path, trace_identity(shared), clock);
 
+    std::unique_ptr<TruthLog> truth;
+    if (!truth_path.empty())
+      truth = std::make_unique<TruthLog>(truth_path);
+
     asio::io_context io;
     asio::signal_set signals(io, SIGINT, SIGTERM); // before ports open, so no signal is missed
-    LiveKernel kernel(io, shared.configuration.run.bytes(), clock, journal.get());
-    std::vector<std::unique_ptr<Network>> networks;
-    for (auto &[id, endpoint] : exchange.endpoints()) {
-      endpoint.segment.gateway.trace(trace.get());
-      networks.push_back(
-          std::make_unique<Network>(io, kernel, shared, exchange, id, offset, clock));
+    LiveExchange live(io, shared, exchange, clock, journal.get(), trace.get(), truth.get(),
+                      {offset, false});
+    for (const auto &[id, endpoint] : exchange.endpoints()) {
+      const auto &channel = channel_binding(shared, id);
+      std::printf("endpoint %u: orders TCP %u, market data UDP A %u / B %u, recovery TCP %u\n", id,
+                  live.server(id).port(), channel.path_a.port + offset,
+                  channel.path_b.port + offset, live.recovery(channel.id.value()).port());
     }
-
-    auto &broker = exchange.broker();
-    broker.gateway.trace(trace.get());
-    const auto broker_server =
-        gateway_server(io, kernel, exchange, shared.configuration.broker, offset, clock);
-    broker.reports = [&](const Frames &frames) { broker_server->push(frames); };
+    const auto &broker = exchange.broker();
     std::printf("endpoint %u: broker orders TCP %u, fund market data on channel %u\n",
-                broker.endpoint, broker_server->port(), broker.channel);
-
-    exchange.start(kernel, clock);
-    broker_server->start();
-    for (auto &n : networks) {
-      n->server->start();
-      n->recovery->start();
-    }
-    signals.async_wait([&](auto, int) {
-      kernel.stop();
-      broker_server->stop();
-      for (auto &n : networks) {
-        n->recovery->stop();
-        n->server->stop();
-      }
-      io.stop(); // idle recovery clients must not keep the process alive
-    });
+                broker.endpoint, live.server(broker.endpoint).port(), broker.channel);
+    std::printf("public: WebSocket %u, REST %u, %s\n", live.public_feeds().websocket_port(),
+                live.public_feeds().rest_port(),
+                exchange.feeds().conflated ? "conflated" : "precise");
+    live.start();
+    // The first signal seals the run, a second one closes it at once.
+    const std::function<void()> wait = [&] {
+      signals.async_wait([&](boost::system::error_code ec, int) {
+        if (ec)
+          return;
+        live.seal(2'000'000'000, [&] { io.stop(); }); // idle clients must not keep us alive
+        wait();
+      });
+    };
+    wait();
 
     std::printf("atlas-marketlab ready: configuration %s, background %s (seed %llu)%s\n",
                 atlas::hash_hex(config_hash(shared)).substr(0, 12).c_str(),
@@ -227,14 +174,30 @@ int main(int argc, char **argv) {
                 gross_cap ? "" : ", account gross cap DISABLED");
     std::fflush(stdout);
     io.run();
-    for (std::size_t k = 0; auto &[id, endpoint] : exchange.endpoints())
-      std::printf("endpoint %u: %llu market data datagrams per path\n", id,
-                  static_cast<unsigned long long>(networks[k++]->feed->stats_a().sent));
-    if (journal)
+    for (const auto &[id, endpoint] : exchange.endpoints())
+      std::printf("endpoint %u: %llu market data datagrams on path A\n", id,
+                  static_cast<unsigned long long>(
+                      live.feed(channel_binding(shared, id).id.value()).stats_a().sent));
+    std::vector<RunArtifact> artifacts;
+    if (journal) {
       journal->finish(exchange.digests());
+      artifacts.push_back({"JOURNAL", journal_path});
+    }
     if (const std::uint64_t lost = trace ? trace->finish() : 0)
       throw std::runtime_error("trace incomplete: " + std::to_string(lost) + " records lost");
-    const auto &stats = kernel.stats();
+    if (trace)
+      artifacts.push_back({"TRACE", trace_path});
+    if (truth) {
+      truth->finish();
+      artifacts.push_back({"TRUTH", truth_path});
+    }
+    if (!result_path.empty()) { // last, so its presence means every artifact is complete
+      std::ofstream out(result_path, std::ios::binary);
+      out << live.result(artifacts, trace != nullptr);
+      if (!out.flush())
+        throw std::runtime_error("cannot write run result " + result_path);
+    }
+    const auto &stats = live.kernel().stats();
     std::printf("timers: %llu run, %llu more than 1 ms late, max lateness %.3f ms\n",
                 static_cast<unsigned long long>(stats.timers),
                 static_cast<unsigned long long>(stats.late),

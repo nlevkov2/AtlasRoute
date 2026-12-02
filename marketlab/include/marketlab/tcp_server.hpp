@@ -36,6 +36,17 @@ public:
   // the gateway has retained its reports for replay.
   void push(const Frames &frames);
 
+  // Injected transport faults (spec §9.10). They change what reaches the socket, never the gateway:
+  // its reports stay sequenced and retained, so a client recovers by replay.
+  void disconnect();                      // drop the connection now
+  void outage(SimTime duration);          // also refuse connections until it ends
+  void delay_reports(SimTime delay);      // everything sent from now on, in order
+  void drop_reports(std::uint32_t count); // lose the next writes other than heartbeats
+  void break_next_write();                // send half of it, then drop the connection
+
+  // Whether everything handed to the current connection has been written.
+  bool idle() const;
+
   using Admit = std::function<void(InputKind, std::vector<std::uint8_t>, LiveKernel::Apply)>;
   void admit_through(Admit admit) { admit_ = std::move(admit); } // before start()
 
@@ -57,6 +68,9 @@ private:
   std::chrono::milliseconds tick_;
   std::shared_ptr<Connection> connection_;
   std::function<Frames()> on_event_;
+  SimTime report_delay_ = 0, outage_until_ = 0;
+  std::uint32_t drops_ = 0;
+  bool break_next_ = false;
   Admit admit_;
 };
 

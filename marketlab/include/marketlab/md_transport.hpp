@@ -32,6 +32,11 @@ public:
   ABFeed(boost::asio::io_context &io, FeedPath a, FeedPath b, Rng rng_a, Rng rng_b);
 
   void send(const Packets &packets);
+  // Injected fault: new delay, jitter and loss of one path ('A' or 'B') from now on.
+  void configure(char path, SimTime delay, SimTime jitter, std::uint32_t loss_bp);
+  // Told of every packet copy: path, whether it was dropped, and its modeled delay.
+  std::function<void(char path, std::span<const std::uint8_t> packet, bool dropped, SimTime delay)>
+      on_decision;
   const FeedStats &stats_a() const { return a_.stats; }
   const FeedStats &stats_b() const { return b_.stats; }
 
@@ -40,6 +45,7 @@ private:
     FeedPath config;
     Rng rng;
     FeedStats stats;
+    char name;
   };
   void send_on(Path &path, std::shared_ptr<const std::vector<std::uint8_t>> packet);
 

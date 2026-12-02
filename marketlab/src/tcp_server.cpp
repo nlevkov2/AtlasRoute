@@ -1,5 +1,6 @@
 #include "marketlab/tcp_server.hpp"
 
+#include <algorithm>
 #include <array>
 #include <deque>
 
@@ -11,7 +12,7 @@ using asio::ip::tcp;
 class SegmentServer::Connection : public std::enable_shared_from_this<Connection> {
 public:
   Connection(tcp::socket socket, SegmentServer &server)
-      : socket_(std::move(socket)), server_(server) {
+      : socket_(std::move(socket)), timer_(socket_.get_executor()), server_(server) {
     socket_.set_option(tcp::no_delay(true));
   }
 
@@ -21,13 +22,21 @@ public:
   void send(const Frames &frames, std::function<void()> on_submit = {}) {
     if (!open_ || frames.empty())
       return;
-    Write w{{}, std::move(on_submit)};
+    const bool heartbeat = frames.size() == 1 && frames[0][6] == 7 && frames[0][7] == 0;
+    if (established && !heartbeat && server_.drops_ > 0) {
+      --server_.drops_;
+      return;
+    }
+    due_ = std::max(due_, server_.clock_() + server_.report_delay_);
+    Write w{{}, std::move(on_submit), due_};
     for (const auto &f : frames)
       w.bytes.insert(w.bytes.end(), f.begin(), f.end());
     queue_.push_back(std::move(w));
     if (queue_.size() == 1)
       write();
   }
+
+  bool idle() const { return queue_.empty(); }
 
   // Gateway session was established on this socket at some point.
   bool established = false;
@@ -36,6 +45,7 @@ public:
     if (!open_)
       return;
     open_ = false;
+    timer_.cancel();
     boost::system::error_code ignored;
     socket_.shutdown(tcp::socket::shutdown_both, ignored);
     socket_.close(ignored);
@@ -122,6 +132,21 @@ private:
 
   void write() {
     auto self = shared_from_this();
+    if (const SimTime wait = queue_.front().due - server_.clock_(); wait > 0) {
+      timer_.expires_after(std::chrono::nanoseconds(wait));
+      timer_.async_wait([this, self](auto ec) {
+        if (!ec && open_)
+          write();
+      });
+      return;
+    }
+    if (established && server_.break_next_) {
+      server_.break_next_ = false;
+      auto &bytes = queue_.front().bytes;
+      bytes.resize(bytes.size() / 2);
+      asio::async_write(socket_, asio::buffer(bytes), [this, self](auto, std::size_t) { close(); });
+      return;
+    }
     asio::async_write(socket_, asio::buffer(queue_.front().bytes),
                       [this, self](auto ec, std::size_t) {
                         if (ec)
@@ -137,7 +162,9 @@ private:
   }
 
   tcp::socket socket_;
+  asio::steady_timer timer_;
   SegmentServer &server_;
+  SimTime due_ = 0; // of the latest write, so delayed writes keep their order
   bool open_ = true;
   bool closing_ = false;
   bool unrecoverable_ = false;
@@ -147,6 +174,7 @@ private:
   struct Write {
     std::vector<std::uint8_t> bytes;
     std::function<void()> on_submit;
+    SimTime due;
   };
   std::deque<Write> queue_;
 };
@@ -173,6 +201,19 @@ void SegmentServer::stop() {
     connection_->close();
 }
 
+void SegmentServer::disconnect() {
+  if (connection_)
+    connection_->close();
+}
+void SegmentServer::outage(SimTime duration) {
+  outage_until_ = clock_() + duration;
+  disconnect();
+}
+void SegmentServer::delay_reports(SimTime delay) { report_delay_ = delay; }
+void SegmentServer::drop_reports(std::uint32_t count) { drops_ = count; }
+void SegmentServer::break_next_write() { break_next_ = true; }
+bool SegmentServer::idle() const { return !connection_ || connection_->idle(); }
+
 void SegmentServer::push(const Frames &frames) {
   if (connection_ && gateway_.connected())
     connection_->send(frames);
@@ -191,7 +232,7 @@ void SegmentServer::accept() {
     if (ec == asio::error::operation_aborted)
       return;
     if (!ec) {
-      if (connection_) {
+      if (connection_ || clock_() < outage_until_) {
         boost::system::error_code ignored;
         socket.close(ignored); // one client session per segment
       } else {

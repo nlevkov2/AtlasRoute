@@ -21,6 +21,7 @@ enum class InputKind : std::uint16_t {
   Tick = 4,       // gateway heartbeat timer; source = endpoint
   Step = 5,       // one background generator step
   Scenario = 6,   // one scripted event; source = its index
+  Seal = 7,       // end of the run: no new orders, working orders ended
 };
 
 struct JournalEntry {
@@ -53,8 +54,9 @@ private:
 // Socket mode of the event kernel (spec §9.2). Network inputs are stamped when observed and timers
 // keep their deadlines; both wait in one EventKernel, which orders them by time, then ordinal. An
 // input observed before the last committed event takes that event's time instead of preceding it.
-// At most kBatch events run before the sockets are polled again, so neither side starves the other.
-// Runs on the io_context's single thread.
+// Events run for at most kBatch of them or kRound of clock time before the sockets are polled
+// again, so neither side starves the other even when the exchange cannot keep up. Runs on the
+// io_context's single thread.
 class LiveKernel {
 public:
   using Clock = std::function<SimTime()>;
@@ -63,11 +65,15 @@ public:
   using Apply =
       std::function<bool(std::span<const std::uint8_t> bytes, SimTime now, SimTime observed)>;
   static constexpr std::size_t kBatch = 256;
+  static constexpr SimTime kRound = 2'000'000; // 2 ms
 
   // `journal` may be null and must outlive the kernel.
   LiveKernel(boost::asio::io_context &io, RunId run, Clock clock, InputJournal *journal = nullptr);
 
   void admit(InputKind kind, std::uint32_t source, std::vector<std::uint8_t> bytes, Apply apply);
+  // Forwarding hold: later frames and disconnects of `source` apply this long after they were
+  // observed, never overtaking earlier ones. The journal keeps both times.
+  void hold(std::uint32_t source, SimTime delay);
   void at(SimTime deadline, InputKind kind, std::uint32_t source, Apply apply);
   void stop(); // nothing further runs
 
@@ -97,6 +103,10 @@ private:
   Clock clock_;
   InputJournal *journal_;
   std::unordered_map<Ordinal, Pending> pending_;
+  struct Hold {
+    SimTime delay = 0, last = 0; // `last`: latest effective time given out
+  };
+  std::unordered_map<std::uint32_t, Hold> holds_;
   std::optional<Ordinal> running_; // becomes the parent of anything scheduled meanwhile
   bool posted_ = false, stopped_ = false;
   Stats stats_;

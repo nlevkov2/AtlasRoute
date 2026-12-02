@@ -2,13 +2,31 @@
 
 Scripted markets for `atlas-marketlab --scenario FILE`, format `marketlab-scenario/1`. They belong to the simulator, not to the frozen v1 contracts: `fault_script` and `workload` there admit no events. The engine never reads these files. The format is temporary: scenario events are to move into the shared contracts once those can express them.
 
-Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth`, `matching` and `description`. Unknown keys are refused. Integers are decimal strings.
+Top-level keys: `schema_version`, `events`, and optionally `background`, `native_depth`, `matching`, `public_feeds` and `description`. Unknown keys are refused. Integers are decimal strings.
 
 | Event `type` | Other keys |
 |---|---|
 | `PLACE` | `ref` (unique order name), `instrument` (catalog alias), `side` `BUY`/`SELL`, `price` (decimal quote), `quantity`, `tif` `DAY`/`IOC`; optional `display` (largest visible slice) and `lmm` (market maker `1` or `2`) |
 | `CANCEL` | `ref` of an earlier `PLACE`; cancelling an order that already filled does nothing |
 | `STATE` | `instrument`, `state` `CLOSED`/`PREOPEN`/`OPEN`/`HALTED`/`EXPIRED` |
+
+`FAULT` events carry `fault` and exactly these keys:
+
+| `fault` | Keys | Effect |
+|---|---|---|
+| `FEED` | `channel`, `path` `A`/`B`/`BOTH`, `loss_bp`, `delay_ns`, `jitter_ns` | Path settings until the next change |
+| `DISCONNECT` | `endpoint` | Drops the connection |
+| `OUTAGE` | `endpoint`, `duration_ns` | Drops it and refuses new ones |
+| `REPORT_DELAY` | `endpoint`, `delay_ns` | Delays outgoing frames, in order; `0` ends it |
+| `REPORT_DROP` | `endpoint`, `count` | Loses the next writes other than heartbeats |
+| `PARTIAL_WRITE` | `endpoint` | Sends half of the next write, then drops the connection |
+| `FORWARDING_HOLD` | `endpoint`, `delay_ns` | Holds incoming frames before they apply |
+| `STALE_HOLDINGS` | `stale` `TRUE`/`FALSE` | Freezes the fund record |
+| `STALL` | `duration_ns` (at most 5 s) | Blocks the whole simulator |
+
+Report faults never touch the gateway: its reports stay sequenced and replayable.
+
+`public_feeds` sets the WebSocket and REST `profile` (`PRECISE` or `CONFLATED`), with optional `interval_ns`, `delay_ns` and `jitter_ns`.
 
 Every event has `time_ns`, counted from the market open. Equal times run in file order. Placing an order while its instrument is not `OPEN` fails the run.
 

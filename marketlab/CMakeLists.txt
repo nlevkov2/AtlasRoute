@@ -5,7 +5,7 @@ add_library(marketlab_core
   src/event_kernel.cpp src/allocation.cpp src/order_book.cpp src/segment_engine.cpp
   src/account.cpp src/stage_trace.cpp src/lab_segments.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
   src/md_publisher.cpp src/md_transport.cpp src/live_kernel.cpp src/scenario.cpp src/exchange.cpp
-  src/fund_market.cpp src/broker.cpp)
+  src/fund_market.cpp src/broker.cpp src/public_feeds.cpp src/live_exchange.cpp)
 target_include_directories(marketlab_core PUBLIC include)
 target_include_directories(marketlab_core SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/boost")
 target_include_directories(marketlab_core SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
@@ -18,7 +18,7 @@ target_include_directories(atlas-marketlab SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/js
 atlas_target(atlas-marketlab)
 
 if(BUILD_TESTING)
-  foreach(t event_kernel order_book gateway tcp_server background_generator market_data segment_engine allocation exchange broker)
+  foreach(t event_kernel order_book gateway tcp_server background_generator market_data segment_engine allocation exchange broker faults public_feeds)
     add_executable(${t}_test tests/${t}_test.cpp)
     target_link_libraries(${t}_test PRIVATE marketlab_core)
     target_compile_definitions(${t}_test PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
@@ -26,7 +26,7 @@ if(BUILD_TESTING)
     add_test(NAME marketlab-${t} COMMAND ${t}_test)
     set_tests_properties(marketlab-${t} PROPERTIES TIMEOUT 120)
   endforeach()
-  foreach(t gateway market_data broker)
+  foreach(t gateway market_data broker faults public_feeds)
     target_include_directories(${t}_test SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
   endforeach()
   target_link_libraries(gateway_test PRIVATE atlas::trace)
