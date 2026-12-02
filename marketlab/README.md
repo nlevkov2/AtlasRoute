@@ -23,3 +23,28 @@ Independent process. The engine sees it only through network protocols; it never
 - [ ] §9.10 Run manifest, fault injection as kernel events, run sealing
 
 Week 1 gate (§12.2): event kernel, gateway protocol, direct matcher.
+
+## Real CME MDP 3.0 captures
+
+The course page `https://vpn2.fintech.illinois.edu/pcaps/` (UIUC sign-in) has raw CME MDP 3.0 packet captures for 2025-02-01 to 2025-04-30, plus IEX DEEP and NASDAQ ITCH. Spec §6.3 assumed no genuine CME pcap was available, so these become the byte-level reference.
+
+| Use | Owner | When |
+|---|---|---|
+| Conformance corpus for the native SBE decoder (packet/message headers, template IDs, nulls, events spanning packets) | Engineer A | now |
+| Byte-structure reference for the simulator's CME SBE native-subset publication (§9.7) | marketlab | next, before the CME encoder |
+| Real implied/spread MBP levels to compare with `SegmentEngine` implied prices | marketlab | with the CME encoder |
+| Arrival rate, size and displacement inputs for the background generator (still declared LAB assumptions) | marketlab | week 3, via a small historical importer |
+| Packet/message indexing pipeline before the GCP mirror exists | Engineer D | now |
+| Realistic open-loop packet rates for qualification load (§9.3, §13.4) | all | week 4 |
+| IEX/NASDAQ ETF quotes for fund premium/discount and broker fill behavior (§9.8) | marketlab | week 3, optional |
+
+Rules (spec §6.3):
+- Captures are observations, not fills: they never prove how a hypothetical AtlasRoute order would have filled. The synthetic corpus stays the acceptance baseline, and every test must pass without them.
+- A historical snapshot may seed a scenario's opening book; it never refills liquidity mid-run after consumption.
+- Keep files under `data/` (git-ignored, as are `*.pcap*` and `*.zst`). Never commit captures or the site's credentials. Record origin, retrieval time, date window, hashes and complete-file vs prefix status in an import manifest.
+
+Inspect a capture: streams, A/B pairing, sequence gaps, SBE schema/version and template counts, peak rate.
+
+```bash
+python3 tools/mdp3_inspect.py data/cme/<file> --max-packets 1000000
+```

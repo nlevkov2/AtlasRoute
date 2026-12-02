@@ -1,3 +1,11 @@
 build/
 .DS_Store
 *.pcapng
+
+# Market data captures and imports: large and course-licensed, never committed (spec §6.3)
+data/
+*.pcap
+*.pcapng
+*.pcap.gz
+*.pcapng.gz
+*.zst

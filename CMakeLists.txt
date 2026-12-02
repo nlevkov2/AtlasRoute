@@ -39,3 +39,6 @@ foreach(t event_kernel order_book gateway tcp_server background_generator market
 endforeach()
 target_compile_definitions(allocation_test PRIVATE ATLAS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_tests_properties(tcp_server_test market_data_test PROPERTIES TIMEOUT 30)
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME mdp3_inspect_test COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/test_mdp3_inspect.py)
