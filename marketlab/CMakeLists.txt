@@ -4,7 +4,7 @@ find_package(Threads REQUIRED)
 add_library(marketlab_core
   src/event_kernel.cpp src/allocation.cpp src/order_book.cpp src/segment_engine.cpp
   src/account.cpp src/stage_trace.cpp src/lab_segments.cpp src/gateway.cpp src/tcp_server.cpp src/background_generator.cpp
-  src/md_publisher.cpp src/md_transport.cpp src/live_kernel.cpp src/scenario.cpp src/exchange.cpp
+  src/md_publisher.cpp src/cme_publisher.cpp src/md_transport.cpp src/live_kernel.cpp src/scenario.cpp src/exchange.cpp
   src/fund_market.cpp src/broker.cpp src/public_feeds.cpp src/live_exchange.cpp src/virtual_run.cpp)
 target_include_directories(marketlab_core PUBLIC include)
 target_include_directories(marketlab_core SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/boost")
@@ -30,5 +30,11 @@ if(BUILD_TESTING)
     target_include_directories(${t}_test SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
   endforeach()
   target_link_libraries(gateway_test PRIVATE atlas::trace)
+  add_executable(cme_dump tests/cme_dump.cpp)
+  target_link_libraries(cme_dump PRIVATE marketlab_core)
+  target_compile_definitions(cme_dump PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(cme_dump)
+  add_test(NAME marketlab-cme-sbe COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/test_cme_sbe.py" $<TARGET_FILE:cme_dump>)
+  set_tests_properties(marketlab-cme-sbe PROPERTIES TIMEOUT 120)
   add_test(NAME marketlab-mdp3-inspect COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/test_mdp3_inspect.py")
 endif()

@@ -27,7 +27,8 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.6 Forwarding hold and transport faults: disconnect, outage, delayed or lost reports, partial write
 - [ ] §9.6 Rates and FX endpoints, UDS/RFQ
 - [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth and catalog-permitted implied depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
-- [ ] §9.7 CME SBE native subset
+- [x] §9.7 CME MDP 3.0 packets, schema 1 version 13 (`CmePublisher`): security status 30, book 46, trade summary 48, snapshot 52, future and spread definitions 54 and 56 with `MatchAlgorithm`, rebuilt from the LAB packets of the same events. Byte layout in `cme-mdp3-v13.json`, derived from CME's schema by `tools/cme_layout.py`; `tools/test_cme_sbe.py` decodes the packets with it and rebuilds every book
+- [ ] §9.7 CME packets on live A/B sockets (the manifest has no native channel and the shared native-layout contract admits none), electronic volume 37, order counts, aggressor sides and order-level data, the instruments outside this build
 - [x] §9.8 Fractional broker on endpoint 5 (`BrokerGateway`): own cash and shares, limit DAY orders in 0.001-share steps, partial fills at the quotes, working remainders reconsidered on every quote change, unsolicited reports with replay while the client is away, cancels, session end, reservations, minimum notional, cumulative fees and cent settlement, `BROKER` account snapshots. Synthetic fund (`FundMarket`): NAV from its dated holdings at live CL prices, accrual and expense, seeded premium, quotes and trades published on channel 1
 - [x] §9.8 Fund record (holdings, NAV, as-of time) over WebSocket and REST, with a stale-holdings fault
 - [x] §9.8 Fund stress rows through the futures behind the shares
