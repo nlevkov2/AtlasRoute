@@ -270,7 +270,7 @@ void sealing() {
   live.truth->finish();
   const Json r = Json::parse(live.live.result({{"JOURNAL", file}, {"TRUTH", truth}}, false));
   assert(r["lifecycle"] == "SEALED" && r["success"] == true && r["unresolved_children"].empty() &&
-         r["final_public_cuts"].size() == 2);
+         r["final_public_cuts"].size() == 3);
   assert(r["artifacts"].size() == 2 && r["artifacts"][1]["privacy"] == "RESTRICTED_TRUTH" &&
          r["artifacts"][0]["length"] == std::to_string(std::filesystem::file_size(file)));
 
@@ -301,7 +301,7 @@ void bad_faults() {
   };
   assert(!refused(R"("fault":"DISCONNECT","endpoint":"5")"));
   assert(refused(R"("fault":"EXPLODE")") && refused(R"("fault":"DISCONNECT")") &&
-         refused(R"("fault":"DISCONNECT","endpoint":"3")") &&
+         refused(R"("fault":"DISCONNECT","endpoint":"4")") &&
          refused(R"("fault":"DISCONNECT","endpoint":"2","count":"1")") &&
          refused(R"("fault":"STALL","duration_ns":"6000000000")") &&
          refused(R"("fault":"STALE_HOLDINGS","stale":"MAYBE")") &&

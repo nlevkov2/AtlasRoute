@@ -335,6 +335,50 @@ void pooled_matching_over_tcp() {
   std::filesystem::remove(path);
 }
 
+// SR3 futures trade on the rates endpoint: FIFO as the catalog says, or with algorithm A.
+void rates_over_tcp() {
+  const auto path = temp("marketlab_rates_scenario.json");
+  const auto place = [](const char *ref, const char *instrument, const char *qty) {
+    return std::string(R"({"time_ns":"0","type":"PLACE","tif":"DAY","side":"SELL","price":"70",)") +
+           R"("instrument":")" + instrument + R"(","ref":")" + ref + R"(","quantity":")" + qty +
+           "\"}";
+  };
+  std::ofstream(path) << R"({"schema_version":"marketlab-scenario/1",)"
+                      << R"("matching":{"LAB:SR3:M1":"A"},"events":[)"
+                      << place("a1", "LAB:SR3:M1", "2") << "," << place("a2", "LAB:SR3:M1", "18")
+                      << "," << place("f1", "LAB:SR3:M2", "2") << ","
+                      << place("f2", "LAB:SR3:M2", "18") << "]}";
+  const Scenario script = load_scenario(path, *catalog());
+  const auto file = temp("marketlab_rates_test.journal");
+  const auto fills = [&](const char *alias) {
+    Live live(file, script);
+    Socket c(live, 3);
+    c.write(c.connect());
+    body<wire::SessionReady>(c.recv());
+    // USD 175,000 a contract: the account's USD 1,000,000 gross cap admits five.
+    assert(reason(c.ask(order(1, alias, Side::Buy, 700'000, 6))) ==
+           code(wire::ReasonCode::risk_refused_value));
+    body<wire::Reject>(c.ask(order(2, alias, Side::Buy, 700'010, 1))); // the tick is 0.0025
+    body<wire::OrderReport>(c.ask(order(3, alias, Side::Buy, 700'000, 5)));
+    std::map<Qty, int> out;
+    for (;;) {
+      const auto f = c.recv();
+      if (std::holds_alternative<wire::OrderReport>(decode(f).payload)) {
+        assert(body<wire::OrderReport>(f).state.filled == 5);
+        break;
+      }
+      ++out[static_cast<Qty>(group(f).target_quantity)];
+    }
+    assert(live.finish() == replayed(file, script));
+    return out;
+  };
+  assert((fills("LAB:SR3:M2") == std::map<Qty, int>{{2, 1}, {3, 1}})); // FIFO
+  // A: two lots are too few for TOP and get no pro-rata share, only the FIFO residual.
+  assert((fills("LAB:SR3:M1") == std::map<Qty, int>{{1, 1}, {4, 1}}));
+  std::filesystem::remove(file);
+  std::filesystem::remove(path);
+}
+
 // A fund order works across quote changes, and its fills reach the client unasked.
 void broker_over_tcp() {
   const auto path = temp("marketlab_broker_scenario.json");
@@ -427,6 +471,7 @@ int main() {
   background_run_over_tcp();
   families_over_tcp();
   pooled_matching_over_tcp();
+  rates_over_tcp();
   broker_over_tcp();
   std::puts("exchange_test: all passed");
 }

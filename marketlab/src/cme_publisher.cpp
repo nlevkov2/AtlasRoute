@@ -150,7 +150,7 @@ std::string_view subtype(atlas::Family family) {
 
 // FIX UnderlyingProduct, as in the reference captures.
 std::uint8_t underlying(const std::string &group) {
-  return group == "ENERGY" ? 16 : group == "EQUITY" ? 5 : 12; // 12: other
+  return group == "ENERGY" ? 16 : group == "EQUITY" ? 5 : group == "RATES" ? 14 : 12; // 12: other
 }
 } // namespace
 

@@ -46,6 +46,7 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   const auto &cl2 = instrument(catalog, "LAB:CL:M02");
   const auto &cl3 = instrument(catalog, "LAB:CL:M03");
   const auto &cl12 = instrument(catalog, "LAB:SP:LAB");
+  const auto &sr3 = instrument(catalog, "LAB:SR3:M1");
   const auto account = make_account(shared, gross_cap);
   const std::uint32_t broker = shared.configuration.broker.id.value();
   const auto funds = engine_instruments(catalog, broker);
@@ -66,7 +67,7 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
         .value();
   };
   broker_ = std::make_unique<Broker>(shared, *fund, funds.front().rules, future_price);
-  for (const std::uint32_t id : {cl1.endpoint.value(), es.endpoint.value()})
+  for (const std::uint32_t id : {cl1.endpoint.value(), es.endpoint.value(), sr3.endpoint.value()})
     endpoints_.try_emplace(id, shared, id, definitions, account,
                            scenario ? scenario->native : NativeOptions{}, &broker_->fund);
 
@@ -95,7 +96,8 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   settings.stream = random_stream(shared, "background").stream;
 
   // Background market anchored at the catalog reference prices. The CL months share the energy
-  // group's common shock and the calendar spread follows its legs' factors.
+  // group's common shock and the calendar spread follows its legs' factors. The SR3 months share
+  // another.
   // Each generator action is one exchange event, published as it commits.
   const auto participant = [&](const atlas::InstrumentSpec &spec, std::uint32_t group) {
     SegmentEngine &engine = endpoints_.at(spec.endpoint.value()).segment.engine;
@@ -107,7 +109,10 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   spread.legs = {{local_id(cl1.id), 1}, {local_id(cl2.id), -1}};
   generator_.emplace(settings,
                      std::vector{participant(es, 1), participant(cl1, 2), participant(cl2, 2),
-                                 participant(cl3, 2), spread},
+                                 participant(cl3, 2), spread, participant(sr3, 3),
+                                 participant(instrument(catalog, "LAB:SR3:M2"), 3),
+                                 participant(instrument(catalog, "LAB:SR3:M3"), 3),
+                                 participant(instrument(catalog, "LAB:SR3:M4"), 3)},
                      [this](const GeneratorAction &a) {
                        if (truth_)
                          truth_(Json{{"type", "background"},

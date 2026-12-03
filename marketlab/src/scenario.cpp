@@ -258,14 +258,14 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
 
     if (type == "FAULT") {
       out.kind = ScenarioEvent::Kind::Fault;
-      out.fault = fault(e, where, 5, {1, 2}); // the endpoints and channels this build runs
+      out.fault = fault(e, where, 5, {1, 2, 3}); // the endpoints and channels this build runs
       s.events.push_back(std::move(out));
       continue;
     }
     if (type == "CORRECT") {
       keys(e, {"time_ns", "type", "endpoint"}, {"price"}, where);
       const std::int64_t endpoint = integer(e, "endpoint", where);
-      if (endpoint != 1 && endpoint != 2 && endpoint != 5)
+      if ((endpoint < 1 || endpoint > 3) && endpoint != 5)
         fail(where + " names an endpoint this build does not run");
       out.kind = ScenarioEvent::Kind::Correct;
       out.endpoint = static_cast<std::uint32_t>(endpoint);

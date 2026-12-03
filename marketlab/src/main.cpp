@@ -1,6 +1,7 @@
-// atlas-marketlab: LAB exchange process for the energy and equity endpoints and the fractional
-// fund broker, with a seeded background market at 1 ms logical steps. Everything on the wire uses
-// the shared LAB v1 formats. Usage: atlas-marketlab [--bundle scenarios/shared/bundle.json]
+// atlas-marketlab: LAB exchange process for the energy, equity and rates endpoints and the
+// fractional fund broker, with a seeded background market at 1 ms logical steps. Everything on the
+// wire uses the shared LAB v1 formats. Usage: atlas-marketlab [--bundle
+// scenarios/shared/bundle.json]
 // [--port-offset 0] [--trace FILE]
 //                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
 //                        FILE]

@@ -136,7 +136,7 @@ void precise_stream_continues_a_snapshot() {
           into[{i["instrument"].get<std::string>() + domain, side, l["price"]}] = l["quantity"];
   };
   load(rest.get("/v1/market/snapshot"), book, at);
-  assert(at.size() == 2 && book.size() > 50);
+  assert(at.size() == 3 && book.size() > 50);
   std::this_thread::sleep_for(500ms);
   Book later;
   std::map<int, std::uint64_t> target;
