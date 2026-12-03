@@ -146,7 +146,9 @@ void matches_the_python_reference() {
     std::string policy;
     f >> policy;
     auto universe = reference_universe();
-    if (policy != "F")
+    for (auto &i : universe)
+      i.unit = policy == "M" && !i.legs.empty() ? 4 : 1;
+    if (policy != "F" && policy != "M")
       for (auto &i : universe) {
         // The reference gives no order TOP status, so K runs without that stage here.
         i.allocation = policy == "C" ? AllocationProfile::C() : AllocationProfile::K();
@@ -191,7 +193,7 @@ void matches_the_python_reference() {
       }
     assert(left == 0);
   }
-  assert(cases == 1'500);
+  assert(cases == 2'000);
 }
 
 // Spec §8.4 shared-capacity example, in hundredths: deeper routes exist only at depth 2.

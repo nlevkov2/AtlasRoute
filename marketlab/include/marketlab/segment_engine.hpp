@@ -30,6 +30,8 @@ struct EngineInstrument {
   bool implied_in = true;  // legs imply the strategy
   bool implied_out = true; // the strategy implies each leg; needs a quote proportional to its cash
   std::uint32_t rank = 0;  // strategy rank in the implied source comparator, lower first
+  std::int64_t unit = 1;   // worth of one price unit, where books on a segment differ in scale
+  bool split = false;      // off-tick fills of a leg implied from this strategy use two ticks
 };
 
 // One legal implied bundle delivering `quantum` target lots. sign +1: the aggressor buying the
@@ -72,7 +74,7 @@ struct Execution { // one aggressor execution
   bool implied;
   std::size_t recipe;        // index into recipes(target) when implied
   atlas::Rational exact{};   // target quote the sources actually give, in scaled price units
-  std::vector<LegFill> legs; // implied strategies only
+  std::vector<LegFill> legs; // implied strategies, and outrights split over adjacent ticks
 };
 
 struct RestingFill {
@@ -117,6 +119,8 @@ public:
 // - Sources are consumed bundle by bundle and prices recomputed, so one resting order is never
 //   allocated to two routes. Every quote examines every recipe: there is no search budget.
 // - The aggressor pays exactly what the sources cost (`exact`), never the rounded price.
+// - A leg implied from a `split` strategy at an off-tick price fills at the two adjacent ticks,
+//   when whole lots give exactly that price, and prints at both.
 // - Every executed unit prints a trade on each book it touched (target at the rounded implied
 //   price, sources at their own prices).
 // Each source level is allocated by its own book's profile.

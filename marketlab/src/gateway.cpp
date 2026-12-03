@@ -181,37 +181,65 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
   const auto add = [](const atlas::Rational &a, const atlas::Rational &b) {
     return must(atlas::add(a, b), "leg price");
   };
+  const auto anchor = [&](const atlas::ReferenceId &id) {
+    const auto a = std::find_if(data.anchors.begin(), data.anchors.end(),
+                                [&](const auto &x) { return x.id == id; });
+    if (a == data.anchors.end())
+      throw std::logic_error("catalog settlement anchor missing");
+    return a->value;
+  };
+  const auto settlement = [&](const atlas::DefinitionLeg &leg) {
+    return anchor(catalog_->find(leg.instrument)->admission.settlement);
+  };
   std::vector<atlas::Rational> prices;
-  if (policy->tag == atlas::AllocationTag::fs_settlement) {
-    // Frozen settlements, all moved by the same amount so that they average to the trade price.
-    atlas::Rational sum;
+  const auto *relative = std::get_if<atlas::SettlementRelativeQuote>(&quote->parameters);
+  if (policy->tag == atlas::AllocationTag::fs_settlement ||
+      (policy->tag == atlas::AllocationTag::settlement_relative && relative)) {
+    // Frozen settlements, all moved by the same amount. FS: so that they average to the trade
+    // price. Settlement-relative (LAB reading): the strategy's own anchor is its quote when every
+    // leg is at settlement, and weights over the divisor turn the legs' moves into its move.
+    atlas::Rational sum, weights;
     for (const auto &leg : spec.legs) {
-      const auto &settlement = catalog_->find(leg.instrument)->admission.settlement;
-      const auto a = std::find_if(data.anchors.begin(), data.anchors.end(),
-                                  [&](const auto &x) { return x.id == settlement; });
-      if (a == data.anchors.end())
-        throw std::logic_error("catalog settlement anchor missing");
-      prices.push_back(a->value);
-      sum = add(sum, a->value);
+      prices.push_back(settlement(leg));
+      sum = add(sum, prices.back());
     }
     const auto count = must(atlas::Rational::make(static_cast<std::int64_t>(n)), "strip leg count");
-    const auto shift =
-        must(atlas::subtract(price, must(atlas::divide(sum, count), "average")), "shift");
+    auto shift = must(atlas::subtract(price, must(atlas::divide(sum, count), "average")), "shift");
+    if (relative) {
+      shift = price;
+      for (const auto &id : relative->anchors)
+        shift = must(atlas::subtract(shift, anchor(id)), "shift");
+      for (const auto &w : relative->affine.weights)
+        weights = add(weights, w);
+      shift = must(
+          atlas::divide(must(atlas::multiply(shift, relative->affine.divisor), "shift"), weights),
+          "shift");
+    }
     for (auto &p : prices)
       p = add(p, shift);
     return prices;
   }
   const auto *affine = std::get_if<atlas::AffineQuote>(&quote->parameters);
-  if (policy->tag != atlas::AllocationTag::signed_legs || !affine)
+  const auto *average = std::get_if<atlas::AverageQuote>(&quote->parameters);
+  const auto *mixed = std::get_if<atlas::MixedTickQuote>(&quote->parameters);
+  if (mixed)
+    affine = &mixed->affine;
+  if (policy->tag !=
+          (mixed ? atlas::AllocationTag::mixed_tick : atlas::AllocationTag::signed_legs) ||
+      (!affine && !average))
     throw std::logic_error("direct allocation policy not supported");
-  // Anchor every leg but the last and solve the quote identity for that one.
+  // Anchor every leg but the last and solve the quote identity for that one. Mixed-tick strategies
+  // have no last-trade fallback (spec §8.4), so their anchors are the frozen settlements (LAB).
   const auto weight = [&](const atlas::InstrumentId &leg) {
+    if (average)
+      return atlas::Rational::make(1).value();
     const auto at = std::find(affine->sources.begin(), affine->sources.end(), leg);
     return affine->weights.at(static_cast<std::size_t>(at - affine->sources.begin()));
   };
-  auto rest = must(atlas::multiply(price, affine->divisor), "quote");
+  auto rest = must(atlas::multiply(price, average ? average->divisor : affine->divisor), "quote");
   for (std::size_t k = 0; k + 1 < n; ++k) {
-    prices.push_back(anchor_price(*catalog_->find(spec.legs[k].instrument)));
+    prices.push_back(mixed ? settlement(spec.legs[k])
+                           : anchor_price(*catalog_->find(spec.legs[k].instrument)));
     rest = must(atlas::subtract(
                     rest, must(atlas::multiply(prices[k], weight(spec.legs[k].instrument)), "leg")),
                 "leg");
@@ -227,11 +255,11 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
       o.request.side == code(wire::SideCode::buy_value) ? e.qty : -e.qty;
   const std::uint32_t policy =
       (e.implied ? spec.implied_allocation : spec.direct_allocation).value();
-  const auto unscaled = [&](const atlas::Rational &p) {
-    return must(atlas::multiply(p, must(atlas::from_scaled(1, spec.pricing.scale), "scale")),
+  const auto unscaled = [](const atlas::Rational &p, const atlas::InstrumentSpec &of) {
+    return must(atlas::multiply(p, must(atlas::from_scaled(1, of.pricing.scale), "scale")),
                 "execution price");
   };
-  const auto price = unscaled(e.exact);
+  const auto price = unscaled(e.exact, spec);
 
   wire::EconomicGroup g;
   g.execution_id = next_id();
@@ -245,14 +273,19 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
   g.cumulative_fees.value.push_back({spec.currency.value(), cumulative_fee(spec, o.state.filled)});
 
   if (spec.legs.empty()) {
-    g.postings.value.push_back({o.request.instrument_id, signed_qty, price, policy});
+    for (const auto &l : e.legs) // split over adjacent ticks
+      g.postings.value.push_back(
+          {o.request.instrument_id, l.signed_qty, unscaled(l.price, spec), policy});
+    if (e.legs.empty())
+      g.postings.value.push_back({o.request.instrument_id, signed_qty, price, policy});
   } else {
     if (e.implied) { // preserve the actual source economics
       for (const auto &l : e.legs)
         for (const auto &leg : spec.legs)
           if (local_id(leg.instrument) == l.instrument)
-            g.postings.value.push_back(
-                {leg.instrument.bytes(), l.signed_qty, unscaled(l.price), policy});
+            g.postings.value.push_back({leg.instrument.bytes(), l.signed_qty,
+                                        unscaled(l.price, *catalog_->find(leg.instrument)),
+                                        policy});
     } else {
       const auto prices = direct_leg_prices(spec, price);
       for (std::size_t k = 0; k < spec.legs.size(); ++k)

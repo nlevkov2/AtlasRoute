@@ -126,12 +126,15 @@ std::uint8_t status_code(std::uint8_t normalized) {
 std::string_view subtype(atlas::Family family) {
   switch (family) {
   case atlas::Family::sp:
+  case atlas::Family::mixed_sp:
     return "SP";
   case atlas::Family::sd:
     return "SD";
   case atlas::Family::aq:
     return "AQ";
   case atlas::Family::bf:
+  case atlas::Family::mixed_bf:
+  case atlas::Family::mixed_calendars:
     return "BF";
   case atlas::Family::cf:
     return "CF";
@@ -143,6 +146,12 @@ std::string_view subtype(atlas::Family family) {
     return "SA";
   case atlas::Family::fs:
     return "FS";
+  case atlas::Family::ab:
+    return "AB";
+  case atlas::Family::pk:
+    return "PK";
+  case atlas::Family::ai:
+    return "AI";
   default:
     throw std::logic_error("strategy family has no CME subtype here");
   }

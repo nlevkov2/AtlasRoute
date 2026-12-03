@@ -7,6 +7,7 @@ at a time after examining every route. Regenerate the cases with:
 Line format:
   policy depth n (slot side price qty)*n  target side limit qty ->
   filled cost_num cost_den  m (rounded_price qty)*m  k (slot side price qty)*k
+policy M is F with each strategy quoted in units worth four of a leg's (mixed ticks).
 policy F puts direct orders before implied ones at a price. C and K pool the direct level, oldest
 first, with non-overlapping implied slices in comparator order, and share it by allocation.py.
 side is 1 for buy and -1 for sell; cost is the sum of exact target price times quantity; the prices
@@ -30,6 +31,7 @@ UNIVERSE = [
     ((1, 1, 1), 3, False, 8),   # SA  (A + B + C) / 3
 ]
 TICK = 1
+UNITS = {'M': [1, 1, 1, 4, 4, 4, 4]}         # worth of one price unit by slot; others all 1
 
 
 def single_routes(target):
@@ -88,15 +90,15 @@ def routes(target, depth):
     return [(r, q) for _, r, q in sorted(ranked, key=lambda x: x[0])]
 
 
-def bundle(books, target, side, route, quantum):
+def bundle(books, target, side, route, quantum, units=(1,) * 7):
     """(shown price, exact price) of one bundle from the best lots, or None."""
     cash = Fraction(0)
     for slot, lots in route.items():
         queue = books[slot][-1 if side * lots > 0 else 1]
         if len(queue) < abs(lots):
             return None
-        cash += (1 if lots > 0 else -1) * UNIVERSE[slot][1] * sum(queue[:abs(lots)])
-    exact = cash / (quantum * UNIVERSE[target][1])
+        cash += (1 if lots > 0 else -1) * UNIVERSE[slot][1] * units[slot] * sum(queue[:abs(lots)])
+    exact = cash / (quantum * UNIVERSE[target][1] * units[target])
     return (ceil if side > 0 else floor)(exact / TICK) * TICK, exact
 
 
@@ -139,6 +141,7 @@ def pooled_pass(books, target, side, price, left, universe, policy, orders):
 def match(books, target, side, limit, qty, depth, policy='F', orders=()):
     """books[slot][resting side] = sorted lots, best first. Mutated."""
     universe, left, cost, prints = routes(target, depth), qty, Fraction(0), []
+    units = UNITS.get(policy, (1,) * 7)
     while left:
         best = None
         direct = books[target][-side]
@@ -147,7 +150,7 @@ def match(books, target, side, limit, qty, depth, policy='F', orders=()):
         for order, (route, quantum) in enumerate(universe, 1):
             if quantum > left:
                 continue
-            quote = bundle(books, target, side, route, quantum)
+            quote = bundle(books, target, side, route, quantum, units)
             if quote:
                 candidate = (side * quote[0], order, quote[1], route, quantum)
                 if best is None or candidate[:2] < best[:2]:
@@ -155,7 +158,7 @@ def match(books, target, side, limit, qty, depth, policy='F', orders=()):
         if best is None or best[0] > side * limit:
             break
         price, order, exact, route, quantum = best
-        if policy != 'F':
+        if policy not in 'FM':
             done = pooled_pass(books, target, side, side * price, left, universe, policy, orders)
         elif order:
             consume(books, side, route)
@@ -177,8 +180,10 @@ def match(books, target, side, limit, qty, depth, policy='F', orders=()):
 def cases():
     rng = random.Random(20261202)
     center = [100, 98, 97, 2, 1, 102, 98]
-    for n in range(1500):
-        policy = 'F' if n < 900 else rng.choice('CK')
+    for n in range(2000):
+        policy = 'F' if n < 900 else rng.choice('CK') if n < 1500 else 'M'
+        if n == 1500:
+            center = [400, 393, 388, 2, 1, 102, 98]
         depth = (1, 2, 1, 0, 2)[n % 5]
         books = [{1: [], -1: []} for _ in UNIVERSE]
         rested = []

@@ -82,7 +82,7 @@ SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned
     if (i.weights.empty())
       for (const Leg &leg : i.legs)
         i.weights.push_back(leg.ratio);
-    if (i.weights.size() != i.legs.size() || i.divisor <= 0)
+    if (i.weights.size() != i.legs.size() || i.divisor <= 0 || i.unit <= 0)
       throw std::invalid_argument("SegmentEngine: quote weights do not match the legs");
     for (std::size_t n = 0; n < i.legs.size(); ++n) {
       const auto it = std::find_if(outrights.begin(), outrights.end(), [&](std::size_t o) {
@@ -127,12 +127,13 @@ void SegmentEngine::compile_depth_one() {
     for (std::size_t n = 0; n < spec.legs.size(); ++n) {
       const std::int64_t r = spec.legs[n].ratio;
       legs.push_back({slot_of(spec.legs[n].instrument), r > 0 ? 1 : -1, std::abs(r),
-                      spec.weights[n] * (common / std::abs(r))});
+                      spec.weights[n] * (common / std::abs(r)) *
+                          slots_[slot_of(spec.legs[n].instrument)].spec.unit});
     }
     if (spec.implied_in) { // quote = sum(weight * average leg price) / divisor
       Recipe in;
       in.sources = legs;
-      in.denominator = spec.divisor * common;
+      in.denominator = spec.divisor * common * spec.unit;
       slots_[s].recipes.push_back(std::move(in));
     }
     if (!spec.implied_out)
@@ -147,12 +148,13 @@ void SegmentEngine::compile_depth_one() {
       Recipe out;
       const int side = legs[n].sign;
       out.quantum = legs[n].quantity;
-      out.denominator = legs[n].quantity;
-      out.sources.push_back({s, side, 1, side * value});
+      out.denominator = legs[n].quantity * slots_[legs[n].slot].spec.unit;
+      out.sources.push_back({s, side, 1, side * value * spec.unit});
       for (std::size_t m = 0; m < legs.size(); ++m)
         if (m != n)
-          out.sources.push_back({legs[m].slot, -side * legs[m].sign, legs[m].quantity,
-                                 static_cast<std::int64_t>(-side) * legs[m].sign});
+          out.sources.push_back(
+              {legs[m].slot, -side * legs[m].sign, legs[m].quantity,
+               static_cast<std::int64_t>(-side) * legs[m].sign * slots_[legs[m].slot].spec.unit});
       slots_[legs[n].slot].recipes.push_back(std::move(out));
     }
   }
@@ -505,7 +507,21 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
       e.legs.push_back({slots_[part.slot].spec.id, d * part.sign * part.quantity * bundles, price});
     }
     done += e.qty;
-    add_print(tx.prints, target, aggressor, e.price, e.qty, source_orders);
+    const Price tick = t.book.rules().tick;
+    const Rational off = exact(atlas::multiply(exact(atlas::subtract(bundle.exact, ratio(e.price))),
+                                               ratio(-d * e.qty, tick)));
+    if (!strategy && off.numerator() != 0 && off.denominator() == 1 &&
+        std::any_of(recipe.sources.begin(), recipe.sources.end(),
+                    [&](const auto &s) { return slots_[s.slot].spec.split; })) {
+      // `off` lots fill one tick better than the rounded price, the rest at it.
+      for (const auto &[price, lots_at] :
+           {std::pair{e.price, e.qty - off.numerator()}, {e.price - d * tick, off.numerator()}}) {
+        e.legs.push_back({t.spec.id, d * lots_at, ratio(price)});
+        add_print(tx.prints, target, aggressor, price, lots_at, source_orders);
+      }
+    } else {
+      add_print(tx.prints, target, aggressor, e.price, e.qty, source_orders);
+    }
     tx.result.executions.push_back(std::move(e));
     if (once)
       break;

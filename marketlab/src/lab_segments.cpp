@@ -39,22 +39,39 @@ bool strategy_quote(const atlas::Catalog &catalog, const atlas::InstrumentSpec &
     }
     return true;
   };
-  if (const auto *a = std::get_if<atlas::AffineQuote>(&q->parameters))
+  const auto *a = std::get_if<atlas::AffineQuote>(&q->parameters);
+  if (const auto *m = std::get_if<atlas::MixedTickQuote>(&q->parameters))
+    a = &m->affine;
+  if (const auto *r = std::get_if<atlas::SettlementRelativeQuote>(&q->parameters))
+    a = &r->affine; // direct trading only: the anchors matter to the gateway's leg prices
+  if (a)
     return a->constant == atlas::Rational{} && a->frozen_references.empty() &&
            a->weights.size() == a->sources.size() &&
            set(
                a->sources, [&](auto k) { return a->weights[static_cast<std::size_t>(k)]; },
                a->divisor);
-  if (const auto *a = std::get_if<atlas::AverageQuote>(&q->parameters))
-    return set(a->sources, [](auto) { return atlas::Rational::make(1).value(); }, a->divisor);
+  if (const auto *v = std::get_if<atlas::AverageQuote>(&q->parameters))
+    return set(v->sources, [](auto) { return atlas::Rational::make(1).value(); }, v->divisor);
   return false;
 }
 
 // Strategy families in comparator rank order (LAB ranking).
-constexpr atlas::Family kFamilies[] = {
-    atlas::Family::outright, atlas::Family::sp, atlas::Family::sd,    atlas::Family::aq,
-    atlas::Family::bf,       atlas::Family::cf, atlas::Family::ratio, atlas::Family::ea,
-    atlas::Family::sa,       atlas::Family::fs};
+constexpr atlas::Family kFamilies[] = {atlas::Family::outright,
+                                       atlas::Family::sp,
+                                       atlas::Family::sd,
+                                       atlas::Family::aq,
+                                       atlas::Family::bf,
+                                       atlas::Family::cf,
+                                       atlas::Family::ratio,
+                                       atlas::Family::ea,
+                                       atlas::Family::sa,
+                                       atlas::Family::fs,
+                                       atlas::Family::mixed_sp,
+                                       atlas::Family::mixed_bf,
+                                       atlas::Family::mixed_calendars,
+                                       atlas::Family::ai,
+                                       atlas::Family::ab,
+                                       atlas::Family::pk};
 
 bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
   const bool outright =
@@ -69,7 +86,7 @@ bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
   for (const auto &l : s.legs) {
     const auto *leg = catalog.find(l.instrument);
     if (!leg || !leg->legs.empty() || !supported(catalog, *leg) || leg->endpoint != s.endpoint ||
-        leg->pricing.scale != s.pricing.scale || leg->multiplier != s.multiplier)
+        leg->multiplier != catalog.find(s.legs.front().instrument)->multiplier)
       return false;
   }
   return true;
@@ -189,6 +206,10 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
                                                  const NativeOptions &options) {
   const auto &policies = catalog.definitions().matching;
   std::vector<EngineInstrument> out;
+  unsigned finest = 0;
+  for (const auto &s : catalog.definitions().instruments)
+    if (s.endpoint.value() == endpoint && supported(catalog, s))
+      finest = std::max(finest, s.pricing.scale);
   for (const auto &s : catalog.definitions().instruments) {
     if (s.endpoint.value() != endpoint || !supported(catalog, s))
       continue;
@@ -208,6 +229,8 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
     if (policy == policies.end())
       throw std::invalid_argument("catalog has no such matching policy");
     EngineInstrument i{local_id(s.id), rules, std::move(legs), allocation_profile(*policy, false)};
+    for (unsigned k = scale; k < finest; ++k)
+      i.unit *= 10;
     if (!s.legs.empty()) {
       if (!strategy_quote(catalog, s, i.weights, i.divisor))
         continue;
@@ -216,6 +239,7 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
       // Averaged strips and EA (quote weights differ from its ratios) imply inward only.
       i.implied_out = i.implied_in && out_allowed && s.family != atlas::Family::sa &&
                       s.family != atlas::Family::fs && s.family != atlas::Family::ea;
+      i.split = s.family == atlas::Family::mixed_bf;
       i.rank = static_cast<std::uint32_t>(
           std::find(std::begin(kFamilies), std::end(kFamilies), s.family) - std::begin(kFamilies));
     }

@@ -199,6 +199,121 @@ void strategy_allocations() {
   assert(long_strip.postings.value.size() == 26 && long_strip.target_price == points(70));
 }
 
+// Rates strategies quote at scale 2 over SR3 legs at scale 4 (tick 0.0025).
+void rates_strategies() {
+  constexpr std::uint32_t kRates = 3;
+  const auto points = [](std::int64_t n, std::int64_t d = 1) {
+    return atlas::Rational::make(n, d).value();
+  };
+  using Posting = std::tuple<std::string, std::int64_t, atlas::Rational>;
+  const auto postings = [](const wire::EconomicGroup &g) {
+    std::vector<Posting> out;
+    for (const auto &p : g.postings.value) {
+      std::string name;
+      for (const auto &i : catalog()->definitions().instruments)
+        if (i.id.bytes() == p.instrument_id)
+          name = i.aliases.front();
+      out.emplace_back(name.substr(8), p.position_change, p.allocated_price);
+    }
+    return out;
+  };
+  const auto trade = [&](const std::vector<std::tuple<const char *, Side, Price, Qty>> &resting,
+                         const char *alias, Side side, Price price, Qty qty, unsigned depth = 1) {
+    auto limits = shared().configuration.account_limits;
+    limits.gross_cap.coefficient = 90'000'000'000'000'000;
+    Segment s(gateway_config(shared(), kRates), catalog(),
+              std::make_shared<FuturesAccount>(id(1), catalog(),
+                                               shared().configuration.authoritative, limits),
+              {depth});
+    Client c{kRates};
+    login(s.gateway, c);
+    for (const auto &[name, on, at, lots] : resting)
+      rest(s, name, on, at, lots);
+    for (const auto i : s.engine.instruments())
+      s.engine.book(i).take_changes();
+    const auto out = s.gateway.on_frame(
+        c.frame(order(1, alias, side, price, static_cast<std::uint64_t>(qty))), 0);
+    std::vector<std::pair<Price, Qty>> prints;
+    for (const auto &t : s.engine.book(local(alias)).take_changes().trades)
+      prints.emplace_back(t.price, t.qty);
+    return std::pair{out.size() == 3 ? std::optional(group(out[1])) : std::nullopt, prints};
+  };
+  using Postings = std::vector<Posting>;
+  using Prints = std::vector<std::pair<Price, Qty>>;
+  constexpr Side B = Side::Buy, S = Side::Sell;
+  assert(engine_instruments(*catalog(), kRates).size() == 10);
+
+  // SP from its legs: 70.0025 - 69.9950 = 0.0075 shows as 0.01 and the spread buyer keeps the rest.
+  const auto [sp, sp_prints] = trade({{"LAB:SR3:M1", S, 700'025, 2}, {"LAB:SR3:M2", B, 699'950, 2}},
+                                     "LAB:MIXED_SP:LAB", B, 1, 2);
+  assert(sp && sp->target_price == points(75, 10'000) && (sp_prints == Prints{{1, 2}}));
+  assert((postings(*sp) ==
+          Postings{{"M1", 2, points(700'025, 10'000)}, {"M2", -2, points(69'995, 1'000)}}));
+
+  // OUT of a spread: 70 - 0.01 bids 69.99 for M2, on tick.
+  const auto [out, out_prints] = trade(
+      {{"LAB:SR3:M1", B, 700'000, 1}, {"LAB:MIXED_SP:LAB", S, 1, 1}}, "LAB:SR3:M2", S, 699'900, 1);
+  assert(out && out->target_price == points(6'999, 100) && (out_prints == Prints{{699'900, 1}}));
+
+  // BF middle leg (CME's split example at this tick): (70.0025 + 70 - 0.01) / 2 = 69.99625 is half
+  // a tick above 69.9950, so one lot of each pair fills at 69.9950 and one at 69.9975.
+  const auto [bf, bf_prints] = trade(
+      {{"LAB:SR3:M1", B, 700'025, 2}, {"LAB:SR3:M3", B, 700'000, 2}, {"LAB:MIXED_BF:LAB", S, 1, 2}},
+      "LAB:SR3:M2", S, 699'950, 4);
+  assert(bf && bf->target_price == points(6'999'625, 100'000));
+  assert((postings(*bf) ==
+          Postings{{"M2", -2, points(69'995, 1'000)}, {"M2", -2, points(699'975, 10'000)}}));
+  assert((bf_prints == Prints{{699'950, 2}, {699'975, 2}}));
+  // The other butterfly keeps the exact price privately and prints the rounded one.
+  const auto [exact, exact_prints] = trade({{"LAB:SR3:M1", B, 700'025, 1},
+                                            {"LAB:SR3:M3", B, 700'000, 1},
+                                            {"LAB:MIXED_CALENDARS:LAB", S, 1, 1}},
+                                           "LAB:SR3:M2", S, 699'950, 2);
+  assert(exact && (postings(*exact) == Postings{{"M2", -2, points(6'999'625, 100'000)}}) &&
+         (exact_prints == Prints{{699'950, 2}}));
+
+  // AI averages its legs inward; the same legs never imply AB or PK, and no average implies a leg.
+  const std::vector<std::tuple<const char *, Side, Price, Qty>> legs{{"LAB:SR3:M1", S, 700'000, 1},
+                                                                     {"LAB:SR3:M2", S, 700'025, 1},
+                                                                     {"LAB:SR3:M3", S, 700'050, 1},
+                                                                     {"LAB:SR3:M4", S, 700'075, 1}};
+  const auto [ai, ai_prints] = trade(legs, "LAB:AI:FOUR", B, 7'001, 1);
+  assert(ai && ai->postings.value.size() == 4 && ai->target_price == points(7'000'375, 100'000) &&
+         (ai_prints == Prints{{7'001, 1}}));
+  assert(!trade(legs, "LAB:AB:DIRECT", B, 7'100, 1).first);
+  assert(!trade(legs, "LAB:PK:LEGACY", B, 7'100, 1).first);
+  auto strip = legs;
+  strip[0] = {"LAB:AI:FOUR", S, 6'900, 1};
+  assert(!trade(strip, "LAB:SR3:M1", B, 800'000, 1).first);
+
+  // Direct trades: legs anchored at 70, the last one solved; PK moves every leg from settlement by
+  // a quarter of its own move from 2.
+  const auto direct = [&](const char *alias, Price price) {
+    return postings(*trade({{alias, S, price, 1}}, alias, B, price, 1).first);
+  };
+  const auto at = points(70);
+  assert(
+      (direct("LAB:MIXED_SP:LAB", 1) == Postings{{"M1", 1, at}, {"M2", -1, points(6'999, 100)}}));
+  assert((direct("LAB:MIXED_BF:LAB", 1) ==
+          Postings{{"M1", 1, at}, {"M2", -2, at}, {"M3", 1, points(7'001, 100)}}));
+  assert((direct("LAB:AB:DIRECT", 7'001) ==
+          Postings{{"M1", 1, at}, {"M2", 1, at}, {"M3", 1, at}, {"M4", 1, points(7'004, 100)}}));
+  const auto moved = points(700'025, 10'000);
+  assert((direct("LAB:PK:LEGACY", 201) ==
+          Postings{{"M1", 1, moved}, {"M2", 1, moved}, {"M3", 1, moved}, {"M4", 1, moved}}));
+
+  // Depth 2 across scales: BF with M1 bought as SP + M2, would buy and
+  // sell M2, so it is excluded. AI with M1 bought as SP + M2 is legal and keeps the quote identity.
+  const auto [deep, deep_prints] = trade({{"LAB:MIXED_SP:LAB", S, 1, 1},
+                                          {"LAB:SR3:M2", S, 700'000, 2},
+                                          {"LAB:SR3:M3", S, 700'000, 1},
+                                          {"LAB:SR3:M4", S, 700'000, 1}},
+                                         "LAB:AI:FOUR", B, 7'001, 1, 2);
+  assert(deep && deep->target_price == points(28'001, 400));
+  assert((postings(*deep) ==
+          Postings{{"M1", 1, points(7'001, 100)}, {"M2", 1, at}, {"M3", 1, at}, {"M4", 1, at}}));
+}
+
 // At depth 2 a leg taken through another route still gets one exact price and the quote holds.
 void depth_two_postings() {
   const auto account = make_account(shared());
@@ -654,6 +769,7 @@ int main() {
   spread_postings();
   order_rejections_and_idempotency();
   strategy_allocations();
+  rates_strategies();
   depth_two_postings();
   financial_admission();
   trading_states();
