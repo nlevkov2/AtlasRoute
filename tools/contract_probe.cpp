@@ -1,7 +1,9 @@
 // Non-sending contract development command. Loads an atomic foundation bundle and
 // emits canonical typed economics/hashes, or performs bounded hashing/semantic probes.
 // It never opens sockets, executes recipes, admits orders or claims trading readiness.
+// V2 scenario probes validate exact manifest-bound bytes with virtual capabilities.
 #include <array>
+#include <atlas/contracts/scenario.hpp>
 #include <atlas/core/config.hpp>
 #include <iostream>
 #include <iterator>
@@ -43,6 +45,29 @@ int main(int argc, char **argv) {
     std::cout << result.value() << '\n';
     return 0;
   }
+  if (argc == 4 && std::string(argv[1]) == "--scenario") {
+    const auto bundle = atlas::load_foundation_bundle(argv[2]);
+    if (!bundle)
+      return error(bundle.error());
+    const auto &run = bundle.value()->configuration;
+    if (!run.v2)
+      return error({"SCENARIO_BINDING", "/scenario_binding", "v2 required"});
+    atlas::contracts::ScenarioSupport support;
+    support.instruments = run.v2->instruments;
+    support.streams = run.v2->channels;
+    for (const auto &endpoint : run.segments)
+      support.endpoints.push_back(endpoint.id);
+    support.endpoints.push_back(run.broker.id);
+    auto scenario =
+        atlas::contracts::load_scenario_artifact(argv[3], *bundle.value()->catalog, run, support);
+    if (!scenario)
+      return error(scenario.error());
+    std::cout << "{\"scenario_sha256\":\"" << atlas::hash_hex(scenario.value()->exact_bytes_hash)
+              << "\",\"effective_configuration_sha256\":\""
+              << atlas::hash_hex(scenario.value()->effective_configuration_hash)
+              << "\",\"events\":" << scenario.value()->events.size() << "}\n";
+    return 0;
+  }
   if (argc == 3 && std::string(argv[1]) == "--shared") {
     const auto result = atlas::load_shared_bundle(argv[2]);
     if (!result)
@@ -58,6 +83,13 @@ int main(int argc, char **argv) {
     if (!result)
       return error(result.error());
     std::cout << result.value() << '\n';
+    return 0;
+  }
+  if (argc == 3 && std::string(argv[1]) == "--run-contract-only") {
+    const auto result = atlas::load_run_manifest(argv[2], atlas::RunConsumer::contract_only);
+    if (!result)
+      return error(result.error());
+    std::cout << "CONTRACT_ONLY v2 run=" << result.value().run.hex() << "\n";
     return 0;
   }
   if (argc == 3 && std::string(argv[1]) == "--run-manifest") {

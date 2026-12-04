@@ -1,9 +1,14 @@
+// LAB gateway owner: sequence admission, retained reports and economic publication.
+// V2 financial preflight stages matching/book changes and account arithmetic before
+// any accepted-order, ledger or public-book mutation. Rejections preserve earlier
+// committed events and never reinterpret futures entry notional as cash settlement.
 #include "marketlab/gateway.hpp"
 
 #include "marketlab/digest.hpp"
 #include "marketlab/lab_segments.hpp"
 
 #include <algorithm>
+#include <atlas/contracts/financial.hpp>
 #include <stdexcept>
 
 namespace marketlab {
@@ -17,10 +22,12 @@ constexpr std::size_t kHeaderBytes = 44;
 // admitted_recovery_bytes in scenarios/shared/limits.json
 constexpr std::size_t kMaxSnapshot = 1'048'576, kSnapshotChunk = 60'000;
 
+// Hash exact encoded bytes without applying semantic JSON normalization.
 wire::Hash hash_of(std::span<const std::uint8_t> bytes) {
   return atlas::sha256({reinterpret_cast<const char *>(bytes.data()), bytes.size()}).bytes;
 }
 
+// Require complete codec output; serialization failure cannot become a successful report.
 template <class T, class E> T must(atlas::Result<T, E> r, const char *what) {
   if (!r)
     throw std::logic_error(what);
@@ -35,6 +42,7 @@ bool same_order(const wire::NewOrder &a, const wire::NewOrder &b) {
          a.limit_price == b.limit_price;
 }
 
+// Convert a closed wire reason/stage enum to its declared numeric tag.
 constexpr auto code(auto value) { return static_cast<std::uint16_t>(value); }
 
 // Why a command was refused, or empty when the replies are reports.
@@ -45,12 +53,14 @@ std::string refusal(const Frames &replies) {
 }
 } // namespace
 
+// Pin command rate and burst capacity in integer nanosecond token units.
 Gateway::TokenBucket::TokenBucket(std::int64_t per_second, std::int64_t burst)
     : per_second_(per_second), burst_(burst), nano_tokens_(burst * kNs) {
   if (per_second <= 0 || burst <= 0)
     throw std::invalid_argument("TokenBucket: rate and burst must be positive");
 }
 
+// Spend an admitted integer token credit at monotonic owner time.
 bool Gateway::TokenBucket::take(SimTime now) {
   if (now > last_) {
     const std::int64_t cap = burst_ * kNs;
@@ -65,6 +75,7 @@ bool Gateway::TokenBucket::take(SimTime now) {
   return true;
 }
 
+// Pin session identities, retained account ownership and bounded command credits.
 Gateway::Gateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
                  std::shared_ptr<Account> account, std::string_view capabilities)
     : config_(std::move(config)), catalog_(std::move(catalog)), account_(std::move(account)),
@@ -75,14 +86,18 @@ Gateway::Gateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> cat
       config_.limits.heartbeat_interval_ns == 0 || config_.limits.missed_intervals == 0 ||
       config_.limits.retained_reports == 0 || config_.limits.replay_max_records == 0)
     throw std::invalid_argument("GatewayConfig: missing catalog, identity or limits");
+  if (catalog_->definitions().contract_version == 2)
+    account_->use_version_two(config_.recovery_bytes);
 }
 
+// Allocate a nonreused producer-scoped identity or refuse exhausted counter space.
 wire::Id Gateway::next_id() {
   // Run-wide uniqueness across endpoints sharing the market prefix: endpoint in the top byte.
   const std::uint64_t counter = (static_cast<std::uint64_t>(config_.endpoint) << 56) | next_id_++;
   return must(atlas::CommandId::generated(config_.producer_prefix, counter), "ID space").bytes();
 }
 
+// Encode and retain one sequenced logical report before transport delivery.
 std::vector<std::uint8_t> Gateway::send(wire::GatewayPayload payload) {
   const bool ready = std::holds_alternative<wire::SessionReady>(payload);
   const auto type = static_cast<std::uint16_t>(payload.index() + 1);
@@ -106,6 +121,7 @@ std::vector<std::uint8_t> Gateway::send(wire::GatewayPayload payload) {
   return bytes;
 }
 
+// Encode a bounded typed command rejection without matching or posting economics.
 std::vector<std::uint8_t> Gateway::reject(ReasonCode reason, std::string detail,
                                           std::uint64_t command_seq,
                                           std::optional<wire::Id> request,
@@ -113,6 +129,7 @@ std::vector<std::uint8_t> Gateway::reject(ReasonCode reason, std::string detail,
   return send(wire::Reject{request, child, command_seq, code(reason), {std::move(detail)}});
 }
 
+// Refuse startup identity/configuration mismatch before session readiness.
 std::vector<std::uint8_t> Gateway::refuse_handshake(ReasonCode reason, std::string detail,
                                                     std::uint64_t epoch) {
   must_close_ = true;
@@ -124,6 +141,7 @@ std::vector<std::uint8_t> Gateway::refuse_handshake(ReasonCode reason, std::stri
   return bytes;
 }
 
+// Compute the catalog fee at historical cumulative quantity with exact rounding.
 std::int64_t Gateway::cumulative_fee(const atlas::InstrumentSpec &spec,
                                      std::uint64_t quantity) const {
   if (quantity == 0)
@@ -145,6 +163,7 @@ std::int64_t Gateway::cumulative_fee(const atlas::InstrumentSpec &spec,
               "fee representation");
 }
 
+// Serialize retained native lifecycle/history separately from corrected economics.
 std::vector<std::uint8_t> Gateway::order_report(const ClientOrder &o,
                                                 std::optional<std::uint64_t> command_seq,
                                                 std::optional<wire::Id> request) {
@@ -152,6 +171,7 @@ std::vector<std::uint8_t> Gateway::order_report(const ClientOrder &o,
       wire::OrderReport{next_id(), o.request.child_id, request, command_seq, o.state, o.fence});
 }
 
+// Resolve the immutable catalog settlement reference in exact whole quote units.
 atlas::Rational SegmentGateway::anchor_price(const atlas::InstrumentSpec &leg) const {
   // Catalog policy LAST_TRADE_MIDPOINT_FROZEN_REFERENCE.
   const OrderBook &book = engine_.book(local_id(leg.id));
@@ -166,6 +186,7 @@ atlas::Rational SegmentGateway::anchor_price(const atlas::InstrumentSpec &leg) c
   return must(atlas::from_scaled(reference_price(*catalog_, leg), scale), "reference");
 }
 
+// Propose exact frozen-reference direct allocations under the bound catalog rule.
 std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::InstrumentSpec &spec,
                                                                const atlas::Rational &price) const {
   const auto &data = catalog_->definitions();
@@ -176,6 +197,55 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
   if (policy == data.allocations.end() || quote == data.quotes.end())
     throw std::logic_error("catalog quote or allocation policy missing");
   const std::size_t n = spec.legs.size();
+  if (catalog_->definitions().contract_version == 2 && n) {
+    const atlas::AffineQuote *affine = std::get_if<atlas::AffineQuote>(&quote->parameters);
+    const auto *relative = std::get_if<atlas::SettlementRelativeQuote>(&quote->parameters);
+    const auto *mixed = std::get_if<atlas::MixedTickQuote>(&quote->parameters);
+    const auto *average = std::get_if<atlas::AverageQuote>(&quote->parameters);
+    if (relative)
+      affine = &relative->affine;
+    if (mixed)
+      affine = &mixed->affine;
+    if (affine || average) {
+      std::vector<atlas::Rational> anchors, weights;
+      for (const auto &leg : spec.legs) {
+        const auto *leaf = catalog_->find(leg.instrument);
+        const bool frozen =
+            policy->leg_price_rule == atlas::LegPriceRule::equal_shift_frozen ||
+            policy->leg_price_rule == atlas::LegPriceRule::anchor_all_but_last_frozen;
+        if (frozen) {
+          const auto reference =
+              std::find_if(data.anchors.begin(), data.anchors.end(),
+                           [&](const auto &a) { return a.id == leaf->admission.settlement; });
+          if (reference == data.anchors.end())
+            throw std::runtime_error("ALLOCATION_ECONOMICS: missing frozen settlement");
+          anchors.push_back(reference->value);
+        } else
+          anchors.push_back(anchor_price(*leaf));
+        if (average)
+          weights.push_back(atlas::Rational::make(1).value());
+        else {
+          const auto at = std::find(affine->sources.begin(), affine->sources.end(), leg.instrument);
+          if (at == affine->sources.end())
+            throw std::runtime_error("ALLOCATION_ECONOMICS: missing source weight");
+          weights.push_back(
+              affine->weights.at(static_cast<std::size_t>(at - affine->sources.begin())));
+        }
+      }
+      const auto constant = affine ? affine->constant : atlas::Rational{};
+      const auto divisor = affine ? affine->divisor : average->divisor;
+      auto prices =
+          policy->leg_price_rule == atlas::LegPriceRule::equal_shift_frozen
+              ? atlas::contracts::allocate_equal_shift(price, constant, divisor, weights, anchors,
+                                                       relative != nullptr)
+              : atlas::contracts::allocate_affine_last(price, constant, divisor, weights, anchors);
+      if (!prices)
+        throw std::runtime_error(std::string("ALLOCATION_ECONOMICS: ") +
+                                 atlas::numeric_error_name(prices.error()));
+      return prices.value();
+    }
+  }
+
   if (policy->tag == atlas::AllocationTag::sa_direct)
     return std::vector(n, price);
   const auto add = [](const atlas::Rational &a, const atlas::Rational &b) {
@@ -248,13 +318,16 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
   return prices;
 }
 
-std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
+// Build complete postings and nonposting representations without external side effects.
+wire::EconomicGroup SegmentGateway::execution_group(const ClientOrder &o,
                                                     const atlas::InstrumentSpec &spec,
-                                                    const Execution &e, std::int64_t fee_change) {
+                                                    const Execution &e,
+                                                    wire::Id execution_id) const {
   const std::int64_t signed_qty =
       o.request.side == code(wire::SideCode::buy_value) ? e.qty : -e.qty;
   const std::uint32_t policy =
-      (e.implied ? spec.implied_allocation : spec.direct_allocation).value();
+      e.allocation_policy ? e.allocation_policy
+                          : (e.implied ? spec.implied_allocation : spec.direct_allocation).value();
   const auto unscaled = [](const atlas::Rational &p, const atlas::InstrumentSpec &of) {
     return must(atlas::multiply(p, must(atlas::from_scaled(1, of.pricing.scale), "scale")),
                 "execution price");
@@ -262,7 +335,7 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
   const auto price = unscaled(e.exact, spec);
 
   wire::EconomicGroup g;
-  g.execution_id = next_id();
+  g.execution_id = execution_id;
   g.child_id = o.request.child_id;
   g.group_version = 1;
   g.instrument_id = o.request.instrument_id;
@@ -306,9 +379,17 @@ std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &o,
                                  static_cast<std::uint8_t>(wire::AllocationRoleCode::leg_value)});
   }
 
-  return post(g, fee_change);
+  return g;
+}
+// Legacy execution path retains its original serialization and posting order.
+std::vector<std::uint8_t> SegmentGateway::execution(const ClientOrder &order,
+                                                    const atlas::InstrumentSpec &spec,
+                                                    const Execution &execution,
+                                                    std::int64_t fee_change) {
+  return post(execution_group(order, spec, execution, next_id()), fee_change);
 }
 
+// Commit validated position, settlement and fee changes with retained execution identity.
 std::vector<std::uint8_t> Gateway::post(const wire::EconomicGroup &g, std::int64_t fee_change) {
   const auto body = must(wire::encode(g), "economic group");
   account_->post(g, {g.cumulative_fees.value.at(0).currency_id, fee_change});
@@ -317,9 +398,10 @@ std::vector<std::uint8_t> Gateway::post(const wire::EconomicGroup &g, std::int64
     throw std::logic_error(
         "economic group needs fragmentation"); // unreachable: at most 128 postings and views
   return send(wire::ExecutionFragment{
-      next_id(), g.child_id, g.execution_id, 1, 0, 1, hash_of(body), {body}});
+      next_id(), g.child_id, g.execution_id, g.group_version, 0, 1, hash_of(body), {body}});
 }
 
+// Validate a complete session frame before credit, matching or account mutation.
 Frames Gateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
                          std::optional<SimTime> observed) {
   now_ = now;
@@ -410,6 +492,7 @@ Frames Gateway::on_frame(std::span<const std::uint8_t> frame, SimTime now,
   return out;
 }
 
+// Validate exact run/config/session ownership before admitting client commands.
 void Gateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
   const auto &m = std::get<wire::Connect>(f.payload);
   auto refuse = [&](ReasonCode r, const char *why) {
@@ -441,6 +524,7 @@ void Gateway::handle_connect(const wire::GatewayFrame &f, Frames &out) {
                                         atlas::sha256(capabilities_).bytes, config_.limits}));
 }
 
+// Validate and atomically reverse or replace the latest client economic lineage head.
 Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
   if (!last_group_)
     throw std::runtime_error("no client execution to correct on this endpoint");
@@ -470,6 +554,40 @@ Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
     }
   }
   const wire::Id correction = next_id();
+  if (catalog_->definitions().contract_version == 2) {
+    if (price) {
+      const auto *spec = catalog_->find(
+          must(atlas::InstrumentId::parse(atlas::id_hex(next.instrument_id)), "correction target"));
+      const auto legal = atlas::legal_tick(*price, spec->pricing.bands);
+      if ((spec->pricing.lower && *price < *spec->pricing.lower) ||
+          (spec->pricing.upper && *price >= *spec->pricing.upper))
+        throw std::runtime_error("ALLOCATION_BOUNDS: corrected entry price");
+      if (!atlas::to_scaled_exact(*price, spec->pricing.allocation_scale) || !legal ||
+          !legal.value())
+        throw std::runtime_error("ALLOCATION_PRECISION: corrected entry price");
+    }
+    std::optional<wire::Bytes> body;
+    if (price)
+      body = must(wire::encode(next), "replacement group");
+    account_->correct(prior, price ? std::optional(next) : std::nullopt, correction);
+    Frames out;
+    out.push_back(send(wire::Correction{
+        next_id(), prior.child_id, correction, prior.execution_id, prior.group_version,
+        price ? std::optional(next.execution_id) : std::nullopt,
+        code(price ? wire::CorrectionReasonCode::price_adjustment_value
+                   : wire::CorrectionReasonCode::trade_bust_value)}));
+    last_group_ = price ? std::optional(next) : std::nullopt;
+    if (price)
+      out.push_back(send(wire::ExecutionFragment{next_id(),
+                                                 next.child_id,
+                                                 next.execution_id,
+                                                 next.group_version,
+                                                 0,
+                                                 1,
+                                                 hash_of(*body),
+                                                 {*body}}));
+    return out;
+  }
   account_->reverse(prior, correction, price ? std::optional(next.execution_id) : std::nullopt);
   Frames out;
   out.push_back(send(
@@ -483,6 +601,7 @@ Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
   return out;
 }
 
+// Deduplicate accepted child identity before matching or changing account state.
 bool Gateway::known_child(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
   const auto existing = account_->orders.find(m.child_id);
   if (existing == account_->orders.end())
@@ -520,6 +639,7 @@ const atlas::InstrumentSpec *Gateway::order_instrument(std::uint64_t seq, const 
   return spec;
 }
 
+// Retain one admitted child and its canonical semantic identity before reporting acceptance.
 ClientOrder &Gateway::accept(std::uint64_t seq, const wire::NewOrder &m,
                              const atlas::InstrumentSpec &spec) {
   return account_->orders[m.child_id] =
@@ -537,6 +657,7 @@ ClientOrder &Gateway::accept(std::uint64_t seq, const wire::NewOrder &m,
                          {}};
 }
 
+// Record irreversible native child termination without reopening corrected demand.
 void Gateway::terminal(const ClientOrder &o) {
   if (o.state.filled > 0)
     unfenced_.push_back({o.request.child_id, last_outbound_,
@@ -551,6 +672,7 @@ SegmentGateway::SegmentGateway(GatewayConfig config, std::shared_ptr<const atlas
               "marketlab-v1:IOC:OUTRIGHT,SP,SD,AQ,BF,CF,RATIO,EA,SA,FS"),
       engine_(engine), futures_(std::move(account)) {}
 
+// Validate and reduce this typed gateway command within its session/account boundary.
 void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
   auto refuse = [&](ReasonCode r, const char *why) {
     out.push_back(reject(r, why, seq, m.request_id, m.child_id));
@@ -587,22 +709,76 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
           *spec, side == Side::Buy ? request.qty : -request.qty, cumulative_fee(*spec, m.quantity)))
     return refuse(ReasonCode::risk_refused_value, why);
 
+  std::unique_ptr<SegmentEngine> staged;
+  EngineResult prepared;
+  std::vector<wire::EconomicGroup> proposals;
+  if (catalog_->definitions().contract_version == 2) {
+    try {
+      auto candidate = engine_.stage_submit(local_id(spec->id), request);
+      staged = std::move(candidate.first);
+      prepared = std::move(candidate.second);
+      ClientOrder preview;
+      preview.request = m;
+      preview.state.original = m.quantity;
+      FuturesAccount account_preview = *futures_;
+      for (std::size_t k = 0; k < prepared.executions.size(); ++k) {
+        const auto &execution = prepared.executions[k];
+        preview.state.filled += static_cast<std::uint64_t>(execution.qty);
+        const auto provisional = must(atlas::ExecutionId::generated(
+                                          config_.producer_prefix,
+                                          (std::uint64_t(config_.endpoint) << 56) | (next_id_ + k)),
+                                      "execution identity")
+                                     .bytes();
+        auto group = execution_group(preview, *spec, execution, provisional);
+        validate_execution_group(group, *spec);
+        const auto encoded = wire::encode(group);
+        if (!encoded || encoded.value().size() > 60000)
+          throw std::runtime_error("ALLOCATION_PRECISION: execution frame capacity");
+        const auto fee = cumulative_fee(*spec, preview.state.filled);
+        account_preview.post(group,
+                             {spec->currency.value(), fee - preview.state.cumulative_fee.amount});
+        preview.state.cumulative_fee.amount = fee;
+        proposals.push_back(std::move(group));
+      }
+      for (const auto &fill : prepared.resting_fills) {
+        const auto instrument_id = atlas::InstrumentId::generated(1, fill.instrument).value();
+        const auto *source = catalog_->find(instrument_id);
+        const auto price =
+            must(atlas::from_scaled(fill.fill.price, source->pricing.scale), "source price");
+        if ((source->pricing.lower && price < *source->pricing.lower) ||
+            (source->pricing.upper && price >= *source->pricing.upper))
+          throw std::runtime_error("ALLOCATION_BOUNDS: source execution price");
+      }
+    } catch (const std::exception &error) {
+      out.push_back(
+          reject(ReasonCode::invalid_price_value, error.what(), seq, m.request_id, m.child_id));
+      return;
+    }
+  }
   ClientOrder &o = accept(seq, m, *spec);
   out.push_back(order_report(o, seq, m.request_id));
 
   stage(wire::StageCode::g1_value);
   stage(wire::StageCode::o0_value);
-  const EngineResult r = engine_.submit(local_id(spec->id), request);
+  const EngineResult r = staged ? prepared : engine_.submit(local_id(spec->id), request);
+  if (staged)
+    engine_.install(std::move(*staged));
   stage(wire::StageCode::o1_value);
   if (!r.accepted() || r.rested != 0)
     throw std::logic_error("validated IOC order was rejected or rested");
   if (on_match)
     on_match(o, r, now_);
+  std::size_t execution_index = 0;
   for (const Execution &e : r.executions) {
     o.state.filled += static_cast<std::uint64_t>(e.qty);
     o.state.leaves = o.state.original - o.state.filled;
     const std::int64_t fee = cumulative_fee(*spec, o.state.filled);
-    out.push_back(execution(o, *spec, e, fee - o.state.cumulative_fee.amount));
+    if (catalog_->definitions().contract_version == 2) {
+      auto group = proposals.at(execution_index++);
+      group.execution_id = next_id();
+      out.push_back(post(group, fee - o.state.cumulative_fee.amount));
+    } else
+      out.push_back(execution(o, *spec, e, fee - o.state.cumulative_fee.amount));
     o.state.cumulative_fee.amount = fee;
   }
   o.state.leaves = 0;
@@ -614,6 +790,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   terminal(o);
 }
 
+// Validate and reduce this typed gateway command within its session/account boundary.
 void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frames &out) {
   // IOC orders are terminal before any cancel can arrive.
   const bool known = find_order(m.child_id) != nullptr;
@@ -622,6 +799,7 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::CancelOrder &m, Frame
                        m.child_id));
 }
 
+// Validate and reduce this typed gateway command within its session/account boundary.
 void Gateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frames &out) {
   if (!m.child_id) {
     for (const auto &[child, o] : account_->orders)
@@ -637,6 +815,7 @@ void Gateway::handle(std::uint64_t seq, const wire::OrderStatus &m, Frames &out)
       reject(ReasonCode::unknown_child_value, "unknown order", seq, m.request_id, m.child_id));
 }
 
+// Validate and reduce this typed gateway command within its session/account boundary.
 void Gateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Frames &out) {
   if (m.first_report_seq <= evicted_through_) {
     out.push_back(
@@ -663,6 +842,7 @@ void Gateway::handle(std::uint64_t seq, const wire::ReplayReports &m, Frames &ou
     out.push_back(send(std::move(batch)));
 }
 
+// Validate and reduce this typed gateway command within its session/account boundary.
 void Gateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, Frames &out) {
   if (m.after_report_seq && *m.after_report_seq > last_report_) {
     out.push_back(reject(ReasonCode::invalid_request_value, "requested report is in the future",
@@ -671,7 +851,8 @@ void Gateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, F
   }
   const wire::RecoveryCut cut{*session_id_, 1, seq, last_report_, account_->revision()};
   const std::string json = account_->snapshot_json(config_.run_id, config_.config_hash, cut);
-  if (json.size() > kMaxSnapshot) {
+  if (json.size() >
+      (catalog_->definitions().contract_version == 2 ? config_.recovery_bytes : kMaxSnapshot)) {
     // shortcut: about 1,000 orders per run fit; raise the admitted recovery bytes for longer runs.
     out.push_back(
         send(wire::RecoveryRequired{m.request_id, code(ReasonCode::capacity_exceeded_value), {}}));
@@ -688,12 +869,14 @@ void Gateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, F
   }
 }
 
+// Find this endpoint’s retained child without borrowing a different endpoint’s ownership.
 const ClientOrder *Gateway::find_order(const wire::Id &child) const {
   const auto it = account_->orders.find(child);
   return it != account_->orders.end() && it->second.endpoint == config_.endpoint ? &it->second
                                                                                  : nullptr;
 }
 
+// Record this causal gateway stage with the current owner identity and rejection context.
 void Gateway::stage(wire::StageCode stage, std::string rejected) {
   if (traced_)
     traced_->node = trace_->node(stage, traced_->child, traced_->request, traced_->node, {},
@@ -708,6 +891,7 @@ std::function<void()> Gateway::submission() const {
   };
 }
 
+// Record a complete-event publication stage and its existing channel cut.
 void Gateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
   for (auto &u : unfenced_)
     if (u.node)
@@ -715,17 +899,24 @@ void Gateway::published(wire::StageCode stage, const wire::ChannelCut &cut) {
                             cut);
 }
 
+// Preserve the v1 single-channel helper without changing wire bytes.
 Frames Gateway::fence(const wire::ChannelCut &cut) {
+  return fence(std::vector<wire::ChannelCut>{cut});
+}
+
+// Complete a private/public association only after every selected format commits.
+Frames Gateway::fence(const std::vector<wire::ChannelCut> &cuts) {
   Frames out;
   for (const auto &[child, report, node] : unfenced_) {
     auto &order = account_->orders.at(child);
-    order.fence = wire::Fence{next_id(), {{cut}}};
+    order.fence = wire::Fence{next_id(), {cuts}};
     out.push_back(send(wire::PublicationFence{child, report, *order.fence}));
   }
   unfenced_.clear();
   return out;
 }
 
+// Apply heartbeat deadlines and session liveness without inventing exchange fills.
 Frames Gateway::on_timer(SimTime now) {
   now_ = now;
   Frames out;
@@ -741,9 +932,148 @@ Frames Gateway::on_timer(SimTime now) {
   return out;
 }
 
+// Mark transport uncertainty while retaining accepted commands and economic history.
 void Gateway::on_disconnect() {
   connected_ = false;
   must_close_ = false;
 }
 
+} // namespace marketlab
+
+namespace marketlab {
+// Prove proposal conservation, private precision and supported price domains before commit.
+void SegmentGateway::validate_execution_group(const wire::EconomicGroup &group,
+                                              const atlas::InstrumentSpec &spec) const {
+  if (!group.settlements.value.empty())
+    throw std::runtime_error("SETTLEMENT_POLICY_MISMATCH: futures execution");
+  if (group.target_quantity == 0 || group.target_quantity > INT64_MAX)
+    throw std::runtime_error("ALLOCATION_ECONOMICS: target quantity");
+  std::map<atlas::InstrumentId, std::int64_t> positions;
+  std::map<atlas::InstrumentId, atlas::Rational> values, quantities;
+  const auto &allocations = catalog_->definitions().allocations;
+  for (const auto &posting : group.postings.value) {
+    const auto instrument_id =
+        must(atlas::InstrumentId::parse(atlas::id_hex(posting.instrument_id)), "posting identity");
+    const auto *leaf = catalog_->find(instrument_id);
+    if (!leaf || posting.position_change == 0 || posting.position_change == INT64_MIN)
+      throw std::runtime_error("ALLOCATION_ECONOMICS: posting reference");
+    const auto &price = posting.allocated_price;
+    if ((leaf->pricing.lower && price < *leaf->pricing.lower) ||
+        (leaf->pricing.upper && price >= *leaf->pricing.upper))
+      throw std::runtime_error("ALLOCATION_BOUNDS: allocated leg price");
+    const auto allocation =
+        std::find_if(allocations.begin(), allocations.end(),
+                     [&](const auto &a) { return a.id.value() == posting.policy_id; });
+    if (allocation == allocations.end() ||
+        !atlas::to_scaled_exact(price, allocation->private_scale))
+      throw std::runtime_error("ALLOCATION_PRECISION: private allocation");
+    if (!atlas::contracts::allocation_applies_to(*catalog_, spec.id,
+                                                 atlas::AllocationPolicyId(posting.policy_id)))
+      throw std::runtime_error(
+          "ALLOCATION_POLICY_BINDING: policy not declared for execution target");
+    const auto legal = atlas::legal_tick(price, leaf->pricing.bands);
+    if ((!legal || !legal.value()) && !allocation->allow_private_off_tick)
+      throw std::runtime_error("ALLOCATION_PRECISION: unpermitted off-tick private price");
+    positions[instrument_id] =
+        must(atlas::checked_add(positions[instrument_id], posting.position_change),
+             "posting quantity overflow");
+    const auto quantity =
+        must(atlas::Rational::make(posting.position_change < 0 ? -posting.position_change
+                                                               : posting.position_change),
+             "posting quantity");
+    values[instrument_id] =
+        must(atlas::add(values[instrument_id],
+                        must(atlas::multiply(price, quantity), "posting valuation")),
+             "posting valuation");
+    quantities[instrument_id] =
+        must(atlas::add(quantities[instrument_id], quantity), "posting quantity");
+  }
+  const auto &first = spec.flattened_exposure.front();
+  const auto sign =
+      __int128(positions[first.instrument]) * first.signed_contract_ratio < 0 ? -1 : 1;
+  for (const auto &leaf : spec.flattened_exposure) {
+    const auto expected =
+        must(atlas::checked_mul(static_cast<std::int64_t>(group.target_quantity) * sign,
+                                leaf.signed_contract_ratio),
+             "target exposure");
+    if (positions[leaf.instrument] != expected)
+      throw std::runtime_error("ALLOCATION_ECONOMICS: target posting exposure");
+    positions.erase(leaf.instrument);
+  }
+  for (const auto &[key, quantity] : positions) {
+    (void)key;
+    if (quantity)
+      throw std::runtime_error("ALLOCATION_ECONOMICS: extraneous posting");
+  }
+  const auto price_of = [&](atlas::InstrumentId id) {
+    if (!quantities.contains(id))
+      throw std::runtime_error("ALLOCATION_ECONOMICS: missing allocated source");
+    return must(atlas::divide(values.at(id), quantities.at(id)), "allocated source average");
+  };
+  if (spec.legs.empty()) {
+    if (price_of(spec.id) != group.target_price)
+      throw std::runtime_error("ALLOCATION_ECONOMICS: outright price average");
+    return;
+  }
+  const auto &quotes = catalog_->definitions().quotes;
+  const auto q = std::find_if(quotes.begin(), quotes.end(),
+                              [&](const auto &p) { return p.id == spec.quote_policy; });
+  const atlas::AffineQuote *affine = std::get_if<atlas::AffineQuote>(&q->parameters);
+  const auto *average = std::get_if<atlas::AverageQuote>(&q->parameters);
+  const auto *relative = std::get_if<atlas::SettlementRelativeQuote>(&q->parameters);
+  if (const auto *mixed = std::get_if<atlas::MixedTickQuote>(&q->parameters))
+    affine = &mixed->affine;
+  if (relative)
+    affine = &relative->affine;
+  std::vector<atlas::Rational> weights, prices;
+  atlas::Rational constant, divisor;
+  if (average) {
+    divisor = average->divisor;
+    for (auto source : average->sources) {
+      weights.push_back(atlas::Rational::make(1).value());
+      prices.push_back(price_of(source));
+    }
+  } else if (affine) {
+    constant = affine->constant;
+    divisor = affine->divisor;
+    weights = affine->weights;
+    for (std::size_t n = 0; n < affine->sources.size(); ++n) {
+      auto price = price_of(affine->sources[n]);
+      if (relative) {
+        const auto anchor = std::find_if(
+            catalog_->definitions().anchors.begin(), catalog_->definitions().anchors.end(),
+            [&](const auto &a) { return a.id == relative->anchors[n]; });
+        price = must(atlas::subtract(price, anchor->value), "settlement-relative allocation");
+      }
+      prices.push_back(price);
+    }
+  } else
+    throw std::runtime_error("ALLOCATION_ECONOMICS: unsupported quote proposal");
+  const auto evaluated = atlas::contracts::evaluate_affine(constant, divisor, weights, prices);
+  if (!evaluated || evaluated.value() != group.target_price)
+    throw std::runtime_error("ALLOCATION_ECONOMICS: quote identity");
+}
+} // namespace marketlab
+
+namespace marketlab {
+// Synthetic participants must not bypass financial refusal by avoiding the client gateway.
+void SegmentGateway::validate_match(std::uint32_t instrument, const OrderRequest &request,
+                                    const EngineResult &result) const {
+  if (!result.accepted())
+    return;
+  const auto *spec = catalog_->find(atlas::InstrumentId::generated(1, instrument).value());
+  ClientOrder order;
+  order.request.instrument_id = spec->id.bytes();
+  order.request.child_id = atlas::ChildId::generated(config_.producer_prefix, 1).value().bytes();
+  order.request.side = static_cast<std::uint8_t>(
+      request.side == Side::Buy ? wire::SideCode::buy_value : wire::SideCode::sell_value);
+  order.state.original = static_cast<std::uint64_t>(request.qty);
+  for (const auto &execution : result.executions) {
+    order.state.filled += static_cast<std::uint64_t>(execution.qty);
+    auto group = execution_group(order, *spec, execution, order.request.child_id);
+    validate_execution_group(group, *spec);
+    if (!wire::encode(group))
+      throw std::runtime_error("ALLOCATION_PRECISION: synthetic execution frame");
+  }
+}
 } // namespace marketlab

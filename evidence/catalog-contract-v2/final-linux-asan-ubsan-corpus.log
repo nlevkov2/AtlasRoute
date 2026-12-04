@@ -1,0 +1,3 @@
+PASS 13 reviewed lower-bound refusals and three independent shared-contract consumers
+PASS v2 contract/catalog admission: 98 instruments, 76 recipes; independent arithmetic and 15 semantic negatives
+PENDING publisher release: acceptance-matrix runtime/audit gates remain; this command currently verifies contract/catalog admission only

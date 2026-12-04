@@ -4,6 +4,7 @@
 All negative inputs are derived in a temporary bundle with fresh exact hashes, so
 semantic tests cannot accidentally pass merely because an unrelated hash failed.
 This entry point names its scope and never silently counts pending 1B/1C checks.
+The explicit v2 corpus option runs its independent admission checks separately.
 """
 import argparse
 import copy
@@ -165,9 +166,17 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--build',type=pathlib.Path,default=ROOT/'build/linux-debug')
     parser.add_argument('--subset',choices=('foundations','shared','all'),default='all')
+    parser.add_argument('--corpus',choices=('catalog-contract-v2',))
     args=parser.parse_args()
     for name,version in [('jsonschema','4.23.0'),('attrs','24.2.0'),('jsonschema-specifications','2024.10.1'),('referencing','0.35.1'),('rpds-py','0.20.0')]:
         assert importlib.metadata.version(name)==version, f'PIN_MISMATCH:{name}'
+    if args.corpus:
+        import sys
+        sys.path.insert(0,str(ROOT/'tools/shared'))
+        from check_catalog_v2 import check
+        check(args.build)
+        print('PENDING publisher release: acceptance-matrix runtime/audit gates remain; this command currently verifies contract/catalog admission only')
+        return
     probe=args.build.resolve()/'atlas-contract-probe'
     if args.subset in ('foundations','all'):
         check_positive(probe)

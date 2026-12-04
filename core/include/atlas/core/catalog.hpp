@@ -1,6 +1,8 @@
 // Immutable economic/reference definitions shared by engine, simulator and API tooling.
 // These are declarative metadata, never matching/valuation implementations. Catalog
 // publication follows complete static validation; callers receive only const snapshots.
+// Version-two fields are explicit and default to the pinned v1 interpretation only
+// for legacy typed construction; JSON v2 requires all material policy fields.
 #pragma once
 #include <atlas/core/bounded_vector.hpp>
 #include <atlas/core/quantity.hpp>
@@ -162,6 +164,13 @@ struct QuotePolicy {
   QuotePolicyId id;
   QuoteParameters parameters;
 };
+enum class LegPriceRule {
+  existing_tag_rule,
+  equal_shift_frozen,
+  anchor_all_but_last_frozen,
+  preserve_source_economics,
+  joint_calendar_source_economics
+};
 struct AllocationPolicy {
   AllocationPolicyId id;
   AllocationTag tag;
@@ -172,6 +181,8 @@ struct AllocationPolicy {
   ResidualPolicy residual;
   bool nonposting_view{};
   std::optional<AllocationPolicyId> reporting_view;
+  LegPriceRule leg_price_rule = LegPriceRule::existing_tag_rule;
+  bool allow_private_off_tick = false;
 };
 struct LocalSupport {
   SupportState state;
@@ -299,6 +310,7 @@ struct InstrumentSpec {
   FinancialAdmission admission;
   // Flattening is derived by validation; declared leg/group order stays intact above.
   std::vector<DefinitionLeg> flattened_exposure;
+  std::vector<std::uint16_t> lmm_ids;
 };
 struct RecipeSource {
   InstrumentId instrument;
@@ -306,6 +318,7 @@ struct RecipeSource {
   std::int64_t quantity{};
   Side side;
 };
+enum class PublicationPolicy { native_and_required_leg_trades, strategies_only };
 struct RecipeSpec {
   RecipeId id;
   std::uint64_t version{};
@@ -320,6 +333,7 @@ struct RecipeSpec {
   bool require_definition_eligibility{}, require_option_activation{};
   unsigned local_depth{};
   bool native_eligible{}, displayed_eligible{};
+  PublicationPolicy publication_policy = PublicationPolicy::native_and_required_leg_trades;
 };
 struct FeePolicy {
   FeePolicyId id;
@@ -359,6 +373,7 @@ struct VolumeProfile {
   Rational prior_weight;
 };
 struct CatalogData {
+  unsigned contract_version = 1;
   CatalogEpoch epoch;
   std::vector<CurrencySpec> currencies;
   std::vector<EconomicFactor> factors;
@@ -380,6 +395,7 @@ struct CatalogData {
 // Immutable snapshot: validation is the only public construction path.
 class Catalog {
   CatalogData data_;
+  // Own a fully validated immutable definition set; only create() invokes this constructor.
   explicit Catalog(CatalogData data) : data_(std::move(data)) {}
 
 public:

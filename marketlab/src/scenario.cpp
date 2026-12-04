@@ -1,3 +1,6 @@
+// Scenario adapters for legacy simulator inputs and owned atlas-scenario/1 events.
+// V2 admission uses shared bounded/hash-bound validation before converting to book
+// handles and transport controls. Legacy parsing remains explicit for pinned runs.
 #include "marketlab/scenario.hpp"
 
 #include <nlohmann/json.hpp>
@@ -8,6 +11,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 
 namespace marketlab {
 
@@ -34,6 +38,7 @@ void keys(const Json &j, std::initializer_list<const char *> required,
       fail(where + " has unknown key " + item.key());
 }
 
+// Require the exact typed scenario string field and retain its diagnostic context.
 std::string text(const Json &j, const char *key, const std::string &where) {
   if (!j.at(key).is_string())
     fail(where + "/" + key + " is not a string");
@@ -49,6 +54,7 @@ std::int64_t integer(const Json &j, const char *key, const std::string &where) {
 }
 
 constexpr SimTime kLongest = 3'600'000'000'000; // one hour: longer delays are script errors
+// Parse optional nonnegative scenario time without unchecked multiplication.
 SimTime optional_time(const Json &j, const char *key, const std::string &where, SimTime otherwise) {
   if (!j.contains(key))
     return otherwise;
@@ -58,6 +64,7 @@ SimTime optional_time(const Json &j, const char *key, const std::string &where, 
   return v;
 }
 
+// Validate a closed legacy fault payload without silently accepting unknown transport controls.
 Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
             const std::set<std::uint32_t> &gateways) {
   using K = Fault::Kind;
@@ -128,6 +135,7 @@ Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
   return f;
 }
 
+// Validate legacy background settings before constructing the deterministic generator.
 GeneratorConfig generator(const Json &j) {
   const std::string where = "background";
   GeneratorConfig c;
@@ -163,6 +171,7 @@ GeneratorConfig generator(const Json &j) {
 }
 } // namespace
 
+// Parse explicitly legacy scenario input without reinterpreting it as shared v2.
 Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &catalog) {
   std::ifstream in(file, std::ios::binary);
   const std::string bytes{std::istreambuf_iterator<char>(in), {}};
@@ -348,4 +357,159 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
   return s;
 }
 
+} // namespace marketlab
+
+namespace marketlab {
+// Adapt the validated owned shared object without re-parsing aliases or choosing policies by
+// letter.
+Scenario load_shared_scenario(const std::filesystem::path &file,
+                              const atlas::SharedContractBundle &bundle, bool live_transport) {
+  namespace c = atlas::contracts;
+  if (!bundle.configuration.v2)
+    throw std::invalid_argument("SCENARIO_BINDING: v2 configuration required");
+  const auto &run = bundle.configuration;
+  const auto &catalog = *bundle.foundation->catalog;
+  c::ScenarioSupport support;
+  support.live_transport = live_transport;
+  support.instruments = run.v2->instruments;
+  for (const auto &stream : run.v2->channels)
+    if (std::find(run.v2->publication_channels.begin(), run.v2->publication_channels.end(),
+                  stream.channel_id) != run.v2->publication_channels.end())
+      support.streams.push_back(stream);
+  std::set<atlas::EndpointId> selected_endpoints;
+  for (const auto &id : run.v2->instruments)
+    selected_endpoints.insert(catalog.find(id)->endpoint);
+  for (const auto &endpoint : run.segments)
+    if (selected_endpoints.contains(endpoint.id))
+      support.endpoints.push_back(endpoint.id);
+  support.endpoints.push_back(run.broker.id);
+  auto loaded = c::load_scenario_artifact(file, catalog, run, support);
+  if (!loaded)
+    throw std::invalid_argument(loaded.error().code + ":" + loaded.error().path + ":" +
+                                loaded.error().detail);
+  const auto &shared = *loaded.value();
+  Scenario result;
+  result.hash = shared.exact_bytes_hash;
+  result.native.depth = shared.native_depth;
+  result.generator.seed = random_stream(bundle, "background").seed;
+  result.generator.stream = random_stream(bundle, "background").stream;
+  result.native.reverse_ties = shared.reversed_ties;
+  result.native.selected_instruments = run.v2->instruments;
+  for (const auto &[instrument_id, policy] : shared.matching)
+    result.native.matching_policies.emplace(local_id(instrument_id), policy);
+  if (shared.background) {
+    result.background = true;
+    const auto &b = *shared.background;
+    result.background_instruments = b.instruments;
+    const auto &stream = random_stream(bundle, b.stream_name);
+    result.generator.seed = stream.seed;
+    result.generator.stream = stream.stream;
+#define ATLAS_ADAPT_BACKGROUND(field)                                                              \
+  result.generator.field = static_cast<decltype(result.generator.field)>(b.field)
+    ATLAS_ADAPT_BACKGROUND(shock_down_bp);
+    ATLAS_ADAPT_BACKGROUND(shock_up_bp);
+    ATLAS_ADAPT_BACKGROUND(add_bp);
+    ATLAS_ADAPT_BACKGROUND(cancel_bp);
+    ATLAS_ADAPT_BACKGROUND(marketable_bp);
+    ATLAS_ADAPT_BACKGROUND(min_lots);
+    ATLAS_ADAPT_BACKGROUND(max_lots);
+    ATLAS_ADAPT_BACKGROUND(min_ticks);
+    ATLAS_ADAPT_BACKGROUND(max_ticks);
+    ATLAS_ADAPT_BACKGROUND(initial_levels);
+    ATLAS_ADAPT_BACKGROUND(orders_per_level);
+    ATLAS_ADAPT_BACKGROUND(add_latency_ms);
+#undef ATLAS_ADAPT_BACKGROUND
+    result.generator.max_resting = run.v2->limits.resting_orders;
+  }
+  if (shared.public_feeds) {
+    const auto &f = *shared.public_feeds;
+    result.feeds = {f.conflated, static_cast<SimTime>(f.interval_ns),
+                    static_cast<SimTime>(f.delay_ns), static_cast<SimTime>(f.jitter_ns)};
+  }
+  for (const auto &input : shared.events) {
+    ScenarioEvent event;
+    event.time = static_cast<SimTime>(input.time_ns);
+    std::visit(
+        [&](const auto &action) {
+          using T = std::decay_t<decltype(action)>;
+          if constexpr (std::is_same_v<T, c::ScenarioPlace>) {
+            event.kind = ScenarioEvent::Kind::Place;
+            event.ref = action.ref;
+            const auto *spec = catalog.find(action.instrument);
+            event.endpoint = spec->endpoint.value();
+            event.instrument = local_id(spec->id);
+            const auto price = atlas::to_scaled_exact(action.price, spec->pricing.scale);
+            if (!price)
+              throw std::invalid_argument("ALLOCATION_PRECISION: shared scenario price");
+            event.order = {kScriptOwner,
+                           action.side == atlas::Side::buy ? Side::Buy : Side::Sell,
+                           price.value(),
+                           action.quantity,
+                           action.day ? Tif::Day : Tif::Ioc,
+                           action.display,
+                           action.lmm};
+          } else if constexpr (std::is_same_v<T, c::ScenarioCancel>) {
+            event.kind = ScenarioEvent::Kind::Cancel;
+            event.ref = action.ref;
+          } else if constexpr (std::is_same_v<T, c::ScenarioState>) {
+            event.kind = ScenarioEvent::Kind::State;
+            event.state = action.state;
+            event.instrument = local_id(action.instrument);
+            event.endpoint = catalog.find(action.instrument)->endpoint.value();
+          } else if constexpr (std::is_same_v<T, c::ScenarioCorrect>) {
+            event.kind = ScenarioEvent::Kind::Correct;
+            event.endpoint = action.endpoint.value();
+            event.price = action.price;
+          } else {
+            event.kind = ScenarioEvent::Kind::Fault;
+            auto &fault = event.fault;
+            if constexpr (std::is_same_v<T, c::FeedFault>) {
+              fault.kind = Fault::Kind::Feed;
+              fault.name = "FEED";
+              fault.endpoint = action.channel.value();
+              fault.path_a = action.path != c::FeedFault::Path::b;
+              fault.path_b = action.path != c::FeedFault::Path::a;
+              fault.loss_bp = action.loss_bp;
+              fault.delay = static_cast<SimTime>(action.delay_ns);
+              fault.jitter = static_cast<SimTime>(action.jitter_ns);
+            } else if constexpr (std::is_same_v<T, c::StaleHoldingsFault>) {
+              fault.kind = Fault::Kind::StaleHoldings;
+              fault.name = "STALE_HOLDINGS";
+              fault.stale = action.stale;
+            } else if constexpr (std::is_same_v<T, c::StallFault>) {
+              fault.kind = Fault::Kind::Stall;
+              fault.name = "STALL";
+              fault.duration = static_cast<SimTime>(action.duration_ns);
+            } else if constexpr (std::is_same_v<T, c::EndpointFault>) {
+              const std::map<c::EndpointFault::Kind, std::pair<Fault::Kind, const char *>> names = {
+                  {c::EndpointFault::Kind::disconnect, {Fault::Kind::Disconnect, "DISCONNECT"}},
+                  {c::EndpointFault::Kind::outage, {Fault::Kind::Outage, "OUTAGE"}},
+                  {c::EndpointFault::Kind::report_delay,
+                   {Fault::Kind::ReportDelay, "REPORT_DELAY"}},
+                  {c::EndpointFault::Kind::report_duplicate,
+                   {Fault::Kind::ReportDuplicate, "REPORT_DUPLICATE"}},
+                  {c::EndpointFault::Kind::report_drop, {Fault::Kind::ReportDrop, "REPORT_DROP"}},
+                  {c::EndpointFault::Kind::partial_write,
+                   {Fault::Kind::PartialWrite, "PARTIAL_WRITE"}},
+                  {c::EndpointFault::Kind::forwarding_hold,
+                   {Fault::Kind::ForwardingHold, "FORWARDING_HOLD"}}};
+              const auto selected = names.at(action.kind);
+              fault.kind = selected.first;
+              fault.name = selected.second;
+              fault.endpoint = action.endpoint.value();
+              if (action.kind == c::EndpointFault::Kind::outage)
+                fault.duration = static_cast<SimTime>(action.value);
+              else if (action.kind == c::EndpointFault::Kind::report_duplicate ||
+                       action.kind == c::EndpointFault::Kind::report_drop)
+                fault.count = static_cast<std::uint32_t>(action.value);
+              else
+                fault.delay = static_cast<SimTime>(action.value);
+            }
+          }
+        },
+        input.action);
+    result.events.push_back(std::move(event));
+  }
+  return result;
+}
 } // namespace marketlab

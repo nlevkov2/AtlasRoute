@@ -1,0 +1,145 @@
+[0/2] Re-checking globbed directories...
+[1/154] Generating CXX dyndep file marketlab/CMakeFiles/event_kernel_test.dir/CXX.dd
+[2/153] Generating CXX dyndep file marketlab/CMakeFiles/atlas-marketlab.dir/CXX.dd
+[3/153] Generating CXX dyndep file marketlab/CMakeFiles/order_book_test.dir/CXX.dd
+[4/153] Generating CXX dyndep file marketlab/CMakeFiles/tcp_server_test.dir/CXX.dd
+[5/153] Generating CXX dyndep file marketlab/CMakeFiles/gateway_test.dir/CXX.dd
+[6/153] Generating CXX dyndep file marketlab/CMakeFiles/background_generator_test.dir/CXX.dd
+[7/153] Generating CXX dyndep file marketlab/CMakeFiles/segment_engine_test.dir/CXX.dd
+[8/153] Generating CXX dyndep file marketlab/CMakeFiles/market_data_test.dir/CXX.dd
+[9/153] Generating CXX dyndep file marketlab/CMakeFiles/allocation_test.dir/CXX.dd
+[10/153] Generating CXX dyndep file marketlab/CMakeFiles/exchange_test.dir/CXX.dd
+[11/153] Generating CXX dyndep file marketlab/CMakeFiles/broker_test.dir/CXX.dd
+[12/153] Generating CXX dyndep file marketlab/CMakeFiles/faults_test.dir/CXX.dd
+[13/153] Scanning /workspace/marketlab/src/lab_segments.cpp for CXX dependencies
+[14/153] Generating CXX dyndep file marketlab/CMakeFiles/public_feeds_test.dir/CXX.dd
+[15/153] Generating CXX dyndep file marketlab/CMakeFiles/virtual_run_test.dir/CXX.dd
+[16/153] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[17/153] Generating CXX dyndep file marketlab/CMakeFiles/native_v2_test.dir/CXX.dd
+[18/153] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[19/145] Generating CXX dyndep file marketlab/CMakeFiles/cme_dump.dir/CXX.dd
+[20/145] Building CXX object CMakeFiles/engine-foundation-consumer.dir/tests/contracts/engine_consumer.cpp.o
+[21/145] Building CXX object CMakeFiles/atlas-contract-probe.dir/tools/contract_probe.cpp.o
+[22/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/background_generator.cpp.o
+[23/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/lab_segments.cpp.o
+[24/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/md_publisher.cpp.o
+[25/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/md_transport.cpp.o
+[26/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_kernel.cpp.o
+[27/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[28/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/fund_market.cpp.o
+[29/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/broker.cpp.o
+[30/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/scenario.cpp.o
+[31/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/exchange.cpp.o
+[32/145] Building CXX object CMakeFiles/simulator-foundation-consumer.dir/tests/contracts/simulator_consumer.cpp.o
+[33/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/virtual_run.cpp.o
+[34/145] Building CXX object CMakeFiles/api_data-foundation-consumer.dir/tests/contracts/api_data_consumer.cpp.o
+[35/145] Generating CXX dyndep file CMakeFiles/header-bounded_vector.dir/CXX.dd
+[36/145] Generating CXX dyndep file CMakeFiles/header-catalog.dir/CXX.dd
+[37/145] Generating CXX dyndep file CMakeFiles/header-config.dir/CXX.dd
+[38/145] Generating CXX dyndep file CMakeFiles/header-identity.dir/CXX.dd
+[39/145] Generating CXX dyndep file CMakeFiles/header-numeric.dir/CXX.dd
+[40/145] Generating CXX dyndep file CMakeFiles/header-quantity.dir/CXX.dd
+[41/145] Generating CXX dyndep file CMakeFiles/header-result.dir/CXX.dd
+[42/145] Generating CXX dyndep file CMakeFiles/header-ticks.dir/CXX.dd
+[43/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_api.hpp.dir/CXX.dd
+[44/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_candidate.hpp.dir/CXX.dd
+[45/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_common.hpp.dir/CXX.dd
+[46/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_dispatch.hpp.dir/CXX.dd
+[47/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_execution.hpp.dir/CXX.dd
+[48/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_execution_v2.hpp.dir/CXX.dd
+[49/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_financial.hpp.dir/CXX.dd
+[50/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_market.hpp.dir/CXX.dd
+[51/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_native.hpp.dir/CXX.dd
+[52/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_observability.hpp.dir/CXX.dd
+[53/145] Generating CXX dyndep file CMakeFiles/header-atlas_contracts_scenario.hpp.dir/CXX.dd
+[54/145] Generating CXX dyndep file CMakeFiles/header-atlas_queues_pool.hpp.dir/CXX.dd
+[55/145] Generating CXX dyndep file CMakeFiles/header-atlas_queues_spsc.hpp.dir/CXX.dd
+[56/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[57/145] Generating CXX dyndep file CMakeFiles/header-atlas_wire_codec.hpp.dir/CXX.dd
+[58/145] Generating CXX dyndep file CMakeFiles/header-atlas_wire_export.hpp.dir/CXX.dd
+[59/145] Generating CXX dyndep file CMakeFiles/header-atlas_wire_primitives.hpp.dir/CXX.dd
+[60/145] Generating CXX dyndep file CMakeFiles/header-atlas_wire_records.hpp.dir/CXX.dd
+[61/145] Linking CXX static library libatlas_trace.a
+[62/145] Building CXX object CMakeFiles/atlas-trace-export.dir/tools/shared/trace_export.cpp.o
+[63/145] Building CXX object CMakeFiles/foundation-tests.dir/tests/contracts/foundations.cpp.o
+[64/145] Building CXX object CMakeFiles/shared-wire-probe.dir/tools/shared/wire_probe.cpp.o
+[65/145] Building CXX object CMakeFiles/engine-contract-consumer.dir/tests/shared/engine_consumer.cpp.o
+[66/145] Building CXX object CMakeFiles/simulator-contract-consumer.dir/tests/shared/simulator_consumer.cpp.o
+[67/145] Linking CXX static library libatlas_execution.a
+[68/145] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/public_feeds.cpp.o
+[69/145] Building CXX object CMakeFiles/shared-contract-tests.dir/tests/shared/contracts.cpp.o
+[70/145] Linking CXX static library marketlab/libmarketlab_core.a
+[71/145] Building CXX object CMakeFiles/api-contract-consumer.dir/tests/shared/api_consumer.cpp.o
+[72/145] Building CXX object marketlab/CMakeFiles/order_book_test.dir/tests/order_book_test.cpp.o
+[73/145] Building CXX object CMakeFiles/catalog-v2-contract-tests.dir/tests/shared/catalog_v2.cpp.o
+[74/145] Building CXX object CMakeFiles/correction-accounting-tests.dir/tests/contracts/correction_accounting.cpp.o
+[75/145] Building CXX object marketlab/CMakeFiles/atlas-marketlab.dir/src/main.cpp.o
+[76/145] Building CXX object marketlab/CMakeFiles/background_generator_test.dir/tests/background_generator_test.cpp.o
+[77/145] Building CXX object marketlab/CMakeFiles/gateway_test.dir/tests/gateway_test.cpp.o
+[78/145] Building CXX object marketlab/CMakeFiles/segment_engine_test.dir/tests/segment_engine_test.cpp.o
+[79/145] Building CXX object marketlab/CMakeFiles/tcp_server_test.dir/tests/tcp_server_test.cpp.o
+[80/145] Building CXX object marketlab/CMakeFiles/allocation_test.dir/tests/allocation_test.cpp.o
+[81/145] Building CXX object marketlab/CMakeFiles/market_data_test.dir/tests/market_data_test.cpp.o
+[82/145] Building CXX object marketlab/CMakeFiles/broker_test.dir/tests/broker_test.cpp.o
+[83/145] Building CXX object marketlab/CMakeFiles/exchange_test.dir/tests/exchange_test.cpp.o
+[84/145] Building CXX object marketlab/CMakeFiles/faults_test.dir/tests/faults_test.cpp.o
+[85/145] Building CXX object marketlab/CMakeFiles/virtual_run_test.dir/tests/virtual_run_test.cpp.o
+[86/145] Building CXX object marketlab/CMakeFiles/public_feeds_test.dir/tests/public_feeds_test.cpp.o
+[87/145] Linking CXX executable atlas-contract-probe
+[88/145] Linking CXX executable engine-foundation-consumer
+[89/145] Linking CXX executable simulator-foundation-consumer
+[90/145] Building CXX object marketlab/CMakeFiles/native_v2_test.dir/tests/native_v2_test.cpp.o
+[91/145] Linking CXX executable api_data-foundation-consumer
+[92/145] Linking CXX executable foundation-tests
+[93/145] Building CXX object CMakeFiles/header-bounded_vector.dir/header_bounded_vector.cpp.o
+[94/145] Building CXX object CMakeFiles/header-catalog.dir/header_catalog.cpp.o
+[95/145] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+[96/145] Building CXX object CMakeFiles/header-config.dir/header_config.cpp.o
+[97/145] Building CXX object CMakeFiles/header-identity.dir/header_identity.cpp.o
+[98/145] Building CXX object CMakeFiles/header-result.dir/header_result.cpp.o
+[99/145] Building CXX object CMakeFiles/header-numeric.dir/header_numeric.cpp.o
+[100/145] Building CXX object CMakeFiles/header-quantity.dir/header_quantity.cpp.o
+[101/145] Building CXX object marketlab/CMakeFiles/cme_dump.dir/tests/cme_dump.cpp.o
+[102/145] Building CXX object CMakeFiles/header-ticks.dir/header_ticks.cpp.o
+[103/145] Building CXX object CMakeFiles/header-atlas_contracts_api.hpp.dir/header_atlas_contracts_api.hpp.cpp.o
+[104/145] Building CXX object CMakeFiles/header-atlas_contracts_candidate.hpp.dir/header_atlas_contracts_candidate.hpp.cpp.o
+[105/145] Building CXX object CMakeFiles/header-atlas_contracts_common.hpp.dir/header_atlas_contracts_common.hpp.cpp.o
+[106/145] Building CXX object CMakeFiles/header-atlas_contracts_dispatch.hpp.dir/header_atlas_contracts_dispatch.hpp.cpp.o
+[107/145] Building CXX object CMakeFiles/header-atlas_contracts_financial.hpp.dir/header_atlas_contracts_financial.hpp.cpp.o
+[108/145] Building CXX object CMakeFiles/header-atlas_contracts_execution.hpp.dir/header_atlas_contracts_execution.hpp.cpp.o
+[109/145] Building CXX object CMakeFiles/header-atlas_contracts_execution_v2.hpp.dir/header_atlas_contracts_execution_v2.hpp.cpp.o
+[110/145] Building CXX object CMakeFiles/header-atlas_contracts_market.hpp.dir/header_atlas_contracts_market.hpp.cpp.o
+[111/145] Building CXX object CMakeFiles/header-atlas_contracts_native.hpp.dir/header_atlas_contracts_native.hpp.cpp.o
+[112/145] Building CXX object CMakeFiles/header-atlas_contracts_scenario.hpp.dir/header_atlas_contracts_scenario.hpp.cpp.o
+[113/145] Building CXX object CMakeFiles/header-atlas_contracts_observability.hpp.dir/header_atlas_contracts_observability.hpp.cpp.o
+[114/145] Building CXX object CMakeFiles/header-atlas_queues_pool.hpp.dir/header_atlas_queues_pool.hpp.cpp.o
+[115/145] Building CXX object CMakeFiles/header-atlas_queues_spsc.hpp.dir/header_atlas_queues_spsc.hpp.cpp.o
+[116/145] Building CXX object CMakeFiles/header-atlas_wire_codec.hpp.dir/header_atlas_wire_codec.hpp.cpp.o
+[117/145] Building CXX object CMakeFiles/header-atlas_wire_export.hpp.dir/header_atlas_wire_export.hpp.cpp.o
+[118/145] Building CXX object CMakeFiles/header-atlas_wire_primitives.hpp.dir/header_atlas_wire_primitives.hpp.cpp.o
+[119/145] Linking CXX executable shared-contract-tests
+[120/145] Linking CXX executable atlas-trace-export
+[121/145] Linking CXX executable shared-wire-probe
+[122/145] Linking CXX executable engine-contract-consumer
+[123/145] Linking CXX executable simulator-contract-consumer
+[124/145] Linking CXX executable api-contract-consumer
+[125/145] Building CXX object CMakeFiles/header-atlas_wire_records.hpp.dir/header_atlas_wire_records.hpp.cpp.o
+[126/145] Linking CXX executable correction-accounting-tests
+[127/145] Linking CXX executable catalog-v2-contract-tests
+[128/145] Linking CXX executable marketlab/event_kernel_test
+[129/145] Linking CXX executable marketlab/order_book_test
+[130/145] Linking CXX executable marketlab/gateway_test
+[131/145] Linking CXX executable marketlab/atlas-marketlab
+[132/145] Linking CXX executable marketlab/tcp_server_test
+[133/145] Linking CXX executable marketlab/background_generator_test
+[134/145] Linking CXX executable marketlab/segment_engine_test
+[135/145] Linking CXX executable marketlab/market_data_test
+[136/145] Linking CXX executable marketlab/allocation_test
+[137/145] Linking CXX executable marketlab/broker_test
+[138/145] Linking CXX executable marketlab/exchange_test
+[139/145] Linking CXX executable marketlab/faults_test
+[140/145] Linking CXX executable marketlab/public_feeds_test
+[141/145] Linking CXX executable marketlab/virtual_run_test
+[142/145] Linking CXX executable marketlab/catalog_v2_test
+[143/145] Linking CXX executable marketlab/native_v2_test
+[144/145] Linking CXX executable marketlab/cme_dump

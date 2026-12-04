@@ -2,10 +2,14 @@
 // JSON parsing stays private to config.cpp; filesystem paths are a cold startup boundary.
 // This public interface
 // exposes owned typed values and stable code/path errors, never parser-owned references.
+// Material v2 selection and accounting metadata is owned separately from v1 values.
 #pragma once
 #include <atlas/core/catalog.hpp>
 #include <filesystem>
 namespace atlas {
+namespace contracts {
+struct V2RunConfiguration;
+}
 enum class Environment { synthetic_market, historical_observation, replay_driven_simulation };
 enum class ClockMode { virtual_time, socket_monotonic };
 enum class QualificationMode { captured_qualification, correctness_only, overhead_control };
@@ -113,6 +117,7 @@ struct TopologyConfiguration {
   bool archive_private{};
 };
 struct RunManifest {
+  std::shared_ptr<const contracts::V2RunConfiguration> v2;
   SoftwareIdentity software;
   RunId run;
   RunEpoch epoch;
@@ -164,7 +169,24 @@ Result<std::shared_ptr<const FoundationBundle>, ValidationError>
 load_foundation_bundle(const std::filesystem::path &path);
 // Validate the full trading-run manifest shape/references. No service is started and
 // a contract-only capability cannot be promoted to trading readiness.
-Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::path &path);
+enum class RunConsumer { contract_only, simulator_publisher, engine_trading };
+Result<RunManifest, ValidationError>
+load_run_manifest(const std::filesystem::path &path,
+                  RunConsumer consumer = RunConsumer::engine_trading);
+// Binary-owned tested capabilities, supplied by code rather than manifest JSON.
+// A service must list its actual supported selection; these facts never promote
+// source/layout metadata or another binary's engine decoder declaration.
+struct CompiledRunCapabilities {
+  bool simulator_publisher_tested = false, native_publisher_tested = false;
+  bool engine_trading_tested = false, engine_native_decoder_tested = false;
+  bool live_scenario_faults_tested = false;
+  std::vector<InstrumentId> instruments;
+  std::vector<ProfileId> profiles;
+};
+// Admit a role only against both exact artifacts and its own binary-owned support.
+Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::path &path,
+                                                       RunConsumer consumer,
+                                                       const CompiledRunCapabilities &capabilities);
 // Emit a non-sending canonical typed development projection of the validated economics.
 std::string describe_bundle(const FoundationBundle &bundle);
 // SHA-256 over exact bytes; source config formatting intentionally changes identity.

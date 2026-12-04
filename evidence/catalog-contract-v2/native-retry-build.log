@@ -1,0 +1,17 @@
+[0/2] Re-checking globbed directories...
+[1/36] Scanning /workspace/core/src/catalog.cpp for CXX dependencies
+[2/36] Scanning /workspace/marketlab/src/cme_publisher.cpp for CXX dependencies
+[3/36] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[4/36] Scanning /workspace/marketlab/tests/native_v2_test.cpp for CXX dependencies
+[5/36] Scanning /workspace/marketlab/src/live_exchange.cpp for CXX dependencies
+[6/36] Generating CXX dyndep file marketlab/CMakeFiles/native_v2_test.dir/CXX.dd
+[7/36] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[8/17] Building CXX object CMakeFiles/atlas_contracts.dir/core/src/catalog.cpp.o
+[9/17] Linking CXX static library libatlas_contracts.a
+[10/17] Linking CXX executable atlas-contract-probe
+[11/17] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[12/17] Building CXX object marketlab/CMakeFiles/native_v2_test.dir/tests/native_v2_test.cpp.o
+[13/17] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[14/17] Linking CXX static library marketlab/libmarketlab_core.a
+[15/17] Linking CXX executable marketlab/native_v2_test
+[16/17] Linking CXX executable marketlab/native_live_test

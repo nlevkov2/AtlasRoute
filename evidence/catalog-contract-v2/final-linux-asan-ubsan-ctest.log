@@ -1,0 +1,67 @@
+Test project /workspace/build/linux-asan-ubsan
+      Start  1: consumer-engine
+ 1/31 Test  #1: consumer-engine ..................   Passed    1.50 sec
+      Start  2: consumer-simulator
+ 2/31 Test  #2: consumer-simulator ...............   Passed    1.36 sec
+      Start  3: consumer-api_data
+ 3/31 Test  #3: consumer-api_data ................   Passed    1.30 sec
+      Start  4: foundations
+ 4/31 Test  #4: foundations ......................   Passed    1.71 sec
+      Start  5: python-reference
+ 5/31 Test  #5: python-reference .................   Passed   53.03 sec
+      Start  6: contract-fixtures
+ 6/31 Test  #6: contract-fixtures ................   Passed   70.54 sec
+      Start  7: shared-contracts
+ 7/31 Test  #7: shared-contracts .................   Passed    5.31 sec
+      Start  8: shared-engine-consumer
+ 8/31 Test  #8: shared-engine-consumer ...........   Passed    1.60 sec
+      Start  9: shared-simulator-consumer
+ 9/31 Test  #9: shared-simulator-consumer ........   Passed    1.66 sec
+      Start 10: shared-api-consumer
+10/31 Test #10: shared-api-consumer ..............   Passed    1.77 sec
+      Start 11: correction-accounting
+11/31 Test #11: correction-accounting ............   Passed    2.73 sec
+      Start 12: catalog-v2-contracts
+12/31 Test #12: catalog-v2-contracts .............   Passed    0.51 sec
+      Start 13: catalog-v2-corpus
+13/31 Test #13: catalog-v2-corpus ................   Passed   52.55 sec
+      Start 14: marketlab-event_kernel
+14/31 Test #14: marketlab-event_kernel ...........   Passed    0.07 sec
+      Start 15: marketlab-order_book
+15/31 Test #15: marketlab-order_book .............   Passed    0.38 sec
+      Start 16: marketlab-gateway
+16/31 Test #16: marketlab-gateway ................   Passed    4.05 sec
+      Start 17: marketlab-tcp_server
+17/31 Test #17: marketlab-tcp_server .............   Passed    2.45 sec
+      Start 18: marketlab-background_generator
+18/31 Test #18: marketlab-background_generator ...   Passed    4.26 sec
+      Start 19: marketlab-market_data
+19/31 Test #19: marketlab-market_data ............   Passed   14.46 sec
+      Start 20: marketlab-segment_engine
+20/31 Test #20: marketlab-segment_engine .........   Passed   10.09 sec
+      Start 21: marketlab-allocation
+21/31 Test #21: marketlab-allocation .............   Passed    6.70 sec
+      Start 22: marketlab-exchange
+22/31 Test #22: marketlab-exchange ...............   Passed   13.59 sec
+      Start 23: marketlab-broker
+23/31 Test #23: marketlab-broker .................   Passed    8.16 sec
+      Start 24: marketlab-faults
+24/31 Test #24: marketlab-faults .................   Passed   15.07 sec
+      Start 25: marketlab-public_feeds
+25/31 Test #25: marketlab-public_feeds ...........   Passed   19.97 sec
+      Start 26: marketlab-virtual_run
+26/31 Test #26: marketlab-virtual_run ............   Passed   49.05 sec
+      Start 27: marketlab-catalog_v2
+27/31 Test #27: marketlab-catalog_v2 .............   Passed   61.35 sec
+      Start 28: marketlab-native-v2-capture
+28/31 Test #28: marketlab-native-v2-capture ......   Passed    3.69 sec
+      Start 29: marketlab-native-live
+29/31 Test #29: marketlab-native-live ............   Passed   15.49 sec
+      Start 30: marketlab-cme-sbe
+30/31 Test #30: marketlab-cme-sbe ................   Passed    4.82 sec
+      Start 31: marketlab-mdp3-inspect
+31/31 Test #31: marketlab-mdp3-inspect ...........   Passed    0.14 sec
+
+100% tests passed, 0 tests failed out of 31
+
+Total Test time (real) = 429.49 sec

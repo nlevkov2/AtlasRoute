@@ -1,3 +1,6 @@
+// Deterministic per-level LAB allocation stages, expressed in native lot/bundle
+// quantities. TOP/LMM rights apply only to eligible participant slices; all stages
+// conserve source capacity and widen proportional arithmetic before rounding.
 #include "marketlab/allocation.hpp"
 
 #include <algorithm>
@@ -5,9 +8,12 @@
 
 namespace marketlab {
 
+// Allocate the displayed pool in policy order, preserving legal bundle quanta
+// and returning staged fills without changing any order or persistent entitlement.
 std::vector<Allocation> allocate(std::span<const AllocOrder> orders, AllocQty quantity,
                                  const AllocationProfile &p, AllocQty lot) {
-  if (lot <= 0 || quantity < 0 || p.fifo_share_pct > 100)
+  if (lot <= 0 || quantity < 0 || p.fifo_share_pct > 100 || p.top_min_lots < 0 ||
+      p.top_cap_lots < 0 || p.pro_rata_min_lots < 0 || p.pro_rata_threshold_lots < 0)
     throw std::invalid_argument("allocate: bad lot, quantity or FIFO share");
   std::vector<AllocQty> left(orders.size()); // per order, what it can still receive
   const auto quantum = [&](std::size_t i) { return orders[i].quantum ? orders[i].quantum : lot; };
@@ -37,9 +43,14 @@ std::vector<Allocation> allocate(std::span<const AllocOrder> orders, AllocQty qu
   // TOP: the side's TOP order at this level, if large enough, up to its remaining lifetime cap.
   if (p.top)
     for (std::size_t i = 0; i < orders.size(); ++i)
-      if (orders[i].top && orders[i].qty >= p.top_min_lots * lot) {
-        const AllocQty cap = std::max<AllocQty>(0, p.top_cap_lots * lot - orders[i].top_used);
-        give(i, std::min({q, left[i], cap}), AllocStage::Top);
+      if (orders[i].top &&
+          static_cast<__int128>(orders[i].qty) >= static_cast<__int128>(p.top_min_lots) * lot) {
+        const __int128 cap =
+            std::max<__int128>(0, static_cast<__int128>(p.top_cap_lots) * lot - orders[i].top_used);
+        give(i,
+             static_cast<AllocQty>(
+                 std::min({static_cast<__int128>(q), static_cast<__int128>(left[i]), cap})),
+             AllocStage::Top);
       }
 
   // LMM: every maker's entitlement is a share of the same stage quantity.
@@ -68,7 +79,10 @@ std::vector<Allocation> allocate(std::span<const AllocOrder> orders, AllocQty qu
   // FIFO share (K): ceil(pct * stage quantity), in whole lots.
   if (p.fifo_share_pct > 0 && q > 0) {
     const AllocQty lots = q / lot;
-    const AllocQty share = (lots * p.fifo_share_pct + 99) / 100 * lot;
+    // Widen before multiplying so capacity is independent of order count and
+    // no signed overflow can precede the final quantity-conserving bound.
+    const AllocQty share =
+        static_cast<AllocQty>((static_cast<__int128>(lots) * p.fifo_share_pct + 99) / 100) * lot;
     fifo(std::min(share, q), AllocStage::FifoShare);
   }
 
@@ -78,7 +92,8 @@ std::vector<Allocation> allocate(std::span<const AllocOrder> orders, AllocQty qu
     std::vector<std::size_t> eligible;
     __int128 total = 0;
     for (std::size_t i = 0; i < orders.size(); ++i)
-      if (left[i] > 0 && left[i] >= p.pro_rata_threshold_lots * lot) {
+      if (left[i] > 0 && static_cast<__int128>(left[i]) >=
+                             static_cast<__int128>(p.pro_rata_threshold_lots) * lot) {
         eligible.push_back(i);
         total += left[i];
       }
@@ -87,7 +102,7 @@ std::vector<Allocation> allocate(std::span<const AllocOrder> orders, AllocQty qu
       const auto provisional =
           static_cast<AllocQty>(static_cast<__int128>(stage_q) * left[i] / total);
       AllocQty n = std::min(provisional / quantum(i) * quantum(i), left[i]);
-      if (n < p.pro_rata_min_lots * lot)
+      if (static_cast<__int128>(n) < static_cast<__int128>(p.pro_rata_min_lots) * lot)
         n = 0;
       if (n == 0)
         zero_in_pro_rata.push_back(i);

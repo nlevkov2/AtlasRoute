@@ -1,0 +1,1 @@
+{"schema_version":"atlas-scenario/1","events":[{"time_ns":"0","type":"PLACE","ref":"a","instrument":"01000000000000000100000000000000","side":"BUY","price":"-70.00","quantity":"5","tif":"IOC","display":"3","lmm":"1"}]}

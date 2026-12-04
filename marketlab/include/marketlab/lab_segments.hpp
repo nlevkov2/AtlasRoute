@@ -1,3 +1,6 @@
+// LAB adapter for immutable catalog definitions, allocation policies and endpoint bindings.
+// Legacy algorithm-letter overrides remain confined to v1 runs; v2 selects exact
+// policy IDs and explicit instrument sets so duplicate T/K letters are unambiguous.
 #pragma once
 #include "marketlab/fund_market.hpp"
 #include "marketlab/gateway.hpp"
@@ -11,6 +14,11 @@
 #include <string_view>
 
 namespace marketlab {
+
+// Return this simulator binary's implemented, tested publisher selection. These
+// code-owned facts grant no engine decoder/service support and still require
+// exact audited source/layout artifacts and the selected publisher's test record.
+atlas::CompiledRunCapabilities publisher_capabilities();
 
 // Book-local instrument number: the counter half of a catalog InstrumentId. Throws
 // std::invalid_argument unless the ID was generated with the catalog's producer prefix 1.
@@ -28,6 +36,8 @@ struct NativeOptions {
   // Matching algorithm by local instrument ID, instead of the one the catalog assigns.
   std::map<std::uint32_t, atlas::MatchingAlgorithm> matching = {};
   bool reverse_ties = false; // sensitivity run: the opposite implied comparator order
+  std::map<std::uint32_t, atlas::MatchingPolicyId> matching_policies = {};
+  std::vector<atlas::InstrumentId> selected_instruments = {};
 };
 
 // Allocation stages of a catalog matching policy. LMM stages marked options_only are left out
@@ -46,11 +56,30 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
 
 // One segment: its matching engine and gateway. Not movable: the gateway references the engine.
 struct Segment {
+  // Construct one owner and explicitly compile selected v2 calendar-source recipes.
   Segment(GatewayConfig config, std::shared_ptr<const atlas::Catalog> catalog,
           std::shared_ptr<FuturesAccount> account, const NativeOptions &native = {})
       : engine(engine_instruments(*catalog, config.endpoint, native), native.depth,
                native.reverse_ties),
-        gateway(std::move(config), std::move(catalog), engine, std::move(account)) {}
+        // Resolve a selected gateway owner without creating a missing service.
+        gateway(std::move(config), catalog, engine, std::move(account)) {
+    if (catalog->definitions().contract_version == 2)
+      engine.before_commit = [this](std::uint32_t id, const OrderRequest &request,
+                                    const EngineResult &result) {
+        gateway.validate_match(id, request, result);
+      };
+    if (catalog->definitions().contract_version == 2 && native.depth > 0)
+      for (const auto &recipe : catalog->definitions().recipes)
+        if (recipe.direction == atlas::Composition::bf_from_calendars &&
+            recipe.side == atlas::Side::buy && engine.has(local_id(recipe.target))) {
+          const auto *target = catalog->find(recipe.target);
+          const auto *front = catalog->find(target->legs.front().instrument);
+          engine.add_calendar_recipe(
+              local_id(recipe.target), local_id(recipe.sources[0].instrument),
+              local_id(recipe.sources[1].instrument), reference_price(*catalog, *front),
+              recipe.allocation_policy.value());
+        }
+  }
   Segment(const Segment &) = delete;
   Segment &operator=(const Segment &) = delete;
 
@@ -61,6 +90,7 @@ struct Segment {
 // The identities messages bind to, as in scenarios/shared/market-snapshot.json: the CONFIGURATION
 // artifact of the shared bundle and the CATALOG artifact of the foundation bundle.
 atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle);
+// Read the immutable nested financial catalog byte identity.
 atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle);
 
 // The run's futures account with the manifest's authoritative cash, contract positions and limits;

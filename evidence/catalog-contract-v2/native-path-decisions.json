@@ -1,0 +1,51 @@
+[
+  {
+    "channel_id": 103,
+    "packet_sequence": "1",
+    "received_paths": [
+      "A",
+      "B"
+    ],
+    "requires_incremental_gap_recovery": false
+  },
+  {
+    "channel_id": 103,
+    "packet_sequence": "2",
+    "received_paths": [
+      "A",
+      "B"
+    ],
+    "requires_incremental_gap_recovery": false
+  },
+  {
+    "channel_id": 103,
+    "packet_sequence": "3",
+    "received_paths": [
+      "B"
+    ],
+    "requires_incremental_gap_recovery": false
+  },
+  {
+    "channel_id": 103,
+    "packet_sequence": "4",
+    "received_paths": [
+      "A"
+    ],
+    "requires_incremental_gap_recovery": false
+  },
+  {
+    "channel_id": 103,
+    "packet_sequence": "5",
+    "received_paths": [],
+    "requires_incremental_gap_recovery": true
+  },
+  {
+    "channel_id": 103,
+    "packet_sequence": "6",
+    "received_paths": [
+      "A",
+      "B"
+    ],
+    "requires_incremental_gap_recovery": false
+  }
+]

@@ -1,8 +1,13 @@
+// Orchestrate immutable LAB catalogs, selected markets and ordered scenario inputs.
+// V2 selection and effective policy IDs apply before definitions/opening; logical
+// scheduling never depends on UTC. Exact journal identities bind scenario/schema,
+// native layout and correction/cash policy without exposing future events to clients.
 #include "marketlab/exchange.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <set>
 #include <stdexcept>
 
 namespace marketlab {
@@ -13,6 +18,7 @@ namespace {
 constexpr SimTime kStep = 1'000'000; // 1 ms
 }
 
+// Bind one endpoint matcher, gateway and source LAB publisher to the same catalog.
 Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
                              const std::map<std::string, std::string> &definitions,
                              std::shared_ptr<FuturesAccount> account, const NativeOptions &native,
@@ -20,6 +26,7 @@ Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uin
     : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account), native),
       publisher(make_publisher(shared, id, segment.engine, definitions, fund)) {}
 
+// Bind the fund market and its independent cash-settling broker gateway.
 Exchange::Broker::Broker(const atlas::SharedContractBundle &shared,
                          const atlas::InstrumentSpec &spec, InstrumentRules rules,
                          FundMarket::FuturePrice price)
@@ -29,18 +36,44 @@ Exchange::Broker::Broker(const atlas::SharedContractBundle &shared,
       gateway(gateway_config(shared, endpoint), shared.foundation->catalog, fund,
               make_broker_account(shared)) {}
 
-void Exchange::Endpoint::publish() {
-  const Packets packets = publisher->publish();
+// Publish pending complete-event changes once after matching economics commit.
+void Exchange::Endpoint::publish(SimTime now) { deliver(publisher->publish(), now); }
+
+// Native conversion advances once per source event independently of delivery loss.
+void Exchange::Endpoint::deliver(const Packets &packets, SimTime now) {
   if (feed)
     feed(packets);
+  if (native) {
+    if (now < 0 || static_cast<std::uint64_t>(now) > UINT64_MAX - utc_origin)
+      throw std::overflow_error("NATIVE_TIME_OVERFLOW");
+    for (const auto &packet : packets) {
+      const auto converted = native->apply(packet, utc_origin + static_cast<std::uint64_t>(now));
+      if (native_feed)
+        native_feed(converted);
+    }
+  }
 }
 
+// Construct selected owners and immutable scenario settings before market opening.
 Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    const std::filesystem::path &bundle_file, std::uint64_t seed, bool background,
-                   std::optional<Scenario> scenario, bool gross_cap) {
+                   std::optional<Scenario> scenario, bool gross_cap,
+                   const atlas::CompiledRunCapabilities *compiled) {
+  version_two_ = bool(shared.configuration.v2);
+  if (version_two_)
+    kernel_capacity_ = shared.configuration.v2->limits.pending_kernel_events;
+  if (scenario)
+    native_options_ = scenario->native;
   const auto &catalog = *shared.foundation->catalog;
-  const auto definitions = load_definitions(
-      bundle_file.parent_path() / "foundation" / "catalog.json", catalog_hash(shared));
+  auto definitions = load_definitions(bundle_file.parent_path() / "foundation" / "catalog.json",
+                                      catalog_hash(shared));
+  if (version_two_ && scenario)
+    for (const auto &[instrument_id, policy] : scenario->native.matching_policies) {
+      const auto id = atlas::InstrumentId::generated(1, instrument_id).value().hex();
+      auto definition = Json::parse(definitions.at(id));
+      definition["matching_policy"] = policy.value();
+      definitions[id] = definition.dump();
+    }
   const auto &es = instrument(catalog, "LAB:ES:DEC26");
   const auto &cl1 = instrument(catalog, "LAB:CL:M01");
   const auto &cl2 = instrument(catalog, "LAB:CL:M02");
@@ -67,10 +100,63 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
         .value();
   };
   broker_ = std::make_unique<Broker>(shared, *fund, funds.front().rules, future_price);
-  for (const std::uint32_t id : {cl1.endpoint.value(), es.endpoint.value(), sr3.endpoint.value()})
+  std::set<std::uint32_t> selected_endpoints{cl1.endpoint.value(), es.endpoint.value(),
+                                             sr3.endpoint.value()};
+  if (version_two_) {
+    selected_endpoints.clear();
+    for (const auto &id : shared.configuration.v2->instruments) {
+      const auto *spec = catalog.find(id);
+      if (spec->endpoint.value() != broker)
+        selected_endpoints.insert(spec->endpoint.value());
+    }
+  }
+  for (const auto id : selected_endpoints)
     endpoints_.try_emplace(id, shared, id, definitions, account,
                            scenario ? scenario->native : NativeOptions{}, &broker_->fund);
+  if (version_two_)
+    for (auto &[id, endpoint] : endpoints_)
+      for (const auto instrument_id : endpoint.segment.engine.instruments())
+        endpoint.segment.engine.set_state(instrument_id, TradingState::unknown);
 
+  if (version_two_)
+    for (auto &[id, endpoint] : endpoints_) {
+      endpoint.segment.engine.admit_resting =
+          [this, id, limit = shared.configuration.v2->limits.resting_orders](std::size_t proposed) {
+            auto total = proposed + broker_->fund.book.resting_orders();
+            for (const auto &[other, market] : endpoints_)
+              if (other != id)
+                total += market.segment.engine.resting_orders();
+            if (total > limit)
+              throw EngineCapacityError("RESTING_ORDER_CAPACITY_EXCEEDED");
+          };
+    }
+  if (version_two_)
+    for (const auto &binding : shared.configuration.v2->native) {
+      const auto &v = *shared.configuration.v2;
+      if (std::find(v.publication_channels.begin(), v.publication_channels.end(),
+                    binding.incremental) == v.publication_channels.end())
+        continue;
+      if (!compiled || !compiled->simulator_publisher_tested ||
+          !compiled->native_publisher_tested || !v.native_audited || !v.publisher_tested ||
+          !v.native_utc_origin)
+        throw std::invalid_argument(
+            "PUBLISHER_CAPABILITY_UNAVAILABLE: audited native owner and UTC mapping required");
+      auto source = std::find_if(endpoints_.begin(), endpoints_.end(), [&](const auto &entry) {
+        return entry.second.publisher->cut().channel_id == binding.source.value();
+      });
+      if (source == endpoints_.end())
+        throw std::invalid_argument("CHANNEL_SELECTION: native source not running");
+      auto &endpoint = source->second;
+      endpoint.native = std::make_unique<CmePublisher>(
+          catalog, binding.source.value(),
+          CmePublisher::Options{binding.incremental.value(), binding.instruments,
+                                native_options_.matching_policies, native_options_.depth});
+      endpoint.utc_origin = *v.native_utc_origin;
+      endpoint.native_feed = [this, channel = binding.incremental.value()](const Packets &packets) {
+        native_packets(channel, packets);
+      };
+      native_bindings_.push_back(binding);
+    }
   GeneratorConfig settings;
   settings.seed = seed;
   if (scenario) {
@@ -91,9 +177,23 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    {"gross_cap", gross_cap},
                    {"scenario", scenario ? atlas::hash_hex(scenario->hash) : ""}}
                   .dump();
+  if (version_two_) {
+    auto identity = Json::parse(identity_);
+    identity["format"] = "marketlab-journal/2";
+    identity["effective_configuration_sha256"] =
+        atlas::hash_hex(shared.configuration.v2->effective_configuration_hash);
+    identity["correction_policy"] = shared.configuration.v2->correction_policy;
+    identity["correction_fee_policy"] = shared.configuration.v2->correction_fee_policy;
+    identity["futures_cash_policy"] = shared.configuration.v2->futures_cash_policy;
+    for (const auto &artifact : shared.artifacts)
+      if (artifact.role == "SCENARIO_SCHEMA" || artifact.role == "NATIVE_LAYOUT")
+        identity[artifact.role] = atlas::hash_hex(artifact.hash);
+    identity_ = identity.dump();
+  }
   if (!background)
     return;
-  settings.stream = random_stream(shared, "background").stream;
+  if (!version_two_)
+    settings.stream = random_stream(shared, "background").stream;
 
   // Background market anchored at the catalog reference prices. The CL months share the energy
   // group's common shock and the calendar spread follows its legs' factors. The SR3 months share
@@ -107,30 +207,45 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   };
   GeneratorInstrument spread = participant(cl12, 2);
   spread.legs = {{local_id(cl1.id), 1}, {local_id(cl2.id), -1}};
-  generator_.emplace(settings,
-                     std::vector{participant(es, 1), participant(cl1, 2), participant(cl2, 2),
-                                 participant(cl3, 2), spread, participant(sr3, 3),
-                                 participant(instrument(catalog, "LAB:SR3:M2"), 3),
-                                 participant(instrument(catalog, "LAB:SR3:M3"), 3),
-                                 participant(instrument(catalog, "LAB:SR3:M4"), 3)},
-                     [this](const GeneratorAction &a) {
-                       if (truth_)
-                         truth_(Json{{"type", "background"},
-                                     {"time_ns", std::to_string(a.time)},
-                                     {"instrument", a.instrument},
-                                     {"action", a.kind == GeneratorAction::Kind::Add      ? "ADD"
-                                                : a.kind == GeneratorAction::Kind::Cancel ? "CANCEL"
-                                                                                          : "TAKE"},
-                                     {"side", a.side == Side::Buy ? "BUY" : "SELL"},
-                                     {"price", std::to_string(a.price)},
-                                     {"quantity", std::to_string(a.qty)},
-                                     {"order", std::to_string(a.handle)},
-                                     {"filled", std::to_string(a.filled)}}
-                                    .dump());
-                       publish();
-                     });
+  std::vector<GeneratorInstrument> population{participant(es, 1),
+                                              participant(cl1, 2),
+                                              participant(cl2, 2),
+                                              participant(cl3, 2),
+                                              spread,
+                                              participant(sr3, 3),
+                                              participant(instrument(catalog, "LAB:SR3:M2"), 3),
+                                              participant(instrument(catalog, "LAB:SR3:M3"), 3),
+                                              participant(instrument(catalog, "LAB:SR3:M4"), 3)};
+  if (version_two_) {
+    population.clear();
+    for (const auto &[id, group] : scenario->background_instruments) {
+      const auto *spec = catalog.find(id);
+      auto member = participant(*spec, group);
+      for (const auto &leg : spec->legs)
+        member.legs.push_back(
+            {local_id(leg.instrument), static_cast<std::int32_t>(leg.signed_contract_ratio)});
+      population.push_back(std::move(member));
+    }
+  }
+  generator_.emplace(settings, std::move(population), [this](const GeneratorAction &a) {
+    if (truth_)
+      truth_(Json{{"type", "background"},
+                  {"time_ns", std::to_string(a.time)},
+                  {"instrument", a.instrument},
+                  {"action", a.kind == GeneratorAction::Kind::Add      ? "ADD"
+                             : a.kind == GeneratorAction::Kind::Cancel ? "CANCEL"
+                                                                       : "TAKE"},
+                  {"side", a.side == Side::Buy ? "BUY" : "SELL"},
+                  {"price", std::to_string(a.price)},
+                  {"quantity", std::to_string(a.qty)},
+                  {"order", std::to_string(a.handle)},
+                  {"filled", std::to_string(a.filled)}}
+                 .dump());
+    publish();
+  });
 }
 
+// Attach restricted simulator truth without exposing future inputs to public consumers.
 void Exchange::truth(std::function<void(const std::string &)> sink) {
   truth_ = std::move(sink);
   for (auto &[id, e] : endpoints_)
@@ -160,6 +275,7 @@ void Exchange::truth(std::function<void(const std::string &)> sink) {
     };
 }
 
+// Stop new admission and terminate working orders at one ordered boundary.
 void Exchange::seal(SimTime now) {
   at(now);
   sealed_ = true;
@@ -174,33 +290,41 @@ void Exchange::seal(SimTime now) {
   publish();
 }
 
+// Set the current logical owner time for every subsequent event publication.
 void Exchange::at(SimTime now) {
+  logical_time_ = now;
   for (auto &[id, e] : endpoints_)
     e.publisher->time(now);
 }
 
+// Publish pending complete-event changes once after matching economics commit.
 void Exchange::publish() {
   for (auto &[id, e] : endpoints_)
-    e.publish();
+    e.publish(logical_time_);
 }
 
+// Commit definitions, trading states and opening liquidity before scripted input.
 void Exchange::open(SimTime now) {
   at(now);
   for (auto &[id, e] : endpoints_) {
+    if (version_two_)
+      for (const auto instrument_id : e.segment.engine.instruments())
+        e.segment.engine.set_state(instrument_id, TradingState::open);
     const Packets packets = e.publisher->open();
-    if (e.feed)
-      e.feed(packets);
+    e.deliver(packets, now);
   }
   if (generator_)
     generator_->initialize(now);
 }
 
+// Resolve a selected gateway owner without creating a missing service.
 Gateway &Exchange::gateway(std::uint32_t id) {
   if (id == broker_->endpoint)
     return broker_->gateway;
   return endpoints_.at(id).segment.gateway;
 }
 
+// Reconcile broker working orders after authoritative fund liquidity or state changes.
 void Exchange::settle_broker(SimTime now) {
   Frames out = broker_->gateway.on_market(now); // private first, then the public change it made
   for (auto &f : committed(broker_->endpoint))
@@ -209,18 +333,23 @@ void Exchange::settle_broker(SimTime now) {
     on_reports(broker_->endpoint, std::move(out));
 }
 
+// Publish an applied gateway event before issuing its per-format private fences.
 Frames Exchange::committed(std::uint32_t id) {
   Endpoint &e = endpoints_.at(id == broker_->endpoint ? broker_->channel : id);
   Gateway &gateway = this->gateway(id);
+  logical_time_ = gateway.now();
   e.publisher->time(gateway.now());
   const Packets packets = e.publisher->publish(); // first, so the fence names an existing event
   gateway.published(atlas::wire::StageCode::m0_value, e.publisher->cut());
-  if (e.feed)
-    e.feed(packets);
+  e.deliver(packets, gateway.now());
   gateway.published(atlas::wire::StageCode::m1_value, e.publisher->cut());
-  return gateway.fence(e.publisher->cut());
+  std::vector<atlas::wire::ChannelCut> cuts{e.publisher->cut()};
+  if (e.native)
+    cuts.push_back(e.native->cut());
+  return gateway.fence(cuts);
 }
 
+// Apply one deterministic background step and commit resulting visible changes.
 void Exchange::step(SimTime now) {
   at(now);
   if (!generator_)
@@ -231,6 +360,7 @@ void Exchange::step(SimTime now) {
     settle_broker(now);
 }
 
+// Apply one validated array-index event without omitting invalid runtime outcomes.
 void Exchange::scripted(std::uint32_t index, SimTime now) {
   at(now);
   const ScenarioEvent &s = script_.at(index);
@@ -284,6 +414,7 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
   publish();
 }
 
+// Schedule the next background step on the same single-owner event kernel.
 void Exchange::schedule_step(LiveKernel &kernel, SimTime due) {
   kernel.at(due, InputKind::Step, 0, [this, &kernel](auto, SimTime now, SimTime) {
     if (sealed_)
@@ -294,13 +425,16 @@ void Exchange::schedule_step(LiveKernel &kernel, SimTime due) {
   });
 }
 
+// Begin owner admission before sockets can introduce external inputs.
 void Exchange::start(LiveKernel &kernel, LiveKernel::Clock clock) {
   kernel.admit(InputKind::Open, 0, {},
                [this, &kernel, clock = std::move(clock)](auto, SimTime now, SimTime) {
                  open(now);
                  // Building the opening book takes real time; the market opens when it is complete.
                  const SimTime opened = std::max(now, clock());
-                 for (std::uint32_t k = 0; k < script_.size(); ++k)
+                 for (std::uint32_t k = 0; k < script_.size(); ++k) {
+                   if (script_[k].time > INT64_MAX - opened)
+                     throw KernelError("SCENARIO_DEADLINE_OVERFLOW");
                    kernel.at(opened + script_[k].time, InputKind::Scenario, k,
                              [this, k](auto, SimTime at, SimTime) {
                                if (sealed_)
@@ -308,12 +442,14 @@ void Exchange::start(LiveKernel &kernel, LiveKernel::Clock clock) {
                                scripted(k, at);
                                return true;
                              });
+                 }
                  if (generator_)
                    schedule_step(kernel, opened + kStep);
                  return true;
                });
 }
 
+// Apply the original journal owner order without replaying physical transport side effects.
 void Exchange::replay(const JournalEntry &e) {
   switch (e.kind) {
   case InputKind::Open:
@@ -334,9 +470,14 @@ void Exchange::replay(const JournalEntry &e) {
     return scripted(e.source, e.effective);
   case InputKind::Seal:
     return seal(e.effective);
+  case InputKind::NativeDefinition:
+    return native_loop(e.source, true, e.effective);
+  case InputKind::NativeSnapshot:
+    return native_loop(e.source, false, e.effective);
   }
 }
 
+// Return canonical per-endpoint output digests for deterministic replay comparison.
 std::string Exchange::digests() const {
   Json out = Json::object();
   for (const auto &[id, e] : endpoints_)
@@ -344,7 +485,42 @@ std::string Exchange::digests() const {
                                {"market_data", atlas::hash_hex({e.publisher->output_digest()})}};
   out[std::to_string(broker_->endpoint)] = {
       {"reports", atlas::hash_hex({broker_->gateway.output_digest()})}};
+  if (!native_digests_.empty()) {
+    out["native"] = Json::object();
+    for (const auto &[channel, digest] : native_digests_)
+      out["native"][std::to_string(channel)] = atlas::hash_hex({digest});
+  }
   return out.dump();
+}
+
+// Hash canonical native output before physical A/B faults, preserving stream domains.
+void Exchange::native_packets(std::uint32_t channel, const Packets &packets) {
+  for (const auto &packet : packets) {
+    auto &digest = native_digests_[channel];
+    std::string bytes(reinterpret_cast<const char *>(digest.data()), digest.size());
+    bytes.append(reinterpret_cast<const char *>(packet.data()), packet.size());
+    digest = atlas::sha256(bytes).bytes;
+  }
+  if (on_native)
+    on_native(channel, packets);
+}
+
+// Auxiliary loop inputs have distinct journal tags and never change financial state.
+void Exchange::native_loop(std::uint32_t incremental, bool definitions, SimTime now) {
+  const auto binding =
+      std::find_if(native_bindings_.begin(), native_bindings_.end(),
+                   [&](const auto &item) { return item.incremental.value() == incremental; });
+  if (binding == native_bindings_.end())
+    throw std::invalid_argument("CHANNEL_SELECTION: native loop not selected");
+  auto source = std::find_if(endpoints_.begin(), endpoints_.end(), [&](const auto &entry) {
+    return entry.second.publisher->cut().channel_id == binding->source.value();
+  });
+  auto &endpoint = source->second;
+  if (now < 0 || static_cast<std::uint64_t>(now) > UINT64_MAX - endpoint.utc_origin)
+    throw std::overflow_error("NATIVE_TIME_OVERFLOW");
+  const auto utc = endpoint.utc_origin + static_cast<std::uint64_t>(now);
+  native_packets(definitions ? binding->definition.value() : binding->snapshot.value(),
+                 definitions ? endpoint.native->definitions(utc) : endpoint.native->snapshot(utc));
 }
 
 } // namespace marketlab

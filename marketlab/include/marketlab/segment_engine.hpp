@@ -1,9 +1,14 @@
+// Multi-book LAB matching, implied route compilation and prospective transactions.
+// Scratch execution preserves source ownership and complete-event publication until
+// the gateway validates all financial prices, postings and serialized groups.
 #pragma once
 #include "marketlab/order_book.hpp"
 
 #include <atlas/core/catalog.hpp>
 
+#include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -32,6 +37,10 @@ struct EngineInstrument {
   std::uint32_t rank = 0;  // strategy rank in the implied source comparator, lower first
   std::int64_t unit = 1;   // worth of one price unit, where books on a segment differ in scale
   bool split = false;      // off-tick fills of a leg implied from this strategy use two ticks
+  bool round_out_improvement =
+      false; // v2 SP OUT improves the source strategy when the target rounds
+  bool enforce_makers = false;
+  std::vector<std::uint16_t> lmm_ids = {};
 };
 
 // One legal implied bundle delivering `quantum` target lots. sign +1: the aggressor buying the
@@ -53,12 +62,14 @@ struct Recipe {
     int sign;
     Qty quantity;
     std::vector<Term> price;
+    atlas::Rational constant{}; // numerator-independent frozen anchor in this leg's book units
   };
   std::vector<Source> sources; // sorted by slot, each slot once
   std::int64_t denominator = 1;
   Qty quantum = 1;
   unsigned depth = 1;
   std::vector<Part> parts;
+  std::uint32_t allocation_policy = 0;
 };
 
 // What the aggressor received of one outright in an implied execution, at that source's economics.
@@ -75,6 +86,7 @@ struct Execution { // one aggressor execution
   std::size_t recipe;        // index into recipes(target) when implied
   atlas::Rational exact{};   // target quote the sources actually give, in scaled price units
   std::vector<LegFill> legs; // implied strategies, and outrights split over adjacent ticks
+  std::uint32_t allocation_policy = 0;
 };
 
 struct RestingFill {
@@ -91,6 +103,7 @@ struct EngineResult {
   Qty cancelled = 0;
   std::vector<Execution> executions;      // aggressor side, in execution order
   std::vector<RestingFill> resting_fills; // every resting order consumed, any book
+  // Report structural matching admission without implying a complete economic fill.
   bool accepted() const { return reject == RejectReason::None; }
 };
 
@@ -138,16 +151,40 @@ public:
   // `reverse_ties`: the opposite implied comparator order, to measure how much that choice matters.
   explicit SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth = 1,
                          bool reverse_ties = false);
+  // Prevent copying an owner whose transports, accounts or iterators have stable identity.
   SegmentEngine(const SegmentEngine &) = delete;
+  // Prevent copying an owner whose transports, accounts or iterators have stable identity.
   SegmentEngine &operator=(const SegmentEngine &) = delete;
 
+  // Test selected book ownership without silently constructing an unsupported market.
   bool has(std::uint32_t instrument) const;
+  // Resolve a selected book whose stable address is retained by publishers.
   OrderBook &book(std::uint32_t instrument);
+  // Resolve a selected book whose stable address is retained by publishers.
   const OrderBook &book(std::uint32_t instrument) const;
+  // Read the immutable ordered resource recipes compiled for this target.
   const std::vector<Recipe> &recipes(std::uint32_t instrument) const;
+  // Return the selected instrument IDs in deterministic owner order.
   std::vector<std::uint32_t> instruments() const;
 
+  // Count owned resting orders across this endpoint for aggregate admission.
+  std::size_t resting_orders() const;
+  // Validate a proposed resting count before installing any source/target book.
+  std::function<void(std::size_t)> admit_resting;
+  // Validate a complete staged synthetic-participant match before installing its books.
+  std::function<void(std::uint32_t, const OrderRequest &, const EngineResult &)> before_commit;
+  // Submit one order, using the configured precommit financial validator when present.
   EngineResult submit(std::uint32_t instrument, const OrderRequest &request);
+  // Execute on independent resting nodes; the live owner changes only after install().
+  std::pair<std::unique_ptr<SegmentEngine>, EngineResult>
+  // Return isolated prospective books and execution facts for precommit validation.
+  stage_submit(std::uint32_t instrument, const OrderRequest &request) const;
+  // Install a validated scratch result, preserving every publisher's book address.
+  void install(SegmentEngine &&staged);
+  // Compile the explicit depth-one BF from two directly resting calendar books.
+  void add_calendar_recipe(std::uint32_t target, std::uint32_t first, std::uint32_t second,
+                           Price frozen_front, std::uint32_t allocation_policy = 0);
+  // Remove a live resting remainder; filled/terminal lost races remain no-ops.
   std::optional<Qty> cancel(OrderHandle handle); // any book on the segment
 
   // Instruments start OPEN. Only OPEN instruments match, as a target or as an implied source.
@@ -158,6 +195,7 @@ public:
   // their price, so the improvement is its own. It repeats until the best level has nothing left to
   // trade.
   TradingState state(std::uint32_t instrument) const;
+  // Apply a normalized state transition and perform the declared reopen uncrossing.
   void set_state(std::uint32_t instrument, TradingState state);
 
   // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
@@ -174,6 +212,9 @@ public:
   const std::vector<std::int64_t> &exposure(std::uint32_t instrument) const;
 
 private:
+  struct CloneTag {};
+  // Clone compiled routes without reinterpreting configuration or sharing resting nodes.
+  SegmentEngine(CloneTag, const SegmentEngine &other) : slots_(other.slots_) {}
   struct Slot {
     EngineInstrument spec;
     std::vector<std::int64_t> exposure;
@@ -194,27 +235,37 @@ private:
     Qty repeat; // bundles available at exactly these prices
   };
 
+  // Resolve one selected book owner or reject an unsupported instrument.
   std::size_t slot_of(std::uint32_t instrument) const;
+  // Compile the complete admitted first-depth recipe universe without search truncation.
   void compile_depth_one();
+  // Compose bounded second-depth recipes without cyclic/shared-resource routes.
   void compile_depth_two();
+  // Prove compiled resource ownership and apply the declared deterministic comparator.
   void check_and_order(std::size_t target, const std::vector<std::size_t> &outrights);
+  // Inspect the best available recipe price without consuming source resources.
   std::optional<Quote> best_quote(std::size_t target, Side aggressor, Qty qty,
                                   bool direct = true) const;
+  // Resolve crossed resting interest through the declared reopen policy.
   void uncross(std::size_t target);
   // `take(slot, resting side, need, slices)` fills the slices and returns the best level's whole
   // quantity, or 0 when `need` lots are not there.
   template <class Take>
   bool price_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
                     Bundle &out) const;
+  // Prove a complete legal source bundle exists before any source depletion.
   bool book_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Bundle &out) const;
 
   // Execute whole bundles of one recipe, at most `lots` target lots, at the books' current prices;
   // `once` stops when those prices change. Returns the target lots filled.
   struct Transaction;
+  // Deplete one previously proven complete bundle and retain exact source economics.
   Qty execute(std::size_t target, std::size_t recipe, Side aggressor, Qty lots, Transaction &tx,
               bool once = false);
+  // Apply direct price-level allocation and append conserved native execution facts.
   Qty execute_direct(std::size_t target, Side aggressor, const std::vector<Fill> &fills,
                      Transaction &tx);
+  // Allocate a same-price direct/implied pool without double-consuming shared origins.
   Qty execute_pool(std::size_t target, Side aggressor, Price price, Qty left, Transaction &tx);
 
   std::vector<Slot> slots_;

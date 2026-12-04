@@ -1,7 +1,11 @@
+// Simulator adapters for legacy and manifest-bound shared scenarios. Owned shared
+// events are converted only after strict admission; no JSON/parser-owned references
+// survive. V2 defaults and future events remain restricted configuration/truth.
 #pragma once
 #include "marketlab/background_generator.hpp"
 #include "marketlab/lab_segments.hpp"
 
+#include <atlas/contracts/scenario.hpp>
 #include <atlas/core/catalog.hpp>
 #include <atlas/core/config.hpp>
 
@@ -67,8 +71,12 @@ struct Scenario {
   PublicFeedProfile feeds;
   GeneratorConfig generator;
   std::vector<ScenarioEvent> events; // file order, which breaks time ties
+  std::vector<std::pair<atlas::InstrumentId, std::uint32_t>> background_instruments;
 };
 
+// Convert a manifest-bound shared scenario using only the selected compiled capabilities.
+Scenario load_shared_scenario(const std::filesystem::path &file,
+                              const atlas::SharedContractBundle &bundle, bool live_transport);
 // Strict: unknown or missing keys, unknown instruments, illegal prices and quantities, reused order
 // names and cancels without an earlier place all throw std::runtime_error naming the event.
 Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &catalog);

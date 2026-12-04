@@ -1,0 +1,9 @@
+[0/2] Re-checking globbed directories...
+[1/9] Scanning /workspace/core/src/execution/correction_accounting.cpp for CXX dependencies
+[2/9] Generating CXX dyndep file CMakeFiles/atlas_execution.dir/CXX.dd
+[3/9] Scanning /workspace/tests/contracts/correction_accounting.cpp for CXX dependencies
+[4/9] Generating CXX dyndep file CMakeFiles/correction-accounting-tests.dir/CXX.dd
+[5/9] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/correction_accounting.cpp.o
+[6/9] Linking CXX static library libatlas_execution.a
+[7/9] Building CXX object CMakeFiles/correction-accounting-tests.dir/tests/contracts/correction_accounting.cpp.o
+[8/9] Linking CXX executable correction-accounting-tests

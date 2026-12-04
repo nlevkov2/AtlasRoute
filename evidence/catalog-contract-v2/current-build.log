@@ -1,0 +1,13 @@
+[0/2] Re-checking globbed directories...
+[1/13] Scanning /workspace/core/src/execution/correction_accounting.cpp for CXX dependencies
+[2/13] Generating CXX dyndep file CMakeFiles/atlas_execution.dir/CXX.dd
+[3/13] Scanning /workspace/tests/contracts/correction_accounting.cpp for CXX dependencies
+[4/13] Scanning /workspace/marketlab/tests/catalog_v2_test.cpp for CXX dependencies
+[5/13] Generating CXX dyndep file CMakeFiles/correction-accounting-tests.dir/CXX.dd
+[6/13] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[7/13] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/correction_accounting.cpp.o
+[8/13] Linking CXX static library libatlas_execution.a
+[9/13] Building CXX object CMakeFiles/correction-accounting-tests.dir/tests/contracts/correction_accounting.cpp.o
+[10/13] Linking CXX executable correction-accounting-tests
+[11/13] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+[12/13] Linking CXX executable marketlab/catalog_v2_test

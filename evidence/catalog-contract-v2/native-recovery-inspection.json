@@ -1,0 +1,16 @@
+{
+  "result": "PASS",
+  "source": "actual production native UDP/ALRC captures",
+  "sbe_alrc_cut": 4,
+  "opening_snapshot_cut": 3,
+  "buffered_successor_packets": 1,
+  "refusals": [
+    "MISSING_SNAPSHOT_REPORT",
+    "MISSING_DEFINITION",
+    "EPOCH_MISMATCH",
+    "BUFFER_OVERFLOW",
+    "MISSING_INCREMENTAL_PACKET",
+    "MISSING_INSTRUMENT_REPORT"
+  ],
+  "engine_native_consumption": false
+}

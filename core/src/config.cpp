@@ -1,7 +1,10 @@
 // Strict JSON-only startup loading, schema enforcement, typed conversion and bundle
 // hashing. Parsing is cold, bounded and atomic. The compiled schema hash prevents an
 // input bundle from replacing its validator with a weaker schema under the same version.
+// V2 shape dispatch requires an explicit v2: namespace and trusted embedded rules.
 #include <algorithm>
+#include <atlas/contracts/native.hpp>
+#include <atlas/contracts/scenario.hpp>
 #include <atlas/core/config.hpp>
 #include <chrono>
 #include <fstream>
@@ -485,6 +488,9 @@ QuotePolicy quote(const Json &j) {
 InstrumentSpec instrument(const Json &j) {
   InstrumentSpec v;
   v.id = id<InstrumentId>(j.at("id"));
+  if (j.contains("lmm_ids"))
+    for (const auto &maker : j.at("lmm_ids"))
+      v.lmm_ids.push_back(maker.get<std::uint16_t>());
   v.name_space = en<InstrumentNamespace>(j.at("namespace"));
   v.source_identifier = j.at("source_identifier");
   v.aliases = strings(j.at("aliases"));
@@ -765,6 +771,25 @@ CatalogData catalog(const std::map<std::string, Json> &files) {
   d.volumes = vector(files.at("VOLUME_PROFILES").at("volumes"), [](const auto &v) {
     return VolumeProfile{v.at("id"), rationals(v.at("bins")), rat(v.at("prior_weight"))};
   });
+  d.contract_version = j.at("schema_version") == "atlas-contracts/2.0.0" ? 2U : 1U;
+  if (d.contract_version == 2) {
+    for (std::size_t k = 0; k < d.allocations.size(); ++k) {
+      const auto &a = j.at("allocations").at(k);
+      const std::map<std::string, LegPriceRule> modes = {
+          {"EXISTING_TAG_RULE", LegPriceRule::existing_tag_rule},
+          {"EQUAL_SHIFT_FROZEN", LegPriceRule::equal_shift_frozen},
+          {"ANCHOR_ALL_BUT_LAST_FROZEN", LegPriceRule::anchor_all_but_last_frozen},
+          {"PRESERVE_SOURCE_ECONOMICS", LegPriceRule::preserve_source_economics},
+          {"JOINT_CALENDAR_SOURCE_ECONOMICS", LegPriceRule::joint_calendar_source_economics}};
+      d.allocations[k].leg_price_rule = modes.at(a.at("leg_price_rule"));
+      d.allocations[k].allow_private_off_tick = a.at("allow_private_off_tick");
+    }
+    for (std::size_t k = 0; k < d.recipes.size(); ++k)
+      d.recipes[k].publication_policy =
+          files.at("RULES").at("recipes").at(k).at("publication_policy") == "STRATEGIES_ONLY"
+              ? PublicationPolicy::strategies_only
+              : PublicationPolicy::native_and_required_leg_trades;
+  }
   return d;
 }
 // Decode an independently sequenced endpoint's immutable identity and explicit protocol.
@@ -960,10 +985,76 @@ RunManifest manifest(const Json &j) {
                registries<ProducerId>(c.at("expected_health")),
                c.at("failure_policy")};
   v.secret_references = strings(j.at("secret_references"));
+  if (j.at("schema_version") == "atlas-contracts/2.0.0") {
+    auto data = std::make_shared<contracts::V2RunConfiguration>();
+    const auto &selection = j.at("selection");
+    data->instruments =
+        vector(selection.at("instrument_ids"), [](const auto &x) { return id<InstrumentId>(x); });
+    data->profiles = registries<ProfileId>(selection.at("profile_ids"));
+    data->publication_channels = registries<ChannelId>(selection.at("publication_channel_ids"));
+    data->engine_channels = registries<ChannelId>(selection.at("engine_channel_ids"));
+    data->correction_policy = j.at("correction_policy");
+    data->correction_fee_policy = j.at("correction_fee_policy");
+    data->futures_cash_policy = j.at("futures_cash_policy");
+    const auto &binding = j.at("scenario_binding");
+    data->source_clock_id = binding.at("source_clock_id");
+    data->effective_configuration_hash =
+        numeric(parse_hash(binding.at("effective_configuration_sha256").get<std::string>()),
+                "/scenario_binding/effective_configuration_sha256");
+    const auto &limits = binding.at("limits");
+#define ATLAS_V2_COUNT(field) data->limits.field = limits.at(#field).get<std::uint32_t>()
+#define ATLAS_V2_BYTES(field)                                                                      \
+  data->limits.field = counter(limits.at(#field), "/scenario_binding/limits/" #field)
+    ATLAS_V2_COUNT(event_count);
+    ATLAS_V2_COUNT(event_payload_bytes);
+    ATLAS_V2_COUNT(order_refs);
+    ATLAS_V2_COUNT(json_depth);
+    ATLAS_V2_COUNT(report_fault_count);
+    ATLAS_V2_COUNT(pending_kernel_events);
+    ATLAS_V2_COUNT(resting_orders);
+    ATLAS_V2_COUNT(pending_feed_packets);
+    ATLAS_V2_BYTES(file_bytes);
+    ATLAS_V2_BYTES(horizon_ns);
+    ATLAS_V2_BYTES(max_delay_ns);
+    ATLAS_V2_BYTES(max_jitter_ns);
+    ATLAS_V2_BYTES(max_outage_ns);
+    ATLAS_V2_BYTES(max_stall_ns);
+    ATLAS_V2_BYTES(pending_feed_bytes);
+#undef ATLAS_V2_COUNT
+#undef ATLAS_V2_BYTES
+    for (const auto &channel : j.at("channels")) {
+      if (!channel.contains("native"))
+        continue;
+      const auto &n = channel.at("native");
+      data->native.push_back(
+          {reg<ChannelId>(channel.at("id")), reg<ChannelId>(n.at("definition_channel_id")),
+           reg<ChannelId>(n.at("snapshot_channel_id")), reg<ChannelId>(n.at("source_channel_id")),
+           n.at("layout_id"),
+           numeric(parse_hash(n.at("layout_sha256").get<std::string>()),
+                   "/channels/native/layout_sha256"),
+           vector(n.at("instrument_ids"), [](const auto &x) { return id<InstrumentId>(x); }),
+           endpoint(n.at("definition_a")), endpoint(n.at("definition_b")),
+           endpoint(n.at("snapshot_a")), endpoint(n.at("snapshot_b")),
+           counter(n.at("definition_interval_ns")), counter(n.at("snapshot_interval_ns")),
+           n.at("max_datagram_bytes")});
+    }
+    const auto layout_hash =
+        data->native.empty() ? sha256("LAB-only registry") : data->native.front().layout_hash;
+    auto resolved = contracts::resolve_channel_streams(v.channels, data->native, layout_hash);
+    if (!resolved)
+      throw Invalid{resolved.error()};
+    data->channels = resolved.value();
+    v.v2 = data;
+  }
   return v;
 }
 // Validate topology uniqueness, isolated segment/session domains, PRNG assignments and secrets.
 void validate_configuration(const RunManifest &v, const Catalog &catalog) {
+  if (v.v2) {
+    auto selected = contracts::validate_v2_selection(v, catalog);
+    if (!selected)
+      throw Invalid{selected.error()};
+  }
   std::set<SegmentId> segments;
   std::set<EndpointId> endpoints;
   std::set<SessionId> sessions;
@@ -1121,13 +1212,123 @@ std::map<std::string, std::string> artifacts(const Json &descriptor,
   return bytes;
 }
 // Find the trusted schema and verify it against the version compiled into this loader.
-Json trusted_schema(const std::map<std::string, std::string> &bytes) {
+Json trusted_schema(const std::map<std::string, std::string> &bytes, bool v2 = false) {
   if (!bytes.contains("CONFIG_SCHEMA"))
     fail("MISSING_ARTIFACT", "/artifacts/CONFIG_SCHEMA", "foundation schema required");
   const auto &content = bytes.at("CONFIG_SCHEMA");
-  if (hash_hex(sha256(content)) != ATLAS_SCHEMA_HASH)
+  if (hash_hex(sha256(content)) != (v2 ? ATLAS_SCHEMA_V2_HASH : ATLAS_SCHEMA_HASH))
     fail("SCHEMA_IDENTITY", "/artifacts/CONFIG_SCHEMA", "schema differs from compiled baseline");
   return parse(content, "/schema");
+}
+// Verify v2 native manifest metadata against the retained pinned byte descriptor.
+// Acquisition is necessary for audit promotion; declaration alone grants no binary capability.
+void validate_native_artifacts(const std::map<std::string, std::string> &bytes,
+                               const RunManifest &run) {
+  for (const auto *role :
+       {"SHARED_SCHEMA", "NATIVE_LAYOUT", "NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
+    if (!bytes.contains(role))
+      fail("MISSING_ARTIFACT", std::string("/artifacts/") + role, "v2 immutable artifact required");
+  const std::string trusted =
+#include "shared_v2_schema.inc"
+      ;
+  if (bytes.at("SHARED_SCHEMA") != trusted + "\n")
+    fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA", "untrusted v2 schema");
+  if (hash_hex(sha256(bytes.at("SCENARIO_SCHEMA"))) != ATLAS_SCENARIO_SCHEMA_HASH)
+    fail("SCHEMA_IDENTITY", "/artifacts/SCENARIO_SCHEMA", "untrusted shared scenario schema");
+  const auto &descriptor_bytes = bytes.at("NATIVE_BYTE_LAYOUT");
+  if (hash_hex(sha256(descriptor_bytes)) !=
+      "7e5b4c7607c3f3f830e6070209463fe7bffaf055311e2f1605e7134fe19f0eff")
+    fail("SCHEMA_IDENTITY", "/artifacts/NATIVE_BYTE_LAYOUT",
+         "descriptor is not the pinned reviewed input");
+  const auto descriptor = parse(descriptor_bytes, "/NATIVE_BYTE_LAYOUT");
+  auto validated = validate_shared_json("v2:NativeLayout", bytes.at("NATIVE_LAYOUT"));
+  if (!validated)
+    throw Invalid{validated.error()};
+  const auto layout = parse(validated.value(), "/NATIVE_LAYOUT");
+  if (layout.at("byte_layout").at("sha256") != hash_hex(sha256(descriptor_bytes)) ||
+      layout.at("byte_layout").at("length") != std::to_string(descriptor_bytes.size()))
+    fail("HASH_MISMATCH", "/NATIVE_LAYOUT/byte_layout", "descriptor binding mismatch");
+  if (layout.at("source").at("sha256") != descriptor.at("source").at("sha256") ||
+      layout.at("source").at("length") !=
+          std::to_string(descriptor.at("source").at("length").get<std::uint64_t>()))
+    fail("HASH_MISMATCH", "/NATIVE_LAYOUT/source",
+         "recorded source identity differs from pinned descriptor");
+  if (layout.at("audited").get<bool>() ||
+      layout.at("source").at("retrieval_status") != "NOT_ACQUIRED" ||
+      layout.at("publisher").at("state") == "TESTED") {
+    if (!bytes.contains("NATIVE_SCHEMA_SOURCE") ||
+        sha256(bytes.at("NATIVE_SCHEMA_SOURCE")) !=
+            numeric(parse_hash(layout.at("source").at("sha256").get<std::string>()),
+                    "/NATIVE_LAYOUT/source/sha256") ||
+        std::to_string(bytes.at("NATIVE_SCHEMA_SOURCE").size()) !=
+            layout.at("source").at("length").get<std::string>())
+      fail("NATIVE_SOURCE_UNVERIFIED", "/NATIVE_LAYOUT/source",
+           "verified retained XML required before promotion");
+  }
+  std::set<unsigned> templates;
+  for (const auto &entry : layout.at("layouts")) {
+    const auto template_id = entry.at("template_id").get<unsigned>();
+    if (!templates.insert(template_id).second)
+      fail("DUPLICATE_ID", "/NATIVE_LAYOUT/layouts", "duplicate template");
+    const auto &pinned = descriptor.at("messages").at(std::to_string(template_id));
+    if (entry.at("block_length") != pinned.at("block_length") ||
+        entry.at("groups").size() != pinned.at("groups").size())
+      fail("NATIVE_LAYOUT_MISMATCH", "/NATIVE_LAYOUT/layouts", "root/group layout differs");
+    const auto fields = [&](const Json &actual, const Json &source, const std::string &path) {
+      if (actual.size() != source.size())
+        fail("NATIVE_LAYOUT_MISMATCH", path, "field inventory differs");
+      for (std::size_t n = 0; n < source.size(); ++n) {
+        const auto &a = actual.at(n);
+        const auto &b = source.at(n);
+        if (a.at("name") != b.at("name") || a.at("offset") != b.at("offset") ||
+            a.at("primitive") != b.at("type") || a.at("length") != b.at("length") ||
+            a.contains("null") != b.contains("null") ||
+            a.contains("exponent") != b.contains("exponent") ||
+            (a.contains("null") && a.at("null") != b.at("null").dump()) ||
+            (a.contains("exponent") && a.at("exponent") != b.at("exponent")))
+          fail("NATIVE_LAYOUT_MISMATCH", path + "/" + std::to_string(n),
+               "field offset/type/width/null/exponent differs");
+      }
+    };
+    const auto coverage = [&](const Json &fields_value, const Json &padding, std::size_t block) {
+      std::vector<bool> occupied(block, false);
+      const std::map<std::string, std::size_t> widths = {
+          {"char", 1},  {"int8", 1},   {"uint8", 1}, {"int16", 2}, {"uint16", 2},
+          {"int32", 4}, {"uint32", 4}, {"int64", 8}, {"uint64", 8}};
+      const auto mark = [&](std::size_t offset, std::size_t length) {
+        if (offset > block || length > block - offset)
+          fail("NATIVE_LAYOUT_MISMATCH", "/NATIVE_LAYOUT/layouts/padding",
+               "field/padding exceeds block");
+        for (std::size_t n = offset; n < offset + length; ++n) {
+          if (occupied[n])
+            fail("NATIVE_LAYOUT_MISMATCH", "/NATIVE_LAYOUT/layouts/padding", "overlapping bytes");
+          occupied[n] = true;
+        }
+      };
+      for (const auto &field : fields_value)
+        mark(field.at("offset").get<std::size_t>(),
+             widths.at(field.at("primitive")) * field.at("length").get<std::size_t>());
+      for (const auto &interval : padding)
+        mark(interval.at("offset").get<std::size_t>(), interval.at("length").get<std::size_t>());
+      if (std::find(occupied.begin(), occupied.end(), false) != occupied.end())
+        fail("NATIVE_LAYOUT_MISMATCH", "/NATIVE_LAYOUT/layouts/padding", "unaccounted bytes");
+    };
+    fields(entry.at("fields"), pinned.at("fields"), "/NATIVE_LAYOUT/layouts/fields");
+    coverage(entry.at("fields"), entry.at("padding"), entry.at("block_length").get<std::size_t>());
+    for (std::size_t n = 0; n < entry.at("groups").size(); ++n) {
+      const auto &g = entry.at("groups").at(n);
+      const auto &p = pinned.at("groups").at(n);
+      if (g.at("name") != p.at("name") || g.at("entry_block_length") != p.at("block_length") ||
+          g.at("count_offset") != p.at("count_offset"))
+        fail("NATIVE_LAYOUT_MISMATCH", "/NATIVE_LAYOUT/layouts/groups",
+             "group order/dimensions differ");
+      fields(g.at("fields"), p.at("fields"), "/NATIVE_LAYOUT/layouts/groups/fields");
+      coverage(g.at("fields"), g.at("padding"), g.at("entry_block_length").get<std::size_t>());
+    }
+  }
+  for (const auto &binding : run.v2->native)
+    if (binding.layout_hash != sha256(bytes.at("NATIVE_LAYOUT")))
+      fail("HASH_MISMATCH", "/channels/native/layout_sha256", "channel binds a different layout");
 }
 } // namespace
 // Load a full contract-only fixture bundle; no object escapes until every check succeeds.
@@ -1143,7 +1344,8 @@ load_foundation_bundle(const std::filesystem::path &path) {
     std::vector<ArtifactReference> refs;
     std::string index;
     const auto bytes = artifacts(descriptor, base, refs, index);
-    const auto rules = trusted_schema(bytes);
+    const bool v2 = descriptor.value("schema_version", "") == "atlas-contracts/2.0.0";
+    const auto rules = trusted_schema(bytes, v2);
     schema(descriptor, rules.at("$defs").at("bundle"), rules, "");
     if (hash_hex(sha256(index)) != descriptor.at("root").get<std::string>())
       fail("BUNDLE_ROOT", "/root", "deterministic artifact index root differs");
@@ -1218,12 +1420,31 @@ Result<std::string, ValidationError> validate_shared_json(std::string_view kind,
   try {
     if (bytes.size() > 33554432)
       fail("FILE_SIZE_LIMIT", "/shared", "shared aggregate exceeds 32 MiB");
-    const Json rules = Json::parse(
+    const bool v2 = kind.starts_with("v2:");
+    if (v2)
+      kind.remove_prefix(3);
+    const Json rules = v2 ? Json::parse(
+#include "shared_v2_schema.inc"
+                                )
+                          : Json::parse(
 #include "shared_schema.inc"
-    );
+                            );
     if (!rules.at("$defs").contains(std::string(kind)))
       fail("SCHEMA_REFERENCE", "/shared", "unknown shared schema");
     auto value = parse(bytes, "/shared");
+    if (v2 && kind == "AccountRecovery" && value.is_object() &&
+        value.value("account_scope", "") == "FUTURES" && value.contains("executions") &&
+        value.at("executions").is_array())
+      for (const auto &entry : value.at("executions"))
+        for (const auto *field : {"original_group", "active_group"})
+          if (entry.contains(field) && entry.at(field).is_object() &&
+              entry.at(field).contains("group")) {
+            const auto &group = entry.at(field).at("group");
+            if (group.contains("settlements") && group.at("settlements").is_array() &&
+                !group.at("settlements").empty())
+              fail("SETTLEMENT_POLICY_MISMATCH", "/executions/settlements",
+                   "fees-only futures executions require empty settlement vectors");
+          }
     schema(value, rules.at("$defs").at(std::string(kind)), rules, "");
     return value.dump();
   } catch (const Invalid &e) {
@@ -1240,7 +1461,9 @@ load_shared_bundle(const std::filesystem::path &path) {
     const auto base = std::filesystem::canonical(
         path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path());
     const auto content = read(base, path.filename().string());
-    auto checked = validate_shared_json("SharedBundle", content);
+    const bool v2 =
+        parse(content, "/bundle").value("schema_version", "") == "atlas-contracts/2.0.0";
+    auto checked = validate_shared_json(v2 ? "v2:SharedBundle" : "SharedBundle", content);
     if (!checked)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           checked.error());
@@ -1256,9 +1479,13 @@ load_shared_bundle(const std::filesystem::path &path) {
           "GOLDEN_VECTORS", "LIMITS", "CONFIGURATION", "CLOCK_REGISTRY"})
       if (!bytes.contains(role))
         fail("MISSING_ARTIFACT", std::string("/artifacts/") + role, "required shared artifact");
-    const std::string trusted =
+    const std::string trusted = v2 ? std::string(
+#include "shared_v2_schema.inc"
+                                         ) +
+                                         "\n"
+                                   : std::string(
 #include "shared_schema.inc"
-        ;
+                                     );
     if (bytes.at("SHARED_SCHEMA") != trusted)
       fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA",
            "shared schema differs from compiled baseline");
@@ -1266,7 +1493,8 @@ load_shared_bundle(const std::filesystem::path &path) {
     if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != expected_lab)
       fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
            "wire registry differs from compiled baseline");
-    auto native = validate_shared_json("NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    auto native =
+        validate_shared_json(v2 ? "v2:NativeLayout" : "NativeLayout", bytes.at("NATIVE_LAYOUT"));
     if (!native)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           native.error());
@@ -1294,7 +1522,8 @@ load_shared_bundle(const std::filesystem::path &path) {
           foundation.error());
     if (hash_hex(foundation.value()->root) != j.at("foundation_root").get<std::string>())
       fail("FOUNDATION_BINDING", "/foundation_root", "wrong foundation economics");
-    auto config_checked = validate_shared_json("configuration", bytes.at("CONFIGURATION"));
+    auto config_checked =
+        validate_shared_json(v2 ? "v2:configuration" : "configuration", bytes.at("CONFIGURATION"));
     if (!config_checked)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           config_checked.error());
@@ -1327,6 +1556,66 @@ load_shared_bundle(const std::filesystem::path &path) {
         fail("CLOCK_BINDING", "/CLOCK_REGISTRY/local_clocks", "unknown host/boot/initial epoch");
     }
     configuration.artifacts = refs;
+    if (v2) {
+      validate_native_artifacts(bytes, configuration);
+      for (const auto *role : {"NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
+        if (!bytes.contains(role))
+          fail("MISSING_ARTIFACT", std::string("/artifacts/") + role,
+               "v2 runtime binding required");
+      if (hash_hex(sha256(bytes.at("NATIVE_BYTE_LAYOUT"))) !=
+          "7e5b4c7607c3f3f830e6070209463fe7bffaf055311e2f1605e7134fe19f0eff")
+        fail("SCHEMA_IDENTITY", "/artifacts/NATIVE_BYTE_LAYOUT", "unreviewed native descriptor");
+      const auto layout = parse(native.value(), "/NATIVE_LAYOUT");
+      auto admitted = std::make_shared<contracts::V2RunConfiguration>(*configuration.v2);
+      admitted->admitted_recovery_bytes = static_cast<std::size_t>(
+          counter(l.at("admitted_recovery_bytes"), "/limits/admitted_recovery_bytes"));
+      admitted->native_audited = layout.at("audited").get<bool>();
+      admitted->publisher_tested = layout.at("publisher").at("state") == "TESTED";
+      for (const auto &mapping : clocks.at("mappings"))
+        if (mapping.at("monotonic").at("clock_id") == admitted->source_clock_id &&
+            mapping.at("monotonic").at("value_ns") == "0" &&
+            mapping.at("realtime").at("domain") == "UTC_REALTIME") {
+          if (admitted->native_utc_origin)
+            fail("CLOCK_BINDING", "/CLOCK_REGISTRY/mappings", "ambiguous native origin");
+          admitted->native_utc_origin = counter(mapping.at("realtime").at("value_ns"),
+                                                "/CLOCK_REGISTRY/mappings/realtime/value_ns");
+        }
+      configuration.v2 = admitted;
+      const auto byte_ref = layout.at("byte_layout");
+      if (hash_hex(sha256(bytes.at("NATIVE_BYTE_LAYOUT"))) !=
+              byte_ref.at("sha256").get<std::string>() ||
+          std::to_string(bytes.at("NATIVE_BYTE_LAYOUT").size()) !=
+              byte_ref.at("length").get<std::string>())
+        fail("HASH_MISMATCH", "/NATIVE_LAYOUT/byte_layout", "layout descriptor binding mismatch");
+      if (layout.at("audited").get<bool>() || layout.at("publisher").at("state") == "TESTED") {
+        if (!bytes.contains("NATIVE_SCHEMA_SOURCE") ||
+            sha256(bytes.at("NATIVE_SCHEMA_SOURCE")) !=
+                numeric(parse_hash(layout.at("source").at("sha256").get<std::string>()),
+                        "/NATIVE_LAYOUT/source/sha256") ||
+            std::to_string(bytes.at("NATIVE_SCHEMA_SOURCE").size()) !=
+                layout.at("source").at("length").get<std::string>())
+          fail("NATIVE_SOURCE_UNVERIFIED", "/NATIVE_LAYOUT/source",
+               "audited capability requires exact retained source");
+      }
+      for (const auto &binding : configuration.v2->native)
+        if (binding.layout_hash != sha256(bytes.at("NATIVE_LAYOUT")))
+          fail("HASH_MISMATCH", "/channels/native/layout_sha256",
+               "channel binds a different native manifest");
+      const auto scenario_ref = std::find_if(refs.begin(), refs.end(),
+                                             [](const auto &a) { return a.role == "SCENARIO"; });
+      contracts::ScenarioSupport support;
+      support.metadata_only = true;
+      support.instruments = configuration.v2->instruments;
+      support.streams = configuration.v2->channels;
+      for (const auto &e : configuration.segments)
+        support.endpoints.push_back(e.id);
+      support.endpoints.push_back(configuration.broker.id);
+      auto scenario = contracts::load_scenario_artifact(
+          base / scenario_ref->path, *foundation.value()->catalog, configuration, support);
+      if (!scenario)
+        return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
+            scenario.error());
+    }
     return std::shared_ptr<const SharedContractBundle>(new SharedContractBundle{
         foundation.value(), std::move(configuration), std::move(refs), sha256(index)});
   } catch (const Invalid &e) {
@@ -1340,7 +1629,9 @@ load_shared_bundle(const std::filesystem::path &path) {
   }
 }
 // Full manifests must bind all eventual schemas; absence is never a blank/default hash.
-Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::path &path) {
+static Result<RunManifest, ValidationError>
+load_run_manifest_impl(const std::filesystem::path &path, RunConsumer consumer,
+                       const CompiledRunCapabilities *compiled) {
   try {
     const auto base = std::filesystem::canonical(
         path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path());
@@ -1351,8 +1642,15 @@ Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::pa
     std::vector<ArtifactReference> refs;
     std::string index;
     const auto bytes = artifacts(j, base, refs, index);
-    const auto rules = trusted_schema(bytes);
-    schema(j, rules.at("$defs").at("run_manifest"), rules, "");
+    const bool v2 = j.value("schema_version", "") == "atlas-contracts/2.0.0";
+    const auto rules = trusted_schema(bytes, v2);
+    schema(j, rules.at("$defs").at(v2 ? "RunManifest" : "run_manifest"), rules, "");
+    if (v2)
+      for (const auto *role :
+           {"SHARED_SCHEMA", "NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
+        if (!bytes.contains(role))
+          fail("MISSING_ARTIFACT", std::string("/artifacts/") + role,
+               "v2 runtime artifact required");
     for (const auto *role : {"CATALOG", "PROFILES", "EVIDENCE", "RULES", "CALENDARS", "FEES_MARGIN",
                              "HOLDINGS_SCENARIOS", "VOLUME_PROFILES", "FIXTURES", "WORKLOAD",
                              "FAULT_SCRIPT", "BUILD_LOCK", "NATIVE_LAYOUT", "LAB_SCHEMA"})
@@ -1362,7 +1660,8 @@ Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::pa
     if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != ATLAS_LAB_HASH)
       fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
            "wire registry differs from compiled baseline");
-    auto native = validate_shared_json("NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    auto native =
+        validate_shared_json(v2 ? "v2:NativeLayout" : "NativeLayout", bytes.at("NATIVE_LAYOUT"));
     if (!native)
       return Result<RunManifest, ValidationError>::failure(native.error());
     // Validate the imported economics and manifest before refusing unavailable runtime
@@ -1388,8 +1687,93 @@ Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::pa
     validate_configuration(configuration, *created.value());
     if (configuration.software.lock != sha256(bytes.at("BUILD_LOCK")))
       fail("HASH_MISMATCH", "/software/lock_hash", "wrong build lock");
-    fail("TRADING_CAPABILITY_UNAVAILABLE", "/capabilities",
-         "schema-complete CONTRACT_ONLY foundation has DECLARED runtime capabilities");
+    configuration.artifacts = refs;
+    if (v2)
+      validate_native_artifacts(bytes, configuration);
+    if (v2 && (consumer == RunConsumer::contract_only || compiled)) {
+      auto admitted = std::make_shared<contracts::V2RunConfiguration>(*configuration.v2);
+      const auto native_layout = parse(bytes.at("NATIVE_LAYOUT"), "/NATIVE_LAYOUT");
+      admitted->native_audited = native_layout.at("audited").get<bool>();
+      admitted->publisher_tested = compiled && compiled->native_publisher_tested &&
+                                   native_layout.at("publisher").at("state") == "TESTED";
+      const auto clock_check = validate_shared_json("ClockRegistry", bytes.at("CLOCK_REGISTRY"));
+      if (!clock_check)
+        return Result<RunManifest, ValidationError>::failure(clock_check.error());
+      const auto clocks = parse(clock_check.value(), "/CLOCK_REGISTRY");
+      if (clocks.at("run_id") != configuration.run.hex())
+        fail("CLOCK_BINDING", "/CLOCK_REGISTRY/run_id", "wrong run identity");
+      if (std::none_of(clocks.at("source_clocks").begin(), clocks.at("source_clocks").end(),
+                       [&](const auto &clock) {
+                         return clock.at("source_clock_id") == admitted->source_clock_id;
+                       }))
+        fail("CLOCK_BINDING", "/scenario_binding/source_clock_id", "clock not registered");
+      for (const auto &mapping : clocks.at("mappings"))
+        if (mapping.at("monotonic").at("clock_id") == admitted->source_clock_id &&
+            mapping.at("monotonic").at("value_ns") == "0" &&
+            mapping.at("realtime").at("domain") == "UTC_REALTIME") {
+          if (admitted->native_utc_origin)
+            fail("CLOCK_BINDING", "/CLOCK_REGISTRY/mappings", "ambiguous UTC origin");
+          admitted->native_utc_origin = counter(mapping.at("realtime").at("value_ns"),
+                                                "/CLOCK_REGISTRY/mappings/realtime/value_ns");
+        }
+      configuration.v2 = admitted;
+      if (consumer != RunConsumer::contract_only) {
+        const bool publisher = consumer == RunConsumer::simulator_publisher;
+        if (!(publisher ? compiled->simulator_publisher_tested : compiled->engine_trading_tested))
+          fail(publisher ? "PUBLISHER_CAPABILITY_UNAVAILABLE" : "TRADING_CAPABILITY_UNAVAILABLE",
+               "/capabilities", "selected binary service is untested");
+        for (const auto id : configuration.v2->instruments)
+          if (std::find(compiled->instruments.begin(), compiled->instruments.end(), id) ==
+              compiled->instruments.end())
+            fail("UNSUPPORTED_CAPABILITY", "/selection/instrument_ids",
+                 "selected definition is not supported by this binary");
+        for (const auto id : configuration.v2->profiles)
+          if (std::find(compiled->profiles.begin(), compiled->profiles.end(), id) ==
+              compiled->profiles.end())
+            fail("UNSUPPORTED_CAPABILITY", "/selection/profile_ids",
+                 "selected profile is not supported by this binary");
+        std::vector<ChannelId> native_selected;
+        for (const auto &binding : configuration.v2->native)
+          for (const auto id : {binding.incremental, binding.definition, binding.snapshot})
+            if (std::find(configuration.v2->publication_channels.begin(),
+                          configuration.v2->publication_channels.end(),
+                          id) != configuration.v2->publication_channels.end())
+              native_selected.push_back(id);
+        if (!native_selected.empty()) {
+          const auto layout = parse(bytes.at("NATIVE_LAYOUT"), "/NATIVE_LAYOUT");
+          contracts::NativeReadiness readiness{layout.at("audited").get<bool>(),
+                                               compiled->native_publisher_tested &&
+                                                   layout.at("publisher").at("state") == "TESTED",
+                                               compiled->engine_native_decoder_tested,
+                                               native_selected, configuration.v2->engine_channels};
+          const auto selected = contracts::validate_native_readiness(
+              configuration.v2->channels, readiness,
+              publisher ? contracts::ConsumerRole::simulator_publisher
+                        : contracts::ConsumerRole::engine_trading);
+          if (!selected)
+            return Result<RunManifest, ValidationError>::failure(selected.error());
+        }
+      }
+      const auto scenario_ref = std::find_if(refs.begin(), refs.end(),
+                                             [](const auto &a) { return a.role == "SCENARIO"; });
+      contracts::ScenarioSupport support;
+      support.metadata_only = consumer == RunConsumer::contract_only;
+      support.live_transport = compiled && compiled->live_scenario_faults_tested;
+      support.instruments = configuration.v2->instruments;
+      support.streams = configuration.v2->channels;
+      for (const auto &e : configuration.segments)
+        support.endpoints.push_back(e.id);
+      support.endpoints.push_back(configuration.broker.id);
+      auto scenario = contracts::load_scenario_artifact(base / scenario_ref->path, *created.value(),
+                                                        configuration, support);
+      if (!scenario)
+        return Result<RunManifest, ValidationError>::failure(scenario.error());
+      return configuration;
+    }
+    fail(consumer == RunConsumer::simulator_publisher ? "PUBLISHER_CAPABILITY_UNAVAILABLE"
+                                                      : "TRADING_CAPABILITY_UNAVAILABLE",
+         "/capabilities",
+         "consumer runtime capability requires its own implementation and qualification evidence");
   } catch (const Invalid &e) {
     return Result<RunManifest, ValidationError>::failure(e.error);
   } catch (const std::filesystem::filesystem_error &) {
@@ -1399,6 +1783,17 @@ Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::pa
     return Result<RunManifest, ValidationError>::failure(
         {"SCHEMA_TYPE", "/manifest", "malformed manifest"});
   }
+}
+// Preserve conservative default readiness for every legacy/no-capability caller.
+Result<RunManifest, ValidationError> load_run_manifest(const std::filesystem::path &path,
+                                                       RunConsumer consumer) {
+  return load_run_manifest_impl(path, consumer, nullptr);
+}
+// Explicit binary support cannot bypass source audit, selection or scenario admission.
+Result<RunManifest, ValidationError>
+load_run_manifest(const std::filesystem::path &path, RunConsumer consumer,
+                  const CompiledRunCapabilities &capabilities) {
+  return load_run_manifest_impl(path, consumer, &capabilities);
 }
 // Restricted semantic identity demonstration: known financial string fields normalize,
 // while original semantic headers and opaque/client strings retain their exact meaning.
@@ -1465,10 +1860,345 @@ std::string describe_bundle(const FoundationBundle &bundle) {
   for (const auto &a : bundle.artifacts)
     hashes[a.role] = hash_hex(a.hash);
   return nlohmann::json{{"scope", "CONTRACT_ONLY"},
-                        {"contract_version", "atlas-contracts/1.0.0"},
+                        {"contract_version", bundle.configuration.software.contract_version},
                         {"root", hash_hex(bundle.root)},
                         {"hashes", hashes},
                         {"instruments", instruments}}
       .dump();
 }
 } // namespace atlas
+
+namespace atlas::contracts {
+namespace {
+// Parse a whole-unit decimal exactly at the catalog/private scale, without rounding.
+Rational decimal_rat(const Json &j, unsigned scale, const std::string &path) {
+  return numeric(from_scaled(numeric(parse_decimal(j.get<std::string>(), scale), path), scale),
+                 path);
+}
+// Narrow bounded string counters only after proving their destination range.
+template <class T> T scenario_scalar(const Json &j, const std::string &path) {
+  const auto n = counter(j, path);
+  if (n > static_cast<std::uint64_t>(std::numeric_limits<T>::max()))
+    fail("OVERFLOW", path, "counter narrowing");
+  return static_cast<T>(n);
+}
+} // namespace
+// Load a complete scenario before execution; exact bytes and resolved settings are distinct
+// identities.
+Result<std::shared_ptr<const Scenario>, ValidationError>
+load_scenario_artifact(const std::filesystem::path &path, const Catalog &catalog,
+                       const RunManifest &run, const ScenarioSupport &support) {
+  try {
+    if (!run.v2)
+      fail("SCENARIO_BINDING", "/scenario_binding", "v2 manifest required");
+    const auto &v = *run.v2;
+    const auto ref = std::find_if(run.artifacts.begin(), run.artifacts.end(),
+                                  [](const auto &a) { return a.role == "SCENARIO"; });
+    if (ref == run.artifacts.end())
+      fail("MISSING_ARTIFACT", "/artifacts/SCENARIO", "scenario must be bound");
+    if (std::filesystem::file_size(path) > v.limits.file_bytes)
+      fail("FILE_SIZE_LIMIT", "/scenario", "scenario exceeds pre-read admission");
+    const auto bytes =
+        read(std::filesystem::canonical(path.parent_path()), path.filename().string());
+    if (bytes.size() != ref->length || sha256(bytes) != ref->hash)
+      fail("HASH_MISMATCH", "/artifacts/SCENARIO", "CLI input differs from bound exact bytes");
+    auto checked = validate_shared_json("v2:Scenario", bytes);
+    if (!checked)
+      return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(checked.error());
+    const auto j = parse(checked.value(), "/scenario");
+    // The compiled parser protects its own envelope; this walk enforces reviewed
+    // lower limits before any runtime-owned event or reference is constructed.
+    const auto check_depth = [&](const auto &self, const Json &node, std::uint32_t depth) -> void {
+      if (depth > v.limits.json_depth)
+        fail("BOUND_EXCEEDED", "/scenario", "JSON depth exceeds bound");
+      if (node.is_structured())
+        for (const auto &child : node)
+          self(self, child, depth + 1);
+    };
+    check_depth(check_depth, j, 0);
+    if (j.at("events").size() > v.limits.event_count)
+      fail("BOUND_EXCEEDED", "/events", "event capacity exceeded");
+    auto result = std::make_shared<Scenario>();
+    result->exact_bytes_hash = sha256(bytes);
+    result->native_depth = unsigned(std::stoul(j.value("native_depth", "1")));
+    if (result->native_depth > run.bounds.local_depth)
+      fail("BOUND_EXCEEDED", "/native_depth", "selected depth exceeds manifest");
+    result->reversed_ties = j.value("implied_tie_order", "STANDARD") == "REVERSED";
+    Json effective = {{"native_depth", result->native_depth},
+                      {"matching", Json::object()},
+                      {"implied_tie_order", result->reversed_ties ? "REVERSED" : "STANDARD"},
+                      {"background", nullptr},
+                      {"public_feeds", nullptr},
+                      {"correction_policy", v.correction_policy},
+                      {"correction_fee_policy", v.correction_fee_policy},
+                      {"futures_cash_policy", v.futures_cash_policy}};
+    for (const auto &spec : catalog.definitions().instruments)
+      if (std::binary_search(v.instruments.begin(), v.instruments.end(), spec.id))
+        result->matching.emplace(spec.id, spec.matching_policy);
+    if (j.contains("matching"))
+      for (auto entry = j.at("matching").begin(); entry != j.at("matching").end(); ++entry) {
+        const auto instrument_id = numeric(InstrumentId::parse(entry.key()), "/matching");
+        const auto *spec = catalog.find(instrument_id);
+        if (!spec || !result->matching.contains(instrument_id))
+          fail("UNKNOWN_REFERENCE", "/matching", "override instrument not selected");
+        const auto policy = reg<MatchingPolicyId>(entry.value());
+        bool applicable = false;
+        for (const auto &profile : catalog.definitions().profiles)
+          if (std::find(spec->profiles.begin(), spec->profiles.end(), profile.id) !=
+                  spec->profiles.end() &&
+              std::find(v.profiles.begin(), v.profiles.end(), profile.id) != v.profiles.end() &&
+              std::find(profile.matching_policies.begin(), profile.matching_policies.end(),
+                        policy) != profile.matching_policies.end())
+            applicable = true;
+        if (!applicable)
+          fail("MATCHING_POLICY", "/matching", "policy not applicable to selected profile");
+        result->matching[instrument_id] = policy;
+      }
+    for (const auto &[instrument_id, policy] : result->matching)
+      effective["matching"][instrument_id.hex()] = policy.value();
+    // Normalized background contains all normative defaults; absence means disabled.
+    if (j.contains("background")) {
+      const auto &b = j.at("background");
+      ScenarioBackground background;
+      background.stream_name = b.at("stream_name");
+      const auto stream = std::find_if(run.streams.begin(), run.streams.end(), [&](const auto &s) {
+        return s.name == background.stream_name && s.algorithm == "PCG32" && s.version == "1";
+      });
+      if (stream == run.streams.end())
+        fail("PRNG_STREAM", "/background/stream_name", "manifest PCG32 stream required");
+      Json normalized = b;
+      std::set<InstrumentId> members;
+      InstrumentId previous;
+      for (const auto &member : b.at("instruments")) {
+        auto instrument_id = id<InstrumentId>(member.at("instrument_id"));
+        if (!members.insert(instrument_id).second || !result->matching.contains(instrument_id))
+          fail("SELECTION", "/background/instruments",
+               "duplicate or unselected background instrument");
+        if (previous.valid() && !(previous < instrument_id))
+          fail("SELECTION", "/background/instruments", "members must be sorted");
+        previous = instrument_id;
+        const auto *spec = catalog.find(instrument_id);
+        if (!spec || spec->kind == InstrumentKind::option || spec->kind == InstrumentKind::fund ||
+            spec->pricing.bands.size() != 1)
+          fail("UNSUPPORTED_CAPABILITY", "/background/instruments",
+               "background member unsupported");
+        background.instruments.emplace_back(instrument_id,
+                                            member.at("factor_group").get<std::uint32_t>());
+      }
+#define ATLAS_BACKGROUND(field)                                                                    \
+  background.field =                                                                               \
+      b.contains(#field)                                                                           \
+          ? scenario_scalar<decltype(background.field)>(b.at(#field), "/background/" #field)       \
+          : background.field;                                                                      \
+  normalized[#field] = std::to_string(background.field)
+      ATLAS_BACKGROUND(shock_down_bp);
+      ATLAS_BACKGROUND(shock_up_bp);
+      ATLAS_BACKGROUND(add_bp);
+      ATLAS_BACKGROUND(cancel_bp);
+      ATLAS_BACKGROUND(marketable_bp);
+      ATLAS_BACKGROUND(min_lots);
+      ATLAS_BACKGROUND(max_lots);
+      ATLAS_BACKGROUND(min_ticks);
+      ATLAS_BACKGROUND(max_ticks);
+      ATLAS_BACKGROUND(initial_levels);
+      ATLAS_BACKGROUND(orders_per_level);
+      ATLAS_BACKGROUND(add_latency_ms);
+#undef ATLAS_BACKGROUND
+      if (background.shock_down_bp + std::uint64_t(background.shock_up_bp) > 10000 ||
+          background.add_bp + std::uint64_t(background.cancel_bp) + background.marketable_bp >
+              10000 ||
+          background.min_lots <= 0 || background.max_lots < background.min_lots ||
+          background.min_ticks <= 0 || background.max_ticks < background.min_ticks ||
+          background.initial_levels == 0 || background.initial_levels > 10 ||
+          background.orders_per_level == 0 || background.orders_per_level > 100 ||
+          background.add_latency_ms > v.limits.horizon_ns / 1000000 ||
+          background.instruments.size() * background.initial_levels * background.orders_per_level *
+                  2 >
+              v.limits.resting_orders)
+        fail("BOUND_EXCEEDED", "/background", "background settings exceed admitted capacity");
+      for (const auto &[instrument_id, group] : background.instruments) {
+        (void)group;
+        const auto *spec = catalog.find(instrument_id);
+        if (background.min_lots < spec->quantity.minimum ||
+            background.max_lots > spec->quantity.maximum ||
+            background.min_lots % spec->quantity.lot_quantum ||
+            background.max_lots % spec->quantity.lot_quantum || background.max_ticks > INT32_MAX ||
+            background.max_lots > INT32_MAX)
+          fail("BOUND_EXCEEDED", "/background",
+               "generator values cannot narrow or violate member quantity");
+      }
+      result->background = background;
+      effective["background"] = normalized;
+    }
+    if (j.contains("public_feeds")) {
+      const auto &p = j.at("public_feeds");
+      ScenarioPublicFeeds feeds;
+      feeds.conflated = p.at("profile") == "CONFLATED";
+      if (p.contains("interval_ns"))
+        feeds.interval_ns = counter(p.at("interval_ns"));
+      if (p.contains("delay_ns"))
+        feeds.delay_ns = counter(p.at("delay_ns"));
+      if (p.contains("jitter_ns"))
+        feeds.jitter_ns = counter(p.at("jitter_ns"));
+      if (feeds.interval_ns < 1000000 || feeds.delay_ns > v.limits.max_delay_ns ||
+          feeds.jitter_ns > v.limits.max_jitter_ns)
+        fail("BOUND_EXCEEDED", "/public_feeds", "public feed settings outside envelope");
+      result->public_feeds = feeds;
+      effective["public_feeds"] = {{"profile", feeds.conflated ? "CONFLATED" : "PRECISE"},
+                                   {"interval_ns", std::to_string(feeds.interval_ns)},
+                                   {"delay_ns", std::to_string(feeds.delay_ns)},
+                                   {"jitter_ns", std::to_string(feeds.jitter_ns)}};
+    }
+    std::uint32_t reference_count = 0;
+    for (std::size_t index = 0; index < j.at("events").size(); ++index) {
+      const auto &e = j.at("events").at(index);
+      const auto event_path = "/events/" + std::to_string(index);
+      if (e.dump().size() > v.limits.event_payload_bytes)
+        fail("BOUND_EXCEEDED", event_path, "event byte capacity");
+      ScenarioEvent event;
+      event.time_ns = counter(e.at("time_ns"));
+      if (event.time_ns > v.limits.horizon_ns)
+        fail("BOUND_EXCEEDED", event_path + "/time_ns", "scenario horizon");
+      const auto type = e.at("type").get<std::string>();
+      if (type == "PLACE" || type == "STATE") {
+        const auto instrument_id = id<InstrumentId>(e.at("instrument"));
+        const auto *spec = catalog.find(instrument_id);
+        if (!spec || !result->matching.contains(instrument_id))
+          fail("SELECTION", event_path + "/instrument", "not selected");
+        if (type == "STATE")
+          event.action = ScenarioState{instrument_id, en<TradingState>(e.at("state"))};
+        else {
+          if (++reference_count > v.limits.order_refs)
+            fail("BOUND_EXCEEDED", event_path + "/ref", "retained reference capacity");
+          const auto price = decimal_rat(e.at("price"), spec->pricing.scale, event_path + "/price");
+          const auto quantity = integer(e.at("quantity"));
+          const auto display = e.contains("display") ? integer(e.at("display")) : 0;
+          const auto lmm = e.contains("lmm") ? counter(e.at("lmm")) : 0;
+          auto ticks = legal_tick(price, spec->pricing.bands);
+          if (!ticks || !ticks.value() || price < spec->admission.sell_guard ||
+              price > spec->admission.buy_guard || quantity < spec->quantity.minimum ||
+              quantity > spec->quantity.maximum || quantity % spec->quantity.lot_quantum ||
+              display < 0 || display > quantity || display % spec->quantity.lot_quantum)
+            fail("SCENARIO_ORDER", event_path, "price/quantity/display outside catalog");
+          if (lmm && (lmm > 1000 || std::find(spec->lmm_ids.begin(), spec->lmm_ids.end(), lmm) ==
+                                        spec->lmm_ids.end()))
+            fail("MATCHING_POLICY", event_path + "/lmm", "maker not entitled");
+          if (lmm) {
+            const auto &policies = catalog.definitions().matching;
+            const auto chosen = std::find_if(policies.begin(), policies.end(), [&](const auto &p) {
+              return p.id == result->matching.at(instrument_id);
+            });
+            const bool option =
+                spec->kind == InstrumentKind::option || spec->kind == InstrumentKind::option_uds;
+            if (chosen == policies.end() ||
+                std::none_of(chosen->stages.begin(), chosen->stages.end(), [&](const auto &stage) {
+                  return stage.stage == "LMM" && (!stage.options_only || option);
+                }))
+              fail("MATCHING_POLICY", event_path + "/lmm",
+                   "selected policy grants no applicable LMM stage");
+          }
+          event.action = ScenarioPlace{
+              e.at("ref"), instrument_id, en<Side>(e.at("side")), price,
+              quantity,    display,       e.at("tif") == "DAY",   static_cast<std::uint16_t>(lmm)};
+        }
+      } else if (type == "CANCEL")
+        event.action = ScenarioCancel{e.at("ref")};
+      else if (type == "CORRECT") {
+        std::optional<Rational> price;
+        if (e.contains("price"))
+          price = decimal_rat(e.at("price"), 8, event_path + "/price");
+        event.action = ScenarioCorrect{
+            EndpointId(scenario_scalar<std::uint32_t>(e.at("endpoint"), event_path + "/endpoint")),
+            price};
+      } else {
+        const auto fault = e.at("fault").get<std::string>();
+        if (fault == "FEED") {
+          const auto kind = e.at("feed") == "DEFINITION" ? FeedKind::definition
+                            : e.at("feed") == "SNAPSHOT" ? FeedKind::snapshot
+                                                         : FeedKind::incremental;
+          const auto side = e.at("path") == "A"   ? FeedFault::Path::a
+                            : e.at("path") == "B" ? FeedFault::Path::b
+                                                  : FeedFault::Path::both;
+          event.action = FeedFault{
+              ChannelId(scenario_scalar<std::uint32_t>(e.at("channel"), event_path + "/channel")),
+              kind,
+              side,
+              scenario_scalar<std::uint32_t>(e.at("loss_bp"), event_path + "/loss_bp"),
+              counter(e.at("delay_ns")),
+              counter(e.at("jitter_ns"))};
+        } else if (fault == "STALE_HOLDINGS")
+          event.action = StaleHoldingsFault{e.at("stale") == "TRUE"};
+        else if (fault == "STALL")
+          event.action = StallFault{counter(e.at("duration_ns"))};
+        else {
+          const std::map<std::string, EndpointFault::Kind> kinds = {
+              {"DISCONNECT", EndpointFault::Kind::disconnect},
+              {"OUTAGE", EndpointFault::Kind::outage},
+              {"REPORT_DELAY", EndpointFault::Kind::report_delay},
+              {"REPORT_DUPLICATE", EndpointFault::Kind::report_duplicate},
+              {"REPORT_DROP", EndpointFault::Kind::report_drop},
+              {"PARTIAL_WRITE", EndpointFault::Kind::partial_write},
+              {"FORWARDING_HOLD", EndpointFault::Kind::forwarding_hold}};
+          const auto value = e.contains("duration_ns") ? counter(e.at("duration_ns"))
+                             : e.contains("delay_ns")  ? counter(e.at("delay_ns"))
+                             : e.contains("count")     ? counter(e.at("count"))
+                                                       : 0;
+          event.action = EndpointFault{kinds.at(fault),
+                                       EndpointId(scenario_scalar<std::uint32_t>(
+                                           e.at("endpoint"), event_path + "/endpoint")),
+                                       value};
+        }
+      }
+      // Reviewed lower limits apply to the exact fault variant before scheduling.
+      std::visit(
+          [&](const auto &action) {
+            using T = std::decay_t<decltype(action)>;
+            bool bounded = true;
+            if constexpr (std::is_same_v<T, FeedFault>)
+              bounded = action.delay_ns <= v.limits.max_delay_ns &&
+                        action.jitter_ns <= v.limits.max_jitter_ns;
+            if constexpr (std::is_same_v<T, StallFault>)
+              bounded = action.duration_ns <= v.limits.max_stall_ns;
+            if constexpr (std::is_same_v<T, EndpointFault>) {
+              using K = EndpointFault::Kind;
+              auto limit = v.limits.max_delay_ns;
+              if (action.kind == K::outage)
+                limit = v.limits.max_outage_ns;
+              if (action.kind == K::report_duplicate || action.kind == K::report_drop)
+                limit = v.limits.report_fault_count;
+              bounded = action.value <= limit;
+            }
+            if (!bounded)
+              fail("BOUND_EXCEEDED", event_path, "fault exceeds reviewed limit");
+          },
+          event.action);
+      result->events.push_back(std::move(event));
+    }
+    std::size_t control_events =
+        2 + (result->background ? 1 : 0) +
+        std::min<std::size_t>(16, std::max<std::size_t>(1, v.limits.pending_kernel_events / 4));
+    for (const auto &binding : v.native)
+      if (std::find(v.publication_channels.begin(), v.publication_channels.end(),
+                    binding.incremental) != v.publication_channels.end())
+        control_events += 2;
+    if (result->events.size() + control_events > v.limits.pending_kernel_events)
+      fail("BOUND_EXCEEDED", "/events", "pending kernel events");
+    auto valid = validate_scenario_events(*result, support);
+    if (!valid)
+      return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(valid.error());
+    result->effective_configuration_hash = sha256(effective.dump());
+    if (result->effective_configuration_hash != v.effective_configuration_hash)
+      fail("HASH_MISMATCH", "/scenario_binding/effective_configuration_sha256",
+           "normalized settings differ");
+    return std::shared_ptr<const Scenario>(result);
+  } catch (const Invalid &e) {
+    return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(e.error);
+  } catch (const Json::exception &) {
+    return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(
+        {"SCHEMA_TYPE", "/scenario", "invalid typed scenario"});
+  } catch (const std::filesystem::filesystem_error &) {
+    return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(
+        {"FILE_IO", "/scenario", "scenario file unavailable"});
+  }
+}
+} // namespace atlas::contracts

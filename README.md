@@ -90,3 +90,5 @@ Addresses and ports come from the run manifest (`scenarios/shared/configuration-
 | 5 fund broker | 10005 | on channel 1 | on channel 1 |
 
 Public WebSocket stream: 14000. REST: `GET /v1/market/snapshot`, `GET /v1/fund` and `GET /health/ready` on 14001. `--virtual MS` runs the market in simulated time without sockets. The first SIGINT or SIGTERM seals the run; `--result FILE` then writes the shared `RunResult`, and `--truth FILE` keeps hidden simulator truth, which must never reach the engine.
+
+The isolated catalog contract v2 implementation, migration commands, readiness boundaries and evidence are documented in [catalog-contract-v2-migration.md](docs/contracts/catalog-contract-v2-migration.md). Check `evidence/catalog-contract-v2/status.json` for the current acceptance decision; catalog admission alone does not qualify the publisher release.

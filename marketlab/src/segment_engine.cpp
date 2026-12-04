@@ -1,3 +1,6 @@
+// Deterministic LAB implied matching with indivisible bundles and staged ownership.
+// V2 calendar constructions preserve joint source economics; SP OUT tick rounding
+// improves the source spread price rather than inventing off-grid outright prints.
 #include "marketlab/segment_engine.hpp"
 
 #include <algorithm>
@@ -14,16 +17,21 @@ namespace marketlab {
 namespace {
 using atlas::Rational;
 
+// Propagate checked financial arithmetic before installing a prospective transaction.
 template <class T> T exact(atlas::Result<T> r) {
   if (!r)
     throw std::overflow_error("implied price arithmetic out of range");
   return r.value();
 }
+// Require exactly representable resource coefficients before compiling a recipe.
 Rational ratio(std::int64_t n, std::int64_t d = 1) { return exact(Rational::make(n, d)); }
+// Select the passive book side corresponding to an aggressor direction.
 Side opposite(Side s) { return s == Side::Buy ? Side::Sell : Side::Buy; }
+// Map aggressor side to the signed resource/exposure convention.
 int direction(Side s) { return s == Side::Buy ? 1 : -1; }
 // Better for the aggressor: lower when buying, higher when selling.
 bool better(Price a, Price b, Side aggressor) { return aggressor == Side::Buy ? a < b : a > b; }
+// Compare price limits with the correct aggressor-side inequality.
 bool crosses(Price p, Price limit, Side aggressor) {
   return aggressor == Side::Buy ? p <= limit : p >= limit;
 }
@@ -32,6 +40,7 @@ struct PendingPrint {
   std::size_t slot;
   TradePrint print;
 };
+// Retain one conserved source/target public trade contribution per matched execution.
 void add_print(std::vector<PendingPrint> &prints, std::size_t slot, Side aggressor, Price price,
                Qty qty, std::uint32_t orders) {
   // One print per book and price within the event, like OrderBook::submit.
@@ -44,6 +53,7 @@ void add_print(std::vector<PendingPrint> &prints, std::size_t slot, Side aggress
   prints.push_back({slot, TradePrint{aggressor, price, qty, orders}});
 }
 
+// Round an implied quote conservatively using mathematical floor/ceil for signed prices.
 Price round_outward(std::int64_t sum, std::int64_t denominator, Price tick, Side aggressor) {
   const std::int64_t step = exact(atlas::checked_mul(denominator, tick));
   return exact(aggressor == Side::Buy ? atlas::ceil_div(sum, step) : atlas::floor_div(sum, step)) *
@@ -52,6 +62,7 @@ Price round_outward(std::int64_t sum, std::int64_t denominator, Price tick, Side
 
 // Routes that consume the same books in the same proportions are the same route.
 using Shape = std::vector<std::tuple<std::size_t, int, Qty>>;
+// Normalize recipe resource/quantity identity for deterministic duplicate exclusion.
 Shape shape(const Recipe &r) {
   Shape out;
   for (const auto &s : r.sources)
@@ -115,6 +126,7 @@ SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned
                               " native recipes");
 }
 
+// Compile the complete admitted first-depth recipe universe without search truncation.
 void SegmentEngine::compile_depth_one() {
   for (std::size_t s = 0; s < slots_.size(); ++s) {
     const EngineInstrument &spec = slots_[s].spec;
@@ -307,6 +319,7 @@ void SegmentEngine::check_and_order(std::size_t target, const std::vector<std::s
     recipes.push_back(std::move(k.second));
 }
 
+// Resolve one selected book owner or reject an unsupported instrument.
 std::size_t SegmentEngine::slot_of(std::uint32_t instrument) const {
   for (std::size_t k = 0; k < slots_.size(); ++k)
     if (slots_[k].spec.id == instrument)
@@ -314,25 +327,32 @@ std::size_t SegmentEngine::slot_of(std::uint32_t instrument) const {
   throw std::invalid_argument("SegmentEngine: instrument not on segment");
 }
 
+// Test selected book ownership without silently constructing an unsupported market.
 bool SegmentEngine::has(std::uint32_t instrument) const {
   return std::any_of(slots_.begin(), slots_.end(),
                      [&](const Slot &s) { return s.spec.id == instrument; });
 }
+// Resolve a selected book whose stable address is retained by publishers.
 OrderBook &SegmentEngine::book(std::uint32_t instrument) {
   return slots_[slot_of(instrument)].book;
 }
+// Resolve a selected book whose stable address is retained by publishers.
 const OrderBook &SegmentEngine::book(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].book;
 }
+// Read the immutable ordered resource recipes compiled for this target.
 const std::vector<Recipe> &SegmentEngine::recipes(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].recipes;
 }
+// Read the immutable flattened leaf exposure used to prove source conservation.
 const std::vector<std::int64_t> &SegmentEngine::exposure(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].exposure;
 }
+// Read the current normalized trading permission for this selected instrument.
 TradingState SegmentEngine::state(std::uint32_t instrument) const {
   return slots_[slot_of(instrument)].state;
 }
+// Apply a normalized state transition and perform the declared reopen uncrossing.
 void SegmentEngine::set_state(std::uint32_t instrument, TradingState state) {
   const std::size_t t = slot_of(instrument);
   const TradingState before = std::exchange(slots_[t].state, state);
@@ -344,6 +364,7 @@ void SegmentEngine::set_state(std::uint32_t instrument, TradingState state) {
       if (leg.instrument == instrument)
         uncross(s);
 }
+// Return the selected instrument IDs in deterministic owner order.
 std::vector<std::uint32_t> SegmentEngine::instruments() const {
   std::vector<std::uint32_t> out;
   for (const auto &s : slots_)
@@ -351,6 +372,7 @@ std::vector<std::uint32_t> SegmentEngine::instruments() const {
   return out;
 }
 
+// Evaluate exact selected source prices with legal conservative target rounding.
 template <class Take>
 bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side aggressor,
                                  Take &&take, Bundle &out) const {
@@ -377,6 +399,7 @@ bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side 
   return true;
 }
 
+// Prove a complete legal source bundle exists before any source depletion.
 bool SegmentEngine::book_bundle(const Slot &target, const Recipe &recipe, Side aggressor,
                                 Bundle &out) const {
   return price_bundle(
@@ -387,6 +410,7 @@ bool SegmentEngine::book_bundle(const Slot &target, const Recipe &recipe, Side a
       out);
 }
 
+// Inspect the best available recipe price without consuming source resources.
 std::optional<SegmentEngine::Quote> SegmentEngine::best_quote(std::size_t target, Side aggressor,
                                                               Qty qty, bool direct) const {
   const Slot &t = slots_[target];
@@ -404,6 +428,7 @@ std::optional<SegmentEngine::Quote> SegmentEngine::best_quote(std::size_t target
   return best;
 }
 
+// Find a complete source-capacity-valid bundle within the admitted search universe.
 std::optional<Price> SegmentEngine::best_executable(std::uint32_t instrument, Side aggressor,
                                                     Qty qty) const {
   const auto q = best_quote(slot_of(instrument), aggressor, qty);
@@ -451,6 +476,7 @@ struct SegmentEngine::Transaction {
   std::vector<PendingPrint> prints;
 };
 
+// Apply direct price-level allocation and append conserved native execution facts.
 Qty SegmentEngine::execute_direct(std::size_t target, Side aggressor,
                                   const std::vector<Fill> &fills, Transaction &tx) {
   Qty filled = 0;
@@ -463,6 +489,7 @@ Qty SegmentEngine::execute_direct(std::size_t target, Side aggressor,
   return filled;
 }
 
+// Deplete one previously proven complete bundle and retain exact source economics.
 Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor, Qty lots,
                            Transaction &tx, bool once) {
   const Slot &t = slots_[target];
@@ -476,6 +503,24 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
       throw std::logic_error("implied bundle: source capacity changed mid-transaction");
     const Qty bundles = std::min(bundle.repeat, (lots - done) / recipe.quantum);
     Execution e{bundle.price, bundles * recipe.quantum, true, index, bundle.exact, {}};
+    e.allocation_policy = recipe.allocation_policy;
+    std::optional<std::pair<std::size_t, Price>> improvement;
+    if (!strategy && bundle.exact != ratio(bundle.price)) {
+      for (std::size_t j = 0; j < recipe.sources.size(); ++j) {
+        const auto &source = recipe.sources[j];
+        if (!slots_[source.slot].spec.round_out_improvement)
+          continue;
+        const auto delta = exact(atlas::multiply(
+            exact(atlas::subtract(ratio(bundle.price), bundle.exact)), ratio(recipe.denominator)));
+        const auto change = exact(atlas::divide(
+            delta, ratio(exact(atlas::checked_mul(source.coefficient, source.quantity)))));
+        if (change.denominator() != 1)
+          throw std::runtime_error("ALLOCATION_PRECISION: SP source improvement");
+        improvement = std::pair{j, change.numerator()};
+        e.exact = ratio(e.price);
+        break;
+      }
+    }
     std::vector<Rational> average(recipe.sources.size());
     std::uint32_t source_orders = 0;
     for (std::size_t j = 0; j < recipe.sources.size(); ++j) {
@@ -485,7 +530,13 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
       for (const auto &[price, per_bundle] : bundle.slices[j]) {
         const Qty want = per_bundle * bundles;
         Qty taken = 0;
-        for (const Fill &f : slots_[s.slot].book.consume(resting, price, want)) {
+        const Price economic_price = improvement && improvement->first == j
+                                         ? exact(atlas::checked_add(price, improvement->second))
+                                         : price;
+        if (economic_price % slots_[s.slot].book.rules().tick != 0)
+          throw std::runtime_error("ALLOCATION_PRECISION: source improvement off tick");
+        for (Fill f : slots_[s.slot].book.consume(resting, price, want)) {
+          f.price = economic_price;
           taken += f.qty;
           ++source_orders;
           tx.result.resting_fills.push_back({slots_[s.slot].spec.id, resting, f});
@@ -493,14 +544,15 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
         }
         if (taken != want)
           throw std::logic_error("implied bundle: source level not fully allocated");
-        cost += price * per_bundle;
+        cost =
+            exact(atlas::checked_add(cost, exact(atlas::checked_mul(economic_price, per_bundle))));
         if (strategy && recipe.parts.empty())
-          e.legs.push_back({slots_[s.slot].spec.id, d * s.sign * want, ratio(price)});
+          e.legs.push_back({slots_[s.slot].spec.id, d * s.sign * want, ratio(economic_price)});
       }
       average[j] = ratio(cost, s.quantity);
     }
     for (const auto &part : recipe.parts) {
-      Rational price;
+      Rational price = part.constant;
       for (const auto &term : part.price)
         price = exact(
             atlas::add(price, exact(atlas::multiply(term.coefficient, average[term.source]))));
@@ -529,6 +581,7 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
   return done;
 }
 
+// Allocate a same-price direct/implied pool without double-consuming shared origins.
 Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price, Qty left,
                                 Transaction &tx) {
   Slot &t = slots_[target];
@@ -578,6 +631,7 @@ Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price,
   return filled;
 }
 
+// Resolve crossed resting interest through the declared reopen policy.
 void SegmentEngine::uncross(std::size_t target) {
   Slot &t = slots_[target];
   if (t.state != TradingState::open)
@@ -604,8 +658,20 @@ void SegmentEngine::uncross(std::size_t target) {
     slots_[p.slot].book.print_trade(p.print);
 }
 
+// Apply one validated aggressor with complete source conservation and IOC semantics.
 EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest &r) {
+  if (before_commit) {
+    auto staged = stage_submit(instrument, r);
+    before_commit(instrument, r, staged.second);
+    install(std::move(*staged.first));
+    return std::move(staged.second);
+  }
   const std::size_t t = slot_of(instrument);
+  const auto &policy = slots_[t].spec;
+  if (r.maker && policy.enforce_makers &&
+      (r.maker > policy.allocation.lmm_bp.size() ||
+       std::find(policy.lmm_ids.begin(), policy.lmm_ids.end(), r.maker) == policy.lmm_ids.end()))
+    throw std::runtime_error("MATCHING_POLICY: unknown or inapplicable LMM identity");
   Slot &target = slots_[t];
   Transaction tx;
   EngineResult &result = tx.result;
@@ -642,6 +708,7 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
   return std::move(tx.result);
 }
 
+// Remove a live resting remainder; filled/terminal lost races remain no-ops.
 std::optional<Qty> SegmentEngine::cancel(OrderHandle handle) {
   const std::uint64_t prefix = handle >> 48;
   if (prefix == 0 || prefix > slots_.size())
@@ -649,4 +716,69 @@ std::optional<Qty> SegmentEngine::cancel(OrderHandle handle) {
   return slots_[prefix - 1].book.cancel(handle);
 }
 
+} // namespace marketlab
+
+namespace marketlab {
+// Stage a prospective execution with independent node/index ownership and identical priority state.
+std::pair<std::unique_ptr<SegmentEngine>, EngineResult>
+SegmentEngine::stage_submit(std::uint32_t instrument, const OrderRequest &request) const {
+  auto staged = std::unique_ptr<SegmentEngine>(new SegmentEngine(CloneTag{}, *this));
+  auto result = staged->submit(instrument, request);
+  return {std::move(staged), std::move(result)};
+}
+// Commit only between owner events; book addresses remain stable for publication callbacks.
+// Count displayed and hidden orders once by handle, across every owned book.
+std::size_t SegmentEngine::resting_orders() const {
+  std::size_t count = 0;
+  for (const auto &slot : slots_)
+    count += slot.book.resting_orders();
+  return count;
+}
+
+// Install validated prospective book state while preserving publisher object addresses.
+void SegmentEngine::install(SegmentEngine &&staged) {
+  if (admit_resting)
+    admit_resting(staged.resting_orders());
+  if (slots_.size() != staged.slots_.size())
+    throw std::logic_error("staged universe mismatch");
+  for (std::size_t n = 0; n < slots_.size(); ++n)
+    if (slots_[n].spec.id != staged.slots_[n].spec.id)
+      throw std::logic_error("staged instrument mismatch");
+  for (std::size_t n = 0; n < slots_.size(); ++n) {
+    slots_[n].book = std::move(staged.slots_[n].book);
+    slots_[n].state = staged.slots_[n].state;
+  }
+}
+// Jointly reconstruct all three leaf prices from one frozen front and both source calendars.
+void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t first,
+                                        std::uint32_t second, Price frozen_front,
+                                        std::uint32_t allocation_policy) {
+  const auto t = slot_of(target), a = slot_of(first), b = slot_of(second);
+  const auto &spec = slots_[t].spec;
+  if (spec.legs.size() != 3 || spec.legs[0].ratio != 1 || spec.legs[1].ratio != -2 ||
+      spec.legs[2].ratio != 1)
+    throw std::invalid_argument("BF_FROM_CALENDARS requires [1,-2,1] leaves");
+  Recipe recipe;
+  recipe.sources = {{a, 1, 1, slots_[a].spec.unit}, {b, -1, 1, -slots_[b].spec.unit}};
+  recipe.denominator = spec.unit;
+  recipe.allocation_policy = allocation_policy;
+  const auto front = slot_of(spec.legs.front().instrument);
+  for (std::size_t n = 0; n < spec.legs.size(); ++n) {
+    const auto leaf = slot_of(spec.legs[n].instrument);
+    Recipe::Part part{leaf, spec.legs[n].ratio > 0 ? 1 : -1, std::abs(spec.legs[n].ratio), {}};
+    part.constant = exact(atlas::multiply(ratio(frozen_front),
+                                          ratio(slots_[front].spec.unit, slots_[leaf].spec.unit)));
+    if (n >= 1)
+      part.price.push_back({0, ratio(-slots_[a].spec.unit, slots_[leaf].spec.unit)});
+    if (n >= 2)
+      part.price.push_back({1, ratio(-slots_[b].spec.unit, slots_[leaf].spec.unit)});
+    recipe.parts.push_back(std::move(part));
+  }
+  slots_[t].recipes.push_back(std::move(recipe));
+  std::vector<std::size_t> outrights;
+  for (std::size_t n = 0; n < slots_.size(); ++n)
+    if (slots_[n].spec.legs.empty())
+      outrights.push_back(n);
+  check_and_order(t, outrights);
+}
 } // namespace marketlab

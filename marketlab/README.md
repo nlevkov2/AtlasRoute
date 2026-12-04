@@ -66,3 +66,5 @@ Inspect a capture: streams, A/B pairing, sequence gaps, SBE schema/version and t
 ```bash
 python3 tools/mdp3_inspect.py data/cme/<file> --max-packets 1000000
 ```
+
+The material catalog/scenario package uses the isolated `scenarios/catalog-contract-v2` corpus. See [the v2 implementation and migration guide](../docs/contracts/catalog-contract-v2-migration.md) for pinned checks, source-audit requirements, native stream identity, exact scenario binding and correction accounting. LAB wire formats remain version 1, and native engine consumption remains separate.

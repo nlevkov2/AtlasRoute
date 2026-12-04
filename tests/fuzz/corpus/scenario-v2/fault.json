@@ -1,0 +1,1 @@
+{"schema_version":"atlas-scenario/1","events":[{"type":"FAULT","fault":"FEED","time_ns":"0","channel":"103","feed":"INCREMENTAL","path":"BOTH","loss_bp":"10000","delay_ns":"1","jitter_ns":"1"}]}

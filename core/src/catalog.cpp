@@ -1,6 +1,7 @@
 // Atomic static catalog validation. References are indexed only in local temporary
 // state; a const snapshot is published after every definition, policy, profile and
 // conservative financial envelope succeeds. No matching or dynamic reducer lives here.
+// V2 behavior is gated by CatalogData.contract_version; legacy validation stays pinned.
 #include <algorithm>
 #include <atlas/core/catalog.hpp>
 #include <chrono>
@@ -345,20 +346,42 @@ Result<std::shared_ptr<const Catalog>, ValidationError> Catalog::create(CatalogD
           require(stage.minimum_allocation == 2 && stage.rounding == Rounding::floor,
                   "MATCHING_POLICY", "/matching/stages",
                   "two-lot pro-rata minimum with downward integer allocation");
+        if (data.contract_version == 2) {
+          const bool pro = stage.stage == "PRO_RATA" || stage.stage == "THRESHOLD_PRO_RATA";
+          require(stage.minimum_displayed == (stage.stage == "TOP"                  ? 3
+                                              : stage.stage == "THRESHOLD_PRO_RATA" ? 10
+                                                                                    : 0) &&
+                      stage.top_cap == (stage.stage == "TOP" ? 40 : 0) &&
+                      stage.minimum_allocation == (pro ? 2 : 1) &&
+                      stage.customer_only == (stage.stage == "TOP" || stage.stage == "LMM") &&
+                      stage.refresh_loses_priority &&
+                      (stage.stage == "LMM" || stage.lmm_entitlements.empty()) &&
+                      (stage.stage == "SPLIT" || stage.fraction == Rational::make(1).value()),
+                  "MATCHING_POLICY", "/matching/stages", "v2 stage-specific fields disagree");
+        }
         if (stage.stage == "SPLIT")
           require(stage.fraction == Rational::make(2, 5).value() &&
                       stage.rounding == Rounding::ceil,
                   "MATCHING_POLICY", "/matching/stages",
                   "LAB K FIFO share is forty percent rounded upward");
         if (stage.stage == "LMM")
-          require(stage.options_only && stage.minimum_allocation == 1 &&
-                      stage.rounding == Rounding::floor &&
+          require((stage.options_only ||
+                   (data.contract_version == 2 && (v.id.value() == 9 || v.id.value() == 10))) &&
+                      stage.minimum_allocation == 1 && stage.rounding == Rounding::floor &&
                       stage.lmm_entitlements ==
                           std::vector<Rational>{Rational::make(5, 100).value(),
                                                 Rational::make(6, 100).value()},
                   "MATCHING_POLICY", "/matching/stages",
                   "LAB option LMM entitlement and minimum required");
       }
+      if (data.contract_version == 2)
+        require(v.tie_order == (v.algorithm == MatchingAlgorithm::f
+                                    ? std::vector<std::string>{"PRICE", "CUSTOMER_BEFORE_IMPLIED",
+                                                               "TIME", "INSERTION_ORDINAL"}
+                                    : std::vector<std::string>{"PRICE", "STAGE_PRIORITY", "TIME",
+                                                               "INSERTION_ORDINAL"}),
+                "MATCHING_POLICY", "/matching/tie_order",
+                "effective stage priority must be truthful");
       const std::vector<std::string> comparator = {"SOURCE_GENERATION_CLASS",
                                                    "STRATEGY_RANK",
                                                    "INTERCOMMODITY_PRODUCT_RANK",
@@ -663,6 +686,10 @@ Result<std::shared_ptr<const Catalog>, ValidationError> Catalog::create(CatalogD
           require(!v.lab_implied_eligibility && !v.implication_permission &&
                       profile.native_depth == 0,
                   "PROFILE_ELIGIBILITY", path, "futures UDS/AB are direct only");
+        if (data.contract_version == 2 && v.family == Family::pk)
+          require(!v.lab_implied_eligibility && !v.implication_permission &&
+                      v.legal_recipes.empty(),
+                  "PROFILE_ELIGIBILITY", path, "PK is direct only");
         if (v.family == Family::ai && v.lab_implied_eligibility) {
           require(v.legs.size() <= 4 && profile.same_tick_only && !profile.allow_recursive,
                   "PROFILE_ELIGIBILITY", path, "restricted AI leg/recursion gate");
@@ -808,6 +835,44 @@ Result<std::shared_ptr<const Catalog>, ValidationError> Catalog::create(CatalogD
                     "PROFILE_ELIGIBILITY", "/instruments/legs", "AI mixed ticks disallowed");
         }
       }
+    if (data.contract_version == 2) {
+      for (const auto &v : data.instruments) {
+        std::set<std::uint16_t> makers;
+        for (auto maker : v.lmm_ids)
+          require(maker > 0 && maker <= 1000 && makers.insert(maker).second, "MATCHING_POLICY",
+                  "/instruments/lmm_ids", "unknown or duplicate entitled maker");
+        require(makers.size() <= 16, "BOUND_EXCEEDED", "/instruments/lmm_ids", "maker capacity");
+        const auto &policy = resolve(matching, v.matching_policy, "/instruments/matching_policy");
+        if (policy.id.value() == 9 || policy.id.value() == 10)
+          require(v.kind == InstrumentKind::strategy &&
+                      v.lmm_ids == std::vector<std::uint16_t>{1, 2},
+                  "MATCHING_POLICY", "/instruments/matching_policy",
+                  "futures LMM requires explicit makers");
+        const auto &qp = resolve(quotes, v.quote_policy, "/instruments/quote_policy").parameters;
+        if (const auto *relative = std::get_if<SettlementRelativeQuote>(&qp)) {
+          require(relative->anchors.size() == relative->affine.sources.size(), "ANCHOR",
+                  "/quotes/anchors", "one source settlement required");
+          for (std::size_t n = 0; n < relative->anchors.size(); ++n)
+            require(resolve(anchors, relative->anchors[n], "/quotes/anchors").instrument ==
+                        relative->affine.sources[n],
+                    "ANCHOR", "/quotes/anchors", "settlement belongs to wrong source");
+        }
+        if (v.family == Family::ab || v.family == Family::ai) {
+          Rational sum;
+          for (const auto &leg : v.legs)
+            sum = exact(add(sum, resolve(anchors,
+                                         resolve(instruments, leg.instrument, "/instruments/legs")
+                                             .admission.reference,
+                                         "/anchors")
+                                     .value),
+                        "/anchors");
+          require(
+              exact(divide(sum, Rational::make(static_cast<std::int64_t>(v.legs.size())).value()),
+                    "/anchors") == resolve(anchors, v.admission.reference, "/anchors").value,
+              "ANCHOR", "/anchors", "average reference mismatch");
+        }
+      }
+    }
     for (const auto &v : data.recipes) {
       const auto path = "/recipes/" + std::to_string(v.id.value());
       const auto &target = resolve(instruments, v.target, path + "/target");
@@ -820,6 +885,52 @@ Result<std::shared_ptr<const Catalog>, ValidationError> Catalog::create(CatalogD
       resolve(allocations, v.allocation_policy, path + "/allocation_policy");
       require(!v.displayed_eligible || v.native_eligible, "RECIPE_PARAMETERS", path,
               "displayed recipe must be natively eligible");
+      if (data.contract_version == 2 && v.id.value() >= 27) {
+        std::set<InstrumentId> resources;
+        std::map<InstrumentId, __int128> delivered;
+        for (const auto &source : v.sources) {
+          require(source.instrument != v.target && resources.insert(source.instrument).second,
+                  "RECIPE_PARAMETERS", path + "/sources", "reused/self source");
+          const auto &source_spec = resolve(instruments, source.instrument, path);
+          require(source_spec.currency == target.currency &&
+                      source_spec.multiplier == target.multiplier,
+                  "UNIT_MISMATCH", path, "recipe source economics differ");
+          for (const auto &leaf : source_spec.flattened_exposure)
+            delivered[leaf.instrument] += __int128(source.quantity) * leaf.signed_contract_ratio *
+                                          (source.side == Side::buy ? 1 : -1);
+        }
+        for (const auto &leaf : target.flattened_exposure)
+          delivered[leaf.instrument] -= __int128(v.target_quantum) * leaf.signed_contract_ratio *
+                                        (v.side == Side::buy ? 1 : -1);
+        for (const auto &[key, amount] : delivered) {
+          (void)key;
+          require(amount == 0, "RECIPE_EXPOSURE", path, "source and target exposure differ");
+        }
+        const auto *quote =
+            std::get_if<AffineQuote>(&resolve(quotes, v.quote_policy, path).parameters);
+        require(quote && quote->sources.size() == v.sources.size() &&
+                    quote->constant == Rational{} && quote->frozen_references.empty() &&
+                    quote->divisor == Rational::make(v.target_quantum).value(),
+                "RECIPE_QUOTE", path, "source-book affine identity required");
+        for (std::size_t k = 0; k < v.sources.size(); ++k) {
+          const auto &source = v.sources[k];
+          const auto direction = (source.side == v.side ? 1 : -1);
+          require(quote->sources[k] == source.instrument &&
+                      quote->weights[k] == Rational::make(direction * source.quantity).value(),
+                  "RECIPE_QUOTE", path, "source quote coefficient differs from consumption");
+        }
+        const auto &allocation = resolve(allocations, v.allocation_policy, path);
+        require(allocation.leg_price_rule == (v.direction == Composition::bf_from_calendars
+                                                  ? LegPriceRule::joint_calendar_source_economics
+                                                  : LegPriceRule::preserve_source_economics),
+                "ALLOCATION_POLICY", path,
+                "recipe allocation does not preserve construction economics");
+        if (v.direction == Composition::bf_from_calendars)
+          require(v.publication_policy == PublicationPolicy::strategies_only &&
+                      v.sources.size() == 2 && v.local_depth == 1,
+                  "RECIPE_PARAMETERS", path,
+                  "two direct calendars require spread-only publication");
+      }
       for (const auto &source : v.sources) {
         const auto &s = resolve(instruments, source.instrument, path + "/sources");
         require(s.segment == target.segment, "CROSS_SEGMENT", path + "/sources",

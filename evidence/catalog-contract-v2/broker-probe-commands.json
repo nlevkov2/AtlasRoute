@@ -1,0 +1,29 @@
+{
+  "compile": [
+    "/opt/atlas/llvm/bin/clang++",
+    "-std=c++23",
+    "-I/workspace/core/include",
+    "-I/workspace/marketlab/include",
+    "-isystem",
+    "/opt/atlas/boost",
+    "-c",
+    "/workspace/evidence/catalog-contract-v2/broker-reservation-probe.cpp",
+    "-o",
+    "/tmp/atlas-broker-probe-by55nwg3/probe.o"
+  ],
+  "link": [
+    "/opt/atlas/llvm/bin/clang++",
+    "-g",
+    "-fuse-ld=lld",
+    "/tmp/atlas-broker-probe-by55nwg3/probe.o",
+    "-o",
+    "/tmp/atlas-broker-probe-by55nwg3/probe",
+    "marketlab/libmarketlab_core.a",
+    "libatlas_execution.a",
+    "libatlas_wire.a",
+    "libatlas_operational.a",
+    "libatlas_config.a",
+    "libatlas_contracts.a",
+    "libatlas_types.a"
+  ]
+}

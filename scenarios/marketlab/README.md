@@ -46,3 +46,5 @@ On `LAB:OIL_FUND`, `PLACE` adds a broker quote (quantity in 0.001 shares) and `S
 `matching` maps catalog aliases to the matching algorithm to use instead of the assigned one, for example `{"LAB:CL:M01": "K"}`. The stages come from the catalog policy of that name. Published definitions still name the assigned policy, so use this only to exercise the exchange.
 
 Record a run with `--journal FILE`. Check that it reproduces exactly with `--replay FILE --scenario SCENARIO`.
+
+Shared v2 runs use the separately hash-bound `atlas-scenario/1` format. Legacy files retain this explicit compatibility path. Use [the migration guide](../../docs/contracts/catalog-contract-v2-migration.md) to produce a new scenario/manifest directory, preserve source provenance and resolve ambiguous policy letters explicitly.
