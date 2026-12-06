@@ -7,10 +7,13 @@ Converts exported AtlasRoute JSONL datasets (`runs`, `packets`, `events`, `links
 - Restricts latency deltas and discrete percentiles (`quantile_disc`) to matching `(trace_id, clock_domain, host_id, boot_id)` domains.
 
 ## Setup & Usage
-```bash
-python3 -m venv .venv-analysis
-source .venv-analysis/bin/activate
-pip install -r analysis/requirements.txt
 
-python3 analysis/pipeline.py --input /path/to/jsonl_dir --output /path/to/out_dir
+    python3 -m venv .venv-analysis
+    source .venv-analysis/bin/activate
+    pip install -r analysis/requirements.txt
 
+    python3 analysis/pipeline.py --input /path/to/jsonl_dir --output /path/to/out_dir
+
+## Tests
+
+    python3 -m unittest discover -s analysis -v
