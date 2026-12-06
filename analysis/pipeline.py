@@ -3,7 +3,7 @@
 
 Preserves exact integer/decimal-string representations (no float coercion for
 financial quantities, sequences, or nanosecond timestamps) and restricts
-latency deltas to matching (trace_id, clock_domain, host_id, boot_id) domains.
+latency deltas to matching (trace_id, clock_domain, clock_id, clock_epoch, host_id, boot_id) domains.
 """
 
 from __future__ import annotations
@@ -13,6 +13,79 @@ import html
 import json
 from pathlib import Path
 import duckdb
+
+
+STAGE_NAMES: dict[int, str] = {
+    1: "FIRST_FRAGMENT",
+    2: "FINAL_REQUIRED_BYTE",
+    3: "DECODE",
+    4: "EVENT_ASSEMBLY_READY",
+    5: "COMPLETE_EVENT_COMMIT",
+    6: "INVALIDATION",
+    7: "DIRECT_PUBLICATION",
+    8: "IMPLIED_REFRESH_START",
+    9: "IMPLIED_REFRESH_END",
+    10: "COVERAGE_PUBLICATION",
+    11: "CALLBACK_RECEIVE",
+    12: "STRATEGY_EMIT_DIRECT",
+    13: "STRATEGY_EMIT_NORMALIZED",
+    14: "API_RECEIVE",
+    15: "API_QUEUE",
+    16: "CORE_APPLY",
+    17: "PARENT_CREATE",
+    18: "RESPONSE_DELIVERY",
+    19: "TIMER_FIRE",
+    20: "GRANT_CREATE",
+    21: "GRANT_RETURN",
+    22: "WORKER_ENQUEUE",
+    23: "WORKER_START",
+    24: "WORKER_END",
+    25: "RESULT_RECEIVE",
+    26: "REVALIDATION",
+    27: "RESERVATION_ACCEPT",
+    28: "RESERVATION_REJECT",
+    29: "JOURNAL_ENQUEUE",
+    30: "SESSION_ENQUEUE",
+    31: "SEND_CALL_BEGIN",
+    32: "SEND_CALL_END",
+    33: "PARTIAL_RANGE",
+    34: "SOFTWARE_TX",
+    35: "PRIVATE_FINAL_BYTE",
+    36: "PRIVATE_DECODE",
+    37: "ACK_RECEIPT",
+    38: "FILL",
+    39: "CORRECTION",
+    40: "CANCELLATION",
+    41: "CHILD_TERMINAL",
+    42: "PUBLIC_FENCE_SATISFIED",
+    43: "G0",
+    44: "G1",
+    45: "O0",
+    46: "O1",
+    47: "A0",
+    48: "A1",
+    49: "M0",
+    50: "M1",
+    51: "CAPTURE_PROBE",
+    52: "CAPTURE_HEARTBEAT",
+    53: "CAPTURE_FAULT",
+    54: "QUEUE_LOSS",
+    55: "STOP_REQUEST",
+    56: "FENCE_ACK",
+    57: "STOP_COMMIT",
+    58: "SEAL_WATERMARK",
+    59: "DRAIN_WATERMARK",
+    60: "CLOCK_MAPPING_CHANGE",
+}
+
+
+def format_stage(stage: object) -> str:
+    try:
+        code = int(stage)
+    except (TypeError, ValueError):
+        return str(stage)
+    name = STAGE_NAMES.get(code)
+    return f"{name} ({code})" if name else str(code)
 
 
 CORE_DATASETS = (
@@ -135,8 +208,8 @@ def build_report_html(
         """,
     )
 
-    # View 2A: Exact discrete latency percentiles by stage transition (same clock domain only)
-    latency_h, latency_r = query_as_table(
+    # View 2A: Exact discrete latency percentiles by stage transition (same clock domain/id/epoch only)
+    _, raw_latency_r = query_as_table(
         con,
         """
         WITH ordered AS (
@@ -145,6 +218,8 @@ def build_report_html(
                 trace_id,
                 stage,
                 stamp."domain" AS clock_domain,
+                stamp.clock_id AS clock_id,
+                stamp.clock_epoch AS clock_epoch,
                 stamp.host_id AS clock_host_id,
                 stamp.boot_id AS clock_boot_id,
                 TRY_CAST(stamp.value_ns AS HUGEINT) AS value_ns
@@ -153,20 +228,25 @@ def build_report_html(
         deltas AS (
             SELECT
                 clock_domain,
+                clock_id,
+                clock_epoch,
                 LAG(stage) OVER (
-                    PARTITION BY trace_id, clock_domain, clock_host_id, clock_boot_id
+                    PARTITION BY trace_id, clock_domain, clock_id, clock_epoch, clock_host_id, clock_boot_id
                     ORDER BY value_ns, event_id
                 ) AS prev_stage,
                 stage,
                 value_ns - LAG(value_ns) OVER (
-                    PARTITION BY trace_id, clock_domain, clock_host_id, clock_boot_id
+                    PARTITION BY trace_id, clock_domain, clock_id, clock_epoch, clock_host_id, clock_boot_id
                     ORDER BY value_ns, event_id
                 ) AS delta_ns
             FROM ordered
         )
         SELECT
-            CAST(prev_stage AS VARCHAR) || ' -> ' || CAST(stage AS VARCHAR) AS transition,
+            prev_stage,
+            stage,
             clock_domain,
+            clock_id,
+            clock_epoch,
             COUNT(*) AS samples,
             CAST(MIN(delta_ns) AS VARCHAR) AS min_ns,
             CAST(quantile_disc(delta_ns, 0.50) AS VARCHAR) AS p50_ns,
@@ -175,13 +255,29 @@ def build_report_html(
             CAST(MAX(delta_ns) AS VARCHAR) AS max_ns
         FROM deltas
         WHERE delta_ns IS NOT NULL
-        GROUP BY prev_stage, stage, clock_domain
-        ORDER BY prev_stage, stage, clock_domain
+        GROUP BY prev_stage, stage, clock_domain, clock_id, clock_epoch
+        ORDER BY prev_stage, stage, clock_domain, clock_id, clock_epoch
         """,
     )
+    latency_h = [
+        "transition",
+        "clock_domain",
+        "clock_id",
+        "clock_epoch",
+        "samples",
+        "min_ns",
+        "p50_ns",
+        "p95_ns",
+        "p99_ns",
+        "max_ns",
+    ]
+    latency_r = [
+        (f"{format_stage(row[0])} -> {format_stage(row[1])}", *row[2:])
+        for row in raw_latency_r
+    ]
 
     # View 2B: Event timeline & stage-to-stage monotonic deltas (exact integer ns)
-    events_h, events_r = query_as_table(
+    events_h, raw_events_r = query_as_table(
         con,
         """
         WITH ordered AS (
@@ -195,6 +291,7 @@ def build_report_html(
                 core_sequence,
                 stamp."domain" AS clock_domain,
                 stamp.clock_id AS clock_id,
+                stamp.clock_epoch AS clock_epoch,
                 stamp.host_id AS clock_host_id,
                 stamp.boot_id AS clock_boot_id,
                 TRY_CAST(stamp.value_ns AS HUGEINT) AS value_ns
@@ -208,10 +305,11 @@ def build_report_html(
             core_sequence,
             clock_domain,
             clock_id,
+            clock_epoch,
             CAST(value_ns AS VARCHAR) AS value_ns,
             CAST(
                 value_ns - LAG(value_ns) OVER (
-                    PARTITION BY trace_id, clock_domain, clock_host_id, clock_boot_id
+                    PARTITION BY trace_id, clock_domain, clock_id, clock_epoch, clock_host_id, clock_boot_id
                     ORDER BY value_ns, event_id
                 ) AS VARCHAR
             ) AS delta_prev_ns
@@ -219,6 +317,7 @@ def build_report_html(
         ORDER BY value_ns, event_id
         """,
     )
+    events_r = [(format_stage(row[0]), *row[1:]) for row in raw_events_r]
 
     # View 3: Order lifecycle & exact financial quantities
     orders_h, orders_r = query_as_table(
