@@ -168,8 +168,11 @@ LotCharge lot_charge(const atlas::Catalog &catalog, const atlas::InstrumentSpec 
                                    [&](const auto &a) { return a.id == spec.admission.reference; });
   if (anchor == anchors.end())
     throw std::logic_error("catalog instrument has no reference price");
-  const auto value =
-      checked(atlas::to_scaled_exact(checked(atlas::multiply(anchor->value, spec.multiplier)), 8));
+  // Rounded up: an inverted FX reference (50/37) has no exact 1e-8 form.
+  const auto value = checked(atlas::to_scaled_exact(
+      checked(atlas::round_to_step(checked(atlas::multiply(anchor->value, spec.multiplier)),
+                                   checked(atlas::from_scaled(1, 8)), atlas::Rounding::ceil)),
+      8));
   return {spec.admission.margin.coefficient, std::abs(value)};
 }
 } // namespace
@@ -196,7 +199,8 @@ FuturesAccount::FuturesAccount(wire::Id id, std::shared_ptr<const atlas::Catalog
 // Check conservative post-fill margin/gross/stress/fee capacity using actual cash.
 const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
                                               std::int64_t signed_lots,
-                                              std::int64_t order_fee) const {
+                                              std::int64_t order_fee,
+                                              std::int64_t premium) const {
   auto after = positions_;
   std::vector<wire::Id> touched;
   const auto add = [&](const atlas::InstrumentId &leg, std::int64_t lots) {
@@ -279,7 +283,7 @@ const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
       return "instrument stress limit";
   if (order_fee > limits_.fee_cap.coefficient - fees_)
     return "account fee limit";
-  const std::int64_t cash = cash_ - order_fee;
+  const std::int64_t cash = checked(atlas::checked_add(cash_ - order_fee, -premium));
   if (cash < 0 || (then.margin > cash && then.margin > now.margin))
     return "insufficient account cash";
   return nullptr;

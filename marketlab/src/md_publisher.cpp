@@ -69,10 +69,17 @@ const char *state_name(atlas::TradingState state) {
 }
 
 wire::SecurityStatus status(const PublishedInstrument &i, atlas::TradingState state,
-                            std::uint64_t version) {
-  return {
-      i.id.bytes(), {},     code(state_code(state)), code(state_code(state)), permissions(i, state),
-      {},           version};
+                            std::uint64_t version, std::optional<std::uint8_t> activation) {
+  return {i.id.bytes(),
+          {},
+          code(state_code(state)),
+          code(state_code(state)),
+          permissions(i, state),
+          activation,
+          version};
+}
+std::optional<std::uint8_t> activation(const PublishedInstrument &i) {
+  return i.activation ? std::optional(i.activation()) : std::nullopt;
 }
 
 Json id_json(const atlas::InstrumentId &id) { return id.hex(); }
@@ -153,7 +160,8 @@ Packets MarketDataPublisher::open() {
   }
   for (auto &s : states_) {
     s.published = current(s.spec);
-    records.push_back(status(s.spec, s.published, s.capability_version));
+    s.activation = activation(s.spec);
+    records.push_back(status(s.spec, s.published, s.capability_version, s.activation));
     for (const auto domain :
          {wire::BookDomainCode::explicit_value, wire::BookDomainCode::disseminated_implied_value})
       if (domain == wire::BookDomainCode::explicit_value || s.spec.implied_depth)
@@ -210,12 +218,15 @@ Packets MarketDataPublisher::publish() {
         return must(atlas::CommandId::generated(config_.producer_prefix, counter), "trade ID")
             .bytes();
       };
-  for (auto &s : states_) // before any book record of the same event
-    if (const auto now = current(s.spec); now != s.published) {
+  for (auto &s : states_) { // before any book record of the same event
+    const auto active = activation(s.spec);
+    if (const auto now = current(s.spec); now != s.published || active != s.activation) {
       changed = true;
       s.published = now;
-      records.push_back(status(s.spec, now, ++s.capability_version));
+      s.activation = active;
+      records.push_back(status(s.spec, now, ++s.capability_version, active));
     }
+  }
   for (auto &s : states_) {
     if (!s.spec.book->has_changes())
       continue;
@@ -270,6 +281,9 @@ std::string MarketDataPublisher::snapshot_json(const wire::Id &snapshot_id,
                       {"order_permission", open},
                       {"proxy_reference_valid", open},
                       {"raw_state", state_name(s->published)}});
+    if (s->activation)
+      states.back()["activation_state"] =
+          std::array{"INACTIVE", "WAITING", "ACTIVE"}.at(*s->activation - 1U);
     const std::string sequence = std::to_string(s->sequence);
     cuts.push_back({{"instrument_id", id_json(s->spec.id)}, {"instrument_sequence", sequence}});
     const auto levels = [&](const Depth &displayed, const char *domain, Json &out) {

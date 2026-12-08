@@ -32,7 +32,8 @@ Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uin
                              std::shared_ptr<FuturesAccount> account, const NativeOptions &native,
                              FundMarket *fund)
     : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account), native),
-      publisher(make_publisher(shared, id, segment.engine, definitions, fund)) {}
+      publisher(make_publisher(shared, id, segment.engine, definitions, fund,
+                               &segment.activation)) {}
 
 // Bind the fund market and its independent cash-settling broker gateway.
 Exchange::Broker::Broker(const atlas::SharedContractBundle &shared,
@@ -73,6 +74,14 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   if (scenario)
     native_options_ = scenario->native;
   const auto &catalog = *shared.foundation->catalog;
+  if (version_two_) // a v2 run trades options when its manifest selects one
+    for (const auto &id : shared.configuration.v2->instruments)
+      if (const auto *spec = catalog.find(id))
+        native_options_.options |=
+            spec->kind == atlas::InstrumentKind::option ||
+            std::any_of(spec->legs.begin(), spec->legs.end(), [&](const auto &l) {
+              return catalog.find(l.instrument)->kind == atlas::InstrumentKind::option;
+            });
   auto definitions = load_definitions(bundle_file.parent_path() / "foundation" / "catalog.json",
                                       catalog_hash(shared));
   if (version_two_ && scenario)
@@ -110,6 +119,10 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   broker_ = std::make_unique<Broker>(shared, *fund, funds.front().rules, future_price);
   std::set<std::uint32_t> selected_endpoints{cl1.endpoint.value(), es.endpoint.value(),
                                              sr3.endpoint.value()};
+  if (native_options_.fx) // the FX segment runs only when a run asks for the triangle
+    for (const auto &spec : catalog.definitions().instruments)
+      if (spec.kind == atlas::InstrumentKind::fx_spot)
+        selected_endpoints.insert(spec.endpoint.value());
   if (version_two_) {
     selected_endpoints.clear();
     for (const auto &id : shared.configuration.v2->instruments) {
@@ -126,8 +139,7 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
                                   ", which the instrument selection omits");
   }
   for (const auto id : selected_endpoints)
-    endpoints_.try_emplace(id, shared, id, definitions, account,
-                           scenario ? scenario->native : NativeOptions{}, &broker_->fund);
+    endpoints_.try_emplace(id, shared, id, definitions, account, native_options_, &broker_->fund);
   if (version_two_)
     for (auto &[id, endpoint] : endpoints_)
       for (const auto instrument_id : endpoint.segment.engine.instruments())
@@ -218,8 +230,10 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   const auto participant = [&](const atlas::InstrumentSpec &spec, std::uint32_t group) {
     SegmentEngine &engine = endpoints_.at(spec.endpoint.value()).segment.engine;
     const std::uint32_t id = local_id(spec.id);
+    // The tick of the band the reference is in: an option far from its first band quotes there.
+    const Price anchor = reference_price(catalog, spec);
     return GeneratorInstrument{
-        id, group, reference_price(catalog, spec), engine.book(id).rules().tick, &engine, {}};
+        id, group, anchor, engine.book(id).rules().tick_at(anchor), &engine, {}};
   };
   GeneratorInstrument spread = participant(cl12, 2);
   spread.legs = {{local_id(cl1.id), 1}, {local_id(cl2.id), -1}};
@@ -232,6 +246,13 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
                                               participant(instrument(catalog, "LAB:SR3:M2"), 3),
                                               participant(instrument(catalog, "LAB:SR3:M3"), 3),
                                               participant(instrument(catalog, "LAB:SR3:M4"), 3)};
+  // Option outrights share a fourth shock around their reference premiums. Their strategies get
+  // no orders of their own: the legs imply them once an RFQ activates one.
+  if (native_options_.options)
+    for (const auto &spec : catalog.definitions().instruments)
+      if (spec.kind == atlas::InstrumentKind::option && spec.legs.empty() &&
+          endpoints_.contains(spec.endpoint.value()))
+        population.push_back(participant(spec, 4));
   if (version_two_) {
     population.clear();
     for (const auto &[id, group] : scenario->background_instruments) {
@@ -309,6 +330,8 @@ void Exchange::seal(SimTime now) {
 // Set the current logical owner time for every subsequent event publication.
 void Exchange::at(SimTime now) {
   logical_time_ = now;
+  for (auto &[id, e] : endpoints_)
+    e.segment.activation.advance(now);
   for (auto &[id, e] : endpoints_)
     e.publisher->time(now);
 }
@@ -422,8 +445,15 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
   case ScenarioEvent::Kind::State:
     if (fund)
       broker_->fund.state = s.state;
-    else
+    else {
       endpoints_.at(s.endpoint).segment.engine.set_state(s.instrument, s.state);
+      endpoints_.at(s.endpoint).segment.activation.advance(now); // leaving OPEN ends activation
+    }
+    break;
+  case ScenarioEvent::Kind::Rfq:
+    if (fund || !endpoints_.at(s.endpoint).segment.activation.rfq(s.instrument, now))
+      throw std::runtime_error("scenario event " + std::to_string(index) +
+                               " requests quotes while the option group is not open");
     break;
   }
   settle_broker(now);

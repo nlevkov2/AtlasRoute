@@ -31,12 +31,26 @@ enum class RejectReason : std::uint8_t {
   NotOpen, // trading state; decided by SegmentEngine, never by a book alone
 };
 
+// One band of a variable tick table: prices in [lower, upper) are multiples of `step`. The last
+// band also holds its upper bound.
+struct TickBand {
+  Price lower, upper, step;
+};
+
 struct InstrumentRules {
-  Price tick;
+  Price tick; // the first band's step when `bands` is set
   Qty lot_step;
   Qty max_order_qty;
   Price min_price; // price guard band, inclusive
   Price max_price;
+  std::vector<TickBand> bands = {}; // ascending and adjoining; empty: `tick` everywhere
+  // Tick of the grid a price belongs to.
+  Price tick_at(Price price) const {
+    for (const TickBand &b : bands)
+      if (price < b.upper)
+        return b.step;
+    return bands.empty() ? tick : bands.back().step;
+  }
 };
 
 struct OrderRequest {
@@ -55,6 +69,7 @@ struct Fill {
   Price price; // trade at the resting order's price
   Qty qty;
   Qty resting_left; // resting order's remaining quantity after this fill
+  unsigned maker = 0; // LMM number of the resting order, 0 for none
 };
 
 // Aggregate displayed state of one price level after a change; qty 0 means the level is gone.
@@ -133,8 +148,14 @@ public:
   // Apply ordered fault settings only to subsequently admitted transport work.
   std::vector<Fill> apply(Side resting_side, Price price, std::span<const Allocation> allocations);
   // Retain the unfilled DAY remainder and its displayed/TOP/arrival ownership.
+  // `stamp`: the owner's arrival ordinal across its books, for ranking against other books.
   void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
-            Qty display = 0, unsigned maker = 0);
+            Qty display = 0, unsigned maker = 0, std::uint64_t stamp = 0);
+  // Give a resting order whose display slice was refreshed since its last stamp a new one.
+  // Returns whether it was.
+  bool renew(OrderHandle handle, std::uint64_t stamp);
+  // Latest arrival stamp among the orders that fill the first `qty` lots at one price.
+  std::uint64_t stamp_through(Side side, Price price, Qty qty) const;
   // Retain one authoritative public trade contribution for the next complete event.
   void print_trade(const TradePrint &print) {
     trades_.push_back(print);
@@ -145,6 +166,9 @@ public:
 
   // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
   std::optional<Qty> cancel(OrderHandle handle);
+
+  // Resting orders of one LMM, in handle order.
+  std::vector<OrderHandle> maker_orders(unsigned maker) const;
 
   // Remaining quantity of a resting order, reserve included, or nullopt once it is filled or
   // cancelled.
@@ -167,8 +191,9 @@ public:
   // Append the best levels holding `need` lots, best first, as if `skip` lots were already gone.
   // Returns what is left of the first of those levels, or 0 when the side is too thin.
   // `reserve`: count hidden quantity, which is behind everything displayed at its price.
+  // `exclude`: a price level that is left out altogether (a cabinet price as an implied source).
   Qty sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip = 0,
-            bool reserve = true) const;
+            bool reserve = true, std::optional<Price> exclude = {}) const;
   // Count live handles once, including orders with hidden reserve quantity.
   std::size_t resting_orders() const { return index_.size(); }
   // Read immutable tick/quantity/guard constraints applied before book mutation.
@@ -189,6 +214,8 @@ public:
     Qty display = 0;     // slice size, 0 for a fully displayed order
     unsigned maker = 0;  // LMM number
     Qty top_used = 0;    // quantity received from the TOP stage
+    std::uint64_t stamp = 0; // arrival ordinal across the owner's books
+    static constexpr std::uint64_t kRefreshed = ~0ULL; // awaiting renew()
   };
   using Level = std::list<RestingOrder>;
 

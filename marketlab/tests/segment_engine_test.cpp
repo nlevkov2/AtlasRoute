@@ -457,6 +457,92 @@ void generator_on_curve() {
   assert(marketable > 500 && spread_trades > 0);
 }
 
+// Options (spec §9.4): tick bands, RFQ-gated implication and the cabinet price.
+void option_activation_ticks_and_cabinet() {
+  // Prices in 0.01: ticks of 1 below 10 and of 5 from 10 up.
+  const InstrumentRules banded{1, 1, 1'000, 0, 10'000, {{0, 10, 1}, {10, 10'001, 5}}};
+  const InstrumentRules plain{1, 1, 1'000, 0, 10'000};
+  const InstrumentRules spread{1, 1, 1'000, -10'000, 10'000};
+  EngineInstrument straddle{3, banded, {{1, 1}, {2, 1}}}; // call + put
+  straddle.gated = true;
+  EngineInstrument vertical{4, spread, {{1, 1}, {2, -1}}};
+  vertical.gated = true;
+  EngineInstrument put{2, plain, {}};
+  put.cabinet = 1;
+  SegmentEngine e({{1, banded, {}}, put, straddle, vertical});
+
+  // The grid changes at the band boundary, which both grids hold.
+  assert(e.submit(1, buy(9, 1)).accepted() && e.submit(1, buy(10, 1)).accepted());
+  assert(e.submit(1, buy(12, 1)).reject == RejectReason::InvalidPrice);
+  assert(e.submit(1, buy(15, 1)).accepted());
+  for (const OrderHandle h : {1ULL, 2ULL, 3ULL})
+    e.cancel((1ULL << 48) | h);
+
+  e.submit(1, sell(8, 2));
+  e.submit(2, sell(3, 2));
+  // Inactive: the legs imply nothing, and an RFQ on one strategy activates only that one.
+  assert(!e.active(3) && e.best_executable(3, Side::Buy) == std::nullopt);
+  e.set_active(4, true);
+  assert(e.best_executable(3, Side::Buy) == std::nullopt);
+  e.set_active(3, true);
+  assert(e.best_executable(3, Side::Buy) == 15); // 8 + 3 = 11, outward on the 5 grid
+  const auto r = e.submit(3, buy(15, 1, Tif::Ioc));
+  assert(r.filled == 1 && r.executions[0].implied &&
+         r.executions[0].exact == atlas::Rational::make(11).value());
+  e.set_active(3, false);
+  assert(e.best_executable(3, Side::Buy) == std::nullopt);
+
+  // A put resting at the cabinet price is no source; the level behind it is.
+  e.set_active(3, true);
+  e.submit(2, sell(1, 5));
+  assert(e.best_executable(3, Side::Buy) == 15); // still 8 + 3
+  assert(e.best_executable(2, Side::Buy) == 1);  // but it trades directly
+  e.submit(3, buy(15, 1, Tif::Ioc));
+  assert(e.best_executable(3, Side::Buy) == std::nullopt);
+
+  // Activation trades what the implied market crossed meanwhile, at the implied price.
+  e.set_active(3, false);
+  e.submit(1, sell(8, 1));
+  e.submit(2, sell(3, 1));
+  const auto resting = e.submit(3, buy(20, 1));
+  assert(resting.rested == 1);
+  e.set_active(3, true);
+  assert(e.book(3).remaining(resting.handle) == std::nullopt && !e.book(1).best_ask());
+
+  // Quote protection: a maker's second implied execution removes its quotes on protected books.
+  {
+    EngineInstrument call{1, plain, {}}, quoted{2, plain, {}}, pair{3, spread, {{1, 1}, {2, 1}}};
+    call.protection_executions = quoted.protection_executions = 2;
+    call.protection_position = quoted.protection_position = 100;
+    SegmentEngine p({call, quoted, pair});
+    const auto quote = [&](std::uint32_t id, Price price, Qty qty, unsigned maker) {
+      OrderRequest r = sell(price, qty);
+      r.maker = maker;
+      return p.submit(id, r).handle;
+    };
+    quote(1, 10, 5, 1);
+    const auto other = quote(2, 20, 5, 0); // nobody's protected quote
+    const auto far = quote(2, 90, 5, 1); // the same maker, away from the market
+    p.submit(1, sell(10, 5));            // not a maker quote
+    assert(p.submit(3, buy(30, 1, Tif::Ioc)).protected_makers.empty());
+    assert(p.submit(1, buy(10, 1, Tif::Ioc)).filled == 1); // a direct trade does not count
+    const auto hit = p.submit(3, buy(30, 1, Tif::Ioc));
+    assert(hit.filled == 1 && hit.protected_makers == std::vector<unsigned>{1});
+    assert(p.book(1).depth_at(Side::Sell, 10) == 5 && !p.book(2).remaining(far));
+    assert(p.book(2).remaining(other) == 3);
+  }
+
+  // A gated route never feeds a depth-2 route.
+  EngineInstrument s{3, plain, {{1, 1}, {2, 1}}};
+  s.gated = true;
+  EngineInstrument sp{4, spread, {{1, 1}, {2, -1}}};
+  SegmentEngine deep({{1, plain, {}}, {2, plain, {}}, s, sp}, 2);
+  for (const auto id : deep.instruments())
+    for (const Recipe &recipe : deep.recipes(id))
+      assert(recipe.depth == 1 || std::none_of(recipe.sources.begin(), recipe.sources.end(),
+                                               [](const auto &x) { return x.slot == 2; }));
+}
+
 } // namespace
 
 int main() {
@@ -472,6 +558,7 @@ int main() {
   oversized_universe_is_refused();
   randomized_identities_and_no_cross();
   generator_on_curve();
+  option_activation_ticks_and_cabinet();
   std::puts("segment_engine_test: all passed");
   return 0;
 }

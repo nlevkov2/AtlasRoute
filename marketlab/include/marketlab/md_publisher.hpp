@@ -36,6 +36,9 @@ struct PublishedInstrument {
   // Current trading state. Unset: always OPEN.
   std::function<atlas::TradingState()> state;
   atlas::wire::QuantityDomainCode domain = atlas::wire::QuantityDomainCode::contract_value;
+  // Option activation (1 INACTIVE, 2 WAITING, 3 ACTIVE) of a strategy an RFQ activates, carried in
+  // its SecurityStatus and republished when it changes. Unset: the field is absent.
+  std::function<std::uint8_t()> activation = {};
 };
 
 // Canonical InstrumentSpec JSON by instrument ID hex, read from the catalog file whose hash the
@@ -81,6 +84,7 @@ private:
     Depth displayed_implied; // disseminated implied
     std::uint64_t sequence = 0;
     atlas::TradingState published = atlas::TradingState::open;
+    std::optional<std::uint8_t> activation = {}; // as published
     std::uint64_t capability_version = 1; // of the published state
   };
 

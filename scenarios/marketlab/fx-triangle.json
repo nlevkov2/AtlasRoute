@@ -1,0 +1,9 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "A USD/CAD spot bid that trades against CAD futures bids: 1/0.74 on the other side, two contracts as USD 148,000.",
+  "fx": "TRUE",
+  "events": [
+    {"time_ns": "0", "type": "PLACE", "ref": "cad", "instrument": "LAB:USD_CAD:FUTURE", "side": "BUY", "price": "0.7400", "quantity": "2", "tif": "DAY"},
+    {"time_ns": "1000000", "type": "PLACE", "ref": "usd", "instrument": "LAB:USD_CAD:SPOT", "side": "BUY", "price": "1.3514", "quantity": "150000", "tif": "DAY"}
+  ]
+}
