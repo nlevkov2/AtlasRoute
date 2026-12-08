@@ -19,8 +19,8 @@ using wire::ReasonCode;
 namespace {
 constexpr std::int64_t kNs = 1'000'000'000;
 constexpr std::size_t kHeaderBytes = 44;
-// admitted_recovery_bytes in scenarios/shared/limits.json
-constexpr std::size_t kMaxSnapshot = 1'048'576, kSnapshotChunk = 60'000;
+constexpr std::size_t kSnapshotChunk = 60'000;
+static_assert(wire::kRecoverySnapshotBytes / kSnapshotChunk < wire::kRecoverySnapshotChunks);
 
 // Hash exact encoded bytes without applying semantic JSON normalization.
 wire::Hash hash_of(std::span<const std::uint8_t> bytes) {
@@ -84,7 +84,8 @@ Gateway::Gateway(GatewayConfig config, std::shared_ptr<const atlas::Catalog> cat
       control_credits_(config_.limits.control_rate, config_.limits.control_burst) {
   if (!catalog_ || !account_ || config_.endpoint == 0 || config_.producer_prefix == 0 ||
       config_.limits.heartbeat_interval_ns == 0 || config_.limits.missed_intervals == 0 ||
-      config_.limits.retained_reports == 0 || config_.limits.replay_max_records == 0)
+      config_.limits.retained_reports == 0 || config_.limits.replay_max_records == 0 ||
+      config_.recovery_bytes > wire::kRecoverySnapshotBytes)
     throw std::invalid_argument("GatewayConfig: missing catalog, identity or limits");
   if (catalog_->definitions().contract_version == 2)
     account_->use_version_two(config_.recovery_bytes);
@@ -1115,9 +1116,7 @@ void Gateway::handle(std::uint64_t seq, const wire::AccountSnapshotRequest &m, F
   }
   const wire::RecoveryCut cut{*session_id_, 1, seq, last_report_, account_->revision()};
   const std::string json = account_->snapshot_json(config_.run_id, config_.config_hash, cut);
-  if (json.size() >
-      (catalog_->definitions().contract_version == 2 ? config_.recovery_bytes : kMaxSnapshot)) {
-    // shortcut: about 1,000 orders per run fit; raise the admitted recovery bytes for longer runs.
+  if (json.size() > config_.recovery_bytes) {
     out.push_back(
         send(wire::RecoveryRequired{m.request_id, code(ReasonCode::capacity_exceeded_value), {}}));
     return;

@@ -27,7 +27,8 @@ struct GatewayConfig {
   std::uint32_t endpoint = 0;
   std::uint64_t producer_prefix = 2; // "market" producer in the run manifest
   atlas::wire::Hash config_hash{}, catalog_hash{};
-  std::size_t recovery_bytes = 1048576;
+  // Largest account snapshot served; v2 runs use the admitted recovery bytes.
+  std::size_t recovery_bytes = atlas::wire::kRecoverySnapshotBytes;
   atlas::wire::Bytes credential; // expected Connect credential; never logged or echoed
   atlas::wire::SessionLimits limits{1'000'000'000, 3,      1'000, 200,   100, 20,
                                     4'096,         65'536, 1'024, 65'536};

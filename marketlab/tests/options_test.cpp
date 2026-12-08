@@ -232,7 +232,7 @@ void public_activation() {
   only(s->gateway.on_frame(c.frame(rfq(1, "LAB:STRADDLE:PAIR")), 0), 1);
   assert(read(md->publish()) == 2);
   // A recovery snapshot carries it too, valid under the shared schema.
-  wire::ChunkAssembly assembly(1'024, 32u << 20);
+  wire::ChunkAssembly assembly(wire::kRecoverySnapshotChunks, wire::kRecoverySnapshotBytes);
   wire::ChannelCut cut;
   const auto ask =
       wire::encode(wire::RecoveryFrame{shared().configuration.run.bytes(), kEnergy, 1, id(70),

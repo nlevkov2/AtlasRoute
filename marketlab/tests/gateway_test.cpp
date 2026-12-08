@@ -579,7 +579,7 @@ void heartbeats() {
 
 // Reassemble and validate an account snapshot exactly as an engine would.
 nlohmann::json account_snapshot(const Frames &frames) {
-  wire::ChunkAssembly assembly(32, 1'048'576); // admitted bounds in scenarios/shared/limits.json
+  wire::ChunkAssembly assembly(wire::kRecoverySnapshotChunks, wire::kRecoverySnapshotBytes);
   wire::RecoveryCut cut;
   for (const auto &f : frames) {
     const auto c = body<wire::RecoverySnapshotChunk>(f);
@@ -668,7 +668,10 @@ void account_snapshots_cover_both_endpoints() {
 }
 
 void large_account_snapshots() {
-  auto s = segment(kEquity);
+  auto config = gateway_config(shared(), kEquity);
+  assert(config.recovery_bytes == wire::kRecoverySnapshotBytes); // v1 serves up to 32 MiB
+  config.recovery_bytes = 2 * 1'048'576;                          // keep the refusal case short
+  auto s = segment(kEquity, config);
   Client c{kEquity};
   login(s->gateway, c);
   SimTime now = 0;
@@ -688,7 +691,10 @@ void large_account_snapshots() {
   const std::uint64_t last = decode(chunks.back()).wire_sequence; // chunks are never replayed
   assert(reason(s->gateway.on_frame(c.frame(wire::ReplayReports{id(7), last, last, 1}), now)[0]) ==
          code(ReasonCode::invalid_request_value));
-  fill_to(2'000);
+  fill_to(2'000); // past the former 1 MiB cap
+  const auto more = request();
+  assert(more.size() > 17 && account_snapshot(more)["children"].size() == 2'000);
+  fill_to(6'000);
   assert(body<wire::RecoveryRequired>(only(request(), 1)[0]).reason ==
          code(ReasonCode::capacity_exceeded_value)); // refused whole, never truncated
 }
