@@ -1,0 +1,113 @@
+#pragma once
+#include "marketlab/order_book.hpp"
+
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace marketlab {
+
+// Signed leg of a strategy instrument, referencing an outright on the same segment.
+struct Leg {
+    std::uint32_t instrument;
+    std::int32_t ratio;
+};
+
+struct EngineInstrument {
+    std::uint32_t id;
+    InstrumentRules rules;
+    std::vector<Leg> legs;  // empty = outright
+};
+
+// First-generation implied route for acquiring the target's exposure vector from two resting
+// sources. sign +1: the aggressor lifts that source's offers (gains +v); -1: hits its bids (gains -v).
+struct Recipe {
+    struct Source {
+        std::size_t slot;
+        int sign;
+    };
+    std::array<Source, 2> sources;
+};
+
+struct Execution {  // one aggressor execution
+    Price price;    // target-instrument price (implied: signed sum of source prices)
+    Qty qty;
+    bool implied;
+    std::size_t recipe;  // index into recipes(target) when implied
+};
+
+struct RestingFill {
+    std::uint32_t instrument;
+    Side side;  // the resting order's side
+    Fill fill;
+};
+
+struct EngineResult {
+    RejectReason reject = RejectReason::None;
+    OrderHandle handle = 0;
+    Qty filled = 0;
+    Qty rested = 0;
+    Qty cancelled = 0;
+    std::vector<Execution> executions;      // aggressor side, in execution order
+    std::vector<RestingFill> resting_fills;  // every resting order consumed, any book
+    bool accepted() const { return reject == RejectReason::None; }
+};
+
+// One market segment's matching engine (spec §9.4): owns every book on the segment and matches
+// each incoming order as one transaction across them, using direct liquidity and first-generation
+// implied routes discovered from its own books (never from a client's view).
+//
+// LAB policies (declared, not claimed CME behavior):
+// - Native recipe universe: all two-source combinations of the segment's instruments whose signed
+//   exposures sum to the target's, with ratio-1 legs. Validated and compiled at construction.
+// - Source comparator: best target price first; at equal price direct resting orders precede
+//   implied sources (futures FIFO rule); among implied routes, recipe compilation order.
+// - Each implied slice consumes min(remaining, top-level depth of every source) at once, then all
+//   prices are recomputed, so one resting order is never allocated to two routes.
+// - Implied prices must land on the target's tick grid; routes that do not are skipped.
+// - Every executed unit prints a trade on each book it touched (target at the implied price,
+//   sources at their own prices).
+// shortcut: first-generation, unit-ratio implied only; no pro-rata/TOP/LMM, displayed-vs-native
+// limits or implied MBP dissemination yet.
+class SegmentEngine {
+public:
+    explicit SegmentEngine(std::vector<EngineInstrument> instruments);
+    SegmentEngine(const SegmentEngine&) = delete;
+    SegmentEngine& operator=(const SegmentEngine&) = delete;
+
+    bool has(std::uint32_t instrument) const;
+    OrderBook& book(std::uint32_t instrument);
+    const OrderBook& book(std::uint32_t instrument) const;
+    const std::vector<Recipe>& recipes(std::uint32_t instrument) const;
+    std::vector<std::uint32_t> instruments() const;
+
+    EngineResult submit(std::uint32_t instrument, const OrderRequest& request);
+    std::optional<Qty> cancel(OrderHandle handle);  // any book on the segment
+
+    // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
+    std::optional<Price> best_executable(std::uint32_t instrument, Side aggressor) const;
+    // Exposure vector over the segment's outrights (index = outright order of declaration).
+    const std::vector<std::int64_t>& exposure(std::uint32_t instrument) const;
+
+private:
+    struct Slot {
+        EngineInstrument spec;
+        std::vector<std::int64_t> exposure;
+        OrderBook book;
+        std::vector<Recipe> recipes;
+    };
+    struct Quote {
+        Price price;
+        bool implied;
+        std::size_t recipe;
+    };
+
+    std::size_t slot_of(std::uint32_t instrument) const;
+    std::optional<Quote> best_quote(std::size_t target, Side aggressor) const;
+    // Source price for an aggressor-effective sign: +1 lifts offers (best ask), -1 hits bids (best bid).
+    std::optional<Price> source_price(std::size_t slot, int effective_sign) const;
+
+    std::vector<Slot> slots_;
+};
+
+}  // namespace marketlab

@@ -2,6 +2,7 @@
 #include "marketlab/event_kernel.hpp"
 #include "marketlab/order_book.hpp"
 #include "marketlab/protocol.hpp"
+#include "marketlab/segment_engine.hpp"
 
 #include <deque>
 #include <map>
@@ -33,7 +34,7 @@ struct GatewayConfig {
 using Frames = std::vector<std::vector<std::uint8_t>>;
 
 struct BackgroundResult {
-    MatchResult result;  // the background order's own outcome
+    EngineResult result;  // the background order's own outcome
     Frames reports;      // fill reports for client orders it hit
 };
 
@@ -47,8 +48,8 @@ struct BackgroundResult {
 // add those with the TCP transport and the gateway-to-OME timing step.
 class SegmentGateway {
 public:
-    // `books` is the segment's matching engine (instrument -> book); it must outlive the gateway.
-    SegmentGateway(GatewayConfig config, std::unordered_map<std::uint32_t, OrderBook>& books);
+    // `engine` is the segment's matching engine; it must outlive the gateway.
+    SegmentGateway(GatewayConfig config, SegmentEngine& engine);
 
     Frames on_frame(std::span<const std::uint8_t> frame, SimTime now);
     Frames on_timer(SimTime now);  // heartbeats and missed-heartbeat disconnect
@@ -92,10 +93,10 @@ private:
     void handle_cancel(std::uint64_t seq, const wire::CancelOrder& m, Frames& out);
     void handle_status(std::uint64_t seq, const wire::OrderStatus& m, Frames& out);
     void handle_replay(std::uint64_t seq, const wire::ReplayReports& m, Frames& out);
-    void apply_passive_fills(const std::vector<Fill>& fills, Frames& out);
+    void apply_passive_fills(const std::vector<RestingFill>& fills, Frames& out);
 
     GatewayConfig config_;
-    std::unordered_map<std::uint32_t, OrderBook>& books_;
+    SegmentEngine& engine_;
     TokenBucket new_order_credits_;
     TokenBucket control_credits_;
     bool connected_ = false;
@@ -107,7 +108,7 @@ private:
     std::uint64_t next_exec_ = 1;
     std::deque<std::vector<std::uint8_t>> retained_;  // sequenced frames, oldest first
     std::map<wire::Id128, ClientOrder> orders_;
-    std::unordered_map<OrderHandle, wire::Id128> resting_;  // book handle -> client order ID
+    std::unordered_map<OrderHandle, wire::Id128> resting_;  // engine handle -> client order ID
 };
 
 }  // namespace marketlab

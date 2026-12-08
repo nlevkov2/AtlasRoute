@@ -39,8 +39,10 @@ struct GeneratorInstrument {
     Price anchor;
     Price reference_tick;  // shock unit for the factor
     SegmentGateway* gateway;
-    OrderBook* book;
+    SegmentEngine* engine;
     std::function<void(const Frames&)> deliver;  // client fill reports; may be empty
+    // Strategy instruments: factor = sum(ratio * leg factor), no own shock or anchor.
+    std::vector<Leg> legs = {};
 };
 
 struct GeneratorAction {

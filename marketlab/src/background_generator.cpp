@@ -36,7 +36,8 @@ BackgroundGenerator::BackgroundGenerator(GeneratorConfig config,
 
     std::unordered_set<std::uint32_t> seen;
     for (auto& spec : instruments) {
-        if (!spec.gateway || !spec.book || spec.reference_tick <= 0 || !seen.insert(spec.instrument).second)
+        if (!spec.gateway || !spec.engine || !spec.engine->has(spec.instrument) || spec.reference_tick <= 0 ||
+            !seen.insert(spec.instrument).second)
             throw std::invalid_argument("GeneratorInstrument: missing venue, bad tick or duplicate ID");
         const bool known_group = std::any_of(common_.begin(), common_.end(),
                                              [&](const auto& c) { return c.first == spec.factor_group; });
@@ -45,6 +46,15 @@ BackgroundGenerator::BackgroundGenerator(GeneratorConfig config,
         states_.push_back(State{spec, spec.anchor, Rng(config_.seed, kIdioStream | spec.instrument),
                                 Rng(config_.seed, kDrawStream | spec.instrument), {}});
     }
+    for (auto& s : states_)
+        if (!s.spec.legs.empty()) {
+            s.factor = 0;
+            for (const Leg& leg : s.spec.legs) {
+                const State& l = state(leg.instrument);  // throws if not generated
+                if (!l.spec.legs.empty()) throw std::invalid_argument("GeneratorInstrument: leg must be an outright");
+                s.factor += leg.ratio * l.factor;
+            }
+        }
 }
 
 BackgroundGenerator::State& BackgroundGenerator::state(std::uint32_t instrument) {
@@ -70,7 +80,7 @@ std::int64_t BackgroundGenerator::shock(Rng& rng) {
 
 Qty BackgroundGenerator::draw_qty(State& s) {
     const auto lots = config_.min_lots + s.draws.below(config_.max_lots - config_.min_lots + 1);
-    return static_cast<Qty>(lots) * s.spec.book->rules().lot_step;
+    return static_cast<Qty>(lots) * s.spec.engine->book(s.spec.instrument).rules().lot_step;
 }
 
 Price BackgroundGenerator::draw_ticks(State& s) {
@@ -83,16 +93,17 @@ void BackgroundGenerator::emit(const GeneratorAction& a) const {
 
 void BackgroundGenerator::check_capacity() const {
     std::size_t resting = 0;
-    std::unordered_set<const OrderBook*> counted;
+    std::unordered_set<const SegmentEngine*> counted;
     for (const auto& s : states_)
-        if (counted.insert(s.spec.book).second) resting += s.spec.book->resting_orders();
+        if (counted.insert(s.spec.engine).second)
+            for (const auto id : s.spec.engine->instruments()) resting += s.spec.engine->book(id).resting_orders();
     if (resting >= config_.max_resting)
         throw GeneratorCapacityError("resting order capacity reached; failing run instead of deleting liquidity");
 }
 
 // Fills and client-side matching remove background orders without telling us; drop them here.
 void BackgroundGenerator::prune(State& s) {
-    std::erase_if(s.live, [&](OrderHandle h) { return !s.spec.book->remaining(h); });
+    std::erase_if(s.live, [&](OrderHandle h) { return !s.spec.engine->book(s.spec.instrument).remaining(h); });
 }
 
 void BackgroundGenerator::add_passive(State& s, Side side, Price price, SimTime now) {
@@ -111,16 +122,16 @@ void BackgroundGenerator::cancel_random(State& s, SimTime now) {
     const std::size_t i = s.draws.below(s.live.size());
     const OrderHandle h = s.live[i];
     s.live.erase(s.live.begin() + static_cast<std::ptrdiff_t>(i));
-    const Qty removed = s.spec.book->cancel(h).value_or(0);  // pruned already, so normally present
+    const Qty removed = s.spec.engine->cancel(h).value_or(0);  // pruned already, so normally present
     emit({now, s.spec.instrument, GeneratorAction::Kind::Cancel, Side::Buy, 0, 0, h, removed});
 }
 
 void BackgroundGenerator::marketable(State& s, SimTime now) {
     const Side side = s.draws.below(2) ? Side::Sell : Side::Buy;
     const Qty qty = draw_qty(s);
-    const Price tick = s.spec.book->rules().tick;
+    const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
     const Price through = (draw_ticks(s) - 1) * tick;
-    const auto touch = side == Side::Buy ? s.spec.book->best_ask() : s.spec.book->best_bid();
+    const auto touch = s.spec.engine->best_executable(s.spec.instrument, side);  // direct or implied
     if (!touch) return;  // nothing to hit
     const Price price = side == Side::Buy ? *touch + through : *touch - through;
     const auto r = s.spec.gateway->submit_background(s.spec.instrument,
@@ -132,7 +143,7 @@ void BackgroundGenerator::marketable(State& s, SimTime now) {
 
 void BackgroundGenerator::initialize(SimTime now) {
     for (auto& s : states_) {
-        const Price tick = s.spec.book->rules().tick;
+        const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
         const Price mid = snap_to_tick(s.factor, tick);
         for (std::uint32_t level = 1; level <= config_.initial_levels; ++level)
             for (std::uint32_t k = 0; k < config_.orders_per_level; ++k) {
@@ -146,11 +157,17 @@ void BackgroundGenerator::step(SimTime now) {
     for (auto& [group, rng] : common_) {
         const std::int64_t common = shock(rng);
         for (auto& s : states_) {
-            if (s.spec.factor_group != group) continue;
+            if (s.spec.factor_group != group || !s.spec.legs.empty()) continue;
             s.factor += round_half_away(s.spec.anchor - s.factor, config_.reversion_divisor) +
                         (common + shock(s.idio)) * s.spec.reference_tick;
         }
     }
+
+    for (auto& s : states_)
+        if (!s.spec.legs.empty()) {
+            s.factor = 0;
+            for (const Leg& leg : s.spec.legs) s.factor += leg.ratio * state(leg.instrument).factor;
+        }
 
     for (auto& s : states_) {
         prune(s);
@@ -158,13 +175,14 @@ void BackgroundGenerator::step(SimTime now) {
         if (u < config_.add_bp) {
             if (s.live.size() >= config_.target_live) cancel_random(s, now);  // cancel-then-replace
             const Side side = s.draws.below(2) ? Side::Sell : Side::Buy;
-            const Price tick = s.spec.book->rules().tick;
+            const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
             const Price away = draw_ticks(s) * tick;
             const Price mid = snap_to_tick(s.factor, tick);
-            // Passive means it must not cross: stay at least one tick off the opposite touch.
+            // Passive means it must not cross: stay one tick off the best executable price on the
+            // other side, direct or implied.
             Price price = side == Side::Buy ? mid - away : mid + away;
-            if (side == Side::Buy && s.spec.book->best_ask()) price = std::min(price, *s.spec.book->best_ask() - tick);
-            if (side == Side::Sell && s.spec.book->best_bid()) price = std::max(price, *s.spec.book->best_bid() + tick);
+            if (const auto touch = s.spec.engine->best_executable(s.spec.instrument, side))
+                price = side == Side::Buy ? std::min(price, *touch - tick) : std::max(price, *touch + tick);
             add_passive(s, side, price, now);
         } else if (u < config_.add_bp + config_.cancel_bp) {
             cancel_random(s, now);

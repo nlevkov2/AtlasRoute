@@ -35,9 +35,8 @@ bool SegmentGateway::TokenBucket::take(SimTime now) {
     return true;
 }
 
-SegmentGateway::SegmentGateway(GatewayConfig config,
-                               std::unordered_map<std::uint32_t, OrderBook>& books)
-    : config_(config), books_(books),
+SegmentGateway::SegmentGateway(GatewayConfig config, SegmentEngine& engine)
+    : config_(config), engine_(engine),
       new_order_credits_(config.new_orders), control_credits_(config.controls) {
     if (config_.heartbeat_interval <= 0 || config_.missed_heartbeats == 0 ||
         config_.report_retention == 0 || config_.max_replay_batch == 0)
@@ -136,8 +135,7 @@ void SegmentGateway::handle_new(std::uint64_t seq, const NewOrder& m, Frames& ou
         out.push_back(reject(seq, m.client_order_id, RejectCode::Throttled, true));
         return;
     }
-    const auto book = books_.find(m.instrument);
-    if (book == books_.end()) {
+    if (!engine_.has(m.instrument)) {
         out.push_back(reject(seq, m.client_order_id, RejectCode::WrongSegment, true));
         return;
     }
@@ -149,7 +147,7 @@ void SegmentGateway::handle_new(std::uint64_t seq, const NewOrder& m, Frames& ou
         return;
     }
 
-    const MatchResult r = book->second.submit({config_.account, m.side, m.price, m.qty, m.tif});
+    const EngineResult r = engine_.submit(m.instrument, {config_.account, m.side, m.price, m.qty, m.tif});
     if (!r.accepted()) {
         out.push_back(reject(seq, m.client_order_id, RejectCode::BookReject, true,
                              static_cast<std::uint16_t>(r.reject)));
@@ -159,12 +157,12 @@ void SegmentGateway::handle_new(std::uint64_t seq, const NewOrder& m, Frames& ou
     ClientOrder& o = orders_[m.client_order_id];
     o = ClientOrder{m, r.handle, 0, m.qty, OrderState::Working};
     out.push_back(report(o, ExecType::New));
-    for (const Fill& f : r.fills) {
-        apply_passive_fills({f}, out);  // self-trade against our own resting order
-        o.cum += f.qty;
-        o.leaves -= f.qty;
+    apply_passive_fills(r.resting_fills, out);  // our own resting orders hit by this order (any book)
+    for (const Execution& e : r.executions) {
+        o.cum += e.qty;
+        o.leaves -= e.qty;
         if (o.leaves == 0) o.state = OrderState::Filled;
-        out.push_back(report(o, ExecType::Trade, f.price, f.qty));
+        out.push_back(report(o, ExecType::Trade, e.price, e.qty));
     }
     if (r.cancelled > 0) {
         o.leaves = 0;
@@ -186,7 +184,7 @@ void SegmentGateway::handle_cancel(std::uint64_t seq, const CancelOrder& m, Fram
         return;
     }
     ClientOrder& o = it->second;
-    if (o.state != OrderState::Working || !books_.at(o.request.instrument).cancel(o.handle)) {
+    if (o.state != OrderState::Working || !engine_.cancel(o.handle)) {
         out.push_back(reject(seq, m.client_order_id, RejectCode::TooLateToCancel, true));
         return;
     }
@@ -222,8 +220,8 @@ void SegmentGateway::handle_replay(std::uint64_t seq, const ReplayReports& m, Fr
         out.push_back(retained_[s - first]);
 }
 
-void SegmentGateway::apply_passive_fills(const std::vector<Fill>& fills, Frames& out) {
-    for (const Fill& f : fills) {
+void SegmentGateway::apply_passive_fills(const std::vector<RestingFill>& fills, Frames& out) {
+    for (const auto& [instrument, side, f] : fills) {
         const auto owner = resting_.find(f.resting);
         if (owner == resting_.end()) continue;  // background liquidity
         ClientOrder& o = orders_.at(owner->second);
@@ -254,10 +252,9 @@ void SegmentGateway::on_disconnect() { connected_ = false; }
 BackgroundResult SegmentGateway::submit_background(std::uint32_t instrument,
                                                    const OrderRequest& request, SimTime now) {
     now_ = now;
-    const auto book = books_.find(instrument);
-    if (book == books_.end()) throw std::invalid_argument("submit_background: instrument not on segment");
-    BackgroundResult out{book->second.submit(request), {}};
-    apply_passive_fills(out.result.fills, out.reports);
+    if (!engine_.has(instrument)) throw std::invalid_argument("submit_background: instrument not on segment");
+    BackgroundResult out{engine_.submit(instrument, request), {}};
+    apply_passive_fills(out.result.resting_fills, out.reports);
     return out;
 }
 

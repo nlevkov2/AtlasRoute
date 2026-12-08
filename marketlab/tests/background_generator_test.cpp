@@ -30,15 +30,15 @@ struct Market {
 
     explicit Market(GeneratorConfig cfg = {}, bool with_cl = true) {
         std::vector<GeneratorInstrument> instruments{
-            {lab::kES, 1, kEsAnchor, 25, &equity->gateway, &equity->books.at(lab::kES),
+            {lab::kES, 1, kEsAnchor, 25, &equity->gateway, &equity->engine,
              [this](const Frames& f) { delivered.insert(delivered.end(), f.begin(), f.end()); }}};
         if (with_cl)
-            instruments.push_back({lab::kCL, 2, kClAnchor, 1, &energy->gateway, &energy->books.at(lab::kCL), {}});
+            instruments.push_back({lab::kCL, 2, kClAnchor, 1, &energy->gateway, &energy->engine, {}});
         gen = std::make_unique<BackgroundGenerator>(cfg, instruments,
                                                     [this](const GeneratorAction& a) { actions.push_back(a); });
     }
-    OrderBook& es() { return equity->books.at(lab::kES); }
-    OrderBook& cl() { return energy->books.at(lab::kCL); }
+    OrderBook& es() { return equity->engine.book(lab::kES); }
+    OrderBook& cl() { return energy->engine.book(lab::kCL); }
     void run(int steps) {
         for (int i = 1; i <= steps; ++i) gen->step(i * kMs);
     }

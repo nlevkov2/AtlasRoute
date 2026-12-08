@@ -34,6 +34,10 @@ public:
     // client is connected; the gateway retains sequenced reports for replay.
     void deliver(const Frames& frames);
 
+    // Called after each client frame is fully processed: a complete exchange-event boundary,
+    // where market data is published.
+    void on_event(std::function<void()> hook) { on_event_ = std::move(hook); }
+
 private:
     class Connection;
 
@@ -46,6 +50,7 @@ private:
     Clock clock_;
     std::chrono::milliseconds tick_;
     std::shared_ptr<Connection> connection_;
+    std::function<void()> on_event_;
 };
 
 }  // namespace marketlab

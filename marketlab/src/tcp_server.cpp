@@ -61,6 +61,7 @@ private:
             if (rest.size() < *length) break;
             send(server_.gateway_.on_frame(rest.first(*length), server_.clock_()));
             if (server_.gateway_.connected()) established = true;
+            if (server_.on_event_) server_.on_event_();
             pos += *length;
         }
         inbox_.erase(inbox_.begin(), inbox_.begin() + static_cast<std::ptrdiff_t>(pos));

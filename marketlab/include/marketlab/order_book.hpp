@@ -48,6 +48,29 @@ struct Fill {
     Qty resting_left;  // resting order's remaining quantity after this fill
 };
 
+// Aggregate state of one price level after a change; qty 0 means the level is gone.
+struct LevelState {
+    Side side;
+    Price price;
+    Qty qty;
+    std::uint32_t orders;
+};
+
+// One public trade print per price within an event (aggressor side, total qty, resting orders hit).
+struct TradePrint {
+    Side aggressor;
+    Price price;
+    Qty qty;
+    std::uint32_t orders;
+};
+
+// Everything that changed in the book since the last take_changes(), for market data (spec §9.7).
+struct BookChanges {
+    std::vector<LevelState> levels;  // final state of each touched level, sorted by (side, price)
+    std::vector<TradePrint> trades;  // in execution order
+    bool empty() const { return levels.empty() && trades.empty(); }
+};
+
 struct MatchResult {
     RejectReason reject = RejectReason::None;
     OrderHandle handle = 0;  // 0 when rejected
@@ -65,15 +88,31 @@ struct MatchResult {
 // add them with the gateway, instrument-state and implied-matching steps.
 class OrderBook {
 public:
-    explicit OrderBook(InstrumentRules rules);
+    // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
+    explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0);
 
+    // Direct-only matching against this book (no implied sources).
     MatchResult submit(const OrderRequest& request);
+
+    // Primitives for a multi-book matching engine. They record level changes for market data;
+    // trade prints are added explicitly with print_trade().
+    RejectReason validate(const OrderRequest& request) const;
+    OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
+    // Consume up to max_qty FIFO from one price level on `resting_side`.
+    std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
+    void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty);
+    void print_trade(const TradePrint& print) { trades_.push_back(print); }
 
     // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
     std::optional<Qty> cancel(OrderHandle handle);
 
     // Remaining quantity of a resting order, or nullopt once it is filled or cancelled.
     std::optional<Qty> remaining(OrderHandle handle) const;
+
+    // Drain the changes since the last call. Call at each complete exchange-event boundary.
+    BookChanges take_changes();
+    bool has_changes() const { return !dirty_.empty() || !trades_.empty(); }
+    std::vector<LevelState> levels() const;  // full depth: bids best-first, then asks best-first
 
     std::optional<Price> best_bid() const;
     std::optional<Price> best_ask() const;
@@ -92,12 +131,13 @@ public:
     using Level = std::list<RestingOrder>;
 
 private:
-    RejectReason validate(const OrderRequest& request) const;
-
     InstrumentRules rules_;
+    std::uint64_t handle_prefix_;
     std::map<Price, Level, std::greater<Price>> bids_;  // best (highest) first
     std::map<Price, Level> asks_;                       // best (lowest) first
     std::unordered_map<OrderHandle, Level::iterator> index_;
+    std::vector<std::pair<Side, Price>> dirty_;
+    std::vector<TradePrint> trades_;
     OrderHandle next_handle_ = 1;
     std::uint64_t next_entry_ = 0;
 };
