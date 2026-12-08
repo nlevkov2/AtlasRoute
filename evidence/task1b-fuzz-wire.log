@@ -1,0 +1,50 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-wire /workspace/build/linux-fuzz/corpus/wire -max_total_time=60 -seed=173 -max_len=4096 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (185907 inline 8-bit counters): 185907 [0x555557336f18, 0x55555736454b), 
+INFO: Loaded 1 PC tables (185907 PCs): 185907 [0x555557364550,0x55555763a880), 
+INFO:      418 files found in /workspace/build/linux-fuzz/corpus/wire
+INFO: seed corpus: files: 418 min: 1b max: 1458b total: 258543b rss: 62Mb
+#419	INITED cov: 25624 ft: 44002 corp: 323/184Kb exec/s: 19 rss: 325Mb
+#436	NEW    cov: 25624 ft: 44003 corp: 324/185Kb lim: 1458 exec/s: 18 rss: 330Mb L: 1405/1458 MS: 2 ChangeBit-CopyPart-
+#437	NEW    cov: 25625 ft: 44004 corp: 325/187Kb lim: 1458 exec/s: 19 rss: 332Mb L: 1396/1458 MS: 1 ChangeByte-
+#512	pulse  cov: 25625 ft: 44004 corp: 325/187Kb lim: 1458 exec/s: 21 rss: 344Mb
+#543	NEW    cov: 25625 ft: 44006 corp: 326/188Kb lim: 1458 exec/s: 21 rss: 350Mb L: 1396/1458 MS: 1 CopyPart-
+#676	REDUCE cov: 25625 ft: 44006 corp: 326/188Kb lim: 1458 exec/s: 26 rss: 369Mb L: 210/1458 MS: 3 InsertByte-ShuffleBytes-EraseBytes-
+#752	NEW    cov: 25626 ft: 44007 corp: 327/189Kb lim: 1458 exec/s: 25 rss: 392Mb L: 1457/1458 MS: 1 InsertRepeatedBytes-
+#933	NEW    cov: 25626 ft: 44016 corp: 328/191Kb lim: 1458 exec/s: 29 rss: 422Mb L: 1397/1458 MS: 1 InsertByte-
+#1024	pulse  cov: 25626 ft: 44016 corp: 328/191Kb lim: 1458 exec/s: 31 rss: 435Mb
+#1084	NEW    cov: 25626 ft: 44030 corp: 329/191Kb lim: 1458 exec/s: 31 rss: 442Mb L: 6/1458 MS: 1 CrossOver-
+#1089	NEW    cov: 25638 ft: 44066 corp: 330/191Kb lim: 1458 exec/s: 32 rss: 444Mb L: 106/1458 MS: 5 CopyPart-ChangeBinInt-InsertRepeatedBytes-ChangeBit-CopyPart-
+#1109	REDUCE cov: 25638 ft: 44066 corp: 330/191Kb lim: 1458 exec/s: 31 rss: 456Mb L: 167/1458 MS: 5 CopyPart-ShuffleBytes-InsertByte-ChangeBit-EraseBytes-
+	NEW_FUNC[1/5]: 0x5555566fd6c0 in std::optional<unsigned char>::optional<unsigned char, true>(unsigned char&&) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/optional:751
+	NEW_FUNC[2/5]: 0x5555566fd830 in std::_Optional_base<unsigned char, true, true>::_Optional_base<unsigned char, false>(std::in_place_t, unsigned char&&) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/optional:653
+#1121	NEW    cov: 25657 ft: 44085 corp: 331/191Kb lim: 1458 exec/s: 31 rss: 461Mb L: 189/1458 MS: 2 ChangeByte-CopyPart-
+#1192	NEW    cov: 25657 ft: 44101 corp: 332/192Kb lim: 1458 exec/s: 31 rss: 461Mb L: 1441/1458 MS: 1 CrossOver-
+#1195	NEW    cov: 25657 ft: 44105 corp: 333/192Kb lim: 1458 exec/s: 31 rss: 461Mb L: 3/1458 MS: 3 CopyPart-EraseBytes-EraseBytes-
+#1245	REDUCE cov: 25657 ft: 44105 corp: 333/192Kb lim: 1458 exec/s: 31 rss: 472Mb L: 33/1458 MS: 5 EraseBytes-InsertByte-ShuffleBytes-ChangeBinInt-CopyPart-
+#1266	REDUCE cov: 25657 ft: 44105 corp: 333/192Kb lim: 1458 exec/s: 31 rss: 480Mb L: 2/1458 MS: 1 EraseBytes-
+#1277	NEW    cov: 25659 ft: 44108 corp: 334/192Kb lim: 1458 exec/s: 31 rss: 480Mb L: 107/1458 MS: 1 CopyPart-
+#1305	NEW    cov: 25659 ft: 44109 corp: 335/194Kb lim: 1458 exec/s: 31 rss: 485Mb L: 1453/1458 MS: 3 ChangeBinInt-InsertRepeatedBytes-InsertRepeatedBytes-
+#1307	NEW    cov: 25659 ft: 44111 corp: 336/195Kb lim: 1458 exec/s: 31 rss: 485Mb L: 1411/1458 MS: 2 InsertRepeatedBytes-CMP- DE: "\010\000\000\000\000\000\000\000"-
+#1337	NEW    cov: 25659 ft: 44114 corp: 337/197Kb lim: 1458 exec/s: 31 rss: 485Mb L: 1413/1458 MS: 5 PersAutoDict-InsertRepeatedBytes-ShuffleBytes-PersAutoDict-InsertByte- DE: "\010\000\000\000\000\000\000\000"-"\010\000\000\000\000\000\000\000"-
+#1388	NEW    cov: 25659 ft: 44175 corp: 338/198Kb lim: 1458 exec/s: 32 rss: 485Mb L: 1458/1458 MS: 1 CopyPart-
+#1407	NEW    cov: 25660 ft: 44176 corp: 339/198Kb lim: 1458 exec/s: 31 rss: 485Mb L: 201/1458 MS: 4 ChangeBit-PersAutoDict-CopyPart-InsertByte- DE: "\010\000\000\000\000\000\000\000"-
+#1506	NEW    cov: 25660 ft: 44177 corp: 340/198Kb lim: 1458 exec/s: 32 rss: 489Mb L: 162/1458 MS: 4 CopyPart-EraseBytes-InsertRepeatedBytes-PersAutoDict- DE: "\010\000\000\000\000\000\000\000"-
+#1618	NEW    cov: 25660 ft: 44178 corp: 341/198Kb lim: 1458 exec/s: 31 rss: 490Mb L: 129/1458 MS: 2 ShuffleBytes-CopyPart-
+#1682	NEW    cov: 25660 ft: 44191 corp: 342/199Kb lim: 1458 exec/s: 32 rss: 490Mb L: 871/1458 MS: 4 ChangeASCIIInt-CrossOver-CrossOver-ChangeBit-
+#1783	NEW    cov: 25661 ft: 44193 corp: 343/201Kb lim: 1458 exec/s: 33 rss: 490Mb L: 1397/1458 MS: 1 InsertByte-
+#1815	NEW    cov: 25661 ft: 44200 corp: 344/202Kb lim: 1458 exec/s: 32 rss: 490Mb L: 1428/1458 MS: 2 ChangeASCIIInt-CrossOver-
+#1818	REDUCE cov: 25661 ft: 44200 corp: 344/202Kb lim: 1458 exec/s: 32 rss: 490Mb L: 184/1458 MS: 3 InsertByte-CMP-EraseBytes- DE: "x\000\000\000\000\000\000\000"-
+#1831	REDUCE cov: 25661 ft: 44200 corp: 344/202Kb lim: 1458 exec/s: 32 rss: 490Mb L: 303/1458 MS: 3 ChangeByte-PersAutoDict-CrossOver- DE: "\010\000\000\000\000\000\000\000"-
+#1854	NEW    cov: 25662 ft: 44201 corp: 345/202Kb lim: 1458 exec/s: 33 rss: 490Mb L: 246/1458 MS: 3 ChangeBit-ChangeBinInt-ChangeBinInt-
+#1878	NEW    cov: 25663 ft: 44202 corp: 346/202Kb lim: 1458 exec/s: 33 rss: 490Mb L: 231/1458 MS: 4 ChangeByte-ChangeASCIIInt-InsertByte-InsertRepeatedBytes-
+#1944	NEW    cov: 25663 ft: 44207 corp: 347/203Kb lim: 1458 exec/s: 33 rss: 490Mb L: 1396/1458 MS: 1 ShuffleBytes-
+#1945	NEW    cov: 25663 ft: 44210 corp: 348/205Kb lim: 1458 exec/s: 32 rss: 490Mb L: 1396/1458 MS: 1 ChangeBinInt-
+#1964	NEW    cov: 25664 ft: 44211 corp: 349/206Kb lim: 1458 exec/s: 33 rss: 490Mb L: 1396/1458 MS: 4 ChangeASCIIInt-ShuffleBytes-ChangeBinInt-ChangeBinInt-
+#2019	DONE   cov: 25664 ft: 44211 corp: 349/206Kb lim: 1458 exec/s: 33 rss: 490Mb
+###### Recommended dictionary. ######
+"\010\000\000\000\000\000\000\000" # Uses: 67
+"x\000\000\000\000\000\000\000" # Uses: 6
+###### End of recommended dictionary. ######
+Done 2019 runs in 61 second(s)

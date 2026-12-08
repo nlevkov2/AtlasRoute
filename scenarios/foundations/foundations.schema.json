@@ -1,0 +1,4358 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:atlas:foundations:1",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "u64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "maxLength": 20
+    },
+    "i64": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)$",
+      "maxLength": 20
+    },
+    "decimal": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+      "maxLength": 64
+    },
+    "rat": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "$ref": "#/$defs/i64"
+        },
+        "d": {
+          "$ref": "#/$defs/u64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "n",
+        "d"
+      ],
+      "additionalProperties": false
+    },
+    "support": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "DECLARED",
+            "IMPLEMENTED",
+            "TESTED"
+          ]
+        },
+        "feature": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "test_references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "state",
+        "feature",
+        "version",
+        "test_references"
+      ],
+      "additionalProperties": false
+    },
+    "currency": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "posting_scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "posting_scale"
+      ],
+      "additionalProperties": false
+    },
+    "factor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "instrument": {
+          "$ref": "#/$defs/id"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "instrument",
+        "date",
+        "unit"
+      ],
+      "additionalProperties": false
+    },
+    "basis": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "factors": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "direction": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "progress_functional": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "factors",
+        "direction",
+        "progress_functional"
+      ],
+      "additionalProperties": false
+    },
+    "anchor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "instrument": {
+          "$ref": "#/$defs/id"
+        },
+        "value": {
+          "$ref": "#/$defs/rat"
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "instrument",
+        "value",
+        "as_of"
+      ],
+      "additionalProperties": false
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "leg_ordinals": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 25
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "sign": {
+          "enum": [
+            -1,
+            1
+          ]
+        },
+        "divisor": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "leg_ordinals",
+        "sign",
+        "divisor"
+      ],
+      "additionalProperties": false
+    },
+    "leg": {
+      "type": "object",
+      "properties": {
+        "instrument_id": {
+          "$ref": "#/$defs/id"
+        },
+        "signed_contract_ratio": {
+          "$ref": "#/$defs/i64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "instrument_id",
+        "signed_contract_ratio"
+      ],
+      "additionalProperties": false
+    },
+    "affine": {
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "weights": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "divisor": {
+          "$ref": "#/$defs/rat"
+        },
+        "constant": {
+          "$ref": "#/$defs/rat"
+        },
+        "frozen_references": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "ask_source_sides": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "bid_source_sides": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "sources",
+        "weights",
+        "divisor",
+        "constant",
+        "frozen_references",
+        "ask_source_sides",
+        "bid_source_sides"
+      ],
+      "additionalProperties": false
+    },
+    "fx": {
+      "type": "object",
+      "properties": {
+        "future": {
+          "$ref": "#/$defs/id"
+        },
+        "link": {
+          "$ref": "#/$defs/id"
+        },
+        "spot": {
+          "$ref": "#/$defs/id"
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "quote": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "contract_size": {
+          "$ref": "#/$defs/rat"
+        },
+        "report_step": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "contract_currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "report_currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "settlement_currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "minimum_spot_quantity": {
+          "$ref": "#/$defs/i64"
+        },
+        "residual_cancel_threshold": {
+          "$ref": "#/$defs/i64"
+        },
+        "price_scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "spot_report_rounding": {
+          "enum": [
+            "CEIL"
+          ]
+        },
+        "futures_report_rounding": {
+          "enum": [
+            "FLOOR"
+          ]
+        }
+      },
+      "required": [
+        "future",
+        "link",
+        "spot",
+        "base",
+        "quote",
+        "contract_size",
+        "report_step",
+        "contract_currency",
+        "report_currency",
+        "settlement_currency",
+        "minimum_spot_quantity",
+        "residual_cancel_threshold",
+        "price_scale",
+        "spot_report_rounding",
+        "futures_report_rounding"
+      ],
+      "additionalProperties": false
+    },
+    "quote": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "OUTRIGHT"
+              ]
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "AFFINE"
+              ]
+            },
+            "parameters": {
+              "$ref": "#/$defs/affine"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "AVERAGE_STRIP"
+              ]
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "minItems": 1,
+                  "maxItems": 26
+                },
+                "divisor": {
+                  "$ref": "#/$defs/rat"
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "sources",
+                "divisor"
+              ],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "GROUPED_SIGNED_AVERAGES"
+              ]
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "groups": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/group"
+                  },
+                  "minItems": 1,
+                  "maxItems": 26
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "groups"
+              ],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "SETTLEMENT_RELATIVE"
+              ]
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "affine": {
+                  "$ref": "#/$defs/affine"
+                },
+                "anchors": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4294967295
+                  },
+                  "minItems": 1,
+                  "maxItems": 10000
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "affine",
+                "anchors"
+              ],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "MIXED_TICK"
+              ]
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "affine": {
+                  "$ref": "#/$defs/affine"
+                },
+                "pattern": {
+                  "enum": [
+                    "SP_IMPROVEMENT",
+                    "BF_SPLIT_MIDDLE",
+                    "BF_TWO_CALENDARS"
+                  ]
+                },
+                "private_scale": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 12
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "affine",
+                "pattern",
+                "private_scale"
+              ],
+              "additionalProperties": false
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "FX_NON_INVERTED"
+              ]
+            },
+            "parameters": {
+              "$ref": "#/$defs/fx"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4294967295
+            },
+            "tag": {
+              "enum": [
+                "FX_INVERTED"
+              ]
+            },
+            "parameters": {
+              "$ref": "#/$defs/fx"
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "tag",
+            "parameters"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "allocation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "tag": {
+          "enum": [
+            "OUTRIGHT",
+            "SA_DIRECT",
+            "FS_SETTLEMENT",
+            "SIGNED_LEGS",
+            "GROUPED",
+            "SETTLEMENT_RELATIVE",
+            "MIXED_TICK",
+            "FX_NON_INVERTED",
+            "FX_INVERTED",
+            "SOURCE_ECONOMICS"
+          ]
+        },
+        "implied": {
+          "type": "boolean"
+        },
+        "posting": {
+          "type": "boolean"
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "anchor_fallback": {
+          "enum": [
+            "REJECT",
+            "FROZEN_SETTLEMENT",
+            "LAST_TRADE_MIDPOINT_FROZEN_REFERENCE"
+          ]
+        },
+        "private_scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "residual": {
+          "enum": [
+            "EXACT",
+            "NEAREST_EVEN_CENT",
+            "CARRY_EXACT"
+          ]
+        },
+        "nonposting_view": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "reporting_view": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "id",
+        "tag",
+        "implied",
+        "posting",
+        "anchors",
+        "anchor_fallback",
+        "private_scale",
+        "residual",
+        "nonposting_view"
+      ],
+      "additionalProperties": false
+    },
+    "stage": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "enum": [
+            "FIFO",
+            "PRO_RATA",
+            "TOP",
+            "LMM",
+            "SPLIT",
+            "LEVELING",
+            "THRESHOLD_PRO_RATA"
+          ]
+        },
+        "fraction": {
+          "$ref": "#/$defs/rat"
+        },
+        "minimum_allocation": {
+          "$ref": "#/$defs/i64"
+        },
+        "top_cap": {
+          "$ref": "#/$defs/i64"
+        },
+        "customer_only": {
+          "type": "boolean"
+        },
+        "implied_top": {
+          "type": "boolean"
+        },
+        "implied_lmm": {
+          "type": "boolean"
+        },
+        "refresh_loses_priority": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "minimum_displayed": {
+          "$ref": "#/$defs/i64"
+        },
+        "rounding": {
+          "enum": [
+            "FLOOR",
+            "CEIL",
+            "NEAREST_TIES_EVEN"
+          ]
+        },
+        "lmm_entitlements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "maxItems": 16
+        },
+        "options_only": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stage",
+        "fraction",
+        "minimum_allocation",
+        "top_cap",
+        "customer_only",
+        "implied_top",
+        "implied_lmm",
+        "refresh_loses_priority",
+        "minimum_displayed",
+        "rounding",
+        "lmm_entitlements",
+        "options_only"
+      ],
+      "additionalProperties": false
+    },
+    "matching": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "algorithm": {
+          "enum": [
+            "F",
+            "A",
+            "C",
+            "O",
+            "K",
+            "Q",
+            "S",
+            "T"
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stage"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "tie_order": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "PRICE",
+              "TIME",
+              "INSERTION_ORDINAL",
+              "CUSTOMER_BEFORE_IMPLIED",
+              "SOURCE_ID"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "implied_source_order": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 7,
+          "maxItems": 7
+        },
+        "source_order_version": {
+          "enum": [
+            "1"
+          ]
+        },
+        "overlap_policy": {
+          "enum": [
+            "LAB_MATERIALIZE_NONOVERLAPPING_SLICES_V1"
+          ]
+        },
+        "direct_before_implied_at_equal_price": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "algorithm",
+        "stages",
+        "tie_order",
+        "implied_source_order",
+        "source_order_version",
+        "overlap_policy",
+        "direct_before_implied_at_equal_price"
+      ],
+      "additionalProperties": false
+    },
+    "band": {
+      "type": "object",
+      "properties": {
+        "lower": {
+          "$ref": "#/$defs/rat"
+        },
+        "upper": {
+          "$ref": "#/$defs/rat"
+        },
+        "origin": {
+          "$ref": "#/$defs/rat"
+        },
+        "step": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "origin",
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "pricing": {
+      "type": "object",
+      "properties": {
+        "quote_unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "allocation_scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "lower": {
+          "$ref": "#/$defs/rat"
+        },
+        "upper": {
+          "$ref": "#/$defs/rat"
+        },
+        "bands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/band"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "displayed_rounding": {
+          "enum": [
+            "ASK_CEIL_BID_FLOOR"
+          ]
+        },
+        "guard_rounding": {
+          "enum": [
+            "BUY_FLOOR_SELL_CEIL"
+          ]
+        },
+        "settlement_rounding": {
+          "enum": [
+            "EXACT",
+            "NEAREST_EVEN_CENT",
+            "CARRY_EXACT"
+          ]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "quote_unit",
+        "scale",
+        "allocation_scale",
+        "bands",
+        "displayed_rounding",
+        "guard_rounding",
+        "settlement_rounding"
+      ],
+      "additionalProperties": false
+    },
+    "quantity": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "enum": [
+            "CONTRACT",
+            "SHARE_STEP",
+            "SPOT_BASE_STEP"
+          ]
+        },
+        "step": {
+          "$ref": "#/$defs/rat"
+        },
+        "minimum": {
+          "$ref": "#/$defs/i64"
+        },
+        "maximum": {
+          "$ref": "#/$defs/i64"
+        },
+        "lot_quantum": {
+          "$ref": "#/$defs/i64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "domain",
+        "step",
+        "minimum",
+        "maximum",
+        "lot_quantum"
+      ],
+      "additionalProperties": false
+    },
+    "lifecycle": {
+      "type": "object",
+      "properties": {
+        "maturity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "expiry_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "cutoff_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "settlement_date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "settlement_kind": {
+          "enum": [
+            "CASH",
+            "PHYSICAL",
+            "PREMIUM",
+            "SPOT",
+            "NAV"
+          ]
+        },
+        "calendar": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "session": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "maturity",
+        "expiry_utc",
+        "cutoff_utc",
+        "settlement_date",
+        "settlement_kind",
+        "calendar",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "money": {
+      "type": "object",
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/decimal"
+        },
+        "currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "additionalProperties": false
+    },
+    "risk": {
+      "type": "object",
+      "properties": {
+        "factor": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "coefficient": {
+          "$ref": "#/$defs/rat"
+        },
+        "limit": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "factor",
+        "coefficient",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "admission": {
+      "type": "object",
+      "properties": {
+        "fee_policy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "margin": {
+          "$ref": "#/$defs/money"
+        },
+        "stress_rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/risk"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "gross_cap": {
+          "$ref": "#/$defs/i64"
+        },
+        "buy_guard": {
+          "$ref": "#/$defs/rat"
+        },
+        "sell_guard": {
+          "$ref": "#/$defs/rat"
+        },
+        "reference": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "settlement": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "fee_policy",
+        "margin",
+        "stress_rows",
+        "gross_cap",
+        "buy_guard",
+        "sell_guard",
+        "reference",
+        "settlement"
+      ],
+      "additionalProperties": false
+    },
+    "instrument": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "namespace": {
+          "enum": [
+            "LAB",
+            "CME_IMPORTED",
+            "HISTORICAL_PROVIDER"
+          ]
+        },
+        "source_identifier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "definition_version": {
+          "$ref": "#/$defs/u64"
+        },
+        "catalog_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "kind": {
+          "enum": [
+            "FUTURE",
+            "STRATEGY",
+            "OPTION",
+            "FUND",
+            "FX_SPOT",
+            "FX_LINK",
+            "FUTURES_UDS",
+            "OPTION_UDS"
+          ]
+        },
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "group": {
+          "enum": [
+            "ENERGY",
+            "EQUITY",
+            "RATES",
+            "FX",
+            "BROKER"
+          ]
+        },
+        "segment": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "endpoint": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "lifecycle": {
+          "$ref": "#/$defs/lifecycle"
+        },
+        "currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "base_currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "quote_currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "quantity": {
+          "$ref": "#/$defs/quantity"
+        },
+        "pricing": {
+          "$ref": "#/$defs/pricing"
+        },
+        "multiplier": {
+          "$ref": "#/$defs/rat"
+        },
+        "value_policy": {
+          "enum": [
+            "OUTRIGHT_MULTIPLIER",
+            "ALLOCATED_LEGS",
+            "FX_SETTLEMENT",
+            "FUND_NAV"
+          ]
+        },
+        "exposure_basis": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "legs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/leg"
+          },
+          "minItems": 0,
+          "maxItems": 26
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/group"
+          },
+          "minItems": 0,
+          "maxItems": 26
+        },
+        "family": {
+          "enum": [
+            "OUTRIGHT",
+            "SP",
+            "SD",
+            "AQ",
+            "BF",
+            "CF",
+            "SA",
+            "FS",
+            "AB",
+            "PK",
+            "AI",
+            "RATIO",
+            "EA",
+            "OPTION_CALENDAR",
+            "VERTICAL",
+            "DIAGONAL",
+            "STRADDLE",
+            "STRANGLE",
+            "DOUBLE",
+            "GUTS",
+            "RISK_REVERSAL",
+            "GD",
+            "MIXED_SP",
+            "MIXED_BF",
+            "MIXED_CALENDARS",
+            "FX_NON_INVERTED",
+            "FX_INVERTED",
+            "FUND"
+          ]
+        },
+        "quote_policy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "direct_allocation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "implied_allocation": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "matching_policy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "legal_recipes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "source_implied_eligibility": {
+          "type": "boolean"
+        },
+        "lab_implied_eligibility": {
+          "type": "boolean"
+        },
+        "diagnostic_state": {
+          "enum": [
+            "UNKNOWN",
+            "CLOSED",
+            "PREOPEN",
+            "OPEN",
+            "HALTED",
+            "EXPIRED"
+          ]
+        },
+        "source_state_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "order_permission": {
+          "type": "boolean"
+        },
+        "implication_permission": {
+          "type": "boolean"
+        },
+        "option_group_open": {
+          "type": "boolean"
+        },
+        "option_activation": {
+          "enum": [
+            "INACTIVE",
+            "WAITING",
+            "ACTIVE"
+          ]
+        },
+        "order_types": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "LIMIT"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "time_in_force": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "IOC",
+              "DAY"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "serialization": {
+          "$ref": "#/$defs/support"
+        },
+        "matcher": {
+          "$ref": "#/$defs/support"
+        },
+        "decoder": {
+          "$ref": "#/$defs/support"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "layout_channel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "format": {
+          "enum": [
+            "LAB_EXTENSION",
+            "DOCUMENTED_SUBSET"
+          ]
+        },
+        "admission": {
+          "$ref": "#/$defs/admission"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "option": {
+          "$ref": "#/$defs/option"
+        }
+      },
+      "required": [
+        "id",
+        "namespace",
+        "source_identifier",
+        "aliases",
+        "definition_version",
+        "catalog_epoch",
+        "kind",
+        "product",
+        "group",
+        "segment",
+        "endpoint",
+        "lifecycle",
+        "currency",
+        "quantity",
+        "pricing",
+        "multiplier",
+        "value_policy",
+        "exposure_basis",
+        "legs",
+        "groups",
+        "family",
+        "quote_policy",
+        "direct_allocation",
+        "implied_allocation",
+        "matching_policy",
+        "legal_recipes",
+        "profiles",
+        "lab_implied_eligibility",
+        "diagnostic_state",
+        "source_state_code",
+        "order_permission",
+        "implication_permission",
+        "option_group_open",
+        "option_activation",
+        "order_types",
+        "time_in_force",
+        "serialization",
+        "matcher",
+        "decoder",
+        "evidence",
+        "layout_channel",
+        "format",
+        "admission"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "OPTION"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "option"
+            ]
+          },
+          "else": {
+            "properties": {
+              "option": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "group": {
+                "enum": [
+                  "FX"
+                ]
+              }
+            },
+            "required": [
+              "group"
+            ]
+          },
+          "then": {
+            "required": [
+              "base_currency",
+              "quote_currency"
+            ]
+          },
+          "else": {
+            "properties": {
+              "base_currency": false,
+              "quote_currency": false
+            }
+          }
+        }
+      ]
+    },
+    "recipe_source": {
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "#/$defs/id"
+        },
+        "definition_version": {
+          "$ref": "#/$defs/u64"
+        },
+        "quantity": {
+          "$ref": "#/$defs/i64"
+        },
+        "side": {
+          "enum": [
+            "BUY",
+            "SELL"
+          ]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "instrument",
+        "definition_version",
+        "quantity",
+        "side"
+      ],
+      "additionalProperties": false
+    },
+    "recipe": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "version": {
+          "$ref": "#/$defs/u64"
+        },
+        "target": {
+          "$ref": "#/$defs/id"
+        },
+        "side": {
+          "enum": [
+            "BUY",
+            "SELL"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "IN",
+            "OUT",
+            "BF_FROM_CALENDARS",
+            "AI_ALLOWED",
+            "FX_TRIANGLE"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recipe_source"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "target_quantum": {
+          "$ref": "#/$defs/i64"
+        },
+        "quote_policy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "allocation_policy": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "state_gates": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "UNKNOWN",
+              "CLOSED",
+              "PREOPEN",
+              "OPEN",
+              "HALTED",
+              "EXPIRED"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 6
+        },
+        "require_definition_eligibility": {
+          "type": "boolean"
+        },
+        "require_option_activation": {
+          "type": "boolean"
+        },
+        "local_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "native_eligible": {
+          "type": "boolean"
+        },
+        "displayed_eligible": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "target",
+        "side",
+        "direction",
+        "sources",
+        "target_quantum",
+        "quote_policy",
+        "allocation_policy",
+        "state_gates",
+        "require_definition_eligibility",
+        "require_option_activation",
+        "local_depth",
+        "native_eligible",
+        "displayed_eligible"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "native_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "display_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "client_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "implied_levels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "spot_levels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "futures_link_levels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "max_legs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 26
+        },
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "name": {
+          "enum": [
+            "FUTURES_BASE",
+            "FUTURES_DEEP",
+            "FUTURES_DISABLED",
+            "OPTIONS",
+            "FX_TRIANGLE",
+            "AB_DIRECT",
+            "AI_RESTRICTED"
+          ]
+        },
+        "source_eligibility": {
+          "enum": [
+            "DIRECT_CUSTOMER",
+            "DIRECT_LEAVES",
+            "NONE"
+          ]
+        },
+        "native_recipes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "displayed_recipes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "allowed_constructions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "IN",
+              "OUT",
+              "BF_FROM_CALENDARS",
+              "AI_ALLOWED",
+              "FX_TRIANGLE"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 5
+        },
+        "matching_policies": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "tie_order": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "rfq_wait_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "activation_window_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "matcher": {
+          "$ref": "#/$defs/support"
+        },
+        "decoder": {
+          "$ref": "#/$defs/support"
+        },
+        "repeated_rfq_extends": {
+          "type": "boolean"
+        },
+        "non_open_ends_activation": {
+          "type": "boolean"
+        },
+        "cabinet": {
+          "type": "boolean"
+        },
+        "variable_ticks": {
+          "type": "boolean"
+        },
+        "quote_protection": {
+          "type": "boolean"
+        },
+        "allow_recursive": {
+          "type": "boolean"
+        },
+        "same_tick_only": {
+          "type": "boolean"
+        },
+        "allow_futures_substitution": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "cabinet_price": {
+          "$ref": "#/$defs/rat"
+        },
+        "cabinet_threshold": {
+          "$ref": "#/$defs/rat"
+        },
+        "rfq_requires_open_group": {
+          "type": "boolean"
+        },
+        "implied_may_aggress_implied": {
+          "enum": [
+            false
+          ]
+        },
+        "protection_execution_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "protection_position_limit": {
+          "$ref": "#/$defs/i64"
+        },
+        "cabinet_minimum_tick_exception": {
+          "type": "boolean"
+        },
+        "aggregate_priority": {
+          "enum": [
+            "DIRECT_THEN_IMPLIED_COMPARATOR",
+            "MAX_CONSTITUENT_ORDINAL_RENEW_ON_IDENTITY_OR_PRICE"
+          ]
+        },
+        "source_priority": {
+          "enum": [
+            "FUTURES_COMPARATOR",
+            "DIRECT_CUSTOMER_ONLY",
+            "FUTURES_FIRST_CALENDAR_ALTERNATIVES_SPOT_LINK"
+          ]
+        }
+      },
+      "required": [
+        "native_depth",
+        "display_depth",
+        "client_depth",
+        "implied_levels",
+        "spot_levels",
+        "futures_link_levels",
+        "max_legs",
+        "id",
+        "name",
+        "source_eligibility",
+        "native_recipes",
+        "displayed_recipes",
+        "allowed_constructions",
+        "matching_policies",
+        "tie_order",
+        "rfq_wait_ns",
+        "activation_window_ns",
+        "matcher",
+        "decoder",
+        "repeated_rfq_extends",
+        "non_open_ends_activation",
+        "cabinet",
+        "variable_ticks",
+        "quote_protection",
+        "allow_recursive",
+        "same_tick_only",
+        "allow_futures_substitution",
+        "cabinet_price",
+        "cabinet_threshold",
+        "rfq_requires_open_group",
+        "implied_may_aggress_implied",
+        "protection_execution_limit",
+        "protection_position_limit",
+        "cabinet_minimum_tick_exception",
+        "aggregate_priority",
+        "source_priority"
+      ],
+      "additionalProperties": false
+    },
+    "evidence_record": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "state": {
+          "enum": [
+            "VERIFIED_TRUE",
+            "VERIFIED_FALSE",
+            "UNKNOWN",
+            "HISTORICAL"
+          ]
+        },
+        "claim": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "shape": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "direction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "source_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "retrieval_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "retained_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "effective_from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "effective_until": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "limitations": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "provenance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "claim",
+        "product",
+        "shape",
+        "direction",
+        "source_url",
+        "retrieval_utc",
+        "effective_from",
+        "effective_until",
+        "limitations",
+        "provenance"
+      ],
+      "additionalProperties": false
+    },
+    "fee": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "currency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "minimum": {
+          "$ref": "#/$defs/rat"
+        },
+        "per_unit": {
+          "$ref": "#/$defs/rat"
+        },
+        "minimum_notional": {
+          "$ref": "#/$defs/rat"
+        },
+        "posting_scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "rounding": {
+          "enum": [
+            "FLOOR",
+            "CEIL",
+            "NEAREST_TIES_EVEN"
+          ]
+        },
+        "cumulative": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "currency",
+        "minimum",
+        "per_unit",
+        "minimum_notional",
+        "posting_scale",
+        "rounding",
+        "cumulative"
+      ],
+      "additionalProperties": false
+    },
+    "calendar": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "open_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "close_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "timezone",
+        "date",
+        "open_utc",
+        "close_utc"
+      ],
+      "additionalProperties": false
+    },
+    "substitution": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "basis": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "exact_exposures": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/rat"
+            },
+            "minItems": 1,
+            "maxItems": 26
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "progress": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "proxy": {
+          "$ref": "#/$defs/id"
+        },
+        "nominal": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 0,
+          "maxItems": 2
+        },
+        "scenarios": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/rat"
+            },
+            "minItems": 1,
+            "maxItems": 2
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "nominal_progress": {
+          "$ref": "#/$defs/rat"
+        },
+        "share_step": {
+          "$ref": "#/$defs/rat"
+        },
+        "cumulative_tolerance": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 0,
+          "maxItems": 2
+        },
+        "transient_tolerance": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 0,
+          "maxItems": 2
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "basis",
+        "instruments",
+        "exact_exposures",
+        "progress",
+        "nominal",
+        "scenarios",
+        "nominal_progress",
+        "share_step",
+        "cumulative_tolerance",
+        "transient_tolerance"
+      ],
+      "additionalProperties": false
+    },
+    "holdings_record": {
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "#/$defs/id"
+        },
+        "as_of": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "shares_outstanding": {
+          "$ref": "#/$defs/i64"
+        },
+        "holdings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/leg"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "nav": {
+          "$ref": "#/$defs/money"
+        },
+        "reference_price": {
+          "$ref": "#/$defs/rat"
+        },
+        "cash_accrual": {
+          "$ref": "#/$defs/rat"
+        },
+        "expense": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "instrument",
+        "as_of",
+        "shares_outstanding",
+        "holdings",
+        "nav",
+        "reference_price",
+        "cash_accrual",
+        "expense"
+      ],
+      "additionalProperties": false
+    },
+    "volume": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "bins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rat"
+          },
+          "minItems": 1,
+          "maxItems": 60
+        },
+        "prior_weight": {
+          "$ref": "#/$defs/rat"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "bins",
+        "prior_weight"
+      ],
+      "additionalProperties": false
+    },
+    "catalog": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "CATALOG"
+          ]
+        },
+        "catalog_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "currencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/currency"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "factors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/factor"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "bases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/basis"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/anchor"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "quotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quote"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "allocations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/allocation"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "matching": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/matching"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/instrument"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "catalog_epoch",
+        "currencies",
+        "factors",
+        "bases",
+        "anchors",
+        "quotes",
+        "allocations",
+        "matching",
+        "instruments"
+      ],
+      "additionalProperties": false
+    },
+    "rules": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "RULES"
+          ]
+        },
+        "recipes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/recipe"
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "recipes"
+      ],
+      "additionalProperties": false
+    },
+    "profiles": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "PROFILES"
+          ]
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/profile"
+          },
+          "minItems": 7,
+          "maxItems": 7
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "profiles"
+      ],
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "EVIDENCE"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence_record"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "calendars": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "CALENDARS"
+          ]
+        },
+        "calendars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/calendar"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "calendars"
+      ],
+      "additionalProperties": false
+    },
+    "fees_margin": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "FEES_MARGIN"
+          ]
+        },
+        "fees": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/fee"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "margin_cap": {
+          "$ref": "#/$defs/money"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "fees",
+        "margin_cap"
+      ],
+      "additionalProperties": false
+    },
+    "holdings_scenarios": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "HOLDINGS_SCENARIOS"
+          ]
+        },
+        "holdings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/holdings_record"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "substitutions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/substitution"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "holdings",
+        "substitutions"
+      ],
+      "additionalProperties": false
+    },
+    "volume_profiles": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "VOLUME_PROFILES"
+          ]
+        },
+        "volumes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/volume"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "volumes"
+      ],
+      "additionalProperties": false
+    },
+    "fixtures": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "FIXTURES"
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/rat"
+                },
+                "minItems": 0,
+                "maxItems": 10000
+              },
+              "expected": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/rat"
+                },
+                "minItems": 0,
+                "maxItems": 10000
+              },
+              "annotations": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "inputs",
+              "expected"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "cases"
+      ],
+      "additionalProperties": false
+    },
+    "workload": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "WORKLOAD"
+          ]
+        },
+        "seed": {
+          "$ref": "#/$defs/u64"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "operations": {
+          "enum": [
+            "NONE_CONTRACT_ONLY"
+          ]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "seed",
+        "description",
+        "operations"
+      ],
+      "additionalProperties": false
+    },
+    "fault_script": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "FAULT_SCRIPT"
+          ]
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time_ns": {
+                "$ref": "#/$defs/u64"
+              },
+              "type": {
+                "enum": [
+                  "NONE"
+                ]
+              },
+              "annotations": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "time_ns",
+              "type"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 0
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "bounds": {
+      "type": "object",
+      "properties": {
+        "instruments": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "mbp_levels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "searched_levels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "recipes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "local_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "primitive_sources": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "resources": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "strategy_legs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 26
+        },
+        "candidates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "parents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "children": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "native_choices": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "proxies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "wave_atoms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "search_nodes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "schedule_bins": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "frame_bytes": {
+          "$ref": "#/$defs/u64"
+        },
+        "config_bytes": {
+          "$ref": "#/$defs/u64"
+        },
+        "event_bytes": {
+          "$ref": "#/$defs/u64"
+        },
+        "records_per_event": {
+          "$ref": "#/$defs/u64"
+        },
+        "successor_packets": {
+          "$ref": "#/$defs/u64"
+        },
+        "pool_bytes": {
+          "$ref": "#/$defs/u64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "instruments",
+        "mbp_levels",
+        "searched_levels",
+        "recipes",
+        "local_depth",
+        "primitive_sources",
+        "resources",
+        "strategy_legs",
+        "candidates",
+        "parents",
+        "children",
+        "native_choices",
+        "proxies",
+        "wave_atoms",
+        "search_nodes",
+        "schedule_bins",
+        "frame_bytes",
+        "config_bytes",
+        "event_bytes",
+        "records_per_event",
+        "successor_packets",
+        "pool_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "segment": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "protocol": {
+          "enum": [
+            "LAB_GATEWAY_V1",
+            "LAB_MD_V1",
+            "DOCUMENTED_SUBSET",
+            "UDP_UNICAST",
+            "TCP",
+            "HTTP",
+            "SSE",
+            "WEBSOCKET",
+            "HTTPS",
+            "GENEVE"
+          ]
+        },
+        "session": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "session_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "connection": {
+          "$ref": "#/$defs/u64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "segment",
+        "address",
+        "port",
+        "protocol",
+        "session",
+        "session_epoch",
+        "connection"
+      ],
+      "additionalProperties": false
+    },
+    "channel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "segment": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "path_a": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "path_b": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "recovery": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "format": {
+          "enum": [
+            "LAB_EXTENSION",
+            "DOCUMENTED_SUBSET"
+          ]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "segment",
+        "epoch",
+        "path_a",
+        "path_b",
+        "recovery",
+        "format"
+      ],
+      "additionalProperties": false
+    },
+    "transport": {
+      "type": "object",
+      "properties": {
+        "gateway_queue": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "report_retention": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "replay_batch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "heartbeat_misses": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "new_credit_rate": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "new_credit_burst": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "control_credit_rate": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "control_credit_burst": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "api_body_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "api_connections": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "api_command_queue": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "api_retained_events": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "api_subscriber_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "idempotency_entries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "safety_keys": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "planning_jobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "trace_queue": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "event_queue": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "retry_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "catchup_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "heartbeat_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "report_timeout_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "proxy_stale_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "retry_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "capture_health_ns": {
+          "$ref": "#/$defs/i64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "staleness_policy": {
+          "enum": [
+            "PAUSE_NEW_PROXY_KEEP_COMMITMENTS"
+          ]
+        },
+        "retry_policy": {
+          "enum": [
+            "BOUNDED_REVALIDATE"
+          ]
+        },
+        "catchup_policy": {
+          "enum": [
+            "BOUNDED_RELEASE"
+          ]
+        }
+      },
+      "required": [
+        "gateway_queue",
+        "report_retention",
+        "replay_batch",
+        "heartbeat_misses",
+        "new_credit_rate",
+        "new_credit_burst",
+        "control_credit_rate",
+        "control_credit_burst",
+        "api_body_bytes",
+        "api_connections",
+        "api_command_queue",
+        "api_retained_events",
+        "api_subscriber_bytes",
+        "idempotency_entries",
+        "safety_keys",
+        "planning_jobs",
+        "trace_queue",
+        "event_queue",
+        "retry_limit",
+        "catchup_limit",
+        "heartbeat_ns",
+        "report_timeout_ns",
+        "proxy_stale_ns",
+        "retry_ns",
+        "capture_health_ns",
+        "staleness_policy",
+        "retry_policy",
+        "catchup_policy"
+      ],
+      "additionalProperties": false
+    },
+    "stream": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "algorithm": {
+          "enum": [
+            "PCG32"
+          ]
+        },
+        "version": {
+          "enum": [
+            "1"
+          ]
+        },
+        "seed": {
+          "$ref": "#/$defs/u64"
+        },
+        "stream": {
+          "$ref": "#/$defs/u64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "algorithm",
+        "version",
+        "seed",
+        "stream"
+      ],
+      "additionalProperties": false
+    },
+    "position": {
+      "type": "object",
+      "properties": {
+        "instrument": {
+          "$ref": "#/$defs/id"
+        },
+        "domain": {
+          "enum": [
+            "CONTRACT",
+            "SHARE_STEP",
+            "SPOT_BASE_STEP"
+          ]
+        },
+        "steps": {
+          "$ref": "#/$defs/i64"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "instrument",
+        "domain",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "account": {
+      "type": "object",
+      "properties": {
+        "futures_cash": {
+          "$ref": "#/$defs/money"
+        },
+        "broker_cash": {
+          "$ref": "#/$defs/money"
+        },
+        "positions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/position"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "futures_cash",
+        "broker_cash",
+        "positions"
+      ],
+      "additionalProperties": false
+    },
+    "account_limits": {
+      "type": "object",
+      "properties": {
+        "margin_cap": {
+          "$ref": "#/$defs/money"
+        },
+        "fee_cap": {
+          "$ref": "#/$defs/money"
+        },
+        "gross_cap": {
+          "$ref": "#/$defs/money"
+        },
+        "stress": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/risk"
+          },
+          "minItems": 1,
+          "maxItems": 26
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "margin_cap",
+        "fee_cap",
+        "gross_cap",
+        "stress"
+      ],
+      "additionalProperties": false
+    },
+    "producer": {
+      "type": "object",
+      "properties": {
+        "producer": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "prefix": {
+          "$ref": "#/$defs/u64"
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "producer",
+        "prefix",
+        "owner"
+      ],
+      "additionalProperties": false
+    },
+    "host": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "EXECUTION",
+            "MARKET",
+            "COLLECTOR"
+          ]
+        },
+        "host": {
+          "$ref": "#/$defs/id"
+        },
+        "boot": {
+          "$ref": "#/$defs/id"
+        },
+        "clock": {
+          "$ref": "#/$defs/u64"
+        },
+        "clock_domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "host",
+        "boot",
+        "clock",
+        "clock_domain"
+      ],
+      "additionalProperties": false
+    },
+    "capture": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "enum": [
+            "EXECUTION_BOUNDARY_BOTH_DIRECTIONS",
+            "NONE_CONTRACT_ONLY"
+          ]
+        },
+        "storage_reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        },
+        "spool_bytes": {
+          "$ref": "#/$defs/u64"
+        },
+        "expected_health": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "failure_policy": {
+          "enum": [
+            "STOP_QUALIFICATION",
+            "DEGRADE_LOCAL"
+          ]
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "scope",
+        "storage_reference",
+        "retention_days",
+        "spool_bytes",
+        "expected_health",
+        "failure_policy"
+      ],
+      "additionalProperties": false
+    },
+    "software": {
+      "type": "object",
+      "properties": {
+        "contract_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "config_version": {
+          "enum": [
+            "1"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "dirty_tree": {
+          "$ref": "#/$defs/hash"
+        },
+        "toolchain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "software_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "build_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "lock_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "contract_version",
+        "config_version",
+        "revision",
+        "dirty_tree",
+        "toolchain",
+        "software_hash",
+        "build_hash",
+        "lock_hash"
+      ],
+      "additionalProperties": false
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "CATALOG",
+            "PROFILES",
+            "EVIDENCE",
+            "RULES",
+            "CALENDARS",
+            "FEES_MARGIN",
+            "HOLDINGS_SCENARIOS",
+            "VOLUME_PROFILES",
+            "FIXTURES",
+            "WORKLOAD",
+            "FAULT_SCRIPT",
+            "CONFIGURATION",
+            "CONFIG_SCHEMA",
+            "BUILD_LOCK",
+            "NATIVE_LAYOUT",
+            "LAB_SCHEMA"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "length": {
+          "$ref": "#/$defs/u64"
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "path",
+        "length",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "configuration": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "FOUNDATION_CONFIGURATION"
+          ]
+        },
+        "software": {
+          "$ref": "#/$defs/software"
+        },
+        "run_id": {
+          "$ref": "#/$defs/id"
+        },
+        "run_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "config_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "environment": {
+          "enum": [
+            "SYNTHETIC_MARKET",
+            "HISTORICAL_OBSERVATION",
+            "REPLAY_DRIVEN_SIMULATION"
+          ]
+        },
+        "clock_mode": {
+          "enum": [
+            "VIRTUAL",
+            "SOCKET_MONOTONIC"
+          ]
+        },
+        "qualification": {
+          "enum": [
+            "CAPTURED_QUALIFICATION",
+            "CORRECTNESS_ONLY",
+            "OVERHEAD_CONTROL"
+          ]
+        },
+        "bounds": {
+          "$ref": "#/$defs/bounds"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/endpoint"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "broker": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/channel"
+          },
+          "minItems": 4,
+          "maxItems": 16
+        },
+        "websocket": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "rest": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "external_api": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "transport": {
+          "$ref": "#/$defs/transport"
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stream"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "tie_order": {
+          "enum": [
+            "TIMESTAMP_THEN_INSERTION_ORDINAL"
+          ]
+        },
+        "authoritative": {
+          "$ref": "#/$defs/account"
+        },
+        "client": {
+          "$ref": "#/$defs/account"
+        },
+        "account_limits": {
+          "$ref": "#/$defs/account_limits"
+        },
+        "parent_restrictions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "CLOSE_NAMED_INVENTORY_ONLY",
+              "APPROVED_SUBSTITUTIONS_ONLY",
+              "LISTED_STRATEGY_VECTOR",
+              "NO_FRACTIONAL_SHORTS"
+            ]
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/producer"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/host"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "capture": {
+          "$ref": "#/$defs/capture"
+        },
+        "secret_references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "topology": {
+          "$ref": "#/$defs/topology"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "software",
+        "run_id",
+        "run_epoch",
+        "config_epoch",
+        "environment",
+        "clock_mode",
+        "qualification",
+        "bounds",
+        "segments",
+        "broker",
+        "channels",
+        "websocket",
+        "rest",
+        "external_api",
+        "transport",
+        "streams",
+        "tie_order",
+        "authoritative",
+        "client",
+        "account_limits",
+        "parent_restrictions",
+        "producers",
+        "hosts",
+        "capture",
+        "secret_references",
+        "topology"
+      ],
+      "additionalProperties": false
+    },
+    "run_manifest": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "RUN_MANIFEST"
+          ]
+        },
+        "software": {
+          "$ref": "#/$defs/software"
+        },
+        "run_id": {
+          "$ref": "#/$defs/id"
+        },
+        "run_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "config_epoch": {
+          "$ref": "#/$defs/u64"
+        },
+        "environment": {
+          "enum": [
+            "SYNTHETIC_MARKET",
+            "HISTORICAL_OBSERVATION",
+            "REPLAY_DRIVEN_SIMULATION"
+          ]
+        },
+        "clock_mode": {
+          "enum": [
+            "VIRTUAL",
+            "SOCKET_MONOTONIC"
+          ]
+        },
+        "qualification": {
+          "enum": [
+            "CAPTURED_QUALIFICATION",
+            "CORRECTNESS_ONLY",
+            "OVERHEAD_CONTROL"
+          ]
+        },
+        "bounds": {
+          "$ref": "#/$defs/bounds"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/endpoint"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "broker": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/channel"
+          },
+          "minItems": 4,
+          "maxItems": 16
+        },
+        "websocket": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "rest": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "external_api": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "transport": {
+          "$ref": "#/$defs/transport"
+        },
+        "streams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/stream"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "tie_order": {
+          "enum": [
+            "TIMESTAMP_THEN_INSERTION_ORDINAL"
+          ]
+        },
+        "authoritative": {
+          "$ref": "#/$defs/account"
+        },
+        "client": {
+          "$ref": "#/$defs/account"
+        },
+        "account_limits": {
+          "$ref": "#/$defs/account_limits"
+        },
+        "parent_restrictions": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "CLOSE_NAMED_INVENTORY_ONLY",
+              "APPROVED_SUBSTITUTIONS_ONLY",
+              "LISTED_STRATEGY_VECTOR",
+              "NO_FRACTIONAL_SHORTS"
+            ]
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "producers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/producer"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/host"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "capture": {
+          "$ref": "#/$defs/capture"
+        },
+        "secret_references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          },
+          "minItems": 15,
+          "maxItems": 32
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "topology": {
+          "$ref": "#/$defs/topology"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "software",
+        "run_id",
+        "run_epoch",
+        "config_epoch",
+        "environment",
+        "clock_mode",
+        "qualification",
+        "bounds",
+        "segments",
+        "broker",
+        "channels",
+        "websocket",
+        "rest",
+        "external_api",
+        "transport",
+        "streams",
+        "tie_order",
+        "authoritative",
+        "client",
+        "account_limits",
+        "parent_restrictions",
+        "producers",
+        "hosts",
+        "capture",
+        "secret_references",
+        "artifacts",
+        "topology"
+      ],
+      "additionalProperties": false
+    },
+    "bundle": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "enum": [
+            "atlas-contracts/1.0.0"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "FOUNDATION_BUNDLE"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "CONTRACT_ONLY"
+          ]
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          },
+          "minItems": 14,
+          "maxItems": 14
+        },
+        "root": {
+          "$ref": "#/$defs/hash"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "kind",
+        "scope",
+        "artifacts",
+        "root"
+      ],
+      "additionalProperties": false
+    },
+    "option": {
+      "type": "object",
+      "properties": {
+        "underlying": {
+          "$ref": "#/$defs/id"
+        },
+        "strike": {
+          "$ref": "#/$defs/rat"
+        },
+        "type": {
+          "enum": [
+            "CALL",
+            "PUT"
+          ]
+        }
+      },
+      "required": [
+        "underlying",
+        "strike",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "topology": {
+      "type": "object",
+      "properties": {
+        "execution_host": {
+          "$ref": "#/$defs/id"
+        },
+        "market_host": {
+          "$ref": "#/$defs/id"
+        },
+        "collector_host": {
+          "$ref": "#/$defs/id"
+        },
+        "consumer_vpc_reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "producer_vpc_reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "mirroring_mode": {
+          "enum": [
+            "NSI_DIRECT_GENEVE"
+          ]
+        },
+        "mirror_transport": {
+          "enum": [
+            "UDP_UNICAST"
+          ]
+        },
+        "api_access": {
+          "enum": [
+            "LOOPBACK_TUNNEL",
+            "PRIVATE_TLS"
+          ]
+        },
+        "archive_private": {
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "execution_host",
+        "market_host",
+        "collector_host",
+        "consumer_vpc_reference",
+        "producer_vpc_reference",
+        "mirroring_mode",
+        "mirror_transport",
+        "api_access",
+        "archive_private"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$ref": "#/$defs/bundle",
+  "description": "Task 1A closed immutable financial/reference/configuration registry. JSON Schema 2020-12; operational schemas and byte codecs belong to Task 1B. Financial/rational/i64/u64 values are strings; annotations are nonsemantic descriptive strings only."
+}

@@ -1,145 +1,184 @@
 #pragma once
+#include "marketlab/allocation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <list>
 #include <map>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
 namespace marketlab {
 
-using Price = std::int64_t;  // signed scaled integer; negative prices are legal (spec §9.3)
-using Qty = std::int64_t;    // whole lots; never floating point
-using OrderHandle = std::uint64_t;  // stable book-assigned handle; gateway maps client IDs to it
+using Price = std::int64_t;        // signed scaled integer; negative prices are legal (spec §9.3)
+using Qty = std::int64_t;          // whole lots; never floating point
+using OrderHandle = std::uint64_t; // stable book-assigned handle; gateway maps client IDs to it
 
 enum class Side : std::uint8_t { Buy, Sell };
 enum class Tif : std::uint8_t { Day, Ioc };
 
 enum class RejectReason : std::uint8_t {
-    None,
-    InvalidQuantity,   // <= 0 or not a lot-step multiple
-    QuantityAboveMax,
-    InvalidPrice,      // not on the tick grid
-    PriceOutsideBand,
+  None,
+  InvalidQuantity, // <= 0 or not a lot-step multiple
+  QuantityAboveMax,
+  InvalidPrice, // not on the tick grid
+  PriceOutsideBand,
+  NotOpen, // trading state; decided by SegmentEngine, never by a book alone
 };
 
 struct InstrumentRules {
-    Price tick;
-    Qty lot_step;
-    Qty max_order_qty;
-    Price min_price;  // price guard band, inclusive
-    Price max_price;
+  Price tick;
+  Qty lot_step;
+  Qty max_order_qty;
+  Price min_price; // price guard band, inclusive
+  Price max_price;
 };
 
 struct OrderRequest {
-    std::uint32_t owner;
-    Side side;
-    Price price;
-    Qty qty;
-    Tif tif;
+  std::uint32_t owner;
+  Side side;
+  Price price;
+  Qty qty;
+  Tif tif;
+  Qty display = 0;    // largest displayed slice of a resting remainder; 0 shows everything
+  unsigned maker = 0; // LMM number of the owner, 0 for none
 };
 
 struct Fill {
-    OrderHandle resting;
-    std::uint32_t resting_owner;
-    Price price;  // trade at the resting order's price
-    Qty qty;
-    Qty resting_left;  // resting order's remaining quantity after this fill
+  OrderHandle resting;
+  std::uint32_t resting_owner;
+  Price price; // trade at the resting order's price
+  Qty qty;
+  Qty resting_left; // resting order's remaining quantity after this fill
 };
 
-// Aggregate state of one price level after a change; qty 0 means the level is gone.
+// Aggregate displayed state of one price level after a change; qty 0 means the level is gone.
 struct LevelState {
-    Side side;
-    Price price;
-    Qty qty;
-    std::uint32_t orders;
+  Side side;
+  Price price;
+  Qty qty;
+  std::uint32_t orders;
 };
 
 // One public trade print per price within an event (aggressor side, total qty, resting orders hit).
 struct TradePrint {
-    Side aggressor;
-    Price price;
-    Qty qty;
-    std::uint32_t orders;
+  Side aggressor;
+  Price price;
+  Qty qty;
+  std::uint32_t orders;
 };
 
 // Everything that changed in the book since the last take_changes(), for market data (spec §9.7).
 struct BookChanges {
-    std::vector<LevelState> levels;  // final state of each touched level, sorted by (side, price)
-    std::vector<TradePrint> trades;  // in execution order
-    bool empty() const { return levels.empty() && trades.empty(); }
+  std::vector<LevelState> levels; // final state of each touched level, sorted by (side, price)
+  std::vector<TradePrint> trades; // in execution order
+  bool empty() const { return levels.empty() && trades.empty(); }
 };
 
 struct MatchResult {
-    RejectReason reject = RejectReason::None;
-    OrderHandle handle = 0;  // 0 when rejected
-    std::vector<Fill> fills;  // in execution order
-    Qty filled = 0;
-    Qty rested = 0;     // DAY remainder now on the book
-    Qty cancelled = 0;  // IOC remainder; terminal, never left resting
+  RejectReason reject = RejectReason::None;
+  OrderHandle handle = 0;  // 0 when rejected
+  std::vector<Fill> fills; // in execution order
+  Qty filled = 0;
+  Qty rested = 0;    // DAY remainder now on the book
+  Qty cancelled = 0; // IOC remainder; terminal, never left resting
 
-    bool accepted() const { return reject == RejectReason::None; }
+  bool accepted() const { return reject == RejectReason::None; }
 };
 
-// Order-level single-instrument book, FIFO allocation (profile F, spec §9.4).
-// Single owner thread; each submit() is one atomic match transaction.
-// shortcut: no display/iceberg quantity, trading-state check, account capacity or implied sources yet;
-// add them with the gateway, instrument-state and implied-matching steps.
+// Order-level single-instrument book (spec §9.4). Each price level is allocated by the book's
+// AllocationProfile (F = FIFO by default). TOP: the order that betters its side's best price (or
+// opens an empty side) becomes that side's TOP order; it loses TOP when filled, cancelled, or
+// another order betters the market. Single owner thread.
+//
+// An order with a display quantity shows one slice at a time. When the slice is gone the next one
+// joins the back of its level without TOP status, after everything displayed there has traded.
+// Reserve quantity can be traded but is never published. The LAB wire has no display field, so only
+// background and scripted participants use it.
 class OrderBook {
 public:
-    // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
-    explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0);
+  // Handles are (handle_prefix << 48) | counter, so books sharing a segment never collide.
+  explicit OrderBook(InstrumentRules rules, std::uint64_t handle_prefix = 0,
+                     AllocationProfile allocation = AllocationProfile::F());
 
-    // Direct-only matching against this book (no implied sources).
-    MatchResult submit(const OrderRequest& request);
+  // Direct-only matching against this book (no implied sources).
+  MatchResult submit(const OrderRequest &request);
 
-    // Primitives for a multi-book matching engine. They record level changes for market data;
-    // trade prints are added explicitly with print_trade().
-    RejectReason validate(const OrderRequest& request) const;
-    OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
-    // Consume up to max_qty FIFO from one price level on `resting_side`.
-    std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
-    void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty);
-    void print_trade(const TradePrint& print) { trades_.push_back(print); }
+  // Primitives for a multi-book matching engine. They record level changes for market data;
+  // trade prints are added explicitly with print_trade().
+  RejectReason validate(const OrderRequest &request) const;
+  OrderHandle allocate_handle() { return (handle_prefix_ << 48) | next_handle_++; }
+  // Consume up to max_qty from one price level on `resting_side`, allocated by the profile, taking
+  // refreshed slices while quantity is left.
+  std::vector<Fill> consume(Side resting_side, Price price, Qty max_qty);
+  // The displayed orders of one level in time priority, and the fills of one allocation of them.
+  std::vector<AllocOrder> displayed_orders(Side side, Price price) const;
+  std::vector<Fill> apply(Side resting_side, Price price, std::span<const Allocation> allocations);
+  void rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
+            Qty display = 0, unsigned maker = 0);
+  void print_trade(const TradePrint &print) {
+    trades_.push_back(print);
+    last_trade_ = print.price;
+  }
+  std::optional<Price> last_trade() const { return last_trade_; }
 
-    // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
-    std::optional<Qty> cancel(OrderHandle handle);
+  // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
+  std::optional<Qty> cancel(OrderHandle handle);
 
-    // Remaining quantity of a resting order, or nullopt once it is filled or cancelled.
-    std::optional<Qty> remaining(OrderHandle handle) const;
+  // Remaining quantity of a resting order, reserve included, or nullopt once it is filled or
+  // cancelled.
+  std::optional<Qty> remaining(OrderHandle handle) const;
 
-    // Drain the changes since the last call. Call at each complete exchange-event boundary.
-    BookChanges take_changes();
-    bool has_changes() const { return !dirty_.empty() || !trades_.empty(); }
-    std::vector<LevelState> levels() const;  // full depth: bids best-first, then asks best-first
+  // Drain the changes since the last call. Call at each complete exchange-event boundary.
+  BookChanges take_changes();
+  bool has_changes() const { return !dirty_.empty() || !trades_.empty(); }
+  std::vector<LevelState>
+  levels() const; // full displayed depth: bids best-first, then asks best-first
 
-    std::optional<Price> best_bid() const;
-    std::optional<Price> best_ask() const;
-    Qty depth_at(Side side, Price price) const;  // aggregate MBP quantity at one level
-    std::size_t resting_orders() const { return index_.size(); }
-    const InstrumentRules& rules() const { return rules_; }
+  std::optional<Price> best_bid() const;
+  std::optional<Price> best_ask() const;
+  Qty depth_at(Side side, Price price) const; // displayed MBP quantity at one level
+  // Append the best levels holding `need` lots, best first, as if `skip` lots were already gone.
+  // Returns what is left of the first of those levels, or 0 when the side is too thin.
+  // `reserve`: count hidden quantity, which is behind everything displayed at its price.
+  Qty sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip = 0,
+            bool reserve = true) const;
+  std::size_t resting_orders() const { return index_.size(); }
+  const InstrumentRules &rules() const { return rules_; }
+  const AllocationProfile &allocation() const { return allocation_; }
+  std::optional<OrderHandle> top_order(Side side) const;
 
-    struct RestingOrder {
-        OrderHandle handle;
-        std::uint32_t owner;
-        Side side;
-        Price price;
-        Qty remaining;
-        std::uint64_t entry;  // priority ordinal; new liquidity always gets a new one
-    };
-    using Level = std::list<RestingOrder>;
+  struct RestingOrder {
+    OrderHandle handle;
+    std::uint32_t owner;
+    Side side;
+    Price price;
+    Qty remaining;
+    std::uint64_t entry; // priority ordinal; new liquidity always gets a new one
+    Qty displayed = 0;   // of `remaining`; the rest is reserve
+    Qty display = 0;     // slice size, 0 for a fully displayed order
+    unsigned maker = 0;  // LMM number
+    Qty top_used = 0;    // quantity received from the TOP stage
+  };
+  using Level = std::list<RestingOrder>;
 
 private:
-    InstrumentRules rules_;
-    std::uint64_t handle_prefix_;
-    std::map<Price, Level, std::greater<Price>> bids_;  // best (highest) first
-    std::map<Price, Level> asks_;                       // best (lowest) first
-    std::unordered_map<OrderHandle, Level::iterator> index_;
-    std::vector<std::pair<Side, Price>> dirty_;
-    std::vector<TradePrint> trades_;
-    OrderHandle next_handle_ = 1;
-    std::uint64_t next_entry_ = 0;
+  void forget(OrderHandle handle); // drop index and TOP status of a departed order
+
+  InstrumentRules rules_;
+  std::uint64_t handle_prefix_;
+  AllocationProfile allocation_;
+  std::optional<OrderHandle> top_bid_, top_ask_;
+  std::map<Price, Level, std::greater<Price>> bids_; // best (highest) first
+  std::map<Price, Level> asks_;                      // best (lowest) first
+  std::unordered_map<OrderHandle, Level::iterator> index_;
+  std::vector<std::pair<Side, Price>> dirty_;
+  std::vector<TradePrint> trades_;
+  std::optional<Price> last_trade_;
+  OrderHandle next_handle_ = 1;
+  std::uint64_t next_entry_ = 0;
 };
 
-}  // namespace marketlab
+} // namespace marketlab

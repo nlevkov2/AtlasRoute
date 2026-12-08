@@ -1,46 +1,102 @@
 #pragma once
 #include "marketlab/event_kernel.hpp"
-#include "marketlab/md_protocol.hpp"
+#include "marketlab/order_book.hpp"
+
+#include <atlas/wire/codec.hpp>
 
 #include <array>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <span>
+#include <string>
 #include <vector>
 
 namespace marketlab {
 
-using Packets = std::vector<std::vector<std::uint8_t>>;  // encoded LAB market-data packets
+using Packets = std::vector<std::vector<std::uint8_t>>; // encoded datagrams or recovery frames
+
+struct ChannelConfig {
+  atlas::wire::Id run_id{};
+  std::uint32_t channel = 0;
+  std::uint64_t epoch = 1;
+  std::uint64_t catalog_epoch = 1;
+  atlas::wire::Hash config_hash{}, catalog_hash{};
+  std::uint64_t producer_prefix = 2;
+};
 
 struct PublishedInstrument {
-    std::uint32_t instrument;
-    std::array<char, 8> symbol;
-    OrderBook* book;
+  atlas::InstrumentId id;
+  std::uint64_t definition_version = 1;
+  std::string definition_json; // canonical InstrumentSpec JSON from the shared catalog
+  bool implied = false;        // the engine matches implied routes into this instrument
+  OrderBook *book = nullptr;
+  // Implied liquidity to disseminate, best first, for an aggressor side. Unset: none is displayed.
+  std::function<std::vector<std::pair<Price, Qty>>(Side aggressor)> implied_depth;
+  // Current trading state. Unset: always OPEN.
+  std::function<atlas::TradingState()> state;
+  atlas::wire::QuantityDomainCode domain = atlas::wire::QuantityDomainCode::contract_value;
 };
 
-// Turns committed book changes into LAB market-data packets for one channel (spec §9.7).
-// Call publish() once per complete exchange event, after the event commits and before anything
-// else touches the books. Single owner thread.
-// shortcut: direct MBP and trades only, on the LAB channel; no CME SBE templates, implied MBP,
-// display rules or publication fence yet. Add them with implied matching and Engineer A's
-// pinned schema manifest.
+// Canonical InstrumentSpec JSON by instrument ID hex, read from the catalog file whose hash the
+// bundle binds. Throws if the bytes differ from `expected`.
+std::map<std::string, std::string> load_definitions(const std::filesystem::path &catalog_file,
+                                                    const atlas::ContentHash &expected);
+
+// Turns committed book changes into shared LAB market data for one channel (spec §9.7,
+// docs/specs/01b-shared-contracts.md §7.4): ALMD datagrams of at most 1,200 bytes and ALRC recovery
+// frames. Call publish() once per complete exchange event, after it commits. Single owner thread.
+//
+// Displays the best 10 explicit price levels per side as price operations; deeper levels are
+// unknown to clients, not empty. Implied liquidity is disseminated
+// separately where the catalog permits it; it may overlap explicit liquidity on other books.
+// Recovery answers from the displayed state, so every snapshot is cut exactly at the last published
+// event. Trades carry an ID of this channel and the exchange's logical time, set with time().
 class MarketDataPublisher {
 public:
-    MarketDataPublisher(std::uint16_t channel, std::uint32_t segment,
-                        std::vector<PublishedInstrument> instruments);
+  static constexpr std::size_t kDisplayedLevels = 10;
+  static constexpr std::size_t kMaxDatagram = 1'200;
 
-    Packets definitions(SimTime now);  // one event: Definition + Status(Open) per instrument
-    Packets publish(SimTime now);      // one event from pending changes; empty when none
-    // Full image at the current channel sequence cut; packets carry sequence 0. Throws
-    // std::logic_error if book changes are unpublished (not at an event boundary).
-    Packets snapshot(SimTime now) const;
+  MarketDataPublisher(ChannelConfig config, std::vector<PublishedInstrument> instruments);
 
-    std::uint64_t last_sequence() const { return last_sequence_; }
+  void time(SimTime now) { now_ = now; }
+  // Opening event: every definition, its status and a cleared book side. Must be published first.
+  Packets open();
+  Packets
+  publish(); // one event from pending book and state changes; empty when nothing visible changed
+
+  // Answer one complete ALRC request frame with chunks plus SnapshotComplete, or a reject.
+  // Empty means the request was malformed or not for this channel: close the connection.
+  Packets recover(std::span<const std::uint8_t> request);
+
+  const atlas::wire::ChannelCut &cut() const { return cut_; } // end of the last published event
+  // Hash chain over every datagram produced, to compare a replay with its live run.
+  const atlas::wire::Hash &output_digest() const { return digest_; }
 
 private:
-    std::uint16_t channel_;
-    std::uint32_t segment_;
-    std::vector<PublishedInstrument> instruments_;
-    std::vector<std::uint64_t> rpt_seq_;  // parallel to instruments_
-    std::uint64_t last_sequence_ = 0;
-    std::uint64_t last_event_ = 0;
+  using Depth = std::array<std::map<Price, Qty>, 2>; // by Side
+  struct State {
+    PublishedInstrument spec;
+    Depth displayed;         // explicit
+    Depth displayed_implied; // disseminated implied
+    std::uint64_t sequence = 0;
+    atlas::TradingState published = atlas::TradingState::open;
+    std::uint64_t capability_version = 1; // of the published state
+  };
+
+  Packets emit(std::vector<atlas::wire::MarketPayload> records);
+  // Replace what one domain displays, appending only the differences.
+  static void update(State &s, atlas::wire::BookDomainCode domain, Depth after,
+                     std::vector<atlas::wire::MarketPayload> &records);
+  std::string snapshot_json(const atlas::wire::Id &snapshot_id,
+                            const std::vector<const State *> &scope) const;
+
+  ChannelConfig config_;
+  std::vector<State> states_;
+  atlas::wire::ChannelCut cut_;
+  atlas::wire::Hash digest_{};
+  std::uint64_t next_snapshot_ = 1, next_trade_ = 1;
+  SimTime now_ = 0;
 };
 
-}  // namespace marketlab
+} // namespace marketlab

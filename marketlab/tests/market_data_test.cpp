@@ -1,294 +1,441 @@
-// Assert-based self-checks for LAB market data: codec, publisher, A/B UDP feed, snapshot service.
-// Exit 0 = pass. A hang means a missing datagram or reply; CTest's timeout fails it.
-#undef NDEBUG
+// Assert-based self-checks for shared-format market data: ALMD events, ALRC recovery, A/B feed and
+// the TCP recovery service. Exit 0 = pass. A hang means a missing datagram or reply.
+#include "gateway_client.hpp"
 #include "marketlab/background_generator.hpp"
-#include "marketlab/lab_segments.hpp"
-#include "marketlab/md_publisher.hpp"
 #include "marketlab/md_transport.hpp"
 
-#include <cassert>
-#include <cstdio>
-#include <map>
+#include <nlohmann/json.hpp>
+
 #include <thread>
 
 using namespace marketlab;
-using namespace marketlab::md;
+using namespace marketlab::test;
+using Json = nlohmann::json;
 namespace asio = boost::asio;
 using namespace std::chrono_literals;
 
 namespace {
-
 constexpr SimTime kMs = 1'000'000;
-const InstrumentRules kRules{25, 1, 1000, -100'000, 1'000'000};
-constexpr std::array<char, 8> kSym{'E', 'S', 'Z', '6'};
+constexpr std::uint32_t kEnergy = 1, kEquity = 2;
 
-Packet dec(const std::vector<std::uint8_t>& bytes) {
-    const auto d = md::decode(bytes);
-    assert(d.error == md::DecodeError::None);
-    return d.packet;
+const std::map<std::string, std::string> &definitions() {
+  static const auto d = load_definitions(
+      ATLAS_SOURCE_DIR "/scenarios/shared/foundation/catalog.json", catalog_hash(shared()));
+  return d;
 }
 
-// Independent client-side reducer: the reference a feed handler must be able to build.
+struct Market {
+  std::unique_ptr<Segment> segment;
+  std::unique_ptr<MarketDataPublisher> md;
+  explicit Market(std::uint32_t endpoint)
+      : segment(test::segment(endpoint)),
+        md(make_publisher(shared(), endpoint, segment->engine, definitions())) {}
+};
+
+wire::MarketDatagram datagram(const std::vector<std::uint8_t> &bytes) {
+  const auto d = wire::decode_market(bytes); // enforces the 1,200-byte limit
+  assert(d && d.consumed == bytes.size());
+  return *d.frame;
+}
+
+std::vector<std::uint8_t> request(std::uint32_t channel, wire::SnapshotRequest r,
+                                  std::uint64_t epoch = 1) {
+  const auto f = wire::encode(wire::RecoveryFrame{shared().configuration.run.bytes(), channel,
+                                                  epoch, id(70), std::move(r)});
+  assert(f);
+  return f.value();
+}
+
+// Reassemble and validate a recovery reply exactly as an engine would; returns the snapshot JSON.
+Json snapshot(const Packets &frames) {
+  wire::ChunkAssembly assembly(1'024, 32u << 20);
+  wire::ChannelCut cut;
+  for (const auto &bytes : frames) {
+    const auto f = wire::decode_recovery(bytes);
+    assert(f && f.frame->request_id == id(70));
+    if (const auto *c = std::get_if<wire::SnapshotChunk>(&f.frame->payload)) {
+      assert(assembly.add(c->snapshot_id, c->index, c->count, c->whole_hash, c->content.value));
+      cut = c->cut;
+    } else {
+      assert(std::get<wire::SnapshotComplete>(f.frame->payload).cut.event_ordinal ==
+             cut.event_ordinal);
+      assert(&bytes == &frames.back());
+    }
+  }
+  const auto whole = assembly.complete();
+  assert(whole);
+  const auto json =
+      wire::validate_market_snapshot(whole.value(), shared().configuration.run.bytes(), cut);
+  assert(json); // shared schema, run and cut
+  return Json::parse(json.value());
+}
+
+// Independent client book: applies only complete events, from the feed or a snapshot.
 struct RefBook {
-    std::uint64_t sequence = 0;  // last channel sequence applied
-    std::map<std::uint32_t, std::uint64_t> rpt;
-    std::map<std::tuple<std::uint32_t, Side, Price>, std::pair<Qty, std::uint32_t>> levels;
-    std::uint64_t events = 0;
+  std::uint64_t packet = 0, event = 0;
+  std::map<wire::Id, std::uint64_t> sequence;
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> levels, implied;
+  std::map<wire::Id, std::string> defs;
+  std::uint32_t records = 0;
+  std::uint64_t trades = 0;
 
-    void apply(const Packet& p) {
-        assert(p.header.sequence == sequence + 1);  // contiguous channel sequence
-        sequence = p.header.sequence;
-        for (const auto& m : p.messages) {
-            if (const auto* d = std::get_if<BookDelta>(&m)) {
-                assert(d->rpt_seq == rpt[d->instrument] + 1);
-                rpt[d->instrument] = d->rpt_seq;
-                if (d->qty == 0) levels.erase({d->instrument, d->side, d->price});
-                else levels[{d->instrument, d->side, d->price}] = {d->qty, d->orders};
-            } else if (const auto* t = std::get_if<Trade>(&m)) {
-                assert(t->rpt_seq == rpt[t->instrument] + 1);
-                rpt[t->instrument] = t->rpt_seq;
-            } else if (const auto* s = std::get_if<Status>(&m)) {
-                assert(s->rpt_seq == rpt[s->instrument]);
-            } else if (std::holds_alternative<EventEnd>(m)) {
-                ++events;
-            }
-        }
+  void apply(const std::vector<std::uint8_t> &bytes) {
+    const auto d = datagram(bytes);
+    assert(d.packet_sequence == packet + 1);
+    packet = d.packet_sequence;
+    for (const auto &m : d.messages) {
+      assert(m.event_ordinal == event + 1);
+      if (const auto *e = std::get_if<wire::EventEnd>(&m.payload)) {
+        assert(e->preceding_record_count == records);
+        records = 0;
+        ++event;
+        continue;
+      }
+      ++records;
+      if (const auto *b = std::get_if<wire::BookDelta>(&m.payload)) {
+        assert(b->instrument_sequence == ++sequence[b->instrument_id]);
+        auto &side_levels = b->domain == 1 ? levels : implied;
+        if (b->action == 5)
+          std::erase_if(side_levels, [&](const auto &l) {
+            return std::get<0>(l.first) == b->instrument_id && std::get<1>(l.first) == b->side;
+          });
+        else if (b->action == 6)
+          side_levels[{b->instrument_id, b->side, *b->price}] = *b->quantity;
+        else
+          assert(b->action == 7 && side_levels.erase({b->instrument_id, b->side, *b->price}) == 1);
+      } else if (const auto *t = std::get_if<wire::Trade>(&m.payload)) {
+        assert(t->instrument_sequence == ++sequence[t->instrument_id]);
+        ++trades;
+      } else if (const auto *c = std::get_if<wire::DefinitionChunk>(&m.payload)) {
+        auto &text = defs[c->definition_id];
+        text.append(c->JSON_bytes.value.begin(), c->JSON_bytes.value.end());
+        if (c->index + 1 == c->count)
+          assert(atlas::sha256(text).bytes == c->whole_hash);
+      }
     }
-    void install(const Packets& snapshot) {
-        levels.clear();
-        rpt.clear();
-        for (const auto& bytes : snapshot) {
-            const Packet p = dec(bytes);
-            assert(p.header.sequence == 0);
-            for (const auto& m : p.messages) {
-                if (const auto* c = std::get_if<SnapshotCut>(&m)) sequence = c->channel_sequence;
-                else if (const auto* s = std::get_if<Status>(&m)) rpt[s->instrument] = s->rpt_seq;
-                else if (const auto* d = std::get_if<BookDelta>(&m))
-                    levels[{d->instrument, d->side, d->price}] = {d->qty, d->orders};
-            }
-        }
-    }
-    void apply_all(const Packets& ps) {
-        for (const auto& b : ps) apply(dec(b));
-    }
-    bool matches(std::uint32_t instrument, const OrderBook& book) const {
-        std::size_t n = 0;
-        for (const auto& l : book.levels()) {
-            const auto it = levels.find({instrument, l.side, l.price});
-            if (it == levels.end() || it->second != std::pair{l.qty, l.orders}) return false;
-            ++n;
-        }
-        std::size_t mine = 0;
-        for (const auto& [k, v] : levels) mine += std::get<0>(k) == instrument;
-        return n == mine;
-    }
+  }
+  void apply_all(const Packets &ps) {
+    for (const auto &p : ps)
+      apply(p);
+  }
+  void install(const Json &s) {
+    const auto id_of = [](const Json &j) {
+      return atlas::InstrumentId::parse(j.get<std::string>()).value().bytes();
+    };
+    packet = std::stoull(s["cut"]["packet_sequence"].get<std::string>());
+    event = std::stoull(s["cut"]["event_ordinal"].get<std::string>());
+    for (const auto &c : s["instrument_cuts"])
+      sequence[id_of(c["instrument_id"])] =
+          std::stoull(c["instrument_sequence"].get<std::string>());
+    for (const auto &l : s["direct_depth"])
+      levels[{id_of(l["instrument_id"]), l["side"] == "BUY" ? 1 : 2,
+              std::stoll(l["price"].get<std::string>())}] =
+          std::stoull(l["quantity"].get<std::string>());
+    for (const auto &l : s["implied_depth"])
+      implied[{id_of(l["instrument_id"]), l["side"] == "BUY" ? 1 : 2,
+               std::stoll(l["price"].get<std::string>())}] =
+          std::stoull(l["quantity"].get<std::string>());
+  }
+  // Displayed implied levels of one instrument.
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> implied_of(const char *alias) const {
+    auto out = implied;
+    std::erase_if(out, [&](const auto &l) {
+      return std::get<0>(l.first) != instrument(*catalog(), alias).id.bytes();
+    });
+    return out;
+  }
+  // The client book must equal the true best 10 levels per side.
+  bool matches(const char *alias, const OrderBook &book) const {
+    const wire::Id key = instrument(*catalog(), alias).id.bytes();
+    std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> want, mine;
+    int count[2] = {0, 0};
+    for (const auto &l : book.levels())
+      if (count[l.side == Side::Sell]++ < 10)
+        want[{key, l.side == Side::Buy ? 1 : 2, l.price}] = static_cast<std::uint64_t>(l.qty);
+    for (const auto &l : levels)
+      if (std::get<0>(l.first) == key)
+        mine.insert(l);
+    return want == mine;
+  }
 };
 
-void codec() {
-    const Packet p{{3, 77, -5}, {Definition{1001, 1, 25, 1, 100, 200, kSym}, Status{1001, 9, TradingState::Open},
-                                 BookDelta{1001, 10, Side::Sell, -2'500, 7, 2}, Trade{1001, 11, Side::Buy, 700'000, 3, 1},
-                                 EventEnd{5}, SnapshotCut{76}}};
-    const auto bytes = md::encode(p);
-    assert(bytes.size() == kPacketHeaderBytes + (4 + 48) + (4 + 13) + 2 * (4 + 33) + 2 * (4 + 8));
-    assert(bytes[0] == 'L' && bytes[1] == 'M' && bytes[2] == 'D' && bytes[3] == '1');
-    const Packet q = dec(bytes);
-    assert(q.header.channel == 3 && q.header.sequence == 77 && q.header.sending_time == -5);
-    assert(q.messages.size() == 6 && md::encode(q) == bytes);
-    assert(std::get<BookDelta>(q.messages[2]).price == -2'500);
-
-    auto bad = bytes; bad[0] = 'X';
-    assert(md::decode(bad).error == md::DecodeError::BadMagic);
-    bad = bytes; bad[4] = 2;
-    assert(md::decode(bad).error == md::DecodeError::UnsupportedVersion);
-    assert(md::decode(std::span(bytes).first(20)).error == md::DecodeError::Truncated);
-    assert(md::decode(std::span(bytes).first(bytes.size() - 1)).error == md::DecodeError::BadLength);
-    bad = bytes; bad[kPacketHeaderBytes + 2] = 99;
-    assert(md::decode(bad).error == md::DecodeError::UnknownType);
+void opening_event() {
+  Market m(kEnergy);
+  bool threw = false;
+  try {
+    m.md->publish();
+  } catch (const std::logic_error &) {
+    threw = true;
+  }
+  assert(threw);
+  RefBook ref;
+  const auto ps = m.md->open();
+  ref.apply_all(ps);
+  assert(ps.size() > 38 && ref.event == 1 && ref.defs.size() == 38 && ref.levels.empty());
+  const auto &cl = instrument(*catalog(), "LAB:CL:M01");
+  assert(ref.defs[cl.id.bytes()] == definitions().at(cl.id.hex()));
+  assert(Json::parse(ref.defs[cl.id.bytes()])["aliases"][0] == "LAB:CL:M01" &&
+         ref.sequence[cl.id.bytes()] == 2);
+  assert(m.md->publish().empty() &&
+         m.md->cut().packet_sequence == ps.size()); // quiet: nothing used
+  assert(datagram(ps.back()).messages.size() == m.md->cut().message_ordinal + 1);
 }
 
-void publisher_events_and_sequences() {
-    OrderBook book(kRules);
-    MarketDataPublisher pub(1, 1, {{1001, kSym, &book}});
-    RefBook ref;
-    ref.apply_all(pub.definitions(0));
-    assert(ref.sequence == 1 && ref.events == 1);
-
-    book.submit({1, Side::Sell, 125, 3, Tif::Day});
-    book.submit({1, Side::Sell, 125, 2, Tif::Day});
-    auto ps = pub.publish(1);  // two resting orders in one event -> one level update
-    assert(ps.size() == 1);
-    const Packet p = dec(ps[0]);
-    assert(p.messages.size() == 2);
-    const auto d = std::get<BookDelta>(p.messages[0]);
-    assert(d.side == Side::Sell && d.price == 125 && d.qty == 5 && d.orders == 2 && d.rpt_seq == 1);
-    assert(std::holds_alternative<EventEnd>(p.messages[1]));
-    ref.apply(p);
-    assert(pub.publish(2).empty());  // nothing changed: no packet, no sequence used
-
-    book.submit({1, Side::Sell, 150, 1, Tif::Day});
-    ref.apply_all(pub.publish(3));
-    book.submit({2, Side::Buy, 150, 7, Tif::Ioc});  // sweeps 125 (2 orders) and 150
-    ps = pub.publish(4);
-    const Packet t = dec(ps[0]);
-    const auto t1 = std::get<Trade>(t.messages[0]), t2 = std::get<Trade>(t.messages[1]);
-    assert(t1.aggressor == Side::Buy && t1.price == 125 && t1.qty == 5 && t1.orders == 2);
-    assert(t2.price == 150 && t2.qty == 1 && t2.orders == 1);
-    assert(std::get<BookDelta>(t.messages[2]).qty == 0 && std::get<BookDelta>(t.messages[3]).qty == 0);
-    ref.apply(t);
-    assert(ref.matches(1001, book) && ref.levels.empty() && pub.last_sequence() == 4);
+void implied_trade_is_one_event_on_three_books() {
+  Market m(kEnergy);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
+  rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
+  ref.apply_all(m.md->publish());
+  assert(ref.levels.size() == 2 && ref.event == 2);
+  const auto offer = ref.implied_of("LAB:SP:LAB");
+  assert(offer.size() == 1 && std::get<2>(offer.begin()->first) == 202 &&
+         offer.begin()->second == 2); // the spread offer, never the undisplayed outrights
+  assert(ref.implied_of("LAB:AQ:LAB").begin()->first ==
+         std::tuple(instrument(*catalog(), "LAB:AQ:LAB").id.bytes(), 1, Price(-202)));
+  assert(ref.implied_of("LAB:CL:M01").empty());
+  m.segment->engine.submit(local("LAB:SP:LAB"), {9, Side::Buy, 202, 2, Tif::Ioc});
+  ref.apply_all(m.md->publish());
+  assert(ref.trades == 3 && ref.event == 3 && ref.levels.empty() && ref.implied.empty());
 }
 
-void large_event_spans_packets() {
-    OrderBook book(kRules);
-    MarketDataPublisher pub(1, 1, {{1001, kSym, &book}});
-    for (Price p = 1; p <= 100; ++p) book.submit({1, Side::Sell, p * 25, 1, Tif::Day});
-    const auto ps = pub.publish(0);  // 100 deltas x 37 bytes > 1,400
-    assert(ps.size() >= 3);
-    std::size_t deltas = 0;
-    for (std::size_t i = 0; i < ps.size(); ++i) {
-        assert(ps[i].size() <= kMaxPacketBytes);
-        const Packet p = dec(ps[i]);
-        assert(p.header.sequence == i + 1);
-        for (const auto& m : p.messages) {
-            deltas += std::holds_alternative<BookDelta>(m);
-            assert(std::holds_alternative<EventEnd>(m) == (i + 1 == ps.size() && &m == &p.messages.back()));
-        }
+// A state change is public, precedes the book changes it causes, and reaches snapshots.
+void trading_state_changes() {
+  Market m(kEnergy);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
+  rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
+  ref.apply_all(m.md->publish());
+  assert(ref.implied_of("LAB:SP:LAB").size() == 1);
+  m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::halted);
+  const auto event = m.md->publish();
+  const auto s = std::get<wire::SecurityStatus>(datagram(event.at(0)).messages.at(0).payload);
+  assert(s.instrument_id == instrument(*catalog(), "LAB:CL:M01").id.bytes() &&
+         s.normalized_state == 5 && s.permission_bits == 0 && s.capability_version == 2);
+  ref.apply_all(event);
+  assert(ref.implied.empty() && ref.levels.size() == 2); // resting orders survive a halt
+  assert(m.md->publish().empty());
+  const auto id = instrument(*catalog(), "LAB:CL:M01").id.bytes();
+  const Json state = snapshot(m.md->recover(request(kEnergy, {{{id}}, {}})))["states"][0];
+  assert(state["normalized_state"] == "HALTED" && state["order_permission"] == false &&
+         state["capability_version"] == "2");
+  m.segment->engine.set_state(local("LAB:CL:M01"), TradingState::open);
+  ref.apply_all(m.md->publish());
+  assert(ref.implied_of("LAB:SP:LAB").size() == 1);
+}
+
+void depth_is_the_best_ten_levels() {
+  Market m(kEquity);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  for (Price k = 1; k <= 15; ++k)
+    rest(*m.segment, "LAB:ES:DEC26", Side::Sell, 700'000 + 25 * k, 1);
+  ref.apply_all(m.md->publish());
+  OrderBook &es = m.segment->engine.book(local("LAB:ES:DEC26"));
+  assert(ref.levels.size() == 10 && ref.matches("LAB:ES:DEC26", es));
+  rest(*m.segment, "LAB:ES:DEC26", Side::Sell, 700'000 + 25 * 20, 1); // below the display
+  assert(m.md->publish().empty());
+  es.submit({9, Side::Buy, 700'075, 3, Tif::Ioc}); // deeper levels move up into view
+  ref.apply_all(m.md->publish());
+  assert(ref.levels.size() == 10 && ref.matches("LAB:ES:DEC26", es));
+}
+
+// Independent reference for the spread's implied book: pair the k-th best lot of each leg.
+std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> lot_by_lot_spread(SegmentEngine &e) {
+  const auto lots = [&](const char *alias, Side side) {
+    std::vector<Price> out;
+    for (const auto &l : e.book(local(alias)).levels())
+      if (l.side == side)
+        out.insert(out.end(), static_cast<std::size_t>(l.qty), l.price);
+    return out;
+  };
+  std::map<std::tuple<wire::Id, int, Price>, std::uint64_t> out;
+  for (const Side side : {Side::Buy, Side::Sell}) { // implied bid = bid1 - ask2, ask = ask1 - bid2
+    const auto front = lots("LAB:CL:M01", side);
+    const auto back = lots("LAB:CL:M02", side == Side::Buy ? Side::Sell : Side::Buy);
+    std::vector<Price> prices;
+    for (std::size_t k = 0; k < std::min(front.size(), back.size()); ++k) {
+      if (const Price p = front[k] - back[k]; prices.empty() || prices.back() != p)
+        prices.push_back(p);
+      if (prices.size() > 2) // the catalog displays two implied levels
+        break;
+      ++out[{instrument(*catalog(), "LAB:SP:LAB").id.bytes(), side == Side::Buy ? 1 : 2,
+             prices.back()}];
     }
-    assert(deltas == 100);
+  }
+  return out;
 }
 
-// Live generator flow: the incremental stream and a mid-run snapshot both rebuild the exact book.
-void reference_rebuild_and_snapshot_recovery() {
-    auto seg = make_lab_segment(lab::kEquitySegment, lab::kDefaultRunId);
-    OrderBook& book = seg->engine.book(lab::kES);
-    MarketDataPublisher pub(1, lab::kEquitySegment, {{lab::kES, kSym, &book}});
-    RefBook from_start, late_joiner;
-    bool joined = false;
-    from_start.apply_all(pub.definitions(0));
-    BackgroundGenerator gen({}, {{lab::kES, 1, 700'000, 25, &seg->gateway, &seg->engine, {}}},
-                            [&](const GeneratorAction& a) {  // each action is one exchange event
-                                const auto ps = pub.publish(a.time);
-                                from_start.apply_all(ps);
-                                if (joined) late_joiner.apply_all(ps);
-                            });
-    gen.initialize(0);
-    for (int i = 1; i <= 20'000; ++i) {
-        gen.step(i * kMs);
-        if (i == 7'000) {
-            late_joiner.install(pub.snapshot(i * kMs));
-            assert(late_joiner.sequence == pub.last_sequence() && late_joiner.matches(lab::kES, book));
-            joined = true;
-        }
-        if (i % 1'000 == 0) assert(from_start.matches(lab::kES, book));
-    }
-    assert(from_start.matches(lab::kES, book) && late_joiner.matches(lab::kES, book));
-    assert(late_joiner.rpt == from_start.rpt && late_joiner.sequence == from_start.sequence);
-    assert(from_start.events > 1'000);
-
-    book.submit({1, Side::Buy, 100'000, 1, Tif::Day});  // unpublished change
-    bool threw = false;
-    try { pub.snapshot(0); } catch (const std::logic_error&) { threw = true; }
-    assert(threw);
+std::vector<GeneratorInstrument> curve(SegmentEngine &e) {
+  const auto g = [&](const char *alias) {
+    return GeneratorInstrument{
+        local(alias), 2, reference_price(*catalog(), instrument(*catalog(), alias)), 1, &e, {}};
+  };
+  auto spread = g("LAB:SP:LAB");
+  spread.legs = {{local("LAB:CL:M01"), 1}, {local("LAB:CL:M02"), -1}};
+  return {g("LAB:CL:M01"), g("LAB:CL:M02"), g("LAB:CL:M03"), spread};
 }
 
-// ---------- transport ----------
-
-struct Receiver {
-    asio::ip::udp::socket socket;
-    explicit Receiver(asio::io_context& io) : socket(io, {asio::ip::make_address("127.0.0.1"), 0}) {}
-    asio::ip::udp::endpoint endpoint() const { return socket.local_endpoint(); }
-    std::vector<std::uint8_t> recv() {
-        std::vector<std::uint8_t> buf(2'048);
-        buf.resize(socket.receive(asio::buffer(buf)));
-        return buf;
+// Live flow on the whole curve: a client from the start and one joining from a snapshot both hold
+// exactly the true best ten levels.
+void rebuild_and_snapshot_recovery() {
+  Market m(kEnergy);
+  SegmentEngine &e = m.segment->engine;
+  RefBook first, late;
+  bool joined = false;
+  first.apply_all(m.md->open());
+  BackgroundGenerator gen({}, curve(e), [&](const GeneratorAction &) {
+    const auto ps = m.md->publish();
+    first.apply_all(ps);
+    if (joined)
+      late.apply_all(ps);
+  });
+  const auto check = [&](const RefBook &r) {
+    for (const char *alias : {"LAB:CL:M01", "LAB:CL:M02", "LAB:CL:M03", "LAB:SP:LAB"})
+      assert(r.matches(alias, e.book(local(alias))));
+  };
+  gen.initialize(0);
+  for (int i = 1; i <= 10'000; ++i) {
+    gen.step(i * kMs);
+    if (i == 4'000) {
+      late.install(snapshot(m.md->recover(request(kEnergy, {}))));
+      assert(late.sequence == first.sequence && late.levels == first.levels);
+      assert(late.implied == first.implied && !late.implied.empty());
+      joined = true;
     }
-    std::size_t pending() { return socket.available(); }
-};
+    if (i % 100 == 0)
+      assert(first.implied_of("LAB:SP:LAB") == lot_by_lot_spread(e));
+    if (i % 1'000 == 0)
+      check(first);
+  }
+  check(late);
+  assert(late.packet == first.packet && late.levels == first.levels &&
+         late.implied == first.implied && first.trades > 100);
+}
+
+// Private fill first, then public data, then a fence naming exactly the event with its trades.
+void fence_covers_the_order_trades() {
+  Market m(kEnergy);
+  RefBook ref;
+  ref.apply_all(m.md->open());
+  Client c{kEnergy};
+  m.segment->gateway.on_frame(c.connect(), 0);
+  rest(*m.segment, "LAB:CL:M01", Side::Sell, 7'001, 2);
+  rest(*m.segment, "LAB:CL:M02", Side::Buy, 6'799, 2);
+  ref.apply_all(m.md->publish());
+  m.segment->gateway.on_frame(c.frame(order(1, "LAB:SP:LAB", Side::Buy, 202, 2)), 0);
+  const auto event = m.md->publish();
+  const auto f = body<wire::PublicationFence>(m.segment->gateway.fence(m.md->cut())[0]);
+  const auto &mark = f.fence.watermarks.value.at(0);
+  ref.apply_all(event);
+  assert(ref.trades == 3 && ref.levels.empty()); // everything the order consumed
+  assert(mark.event_ordinal == ref.event && mark.packet_sequence == ref.packet);
+  const auto last = datagram(event.back()).messages.at(mark.message_ordinal).payload;
+  assert(std::holds_alternative<wire::EventEnd>(last));
+}
+
+void recovery_requests() {
+  Market m(kEquity);
+  const auto rejected = [&](const Packets &p) {
+    assert(p.size() == 1);
+    return std::get<wire::RecoveryReject>(wire::decode_recovery(p[0]).frame->payload).reason;
+  };
+  assert(rejected(m.md->recover(request(kEquity, {}))) ==
+         code(wire::ReasonCode::session_not_ready_value));
+  m.md->open();
+  const auto es = instrument(*catalog(), "LAB:ES:DEC26").id.bytes();
+  const Json one = snapshot(m.md->recover(request(kEquity, {{{es}}, {}})));
+  assert(one["definitions"].size() == 1 &&
+         one["catalog_hash"] == atlas::hash_hex(catalog_hash(shared())));
+  assert(snapshot(m.md->recover(request(kEquity, {})))["definitions"].size() == 3);
+  const auto cl = instrument(*catalog(), "LAB:CL:M01").id.bytes();
+  assert(rejected(m.md->recover(request(kEquity, {{{cl}}, {}}))) ==
+         code(wire::ReasonCode::unsupported_definition_value));
+  assert(rejected(m.md->recover(request(kEquity, {{}, wire::ChannelCut{kEquity, 1, 99, 0, 99}}))) ==
+         code(wire::ReasonCode::invalid_request_value));
+  assert(m.md->recover(request(kEnergy, {})).empty() &&
+         m.md->recover(request(kEquity, {}, 2)).empty()); // wrong channel, epoch
+  assert(m.md->recover(std::vector<std::uint8_t>(60, 0)).empty());
+}
 
 void ab_feed_over_udp() {
-    asio::io_context client_io;
-    Receiver ra(client_io), rb(client_io), rc(client_io), rd(client_io);
-
-    asio::io_context io;
-    ABFeed clean(io, {ra.endpoint()}, {rb.endpoint()}, 1, 1);
-    ABFeed lossy(io, {rc.endpoint(), 2 * kMs, kMs, 0}, {rd.endpoint(), 0, 0, 10'000}, 1, 2);
-    OrderBook book(kRules);
-    MarketDataPublisher pub(1, 1, {{1001, kSym, &book}});
-    Packets ps = pub.definitions(0);
-    for (int i = 0; i < 20; ++i) {
-        book.submit({1, Side::Sell, 125 + i * 25, 1, Tif::Day});
-        for (auto& p : pub.publish(i)) ps.push_back(p);
-    }
-    clean.send(ps);
-    lossy.send(ps);
-    io.run();  // returns once every send, including delayed ones, has completed
-
-    for (const auto& p : ps) {
-        const auto a = ra.recv(), b = rb.recv();
-        assert(a == b);  // identical canonical bytes on both paths (loopback keeps order)
-        assert(a == p);
-    }
-    std::map<std::uint64_t, std::vector<std::uint8_t>> delayed;
-    for (std::size_t i = 0; i < ps.size(); ++i) {
-        const auto c = rc.recv();
-        delayed[dec(c).header.sequence] = c;  // jitter may reorder; all must arrive
-    }
-    assert(delayed.size() == ps.size() && delayed.begin()->second == ps.front());
-    assert(rd.pending() == 0);
-    assert(clean.stats_a().sent == ps.size() && clean.stats_b().sent == ps.size());
-    assert(lossy.stats_a().sent == ps.size() && lossy.stats_b().dropped == ps.size());
-
-    bool threw = false;
-    try { ABFeed bad(io, {ra.endpoint()}, {rb.endpoint(), 0, 0, 10'001}, 1, 3); } catch (const std::invalid_argument&) { threw = true; }
-    assert(threw);
+  asio::io_context client_io, io;
+  const auto receiver = [&] {
+    return asio::ip::udp::socket(client_io, {asio::ip::make_address("127.0.0.1"), 0});
+  };
+  auto a = receiver(), b = receiver(), c = receiver(), d = receiver();
+  const auto recv = [](asio::ip::udp::socket &s) {
+    std::vector<std::uint8_t> buf(2'048);
+    buf.resize(s.receive(asio::buffer(buf)));
+    return buf;
+  };
+  ABFeed clean(io, {a.local_endpoint()}, {b.local_endpoint()}, Rng(106, 6, 1), Rng(107, 7, 1));
+  ABFeed lossy(io, {c.local_endpoint(), 2 * kMs, kMs, 0}, {d.local_endpoint(), 0, 0, 10'000},
+               Rng(106, 6, 2), Rng(107, 7, 2));
+  Market m(kEquity);
+  const auto ps = m.md->open();
+  clean.send(ps);
+  lossy.send(ps);
+  io.run();
+  std::map<std::uint64_t, std::vector<std::uint8_t>> delayed;
+  for (const auto &p : ps) {
+    const auto x = recv(a), y = recv(b);
+    assert(x == p && y == p);
+    const auto z = recv(c); // jitter may reorder; all must arrive
+    delayed[datagram(z).packet_sequence] = z;
+  }
+  assert(delayed.size() == ps.size() && d.available() == 0);
+  assert(lossy.stats_b().dropped == ps.size() && clean.stats_a().sent == ps.size());
 }
 
-void snapshot_over_tcp() {
-    OrderBook book(kRules);
-    MarketDataPublisher pub(1, 1, {{1001, kSym, &book}});
-    pub.definitions(0);
-    book.submit({1, Side::Buy, 100, 4, Tif::Day});
-    pub.publish(1);
-
-    asio::io_context io;
-    SnapshotServer server(io, {asio::ip::make_address("127.0.0.1"), 0}, [&] { return pub.snapshot(2); });
-    server.start();
-    std::thread t([&] { io.run_for(2s); });
-
-    asio::io_context client_io;
-    asio::ip::tcp::socket s(client_io);
-    s.connect({asio::ip::make_address("127.0.0.1"), server.port()});
-    std::vector<std::uint8_t> all;
-    boost::system::error_code ec;
-    std::array<std::uint8_t, 4096> chunk;
-    while (!ec) {
-        const auto n = s.read_some(asio::buffer(chunk), ec);
-        all.insert(all.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(n));
-    }
-    assert(ec == asio::error::eof);
-    // Split the stream using each packet's length field (header bytes 24-25).
-    Packets ps;
-    for (std::size_t pos = 0; pos < all.size();) {
-        const std::size_t len = all[pos + 24] | (all[pos + 25] << 8);
-        ps.emplace_back(all.begin() + static_cast<std::ptrdiff_t>(pos), all.begin() + static_cast<std::ptrdiff_t>(pos + len));
-        pos += len;
-    }
-    RefBook ref;
-    ref.install(ps);
-    assert(ref.sequence == 2 && ref.matches(1001, book) && ref.rpt[1001] == 1);
-    asio::post(io, [&] { server.stop(); });
-    t.join();
+void recovery_over_tcp() {
+  Market m(kEnergy);
+  m.md->open();
+  asio::io_context io;
+  RecoveryServer server(io, {asio::ip::make_address("127.0.0.1"), 0},
+                        [&](auto r) { return m.md->recover(r); });
+  server.start();
+  std::thread t([&] { io.run(); });
+  asio::io_context client_io;
+  asio::ip::tcp::socket s(client_io);
+  s.connect({asio::ip::make_address("127.0.0.1"), server.port()});
+  for (int k = 0; k < 2; ++k) { // several requests per connection
+    const auto r = request(kEnergy, {});
+    asio::write(s, asio::buffer(r.data(), 20));
+    std::this_thread::sleep_for(10ms);
+    asio::write(s, asio::buffer(r.data() + 20, r.size() - 20));
+    Packets frames;
+    do {
+      std::vector<std::uint8_t> f(56);
+      asio::read(s, asio::buffer(f));
+      f.resize(static_cast<std::size_t>(f[4] | f[5] << 8 | f[6] << 16));
+      asio::read(s, asio::buffer(f.data() + 56, f.size() - 56));
+      frames.push_back(f);
+    } while (!std::holds_alternative<wire::SnapshotComplete>(
+        wire::decode_recovery(frames.back()).frame->payload));
+    assert(snapshot(frames)["definitions"].size() == 38);
+  }
+  asio::write(s, asio::buffer(std::vector<std::uint8_t>(60, 0))); // malformed: closed
+  boost::system::error_code ec;
+  std::uint8_t byte;
+  s.read_some(asio::buffer(&byte, 1), ec);
+  assert(ec);
+  asio::post(io, [&] { server.stop(); });
+  t.join();
 }
-
-}  // namespace
+} // namespace
 
 int main() {
-    codec();
-    publisher_events_and_sequences();
-    large_event_spans_packets();
-    reference_rebuild_and_snapshot_recovery();
-    ab_feed_over_udp();
-    snapshot_over_tcp();
-    std::puts("market_data_test: all passed");
-    return 0;
+  opening_event();
+  implied_trade_is_one_event_on_three_books();
+  trading_state_changes();
+  depth_is_the_best_ten_levels();
+  rebuild_and_snapshot_recovery();
+  fence_covers_the_order_trades();
+  recovery_requests();
+  ab_feed_over_udp();
+  recovery_over_tcp();
+  std::puts("market_data_test: all passed");
 }

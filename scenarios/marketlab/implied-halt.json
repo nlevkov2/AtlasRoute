@@ -1,0 +1,12 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "An implied calendar-spread offer that disappears while its front leg is halted.",
+  "events": [
+    {"time_ns": "0", "type": "PLACE", "ref": "front", "instrument": "LAB:CL:M01", "side": "SELL", "price": "70.01", "quantity": "5", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "back", "instrument": "LAB:CL:M02", "side": "BUY", "price": "67.99", "quantity": "5", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "es", "instrument": "LAB:ES:DEC26", "side": "SELL", "price": "7000", "quantity": "2", "tif": "DAY"},
+    {"time_ns": "2000000000", "type": "STATE", "instrument": "LAB:CL:M01", "state": "HALTED"},
+    {"time_ns": "2500000000", "type": "STATE", "instrument": "LAB:CL:M01", "state": "OPEN"},
+    {"time_ns": "3000000000", "type": "CANCEL", "ref": "back"}
+  ]
+}

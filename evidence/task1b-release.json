@@ -1,0 +1,4337 @@
+{
+  "scope": "CONTRACT_ONLY",
+  "branch": "task1a",
+  "revision": "7493794f62ae31a7981e7d044b42c4ac910dbd8a",
+  "staged_paths": [],
+  "source_root": "cf8225af29c4fa734cf58ed040708f5cd1632c4dffba2d1a7dd8a10cdf96aba1",
+  "source_files": [
+    {
+      "path": ".clang-format",
+      "length": "79",
+      "sha256": "8a89bd10f6e01ccafff767bffeb8d97393cedce56a2d3f30b02ce268dd60f2d7"
+    },
+    {
+      "path": ".dockerignore",
+      "length": "1100",
+      "sha256": "4028a0a21e4dbdb08203c32a77002af0c2b8193a2f7b6b2926cc13901097b784"
+    },
+    {
+      "path": ".github/workflows/foundations.yml",
+      "length": "2963",
+      "sha256": "9c9d6948d6846f748b343921e5c7645a53badbdceadf9c0ee3ade2e9893cc50c"
+    },
+    {
+      "path": ".gitignore",
+      "length": "53",
+      "sha256": "c666bb55934ddb74bb1802d664cddd8922fbaf71c2d447cb78ca148a71f0ce46"
+    },
+    {
+      "path": "CMakeLists.txt",
+      "length": "12392",
+      "sha256": "1c0df29f2cc55c05d67436dbb41972b8ebed2896daa31a0ac2b95a1ae51a6826"
+    },
+    {
+      "path": "CMakePresets.json",
+      "length": "2871",
+      "sha256": "fbcba0102d0f131305f73c639d75a2a5f4126f98d033a6a8988b82f01b873ac9"
+    },
+    {
+      "path": "README.md",
+      "length": "7847",
+      "sha256": "e7eaa422a11b20b5a76e0af252dbe1ad316ef42d9bb18f0a25555eceaa4f0d1d"
+    },
+    {
+      "path": "cmake/linux-toolchain.cmake",
+      "length": "297",
+      "sha256": "3172e29eb8c5acd051cde695d95b125e3c8d196951daea7b713bbb15ce02d64c"
+    },
+    {
+      "path": "contracts/account-recovery-v1.schema.json",
+      "length": "203",
+      "sha256": "927e664cec6284361282f213256f5f011395efa67dd07acd33f331ff1752ce80"
+    },
+    {
+      "path": "contracts/analytics-v1.json",
+      "length": "19579",
+      "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+    },
+    {
+      "path": "contracts/api-behavior-v1.json",
+      "length": "2130",
+      "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+    },
+    {
+      "path": "contracts/api-v1.schema.json",
+      "length": "188",
+      "sha256": "934d7860f314bdc3775b278dc48d70ec10381cbef2a58105d467b9e2d1bf8086"
+    },
+    {
+      "path": "contracts/baselines/analytics-v1.json",
+      "length": "19579",
+      "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+    },
+    {
+      "path": "contracts/baselines/api-behavior-v1.json",
+      "length": "2130",
+      "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+    },
+    {
+      "path": "contracts/baselines/domain-v1.json",
+      "length": "383201",
+      "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+    },
+    {
+      "path": "contracts/baselines/lab-v1.json",
+      "length": "128009",
+      "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+    },
+    {
+      "path": "contracts/baselines/openapi.json",
+      "length": "105190",
+      "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+    },
+    {
+      "path": "contracts/baselines/operational-enums-v1.json",
+      "length": "4765",
+      "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+    },
+    {
+      "path": "contracts/baselines/ownership-v1.json",
+      "length": "1823",
+      "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+    },
+    {
+      "path": "contracts/baselines/shared-v1.schema.json",
+      "length": "130111",
+      "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+    },
+    {
+      "path": "contracts/domain-v1.json",
+      "length": "383201",
+      "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+    },
+    {
+      "path": "contracts/market-snapshot-v1.schema.json",
+      "length": "201",
+      "sha256": "dd1f1a14608732b62ff1f644fcdeec00afb3d3d48b8d4e9ec7b643800359e07d"
+    },
+    {
+      "path": "contracts/native-layout-v1.schema.json",
+      "length": "197",
+      "sha256": "580719be0bca7dd01126a09cd96c57d19dc8e870033929d98cc71c8d38ce5bf5"
+    },
+    {
+      "path": "contracts/observability-v1.schema.json",
+      "length": "194",
+      "sha256": "64babef71fa703abd759f44aac31d29acca61797de862b44b2e25d560b1ad2c5"
+    },
+    {
+      "path": "contracts/openapi.json",
+      "length": "105190",
+      "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+    },
+    {
+      "path": "contracts/operational-enums-v1.json",
+      "length": "4765",
+      "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+    },
+    {
+      "path": "contracts/ownership-v1.json",
+      "length": "1823",
+      "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+    },
+    {
+      "path": "contracts/run-result-v1.schema.json",
+      "length": "191",
+      "sha256": "42b7c0fa5d9a2d131d75a26a401e7ba5b66ed88081023d03bec1948e009fe972"
+    },
+    {
+      "path": "contracts/schemas/foundations.schema.json",
+      "length": "97674",
+      "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+    },
+    {
+      "path": "contracts/shared-v1.schema.json",
+      "length": "130111",
+      "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+    },
+    {
+      "path": "core/include/atlas/contracts/api.hpp",
+      "length": "1937",
+      "sha256": "51b4081560e93d22d9e21a9f66e0968e596b8969446ef2384af357ab9765b774"
+    },
+    {
+      "path": "core/include/atlas/contracts/candidate.hpp",
+      "length": "2181",
+      "sha256": "f63bdff1fe7876427661737c1458cbda2a7b6f3a35be406b3b2bd71df7467b1f"
+    },
+    {
+      "path": "core/include/atlas/contracts/common.hpp",
+      "length": "6146",
+      "sha256": "dde19147a197dc77b4ced303db2b893746d9b9071b0da58c69c35237cc510ff0"
+    },
+    {
+      "path": "core/include/atlas/contracts/dispatch.hpp",
+      "length": "1394",
+      "sha256": "b55931311168dd4a0cd39ce05a64737527a629b65c2c9176e226d61c0f079b11"
+    },
+    {
+      "path": "core/include/atlas/contracts/execution.hpp",
+      "length": "11727",
+      "sha256": "30ee64ef8650d21a3d9d87ef8f81859e705815a4bc2acb427adb614766e189f9"
+    },
+    {
+      "path": "core/include/atlas/contracts/market.hpp",
+      "length": "5286",
+      "sha256": "32f19b1e6e1969e7c7e3bc6253ac18a6af0089b18dab3a223479f8535335a12a"
+    },
+    {
+      "path": "core/include/atlas/contracts/observability.hpp",
+      "length": "4900",
+      "sha256": "6851c4ea4c89f7ee96ee1fe9123addb786c06f1aea0f35ccb932de0450015555"
+    },
+    {
+      "path": "core/include/atlas/core/bounded_vector.hpp",
+      "length": "3455",
+      "sha256": "51ef9492cea5525145b1243c45dd639145f593a54e8dd4372ba43a1ec9b9b868"
+    },
+    {
+      "path": "core/include/atlas/core/catalog.hpp",
+      "length": "11596",
+      "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+    },
+    {
+      "path": "core/include/atlas/core/config.hpp",
+      "length": "7030",
+      "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+    },
+    {
+      "path": "core/include/atlas/core/identity.hpp",
+      "length": "6990",
+      "sha256": "770a53ab34b5707b0df2007f2c707ca238dd975133e0ed18b383042c28c722bb"
+    },
+    {
+      "path": "core/include/atlas/core/numeric.hpp",
+      "length": "4118",
+      "sha256": "e16192391ad452c196724c1640d9f3a64b1c97999aefadbadfab5a3dba530e3e"
+    },
+    {
+      "path": "core/include/atlas/core/quantity.hpp",
+      "length": "6213",
+      "sha256": "e4c463ef9d0cd90c47ba974cd7ad56b8f39c6c577c8c5295f1c6f4dc68f06a3e"
+    },
+    {
+      "path": "core/include/atlas/core/result.hpp",
+      "length": "1895",
+      "sha256": "1f4b9914c14fb0ccc257b96ff754891898955e65645e2cd22e8d3c3fa86f9e01"
+    },
+    {
+      "path": "core/include/atlas/core/ticks.hpp",
+      "length": "1691",
+      "sha256": "68ec23ffff435376357c277671a2780cb2bcbb449a49e56c57d915cd5db219c6"
+    },
+    {
+      "path": "core/include/atlas/queues/pool.hpp",
+      "length": "3559",
+      "sha256": "116560c4a70ee442797246e759400a68750f43018e7809d440c0f1c12206b8d7"
+    },
+    {
+      "path": "core/include/atlas/queues/spsc.hpp",
+      "length": "2499",
+      "sha256": "b9b78acf712e9fba4e559b4e7e343a6b21c86e7974de18b43d936919c89c6b5c"
+    },
+    {
+      "path": "core/include/atlas/wire/codec.hpp",
+      "length": "5342",
+      "sha256": "b9663a48a37e62a8305d47650f273cab7282eca140820b7e43277e826f5c8e52"
+    },
+    {
+      "path": "core/include/atlas/wire/export.hpp",
+      "length": "851",
+      "sha256": "38c8150094623862ec78110b3024daf8095295ca2e7e30dad172384c3c9aac75"
+    },
+    {
+      "path": "core/include/atlas/wire/primitives.hpp",
+      "length": "1458",
+      "sha256": "3e3cde4e7748dd4dae45ed7eaaa33277816fc5cdac3d3bbbcfa92a0ef6883ef0"
+    },
+    {
+      "path": "core/include/atlas/wire/records.hpp",
+      "length": "21722",
+      "sha256": "caad6559fcf7fa4250729af80f16cbd86cfaf28a2cb1ada17f132a2b6c6c8a25"
+    },
+    {
+      "path": "core/src/catalog.cpp",
+      "length": "56467",
+      "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+    },
+    {
+      "path": "core/src/config.cpp",
+      "length": "80648",
+      "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+    },
+    {
+      "path": "core/src/contracts/api.cpp",
+      "length": "22794",
+      "sha256": "d7adf61745bbe9ecc9ff83ce8c73a1bbf4767c51c6339ba5ce8ab73a1ddf9b0f"
+    },
+    {
+      "path": "core/src/contracts/codec.cpp",
+      "length": "37555",
+      "sha256": "9b1cbce6277b2341dfb9d87665c0ea24330c203316ce7bf410a58e7c636131ce"
+    },
+    {
+      "path": "core/src/contracts/domain.cpp",
+      "length": "29926",
+      "sha256": "46f8926dc2616165a506931bc4d569104b503f9d91a01cfddb7443a81eff790f"
+    },
+    {
+      "path": "core/src/contracts/export.cpp",
+      "length": "9066",
+      "sha256": "b11337f9f16219b0de6490fd0f49cab83869e3fd14dcac61a78a72c031535fbc"
+    },
+    {
+      "path": "core/src/contracts/journal_json.cpp",
+      "length": "4795",
+      "sha256": "4f947cf628ffba022379389ac4592bb5c3d7b47dfdb438438fc1f4f44155374e"
+    },
+    {
+      "path": "core/src/contracts/wire_fields.inc",
+      "length": "13741",
+      "sha256": "7199ee6bfddcaa7a900f3ca45a43c74e039577cb3ce0bf4802a657ff11147c4e"
+    },
+    {
+      "path": "core/src/contracts/wire_json.inc",
+      "length": "22865",
+      "sha256": "9a9d8dbcfab2d95a40f908bd61e942324b1f1b5c95446b82e104f07e0221aa48"
+    },
+    {
+      "path": "core/src/identity.cpp",
+      "length": "1464",
+      "sha256": "5482f063cfbd35da4eadb969234dc06b81c992bf58af08d623b8ef8087ffc071"
+    },
+    {
+      "path": "core/src/numeric.cpp",
+      "length": "13006",
+      "sha256": "cd1d99ca72e1973d93b5cc2243725f5be94fb23f761f02b42b95b749e4c4803f"
+    },
+    {
+      "path": "core/src/sha256.cpp",
+      "length": "4844",
+      "sha256": "69d181606573c8e6e8f58a4621283f8fce94910714f657867e29b90f5b9d2a8e"
+    },
+    {
+      "path": "core/src/shared_schema.inc",
+      "length": "130225",
+      "sha256": "3d93704a8d236cabdbbecf8ffbaff11b06c39c0674ed80c1ebe15f21e83f85be"
+    },
+    {
+      "path": "core/src/ticks.cpp",
+      "length": "4781",
+      "sha256": "e2ee677f6c386ef6b5bc1b0a32b6b72e469884a173ffc3a4ef946f5319791459"
+    },
+    {
+      "path": "dependencies.lock.json",
+      "length": "9107",
+      "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+    },
+    {
+      "path": "dev/Dockerfile",
+      "length": "1085",
+      "sha256": "788b03b5ea600e59f224b64a7d2620bc4c8d6156bfa941d16c07cd96e5f13f10"
+    },
+    {
+      "path": "dev/archives.sha256",
+      "length": "1029",
+      "sha256": "607d34bcdcd9375101aaf72a15b010aea3d2fc4a6e6121db92c9b9ca5bdf74f5"
+    },
+    {
+      "path": "dev/install-toolchain.sh",
+      "length": "3664",
+      "sha256": "ce20912c0e25c03a2f85ce608bbb70a456effee0b880add46cdd57e25e0f2e75"
+    },
+    {
+      "path": "dev/os-packages.lock.json",
+      "length": "61891",
+      "sha256": "022f36dedf716af7f186c1fd6a5ba1e469967b2ee0dd59787572ce3f942402be"
+    },
+    {
+      "path": "dev/os.sha256",
+      "length": "10219",
+      "sha256": "cef74a747d16cbd4a2080a2dcfb2d2734c76f0b9a4449a65ebccc323002ba0f0"
+    },
+    {
+      "path": "dev/python-requirements.lock",
+      "length": "501",
+      "sha256": "390431b925b5163e30ac87b06322dd6e05bdca31c747c51ea977f52d23e71bde"
+    },
+    {
+      "path": "dev/toolchain.lock.json",
+      "length": "2211",
+      "sha256": "a7d3a2b132654009dbe5d037decfa73a1cbe68fcb4d7fb39521d51e76ea436fc"
+    },
+    {
+      "path": "dev/ubuntu.lock.json",
+      "length": "147",
+      "sha256": "8fa78125f21ed3b71a214881e85842a899b782268663b096d385e8547664a18e"
+    },
+    {
+      "path": "docs/AtlasRoute_Engineering_Specification.md",
+      "length": "147222",
+      "sha256": "fcdbfe8b9b87aebc34851f90360bf1e6da6243cc2e881cb6d182679639db9ddd"
+    },
+    {
+      "path": "docs/contracts/errors.md",
+      "length": "3074",
+      "sha256": "11d86761666384551d21784a9f2f0d6407cdcb7913588a9d20784fcb95195d3b"
+    },
+    {
+      "path": "docs/contracts/ownership.md",
+      "length": "6228",
+      "sha256": "658536ff014efaac519723c46c489938b041007f05123076007e773900b72ec3"
+    },
+    {
+      "path": "docs/contracts/task1a-ci-storage.md",
+      "length": "8431",
+      "sha256": "ea9b7ff0ed900e04f9456f827b1d95b6f1fa6757bfdda0d514043ca8639e0201"
+    },
+    {
+      "path": "docs/contracts/task1a-release.md",
+      "length": "7708",
+      "sha256": "7725e5d2381755f1216aeff7b1422219a7decdd345d871fa9e677881c0fcaa53"
+    },
+    {
+      "path": "docs/contracts/task1b-protocol.md",
+      "length": "11459",
+      "sha256": "c891fec015df6f33e16c09c54a43fff42efd6aa3d1b3621bc78cf4e6cc61eae1"
+    },
+    {
+      "path": "docs/contracts/task1b-release.md",
+      "length": "5654",
+      "sha256": "a9a4b4e8e6a3e60c0d2d9b53dcfaac152829f6e195c4baf6b5f6e0e4ba775d90"
+    },
+    {
+      "path": "docs/specs/01-foundations.md",
+      "length": "21981",
+      "sha256": "0031feee8cd776c9d572e84499bf6e55e2920697ef598a4c9dced5ed3d30939a"
+    },
+    {
+      "path": "docs/specs/01a-core-foundations.md",
+      "length": "39388",
+      "sha256": "a207f1f4c25719606adc6713b26141955c68986fb4781fb76bb72ed53ea4253f"
+    },
+    {
+      "path": "docs/specs/01b-shared-contracts.md",
+      "length": "72286",
+      "sha256": "d1ecaa45c6bfa3115807c5776eddff403c79333046e9b0495f316bfad59b6c0e"
+    },
+    {
+      "path": "docs/specs/01c-validation-handoff.md",
+      "length": "27245",
+      "sha256": "9266cf176ce42d627d6dff29cccdbf11d45839cf0b8a26207f7d23bcaba756a4"
+    },
+    {
+      "path": "marketlab/README.md",
+      "length": "1166",
+      "sha256": "9fb3d27e9b7285db182c2050a1de0c1bb26c5e8bf641144c40587690545e606d"
+    },
+    {
+      "path": "marketlab/include/marketlab/lab_frame.hpp",
+      "length": "861",
+      "sha256": "09ad4268c874f4e4feaffd2087d5d70a1015f3b1226ff35a0a8e4311f4700345"
+    },
+    {
+      "path": "marketlab/src/main.cpp",
+      "length": "445",
+      "sha256": "238603592689e3094c4ddf25458de095e9eb7997744dbf94d3f2bd00761cd31c"
+    },
+    {
+      "path": "protocol/lab-v1.json",
+      "length": "128009",
+      "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+    },
+    {
+      "path": "scenarios/foundations/bundle.json",
+      "length": "2134",
+      "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+    },
+    {
+      "path": "scenarios/foundations/calendars.json",
+      "length": "651",
+      "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+    },
+    {
+      "path": "scenarios/foundations/catalog.json",
+      "length": "271302",
+      "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+    },
+    {
+      "path": "scenarios/foundations/configuration.json",
+      "length": "7748",
+      "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+    },
+    {
+      "path": "scenarios/foundations/dependencies.lock.json",
+      "length": "9107",
+      "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+    },
+    {
+      "path": "scenarios/foundations/evidence.json",
+      "length": "5912",
+      "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+    },
+    {
+      "path": "scenarios/foundations/faults.json",
+      "length": "77",
+      "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+    },
+    {
+      "path": "scenarios/foundations/fees-margin.json",
+      "length": "489",
+      "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+    },
+    {
+      "path": "scenarios/foundations/fixtures.json",
+      "length": "1608",
+      "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+    },
+    {
+      "path": "scenarios/foundations/foundations.schema.json",
+      "length": "97674",
+      "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+    },
+    {
+      "path": "scenarios/foundations/holdings-scenarios.json",
+      "length": "1643",
+      "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+    },
+    {
+      "path": "scenarios/foundations/profiles.json",
+      "length": "8229",
+      "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+    },
+    {
+      "path": "scenarios/foundations/rules.json",
+      "length": "18098",
+      "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+    },
+    {
+      "path": "scenarios/foundations/volumes.json",
+      "length": "221",
+      "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+    },
+    {
+      "path": "scenarios/foundations/workload.json",
+      "length": "179",
+      "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+    },
+    {
+      "path": "scenarios/shared/account-recovery.json",
+      "length": "1733",
+      "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+    },
+    {
+      "path": "scenarios/shared/analytics-v1.json",
+      "length": "19579",
+      "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+    },
+    {
+      "path": "scenarios/shared/api-behavior-v1.json",
+      "length": "2130",
+      "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+    },
+    {
+      "path": "scenarios/shared/api-endpoint-examples.json",
+      "length": "16544",
+      "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+    },
+    {
+      "path": "scenarios/shared/api-examples.json",
+      "length": "6182",
+      "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+    },
+    {
+      "path": "scenarios/shared/api-request.json",
+      "length": "730",
+      "sha256": "6278de71d2fc36b8d9a9eafa6ca9b7b97b96c28f6ef477e29c08fa4889658b06"
+    },
+    {
+      "path": "scenarios/shared/bundle.json",
+      "length": "5004",
+      "sha256": "a4d72f7180fcbebaaa55fd70079512cb7a6dd51451286250b1cd140e4634ee8b"
+    },
+    {
+      "path": "scenarios/shared/clock-registry.json",
+      "length": "1580",
+      "sha256": "d389fd84291b8350c9e041ad28fd04de387b98c9d80ee14cbe5c5eab13372106"
+    },
+    {
+      "path": "scenarios/shared/configuration-v1b.json",
+      "length": "7749",
+      "sha256": "7fc8546998a9f71efb97b3f26009a62455111bbbb025336aa812bfff76262240"
+    },
+    {
+      "path": "scenarios/shared/core-command.json",
+      "length": "2316",
+      "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+    },
+    {
+      "path": "scenarios/shared/domain-v1.json",
+      "length": "383201",
+      "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+    },
+    {
+      "path": "scenarios/shared/execution-report.json",
+      "length": "893",
+      "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+    },
+    {
+      "path": "scenarios/shared/fixture-only.bin",
+      "length": "384",
+      "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+    },
+    {
+      "path": "scenarios/shared/foundation/bundle.json",
+      "length": "2134",
+      "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+    },
+    {
+      "path": "scenarios/shared/foundation/calendars.json",
+      "length": "651",
+      "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+    },
+    {
+      "path": "scenarios/shared/foundation/catalog.json",
+      "length": "271302",
+      "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+    },
+    {
+      "path": "scenarios/shared/foundation/configuration.json",
+      "length": "7748",
+      "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+    },
+    {
+      "path": "scenarios/shared/foundation/dependencies.lock.json",
+      "length": "9107",
+      "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+    },
+    {
+      "path": "scenarios/shared/foundation/evidence.json",
+      "length": "5912",
+      "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+    },
+    {
+      "path": "scenarios/shared/foundation/faults.json",
+      "length": "77",
+      "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+    },
+    {
+      "path": "scenarios/shared/foundation/fees-margin.json",
+      "length": "489",
+      "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+    },
+    {
+      "path": "scenarios/shared/foundation/fixtures.json",
+      "length": "1608",
+      "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+    },
+    {
+      "path": "scenarios/shared/foundation/foundations.schema.json",
+      "length": "97674",
+      "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+    },
+    {
+      "path": "scenarios/shared/foundation/holdings-scenarios.json",
+      "length": "1643",
+      "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+    },
+    {
+      "path": "scenarios/shared/foundation/profiles.json",
+      "length": "8229",
+      "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+    },
+    {
+      "path": "scenarios/shared/foundation/rules.json",
+      "length": "18098",
+      "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+    },
+    {
+      "path": "scenarios/shared/foundation/volumes.json",
+      "length": "221",
+      "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+    },
+    {
+      "path": "scenarios/shared/foundation/workload.json",
+      "length": "179",
+      "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+    },
+    {
+      "path": "scenarios/shared/golden-vectors.json",
+      "length": "19706",
+      "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+    },
+    {
+      "path": "scenarios/shared/lab-v1.json",
+      "length": "128009",
+      "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+    },
+    {
+      "path": "scenarios/shared/limits.json",
+      "length": "740",
+      "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+    },
+    {
+      "path": "scenarios/shared/market-event.json",
+      "length": "1351",
+      "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+    },
+    {
+      "path": "scenarios/shared/market-snapshot.json",
+      "length": "3102",
+      "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+    },
+    {
+      "path": "scenarios/shared/native-layout.json",
+      "length": "475",
+      "sha256": "25ea090b8c15b2e28d9bc7437118d36aaa8bce97f4a1f967dd5cea51dbd57d77"
+    },
+    {
+      "path": "scenarios/shared/observability.json",
+      "length": "10673",
+      "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+    },
+    {
+      "path": "scenarios/shared/observation.json",
+      "length": "692",
+      "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+    },
+    {
+      "path": "scenarios/shared/openapi.json",
+      "length": "105190",
+      "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+    },
+    {
+      "path": "scenarios/shared/operational-enums-v1.json",
+      "length": "4765",
+      "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+    },
+    {
+      "path": "scenarios/shared/ownership-v1.json",
+      "length": "1823",
+      "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+    },
+    {
+      "path": "scenarios/shared/run-manifest.json",
+      "length": "9982",
+      "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+    },
+    {
+      "path": "scenarios/shared/schema-examples.json",
+      "length": "42021",
+      "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+    },
+    {
+      "path": "scenarios/shared/shared-v1.schema.json",
+      "length": "130111",
+      "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+    },
+    {
+      "path": "tests/contracts/api_data_consumer.cpp",
+      "length": "690",
+      "sha256": "73f67bf5ce2c64e61831e7b24465d80320ba913377825706357aa8d69978c05d"
+    },
+    {
+      "path": "tests/contracts/engine_consumer.cpp",
+      "length": "970",
+      "sha256": "26f621a0067c72ecaa71cf1c6a9e21c10dc9a8ee7206840984b3b9a8276bef05"
+    },
+    {
+      "path": "tests/contracts/foundations.cpp",
+      "length": "7019",
+      "sha256": "ebf8a39bd1c4bef7942242a3198486989e086c37eb27aea8fb73903f87e2d6ed"
+    },
+    {
+      "path": "tests/contracts/numeric_probe.cpp",
+      "length": "4166",
+      "sha256": "a0aacb3457111bfd090784adb99d0f76fe2b018e0fb46d3c8a2ea0d640a1c9d4"
+    },
+    {
+      "path": "tests/contracts/simulator_consumer.cpp",
+      "length": "795",
+      "sha256": "cdd23da918dfe08934099781354fc86aa85da6efbebe5a12cbb0223988d8d70d"
+    },
+    {
+      "path": "tests/fuzz/config.cpp",
+      "length": "663",
+      "sha256": "cfebe274b197aaee204855141522c3c0a7fd00f24c40fb9b3d96b8f9012ec71e"
+    },
+    {
+      "path": "tests/fuzz/corpus/config/duplicate.json",
+      "length": "32",
+      "sha256": "78c6cf5d43c0e059e70608c89b92646061ee53d53c43dce3d6626e01bff8dd43"
+    },
+    {
+      "path": "tests/fuzz/corpus/config/semantic.json",
+      "length": "49",
+      "sha256": "8ef243fa21796cf2df4698a13be903f5dc5f5c5fbae140686601aa63cc05261e"
+    },
+    {
+      "path": "tests/fuzz/corpus/decimal/minimum",
+      "length": "21",
+      "sha256": "6597fb5664deb37b5413ea87a2566ffb9da2fb1376d820e4a40dd30c05aa8b04"
+    },
+    {
+      "path": "tests/fuzz/corpus/decimal/negative-price",
+      "length": "8",
+      "sha256": "08c75f214366a412e2fe35cf8480f72c5190a9da010656051e743202e1a60fdf"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-1",
+      "length": "186",
+      "sha256": "264462527d39a670121adfc186f274f8ac827c262b8b75e4080d2f87d416b514"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-10",
+      "length": "438",
+      "sha256": "23a3580dbaffea5799cfeb5feb1ce643b64246afb099de0c3b3213b3da52d7b5"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-11",
+      "length": "115",
+      "sha256": "863f60c491768f2eeee70de7f27250f6a8794423490c3e65e0d2a06ea01ca0e9"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-12",
+      "length": "137",
+      "sha256": "72204a1b320b2720618a80daf47c312f6bd372bb3b0c85e610ead2e80f9f8dee"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-13",
+      "length": "79",
+      "sha256": "1e4d07ddee034d8a9ffa27dc20df094bdc336c403573c58d56e75ad80d1d0010"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-14",
+      "length": "118",
+      "sha256": "afd8b5adb54943824235888a8d94feb5f0904a67ae795ae414cf2dfc24d3b08c"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-15",
+      "length": "134",
+      "sha256": "de98301bc2b1c64879dfee053e1f005898fba4a05a37a62c054018e51b73d496"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-16",
+      "length": "93",
+      "sha256": "2ffe2f77596ee102eeea023729fea3f5e789d3a3e694ce0810ecd9fa93bd6ebb"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-17",
+      "length": "76",
+      "sha256": "db9a835c3fb5cfa42e4ceb894282c7728975684e52d744046032b9219b1239a4"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-18",
+      "length": "96",
+      "sha256": "63e91e7a4be710679e5057b11bf5b27738e52da452f3733e361cba2ff29d432d"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-19",
+      "length": "69",
+      "sha256": "67af08b3d33a0eaa624b0e9a9175ff4cdd243b128109f9b5a8509e779f3578c6"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-2",
+      "length": "172",
+      "sha256": "3e6639a5d1649cf5f306766312c1e24ac06d5eaeacf8cb3ef4eee51d13e94e9f"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-20",
+      "length": "166",
+      "sha256": "75eeecf5fd531fe0aebcedbcadee7f7a4d2d9ef8699955f4e466ab324e91d5d9"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-3",
+      "length": "127",
+      "sha256": "b11898f2fa9d759fa4a77971dfb9a2a3d40da2168bd253ef820fd8a46de36b13"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-4",
+      "length": "76",
+      "sha256": "d148ef986114b61501cf7f5c4d84c9cda6f20fdbb79520b523fe0a46d5f245c4"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-5",
+      "length": "77",
+      "sha256": "f7c5f45b5e40aa76cc5adfff889724c9b23085dc9ed4b40557c0a2b006b74bf8"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-6",
+      "length": "78",
+      "sha256": "767fe8dd4562d05dee39bf9ed45ce561e1d3814c5a4121c4e059720a9a3ea82e"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-7",
+      "length": "61",
+      "sha256": "0f4c7b01bc41addc8e6aaf4940caafc3c93668bac89ae03ae11a360ca88c6256"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-8",
+      "length": "104",
+      "sha256": "4a0d07c2b36de9f8e235b067de814b643785487c8af0b2820c35ff1cf56fee30"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/gateway-9",
+      "length": "194",
+      "sha256": "c2f27f073878a05e66233195d857b0c1503a6ccdf96b3bd1b1f5b0d6090029a1"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/group-1",
+      "length": "302",
+      "sha256": "c35a01110aebf3b7c947256b717a14ffea4fae3f3e06fa30b1353e58cfd5e14b"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-1",
+      "length": "1396",
+      "sha256": "8c03dba2e085f2843ee719e621f693153010f8fa34bbd10d72e60d0281e63803"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-10",
+      "length": "1458",
+      "sha256": "0ff7f990f42dd1c32d137aa3153d269c59a3ed76f77c4a2b8d0519dc3d8db5cd"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-2",
+      "length": "197",
+      "sha256": "8fd5dff5937c13170f640d36e8b2a8ae585a57b55a0bb39ca5b4c072bddfd414"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-3",
+      "length": "76",
+      "sha256": "66ad889ae062b9fcb73dea9e7f6fd8f0d1e73784cae53f805883df7f503e5959"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-4",
+      "length": "215",
+      "sha256": "92da5053366ef3ad3ee0b18cd4cdc74d1750cc43b69d0e77a4c8b34ce2aa445a"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-5",
+      "length": "197",
+      "sha256": "905e6684c2bc2fb538d2c3b8822a52f3a66a5476119d02189b4a79569cd1b911"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-6",
+      "length": "130",
+      "sha256": "c6d96e3cb6c7524a55a9bbf79fb97be10cb9e454f40c86c876bf55b3e8a085af"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-7",
+      "length": "181",
+      "sha256": "c90a475d3d21cfebad5bd35e99c0491cc87c0a0f9ab928f61920cda039c78fc8"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-8",
+      "length": "146",
+      "sha256": "6f0fc6e7df79fa76c85e714b20ea48cc67c2c6f9487848d422cd012c86c15688"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal-9",
+      "length": "105",
+      "sha256": "9f714fd5d090ce9a3c265cf45ad3fd7299fb9d10b88499ba0d595ca31ca49237"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/journal_header-1",
+      "length": "92",
+      "sha256": "8e2603bb6326278e2a3f71b38fcfd2ab3c7df2919bbfaec2f9c96a10d548ba8b"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/market-1",
+      "length": "124",
+      "sha256": "a45e69c71165b09e5c04674eba9fff05f41ef97ef7f12ae5f8e9edd50dd0e276"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/market-2",
+      "length": "120",
+      "sha256": "2a418220419a75f68f65cda2898dc702ef4fefa03d84a8d97804bf8be83fe2f9"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/market-3",
+      "length": "156",
+      "sha256": "945edf9b2dd65c6c8c9f2e938957ee309112aecde40de26b311f70d6e566d5b3"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/market-4",
+      "length": "102",
+      "sha256": "d8102c0822237dad6be8eaa1ec875723c1a4c44a395d8aff4a97c15c106e37fe"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/market-5",
+      "length": "78",
+      "sha256": "fdd41107b5f04c5ed89f645c23a30e168b6def8bc594681ceac9ea0878265515"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/recovery-1",
+      "length": "107",
+      "sha256": "f4707dd2bca924766f158837bfb6df5242360fa04cc0c9727c248ef0e24ba283"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/recovery-2",
+      "length": "146",
+      "sha256": "84e830b4ce57872dd0f5a691ae16c4537b64740e283c17ac1c0e1491adbb4448"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/recovery-3",
+      "length": "136",
+      "sha256": "67d9372592d9cef802e5089235eac5e3dd48906ddf4a82f4a777639414b343b4"
+    },
+    {
+      "path": "tests/fuzz/corpus/wire/recovery-4",
+      "length": "77",
+      "sha256": "d753953c466dfe2505a2a45b16104ebb7c85ff3bb2e6dabdcf7dd7bc230735f6"
+    },
+    {
+      "path": "tests/fuzz/decimal.cpp",
+      "length": "882",
+      "sha256": "748ae227ea6bbc1221296442f47ee640b4f58cf6a25da6f397018ee25a9c4389"
+    },
+    {
+      "path": "tests/fuzz/wire.cpp",
+      "length": "936",
+      "sha256": "55ae9413f698834ce95bac35cf66d6b494be67966c7999fa6388245b5d09fb15"
+    },
+    {
+      "path": "tests/reference/test_arithmetic.py",
+      "length": "6097",
+      "sha256": "fe88f085cf03503c97866d9b11b76bb59e7bbe3fa9687282ef5cf069c06db32f"
+    },
+    {
+      "path": "tests/reference/test_configuration_boundaries.py",
+      "length": "5314",
+      "sha256": "209cf1026aa3a6776353fdb41be0af35d3b390928d8351c0532c08fef7cb2b94"
+    },
+    {
+      "path": "tests/reference/test_economics.py",
+      "length": "6118",
+      "sha256": "ebb909ad74e37139edd076267bb97ee525e7666656b27b772d9c0a012832a544"
+    },
+    {
+      "path": "tests/reference/test_identity_hashes.py",
+      "length": "4315",
+      "sha256": "7a30ed34656042053fb4e390256055894d192e77bc494514232ceec43421a124"
+    },
+    {
+      "path": "tests/reference/test_shared_contracts.py",
+      "length": "20732",
+      "sha256": "c9b701e13c19d053b29a1d7946025083b924d3da58fd2e4e5df885985e36b38d"
+    },
+    {
+      "path": "tests/reference/test_toolchain_packaging.py",
+      "length": "3706",
+      "sha256": "744a46c3b56dd85b7f395be1ed7aae668485dc39c486efb55a8fbd94e322b3ed"
+    },
+    {
+      "path": "tests/shared/api_consumer.cpp",
+      "length": "3390",
+      "sha256": "2b29a4f31d8587b4092d2e39154bfdc1b302c32fa086b401dc05a758052340a1"
+    },
+    {
+      "path": "tests/shared/contracts.cpp",
+      "length": "23904",
+      "sha256": "248a3670c6fef9b8cd5d6fc637ceba49eb74fc5cae1e72b8ab023faa0bb636e3"
+    },
+    {
+      "path": "tests/shared/engine_consumer.cpp",
+      "length": "2067",
+      "sha256": "2fe8fb39e24c8ce86400df206ebf87250a76f82baed34baa78977d9823dfcb3f"
+    },
+    {
+      "path": "tests/shared/golden_vectors.py",
+      "length": "6547",
+      "sha256": "5402b307f9fd44f3fdf4192c78d5f1832611a114fb92f97d4f32269e8d7cc10a"
+    },
+    {
+      "path": "tests/shared/simulator_consumer.cpp",
+      "length": "3144",
+      "sha256": "e0edaee9a8fd20672b3338f1d350005e8db8a7307d0b27595da3bda1a799ee16"
+    },
+    {
+      "path": "tools/bootstrap",
+      "length": "2490",
+      "sha256": "6587c194f35dde3a77936b6e08353876ed6b8d843ab1cc257c2ba876433354ed"
+    },
+    {
+      "path": "tools/bootstrap_os",
+      "length": "1705",
+      "sha256": "cce32c84cc4a4f530d56c4efd5864af47230f50cd2db4a56e6bb62f11fcc3466"
+    },
+    {
+      "path": "tools/check_contracts",
+      "length": "13179",
+      "sha256": "935f2dd7792ac03f88aa4dba9b11682113ddeea8ac19d143f685fc82197ae73a"
+    },
+    {
+      "path": "tools/ci-disk-usage.sh",
+      "length": "731",
+      "sha256": "dee775b8bdbd80a99a028d3982cc6c891a0966618a762a6119f6e3fafce6ccfd"
+    },
+    {
+      "path": "tools/contract_probe.cpp",
+      "length": "3453",
+      "sha256": "fd6ea1c28ce7deb1e4f23d846fc9ff502fba723c0c894eaa27610bc3583d01f9"
+    },
+    {
+      "path": "tools/ctest_emulated.py",
+      "length": "1157",
+      "sha256": "b8f20d7de0ab74357ecefb7de3050dcc4a5068bfb0ce022961df90f46b6be67d"
+    },
+    {
+      "path": "tools/format_check.py",
+      "length": "584",
+      "sha256": "fc2e0d476d3ba3bc12b92361445ac404295423bec42ba343eef2185abb99b18f"
+    },
+    {
+      "path": "tools/fuzz_smoke.py",
+      "length": "1863",
+      "sha256": "303e0a4efdd65c8dc6698eb5ae16abe90493ee450a8528650900ecabb586f2d9"
+    },
+    {
+      "path": "tools/generate_foundations.py",
+      "length": "37104",
+      "sha256": "80b8e9800d3eaef1b5744e566138828d3b951b930e1d1807fa8801b34ee2f429"
+    },
+    {
+      "path": "tools/record_release.py",
+      "length": "4247",
+      "sha256": "d70b1e17a5f7c192d2f9884b35095cd3bd6ea28a4df3d58f8c938355a4356b7c"
+    },
+    {
+      "path": "tools/record_toolchain.py",
+      "length": "2164",
+      "sha256": "f23850b1c91ad6eaa31e5590d85a33f4d5eb1f4d82f8e758b36c83bea47ce715"
+    },
+    {
+      "path": "tools/shared/acquire_native_layout.py",
+      "length": "2301",
+      "sha256": "2c8375768156116922e61792aacc5d8259e83de857044b007bb1199cc6028f31"
+    },
+    {
+      "path": "tools/shared/check_shared.py",
+      "length": "845",
+      "sha256": "930dbeca9f0c10446127166b249e696242eede8276954361186b5eb438fcc00c"
+    },
+    {
+      "path": "tools/shared/export_fixture_bundle.py",
+      "length": "3664",
+      "sha256": "63bf5680aa14f68a5307f2683d1bb0e55861389efc8a649d7db90763d81e9b56"
+    },
+    {
+      "path": "tools/shared/generate_fixtures.py",
+      "length": "27152",
+      "sha256": "ff0883d5e310df528bc4fb6a1303aaa5fa697145b50d36182b4f87380b65ef66"
+    },
+    {
+      "path": "tools/shared/generate_protocol.py",
+      "length": "21035",
+      "sha256": "440c99103fc537c97b11427be462dda27f7468b2d4b4fc4d339509133ad5e727"
+    },
+    {
+      "path": "tools/shared/generate_schemas.py",
+      "length": "49919",
+      "sha256": "766ba792c612b2956d4239fa7778254daa049392b00520e1419a4b4e9c4a50f7"
+    },
+    {
+      "path": "tools/shared/record_release.py",
+      "length": "6363",
+      "sha256": "9ee5902f4c43a01a2550fba153c1ca8e00f2619c4cf6533afc96885bd3e37c15"
+    },
+    {
+      "path": "tools/shared/trace_export.cpp",
+      "length": "1741",
+      "sha256": "23cac5d7fd6f092d4c96d68a3447fc50c4a809ed06ce9d06252eaaff1813db93"
+    },
+    {
+      "path": "tools/shared/wire_probe.cpp",
+      "length": "2318",
+      "sha256": "40cbe1a3b9bbaf43f1e0549894dbee8a4b8c6b16fa58f737cae45a7493df3181"
+    }
+  ],
+  "binary_files": [
+    {
+      "path": "build/linux-debug/atlas-contract-probe",
+      "length": "12072064",
+      "sha256": "cae399f2e3f2e59fff95eabea78d1489ce14e9a73f3d5d340542c2a056369fcf"
+    },
+    {
+      "path": "build/linux-debug/shared-wire-probe",
+      "length": "16401504",
+      "sha256": "7b53ed3a66ea6680820c11b8d4fd997ef9fa58c11986765aa785d17fb9859611"
+    },
+    {
+      "path": "build/linux-debug/atlas-trace-export",
+      "length": "17351240",
+      "sha256": "c8a3e73feb304c50b53bac0e1ddfc52dac6311586125c9da5fa601a2a019caf4"
+    },
+    {
+      "path": "build/linux-debug/engine-contract-consumer",
+      "length": "16593200",
+      "sha256": "bc8ecf0b48e92be554479d61d48de062f00ea3fb2d9f4664bd32f1e2d59d811c"
+    },
+    {
+      "path": "build/linux-debug/simulator-contract-consumer",
+      "length": "17074272",
+      "sha256": "a788d857d198585eb7760e48a0f645c4fada889a7000068a2018d400d538c181"
+    },
+    {
+      "path": "build/linux-debug/api-contract-consumer",
+      "length": "19939704",
+      "sha256": "c83925148fb770058716cfd8592a22b28d1f8c0c52b02b09dc66cd4e9b80289a"
+    },
+    {
+      "path": "build/linux-debug/shared-contract-tests",
+      "length": "28373520",
+      "sha256": "23f337efb2d792232cd306406ca0a34c9d4eba1137d5bd287b975779cea58192"
+    },
+    {
+      "path": "build/linux-debug/libatlas_types.a",
+      "length": "683618",
+      "sha256": "ddf160b43f680a550e6957c61f61d17b64ae327f51d07301045e2e9b2a27847f"
+    },
+    {
+      "path": "build/linux-debug/libatlas_contracts.a",
+      "length": "7500442",
+      "sha256": "7f4a3a6a0905b2516eb467b79b0b3daff960ddcf9d69fa9f25d426f2cbdafb92"
+    },
+    {
+      "path": "build/linux-debug/libatlas_config.a",
+      "length": "14719880",
+      "sha256": "80f79394a248e0691d0ead16b69d9cc587e52ca1aaf9a907e3995f696a6e7450"
+    },
+    {
+      "path": "build/linux-debug/libatlas_operational.a",
+      "length": "11348354",
+      "sha256": "b6860c3a4117aaf46c9f17895833d023e912e09c850b8e6275ddc4602b7a8179"
+    },
+    {
+      "path": "build/linux-debug/libatlas_wire.a",
+      "length": "9091130",
+      "sha256": "411aa2e52557fc85893e6d0a26e1e61f1359ea3772d3922a42742ba190f310ca"
+    },
+    {
+      "path": "build/linux-debug/libatlas_trace.a",
+      "length": "4736920",
+      "sha256": "2507efd3b460bd3171a22eed76cea2ff745fd89b25d8c828e349f68d0a8c9eb9"
+    },
+    {
+      "path": "build/linux-release/atlas-contract-probe",
+      "length": "12059920",
+      "sha256": "73f5a30447cff74d7bb29fea6738b06f92b9d32184cdf4347b8ae29c33067393"
+    },
+    {
+      "path": "build/linux-release/shared-wire-probe",
+      "length": "14825872",
+      "sha256": "771a057af515f2d06bdf5f9b64e0879aa758efab62c64ca08e32b7b72197446b"
+    },
+    {
+      "path": "build/linux-release/atlas-trace-export",
+      "length": "16071120",
+      "sha256": "7347a3febe0f445b93db7ee37835dccdf96977967e92746170a23d060e0a8dd8"
+    },
+    {
+      "path": "build/linux-release/engine-contract-consumer",
+      "length": "14973608",
+      "sha256": "1c6619d96b8e47a04eb9ed6b14043f0bd8e29e719736d11bf3b2a4d96c42a42c"
+    },
+    {
+      "path": "build/linux-release/simulator-contract-consumer",
+      "length": "15245720",
+      "sha256": "abdddf85afd5a5bc72e8f82b1511396cae8db8e72956d24e92f2f22ae0607836"
+    },
+    {
+      "path": "build/linux-release/api-contract-consumer",
+      "length": "18806832",
+      "sha256": "711a46ab03385b8af36e74944f5382a57e994c36436f9ca7b7ce8fb3358a1b4c"
+    },
+    {
+      "path": "build/linux-release/shared-contract-tests",
+      "length": "27024960",
+      "sha256": "e4422addf41a74b3c3b1b5be30a74be60eb54ab31740436b84dc5846a2b1fc12"
+    },
+    {
+      "path": "build/linux-release/libatlas_types.a",
+      "length": "370876",
+      "sha256": "3cdc053bbe9b10a0a8211715ab4f4461faf7cbc1b94aa01c93c19db96a0b4eb9"
+    },
+    {
+      "path": "build/linux-release/libatlas_contracts.a",
+      "length": "5756888",
+      "sha256": "33c08f57187c43ac08279734151f12a6c5253cb2978d17db61bd5bb08dc5158a"
+    },
+    {
+      "path": "build/linux-release/libatlas_config.a",
+      "length": "10418026",
+      "sha256": "820834a3be7f01cc18e0ca645f25a9c7542f039cc5ff306e277f715ca7b0ea21"
+    },
+    {
+      "path": "build/linux-release/libatlas_operational.a",
+      "length": "7904444",
+      "sha256": "97908f470dcdbc88c9cf4f8723e6cb02db9a228139ef277c82ecd42cc2c705d2"
+    },
+    {
+      "path": "build/linux-release/libatlas_wire.a",
+      "length": "4527882",
+      "sha256": "a7843f5773205a241e4ba42e3d1b893e5855e58c0a4b2fbef49505e0e00ae8bb"
+    },
+    {
+      "path": "build/linux-release/libatlas_trace.a",
+      "length": "2975032",
+      "sha256": "eb5945e4b8e43a4b4dc1a84c47e904f38aaa34c7edf358493f0a73f31afee9b6"
+    },
+    {
+      "path": "build/linux-asan-ubsan/atlas-contract-probe",
+      "length": "28294680",
+      "sha256": "750ef5d2fa70b054daf9373c07845ed65dbb200144b218787fb6339f81bee61f"
+    },
+    {
+      "path": "build/linux-asan-ubsan/shared-wire-probe",
+      "length": "36421800",
+      "sha256": "f1b4c11c33975dc73ea3313813d9fb69415ae8e625e017bbbc6166f7470e6463"
+    },
+    {
+      "path": "build/linux-asan-ubsan/atlas-trace-export",
+      "length": "38925456",
+      "sha256": "e2afa2cc5416d5e611ab5b316839e00232aa08aac53045e4c7694469bf189f82"
+    },
+    {
+      "path": "build/linux-asan-ubsan/engine-contract-consumer",
+      "length": "36519144",
+      "sha256": "df9422fbdb02480befe6ce9f90e70cbf9650569121997f34e43d3626342c547f"
+    },
+    {
+      "path": "build/linux-asan-ubsan/simulator-contract-consumer",
+      "length": "37411648",
+      "sha256": "d68f9faeeacd8139c1242c3739d6709e5d8aaf6d576f0f6a2dee8c2a15a3c830"
+    },
+    {
+      "path": "build/linux-asan-ubsan/api-contract-consumer",
+      "length": "44203416",
+      "sha256": "e2dd1eada4cd0e5891b1b318ff93803295c80ded1deee7fb1e0efde11534540b"
+    },
+    {
+      "path": "build/linux-asan-ubsan/shared-contract-tests",
+      "length": "62837872",
+      "sha256": "3bd3084e29cb25637d0ef439baaf6a4e139ca5c66acb60544790383bc602ff64"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_types.a",
+      "length": "1023910",
+      "sha256": "0f9bed920e72e42a2198e426723b45564cde0ae6717eab290adba960a2af743a"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_contracts.a",
+      "length": "13854048",
+      "sha256": "4adebbdfe8afed4c4ef2236dd9b80db7ed42abc4350e3dc0b06f3a0a7cc117d7"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_config.a",
+      "length": "27444878",
+      "sha256": "5690efe8556d776ae8de283ac5b36d1d854712698b7f7710782e05c30e9b5cbb"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_operational.a",
+      "length": "19260088",
+      "sha256": "2fa1ac225ecb046c8f77a056922253c7b6488d52c897dfcad2e12b76c51771da"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_wire.a",
+      "length": "14652288",
+      "sha256": "95d69bd00ad817ed66bfc7e265dc561c28e26bd2dd0365cd024817bb56cd16bd"
+    },
+    {
+      "path": "build/linux-asan-ubsan/libatlas_trace.a",
+      "length": "8078680",
+      "sha256": "9c7ff87498be0e4c18eb5fd7db345edce3acf2fa561f3aa1c0f6696fd216bfbc"
+    },
+    {
+      "path": "build/linux-tsan/atlas-contract-probe",
+      "length": "16173088",
+      "sha256": "065bbed444aa8fbd4f2cd34fd29d7f6b9b4a8518714d4cb0ce165b73ca987b11"
+    },
+    {
+      "path": "build/linux-tsan/shared-wire-probe",
+      "length": "20906848",
+      "sha256": "65e3e87a0e59d90732a1245d6300cee17547e7b124cb22ff9fd1532190f65c02"
+    },
+    {
+      "path": "build/linux-tsan/atlas-trace-export",
+      "length": "21927992",
+      "sha256": "133863726819055a58d7bbfab33afa752039fcbe766df5f6a6283fadf5a13c8b"
+    },
+    {
+      "path": "build/linux-tsan/engine-contract-consumer",
+      "length": "21098688",
+      "sha256": "1afb66fabc0412657cc76593cf5462dd0618925020b3059e935fbffb358ff910"
+    },
+    {
+      "path": "build/linux-tsan/simulator-contract-consumer",
+      "length": "21638600",
+      "sha256": "1549b06ce41ea9a529cabac26e32ff6449cea3c03830e66ea438692142260235"
+    },
+    {
+      "path": "build/linux-tsan/api-contract-consumer",
+      "length": "24704192",
+      "sha256": "c9508589cee08242e713791a0c6abfe7f282c8fa477cc36ebc6450ce30c1e2bc"
+    },
+    {
+      "path": "build/linux-tsan/shared-contract-tests",
+      "length": "34003344",
+      "sha256": "bf7e5be6fa2144e9fcb720a52b596742500d4562e660aaa315ed17429897e490"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_types.a",
+      "length": "801802",
+      "sha256": "d795aebb07dc7dad877dff30c4da33dd834d3718da9ca92fe790870b6913b9e9"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_contracts.a",
+      "length": "8745594",
+      "sha256": "a053379f6a0f596feaf4f795a31bed87fb3fe78f247d8fa6f2c547dccf49ee0a"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_config.a",
+      "length": "17179112",
+      "sha256": "048f2dff0f97f9f93c635ec56e4693e570940f5c1d9fa70532a8f5b7ac665ac2"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_operational.a",
+      "length": "13027610",
+      "sha256": "98820848e38b786349c0fbf9f17ab0a65aa0392df8884ea49674413d16801e52"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_wire.a",
+      "length": "10717602",
+      "sha256": "0f7124a36677dc28281f29efbfbbf9c685ae7ce6b65cea8364d9ff056869b056"
+    },
+    {
+      "path": "build/linux-tsan/libatlas_trace.a",
+      "length": "5392898",
+      "sha256": "1fced20e5e418a3c5f46cd6d766c2521556dda8fa96b8fdc03ffc81d7a769ca9"
+    }
+  ],
+  "checks": {
+    "debug": {
+      "status": "PASS",
+      "ctest_entries": 10,
+      "evidence": {
+        "path": "evidence/task1b-debug-ctest.log",
+        "length": "1190",
+        "sha256": "63203e84b273301d6d2a2ace104166a7a6fefae0c5dd1c87cb7e884983e249ae"
+      }
+    },
+    "release": {
+      "status": "PASS",
+      "ctest_entries": 10,
+      "evidence": {
+        "path": "evidence/task1b-release-ctest.log",
+        "length": "1192",
+        "sha256": "7289e23dac9216403fa9c51f6c012b9294b1f008672f6062b4a2a6dfda441a62"
+      }
+    },
+    "asan-ubsan": {
+      "status": "PASS",
+      "ctest_entries": 10,
+      "evidence": {
+        "path": "evidence/task1b-asan-ubsan-ctest.log",
+        "length": "1195",
+        "sha256": "e26f972df7ef81a16002c3293dbe8a4e518ac96b2958b22d859d97c70723ba17"
+      }
+    },
+    "tsan": {
+      "status": "UNVERIFIED",
+      "reason": "Rosetta shadow-memory layout initialization fails before application test cases",
+      "build_log": {
+        "path": "evidence/task1b-tsan-build.log",
+        "length": "10482",
+        "sha256": "7c74448fd842dd99c4b027a64337581eb783af04d51d8e36a7e81b472c27d3a6"
+      },
+      "runtime_log": {
+        "path": "evidence/task1b-tsan-runtime.log",
+        "length": "299",
+        "sha256": "ba864cb812ae26cfe52b3a11ed809e1799bceb66ff9470cb2fa546360e86ce17"
+      }
+    },
+    "fuzz-decimal": {
+      "status": "PASS",
+      "runs": 2917699,
+      "seconds": 61,
+      "seed": 173,
+      "evidence": {
+        "path": "evidence/task1b-fuzz-decimal.log",
+        "length": "1188",
+        "sha256": "14ffb5477dc662a41b7a282f1d600ba962ea59e885294824846c70b869b5bc0b"
+      }
+    },
+    "fuzz-config": {
+      "status": "PASS",
+      "runs": 248629,
+      "seconds": 61,
+      "seed": 173,
+      "evidence": {
+        "path": "evidence/task1b-fuzz-config.log",
+        "length": "54616",
+        "sha256": "9634645850fd1ddebb3749ae71e7a1442ac18ec6ddf3ff8dd1850e88567f5979"
+      }
+    },
+    "fuzz-wire": {
+      "status": "PASS",
+      "runs": 2019,
+      "seconds": 61,
+      "seed": 173,
+      "evidence": {
+        "path": "evidence/task1b-fuzz-wire.log",
+        "length": "5991",
+        "sha256": "38031cb2e386779ef8c5a322540a089255d367f3e45f19e71dd1c284cf0fbdf0"
+      }
+    }
+  },
+  "wire_vectors": {
+    "gateway": 20,
+    "group": 1,
+    "journal": 10,
+    "journal_header": 1,
+    "market": 5,
+    "recovery": 4
+  },
+  "public_header_translation_units": 21,
+  "shared_bundle_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+  "foundation_root": "7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe",
+  "native_support": "DECLARED_NO_ENABLED_TRADING_CHANNEL",
+  "subsets": [
+    {
+      "name": "market-data-recovery",
+      "package": "atlas-contracts/1.0.0",
+      "wire_version": 1,
+      "status": "REVIEW_CANDIDATE_EXTERNAL_ACKNOWLEDGEMENT_PENDING",
+      "foundation_root": "7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe",
+      "shared_bundle_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+      "implemented": [
+        "normalized owned records/validators",
+        "LAB MD/recovery codecs",
+        "snapshot/definition staging",
+        "native manifest schema DECLARED"
+      ],
+      "future_runtime": [
+        "reducers",
+        "reactors/servers/sockets",
+        "matching/search/risk/ledger/schedules",
+        "capture/Parquet/cloud"
+      ],
+      "included_files": [
+        {
+          "path": "contracts/account-recovery-v1.schema.json",
+          "length": "203",
+          "sha256": "927e664cec6284361282f213256f5f011395efa67dd07acd33f331ff1752ce80"
+        },
+        {
+          "path": "contracts/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/api-v1.schema.json",
+          "length": "188",
+          "sha256": "934d7860f314bdc3775b278dc48d70ec10381cbef2a58105d467b9e2d1bf8086"
+        },
+        {
+          "path": "contracts/baselines/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/baselines/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/baselines/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/baselines/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "contracts/baselines/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/baselines/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/baselines/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/baselines/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "contracts/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/market-snapshot-v1.schema.json",
+          "length": "201",
+          "sha256": "dd1f1a14608732b62ff1f644fcdeec00afb3d3d48b8d4e9ec7b643800359e07d"
+        },
+        {
+          "path": "contracts/native-layout-v1.schema.json",
+          "length": "197",
+          "sha256": "580719be0bca7dd01126a09cd96c57d19dc8e870033929d98cc71c8d38ce5bf5"
+        },
+        {
+          "path": "contracts/observability-v1.schema.json",
+          "length": "194",
+          "sha256": "64babef71fa703abd759f44aac31d29acca61797de862b44b2e25d560b1ad2c5"
+        },
+        {
+          "path": "contracts/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/run-result-v1.schema.json",
+          "length": "191",
+          "sha256": "42b7c0fa5d9a2d131d75a26a401e7ba5b66ed88081023d03bec1948e009fe972"
+        },
+        {
+          "path": "contracts/schemas/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "contracts/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "core/include/atlas/contracts/api.hpp",
+          "length": "1937",
+          "sha256": "51b4081560e93d22d9e21a9f66e0968e596b8969446ef2384af357ab9765b774"
+        },
+        {
+          "path": "core/include/atlas/contracts/candidate.hpp",
+          "length": "2181",
+          "sha256": "f63bdff1fe7876427661737c1458cbda2a7b6f3a35be406b3b2bd71df7467b1f"
+        },
+        {
+          "path": "core/include/atlas/contracts/common.hpp",
+          "length": "6146",
+          "sha256": "dde19147a197dc77b4ced303db2b893746d9b9071b0da58c69c35237cc510ff0"
+        },
+        {
+          "path": "core/include/atlas/contracts/dispatch.hpp",
+          "length": "1394",
+          "sha256": "b55931311168dd4a0cd39ce05a64737527a629b65c2c9176e226d61c0f079b11"
+        },
+        {
+          "path": "core/include/atlas/contracts/execution.hpp",
+          "length": "11727",
+          "sha256": "30ee64ef8650d21a3d9d87ef8f81859e705815a4bc2acb427adb614766e189f9"
+        },
+        {
+          "path": "core/include/atlas/contracts/market.hpp",
+          "length": "5286",
+          "sha256": "32f19b1e6e1969e7c7e3bc6253ac18a6af0089b18dab3a223479f8535335a12a"
+        },
+        {
+          "path": "core/include/atlas/contracts/observability.hpp",
+          "length": "4900",
+          "sha256": "6851c4ea4c89f7ee96ee1fe9123addb786c06f1aea0f35ccb932de0450015555"
+        },
+        {
+          "path": "core/include/atlas/core/bounded_vector.hpp",
+          "length": "3455",
+          "sha256": "51ef9492cea5525145b1243c45dd639145f593a54e8dd4372ba43a1ec9b9b868"
+        },
+        {
+          "path": "core/include/atlas/core/catalog.hpp",
+          "length": "11596",
+          "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+        },
+        {
+          "path": "core/include/atlas/core/config.hpp",
+          "length": "7030",
+          "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+        },
+        {
+          "path": "core/include/atlas/core/identity.hpp",
+          "length": "6990",
+          "sha256": "770a53ab34b5707b0df2007f2c707ca238dd975133e0ed18b383042c28c722bb"
+        },
+        {
+          "path": "core/include/atlas/core/numeric.hpp",
+          "length": "4118",
+          "sha256": "e16192391ad452c196724c1640d9f3a64b1c97999aefadbadfab5a3dba530e3e"
+        },
+        {
+          "path": "core/include/atlas/core/quantity.hpp",
+          "length": "6213",
+          "sha256": "e4c463ef9d0cd90c47ba974cd7ad56b8f39c6c577c8c5295f1c6f4dc68f06a3e"
+        },
+        {
+          "path": "core/include/atlas/core/result.hpp",
+          "length": "1895",
+          "sha256": "1f4b9914c14fb0ccc257b96ff754891898955e65645e2cd22e8d3c3fa86f9e01"
+        },
+        {
+          "path": "core/include/atlas/core/ticks.hpp",
+          "length": "1691",
+          "sha256": "68ec23ffff435376357c277671a2780cb2bcbb449a49e56c57d915cd5db219c6"
+        },
+        {
+          "path": "core/include/atlas/queues/pool.hpp",
+          "length": "3559",
+          "sha256": "116560c4a70ee442797246e759400a68750f43018e7809d440c0f1c12206b8d7"
+        },
+        {
+          "path": "core/include/atlas/queues/spsc.hpp",
+          "length": "2499",
+          "sha256": "b9b78acf712e9fba4e559b4e7e343a6b21c86e7974de18b43d936919c89c6b5c"
+        },
+        {
+          "path": "core/include/atlas/wire/codec.hpp",
+          "length": "5342",
+          "sha256": "b9663a48a37e62a8305d47650f273cab7282eca140820b7e43277e826f5c8e52"
+        },
+        {
+          "path": "core/include/atlas/wire/export.hpp",
+          "length": "851",
+          "sha256": "38c8150094623862ec78110b3024daf8095295ca2e7e30dad172384c3c9aac75"
+        },
+        {
+          "path": "core/include/atlas/wire/primitives.hpp",
+          "length": "1458",
+          "sha256": "3e3cde4e7748dd4dae45ed7eaaa33277816fc5cdac3d3bbbcfa92a0ef6883ef0"
+        },
+        {
+          "path": "core/include/atlas/wire/records.hpp",
+          "length": "21722",
+          "sha256": "caad6559fcf7fa4250729af80f16cbd86cfaf28a2cb1ada17f132a2b6c6c8a25"
+        },
+        {
+          "path": "core/src/catalog.cpp",
+          "length": "56467",
+          "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+        },
+        {
+          "path": "core/src/config.cpp",
+          "length": "80648",
+          "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+        },
+        {
+          "path": "core/src/contracts/api.cpp",
+          "length": "22794",
+          "sha256": "d7adf61745bbe9ecc9ff83ce8c73a1bbf4767c51c6339ba5ce8ab73a1ddf9b0f"
+        },
+        {
+          "path": "core/src/contracts/codec.cpp",
+          "length": "37555",
+          "sha256": "9b1cbce6277b2341dfb9d87665c0ea24330c203316ce7bf410a58e7c636131ce"
+        },
+        {
+          "path": "core/src/contracts/domain.cpp",
+          "length": "29926",
+          "sha256": "46f8926dc2616165a506931bc4d569104b503f9d91a01cfddb7443a81eff790f"
+        },
+        {
+          "path": "core/src/contracts/export.cpp",
+          "length": "9066",
+          "sha256": "b11337f9f16219b0de6490fd0f49cab83869e3fd14dcac61a78a72c031535fbc"
+        },
+        {
+          "path": "core/src/contracts/journal_json.cpp",
+          "length": "4795",
+          "sha256": "4f947cf628ffba022379389ac4592bb5c3d7b47dfdb438438fc1f4f44155374e"
+        },
+        {
+          "path": "core/src/contracts/wire_fields.inc",
+          "length": "13741",
+          "sha256": "7199ee6bfddcaa7a900f3ca45a43c74e039577cb3ce0bf4802a657ff11147c4e"
+        },
+        {
+          "path": "core/src/contracts/wire_json.inc",
+          "length": "22865",
+          "sha256": "9a9d8dbcfab2d95a40f908bd61e942324b1f1b5c95446b82e104f07e0221aa48"
+        },
+        {
+          "path": "core/src/identity.cpp",
+          "length": "1464",
+          "sha256": "5482f063cfbd35da4eadb969234dc06b81c992bf58af08d623b8ef8087ffc071"
+        },
+        {
+          "path": "core/src/numeric.cpp",
+          "length": "13006",
+          "sha256": "cd1d99ca72e1973d93b5cc2243725f5be94fb23f761f02b42b95b749e4c4803f"
+        },
+        {
+          "path": "core/src/sha256.cpp",
+          "length": "4844",
+          "sha256": "69d181606573c8e6e8f58a4621283f8fce94910714f657867e29b90f5b9d2a8e"
+        },
+        {
+          "path": "core/src/shared_schema.inc",
+          "length": "130225",
+          "sha256": "3d93704a8d236cabdbbecf8ffbaff11b06c39c0674ed80c1ebe15f21e83f85be"
+        },
+        {
+          "path": "core/src/ticks.cpp",
+          "length": "4781",
+          "sha256": "e2ee677f6c386ef6b5bc1b0a32b6b72e469884a173ffc3a4ef946f5319791459"
+        },
+        {
+          "path": "protocol/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/account-recovery.json",
+          "length": "1733",
+          "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+        },
+        {
+          "path": "scenarios/shared/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "scenarios/shared/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "scenarios/shared/api-endpoint-examples.json",
+          "length": "16544",
+          "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+        },
+        {
+          "path": "scenarios/shared/api-examples.json",
+          "length": "6182",
+          "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+        },
+        {
+          "path": "scenarios/shared/api-request.json",
+          "length": "730",
+          "sha256": "6278de71d2fc36b8d9a9eafa6ca9b7b97b96c28f6ef477e29c08fa4889658b06"
+        },
+        {
+          "path": "scenarios/shared/bundle.json",
+          "length": "5004",
+          "sha256": "a4d72f7180fcbebaaa55fd70079512cb7a6dd51451286250b1cd140e4634ee8b"
+        },
+        {
+          "path": "scenarios/shared/clock-registry.json",
+          "length": "1580",
+          "sha256": "d389fd84291b8350c9e041ad28fd04de387b98c9d80ee14cbe5c5eab13372106"
+        },
+        {
+          "path": "scenarios/shared/configuration-v1b.json",
+          "length": "7749",
+          "sha256": "7fc8546998a9f71efb97b3f26009a62455111bbbb025336aa812bfff76262240"
+        },
+        {
+          "path": "scenarios/shared/core-command.json",
+          "length": "2316",
+          "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+        },
+        {
+          "path": "scenarios/shared/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "scenarios/shared/execution-report.json",
+          "length": "893",
+          "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+        },
+        {
+          "path": "scenarios/shared/fixture-only.bin",
+          "length": "384",
+          "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+        },
+        {
+          "path": "scenarios/shared/foundation/bundle.json",
+          "length": "2134",
+          "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+        },
+        {
+          "path": "scenarios/shared/foundation/calendars.json",
+          "length": "651",
+          "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+        },
+        {
+          "path": "scenarios/shared/foundation/catalog.json",
+          "length": "271302",
+          "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+        },
+        {
+          "path": "scenarios/shared/foundation/configuration.json",
+          "length": "7748",
+          "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+        },
+        {
+          "path": "scenarios/shared/foundation/dependencies.lock.json",
+          "length": "9107",
+          "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+        },
+        {
+          "path": "scenarios/shared/foundation/evidence.json",
+          "length": "5912",
+          "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+        },
+        {
+          "path": "scenarios/shared/foundation/faults.json",
+          "length": "77",
+          "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+        },
+        {
+          "path": "scenarios/shared/foundation/fees-margin.json",
+          "length": "489",
+          "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+        },
+        {
+          "path": "scenarios/shared/foundation/fixtures.json",
+          "length": "1608",
+          "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+        },
+        {
+          "path": "scenarios/shared/foundation/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "scenarios/shared/foundation/holdings-scenarios.json",
+          "length": "1643",
+          "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+        },
+        {
+          "path": "scenarios/shared/foundation/profiles.json",
+          "length": "8229",
+          "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+        },
+        {
+          "path": "scenarios/shared/foundation/rules.json",
+          "length": "18098",
+          "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+        },
+        {
+          "path": "scenarios/shared/foundation/volumes.json",
+          "length": "221",
+          "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+        },
+        {
+          "path": "scenarios/shared/foundation/workload.json",
+          "length": "179",
+          "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+        },
+        {
+          "path": "scenarios/shared/golden-vectors.json",
+          "length": "19706",
+          "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+        },
+        {
+          "path": "scenarios/shared/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/limits.json",
+          "length": "740",
+          "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+        },
+        {
+          "path": "scenarios/shared/market-event.json",
+          "length": "1351",
+          "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+        },
+        {
+          "path": "scenarios/shared/market-snapshot.json",
+          "length": "3102",
+          "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+        },
+        {
+          "path": "scenarios/shared/native-layout.json",
+          "length": "475",
+          "sha256": "25ea090b8c15b2e28d9bc7437118d36aaa8bce97f4a1f967dd5cea51dbd57d77"
+        },
+        {
+          "path": "scenarios/shared/observability.json",
+          "length": "10673",
+          "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+        },
+        {
+          "path": "scenarios/shared/observation.json",
+          "length": "692",
+          "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+        },
+        {
+          "path": "scenarios/shared/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "scenarios/shared/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "scenarios/shared/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "scenarios/shared/run-manifest.json",
+          "length": "9982",
+          "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+        },
+        {
+          "path": "scenarios/shared/schema-examples.json",
+          "length": "42021",
+          "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+        },
+        {
+          "path": "scenarios/shared/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "tests/reference/test_shared_contracts.py",
+          "length": "20732",
+          "sha256": "c9b701e13c19d053b29a1d7946025083b924d3da58fd2e4e5df885985e36b38d"
+        },
+        {
+          "path": "tests/shared/api_consumer.cpp",
+          "length": "3390",
+          "sha256": "2b29a4f31d8587b4092d2e39154bfdc1b302c32fa086b401dc05a758052340a1"
+        },
+        {
+          "path": "tests/shared/contracts.cpp",
+          "length": "23904",
+          "sha256": "248a3670c6fef9b8cd5d6fc637ceba49eb74fc5cae1e72b8ab023faa0bb636e3"
+        },
+        {
+          "path": "tests/shared/engine_consumer.cpp",
+          "length": "2067",
+          "sha256": "2fe8fb39e24c8ce86400df206ebf87250a76f82baed34baa78977d9823dfcb3f"
+        },
+        {
+          "path": "tests/shared/golden_vectors.py",
+          "length": "6547",
+          "sha256": "5402b307f9fd44f3fdf4192c78d5f1832611a114fb92f97d4f32269e8d7cc10a"
+        },
+        {
+          "path": "tests/shared/simulator_consumer.cpp",
+          "length": "3144",
+          "sha256": "e0edaee9a8fd20672b3338f1d350005e8db8a7307d0b27595da3bda1a799ee16"
+        },
+        {
+          "path": "tools/shared/acquire_native_layout.py",
+          "length": "2301",
+          "sha256": "2c8375768156116922e61792aacc5d8259e83de857044b007bb1199cc6028f31"
+        },
+        {
+          "path": "tools/shared/check_shared.py",
+          "length": "845",
+          "sha256": "930dbeca9f0c10446127166b249e696242eede8276954361186b5eb438fcc00c"
+        },
+        {
+          "path": "tools/shared/export_fixture_bundle.py",
+          "length": "3664",
+          "sha256": "63bf5680aa14f68a5307f2683d1bb0e55861389efc8a649d7db90763d81e9b56"
+        },
+        {
+          "path": "tools/shared/generate_fixtures.py",
+          "length": "27152",
+          "sha256": "ff0883d5e310df528bc4fb6a1303aaa5fa697145b50d36182b4f87380b65ef66"
+        },
+        {
+          "path": "tools/shared/generate_protocol.py",
+          "length": "21035",
+          "sha256": "440c99103fc537c97b11427be462dda27f7468b2d4b4fc4d339509133ad5e727"
+        },
+        {
+          "path": "tools/shared/generate_schemas.py",
+          "length": "49919",
+          "sha256": "766ba792c612b2956d4239fa7778254daa049392b00520e1419a4b4e9c4a50f7"
+        },
+        {
+          "path": "tools/shared/record_release.py",
+          "length": "6363",
+          "sha256": "9ee5902f4c43a01a2550fba153c1ca8e00f2619c4cf6533afc96885bd3e37c15"
+        },
+        {
+          "path": "tools/shared/trace_export.cpp",
+          "length": "1741",
+          "sha256": "23cac5d7fd6f092d4c96d68a3447fc50c4a809ed06ce9d06252eaaff1813db93"
+        },
+        {
+          "path": "tools/shared/wire_probe.cpp",
+          "length": "2318",
+          "sha256": "40cbe1a3b9bbaf43f1e0549894dbee8a4b8c6b16fa58f737cae45a7493df3181"
+        }
+      ],
+      "dependency_note": "Combined static contract libraries share generated carriers/schema definitions; the full listed import closure is pinned for every subset. No partial byte-integration readiness is advertised.",
+      "consumer_acknowledgement": {
+        "engine": "PENDING_EXTERNAL_REVIEW",
+        "simulator": "PENDING_EXTERNAL_REVIEW",
+        "api_data": "PENDING_EXTERNAL_REVIEW"
+      },
+      "pending_1c": [
+        "comprehensive randomized/adversarial/max-bound/fragmentation verification",
+        "authoritative native Linux sanitizer/fuzz qualification",
+        "all-workstream acceptance and final A01-A14 closure"
+      ]
+    },
+    {
+      "name": "execution-session",
+      "package": "atlas-contracts/1.0.0",
+      "wire_version": 1,
+      "status": "REVIEW_CANDIDATE_EXTERNAL_ACKNOWLEDGEMENT_PENDING",
+      "foundation_root": "7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe",
+      "shared_bundle_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+      "implemented": [
+        "gateway/economic-group codecs",
+        "owned jobs/results/reservations/projections",
+        "descriptor SPSC/pool checks",
+        "dispatch/overload contracts"
+      ],
+      "future_runtime": [
+        "reducers",
+        "reactors/servers/sockets",
+        "matching/search/risk/ledger/schedules",
+        "capture/Parquet/cloud"
+      ],
+      "included_files": [
+        {
+          "path": "contracts/account-recovery-v1.schema.json",
+          "length": "203",
+          "sha256": "927e664cec6284361282f213256f5f011395efa67dd07acd33f331ff1752ce80"
+        },
+        {
+          "path": "contracts/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/api-v1.schema.json",
+          "length": "188",
+          "sha256": "934d7860f314bdc3775b278dc48d70ec10381cbef2a58105d467b9e2d1bf8086"
+        },
+        {
+          "path": "contracts/baselines/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/baselines/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/baselines/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/baselines/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "contracts/baselines/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/baselines/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/baselines/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/baselines/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "contracts/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/market-snapshot-v1.schema.json",
+          "length": "201",
+          "sha256": "dd1f1a14608732b62ff1f644fcdeec00afb3d3d48b8d4e9ec7b643800359e07d"
+        },
+        {
+          "path": "contracts/native-layout-v1.schema.json",
+          "length": "197",
+          "sha256": "580719be0bca7dd01126a09cd96c57d19dc8e870033929d98cc71c8d38ce5bf5"
+        },
+        {
+          "path": "contracts/observability-v1.schema.json",
+          "length": "194",
+          "sha256": "64babef71fa703abd759f44aac31d29acca61797de862b44b2e25d560b1ad2c5"
+        },
+        {
+          "path": "contracts/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/run-result-v1.schema.json",
+          "length": "191",
+          "sha256": "42b7c0fa5d9a2d131d75a26a401e7ba5b66ed88081023d03bec1948e009fe972"
+        },
+        {
+          "path": "contracts/schemas/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "contracts/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "core/include/atlas/contracts/api.hpp",
+          "length": "1937",
+          "sha256": "51b4081560e93d22d9e21a9f66e0968e596b8969446ef2384af357ab9765b774"
+        },
+        {
+          "path": "core/include/atlas/contracts/candidate.hpp",
+          "length": "2181",
+          "sha256": "f63bdff1fe7876427661737c1458cbda2a7b6f3a35be406b3b2bd71df7467b1f"
+        },
+        {
+          "path": "core/include/atlas/contracts/common.hpp",
+          "length": "6146",
+          "sha256": "dde19147a197dc77b4ced303db2b893746d9b9071b0da58c69c35237cc510ff0"
+        },
+        {
+          "path": "core/include/atlas/contracts/dispatch.hpp",
+          "length": "1394",
+          "sha256": "b55931311168dd4a0cd39ce05a64737527a629b65c2c9176e226d61c0f079b11"
+        },
+        {
+          "path": "core/include/atlas/contracts/execution.hpp",
+          "length": "11727",
+          "sha256": "30ee64ef8650d21a3d9d87ef8f81859e705815a4bc2acb427adb614766e189f9"
+        },
+        {
+          "path": "core/include/atlas/contracts/market.hpp",
+          "length": "5286",
+          "sha256": "32f19b1e6e1969e7c7e3bc6253ac18a6af0089b18dab3a223479f8535335a12a"
+        },
+        {
+          "path": "core/include/atlas/contracts/observability.hpp",
+          "length": "4900",
+          "sha256": "6851c4ea4c89f7ee96ee1fe9123addb786c06f1aea0f35ccb932de0450015555"
+        },
+        {
+          "path": "core/include/atlas/core/bounded_vector.hpp",
+          "length": "3455",
+          "sha256": "51ef9492cea5525145b1243c45dd639145f593a54e8dd4372ba43a1ec9b9b868"
+        },
+        {
+          "path": "core/include/atlas/core/catalog.hpp",
+          "length": "11596",
+          "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+        },
+        {
+          "path": "core/include/atlas/core/config.hpp",
+          "length": "7030",
+          "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+        },
+        {
+          "path": "core/include/atlas/core/identity.hpp",
+          "length": "6990",
+          "sha256": "770a53ab34b5707b0df2007f2c707ca238dd975133e0ed18b383042c28c722bb"
+        },
+        {
+          "path": "core/include/atlas/core/numeric.hpp",
+          "length": "4118",
+          "sha256": "e16192391ad452c196724c1640d9f3a64b1c97999aefadbadfab5a3dba530e3e"
+        },
+        {
+          "path": "core/include/atlas/core/quantity.hpp",
+          "length": "6213",
+          "sha256": "e4c463ef9d0cd90c47ba974cd7ad56b8f39c6c577c8c5295f1c6f4dc68f06a3e"
+        },
+        {
+          "path": "core/include/atlas/core/result.hpp",
+          "length": "1895",
+          "sha256": "1f4b9914c14fb0ccc257b96ff754891898955e65645e2cd22e8d3c3fa86f9e01"
+        },
+        {
+          "path": "core/include/atlas/core/ticks.hpp",
+          "length": "1691",
+          "sha256": "68ec23ffff435376357c277671a2780cb2bcbb449a49e56c57d915cd5db219c6"
+        },
+        {
+          "path": "core/include/atlas/queues/pool.hpp",
+          "length": "3559",
+          "sha256": "116560c4a70ee442797246e759400a68750f43018e7809d440c0f1c12206b8d7"
+        },
+        {
+          "path": "core/include/atlas/queues/spsc.hpp",
+          "length": "2499",
+          "sha256": "b9b78acf712e9fba4e559b4e7e343a6b21c86e7974de18b43d936919c89c6b5c"
+        },
+        {
+          "path": "core/include/atlas/wire/codec.hpp",
+          "length": "5342",
+          "sha256": "b9663a48a37e62a8305d47650f273cab7282eca140820b7e43277e826f5c8e52"
+        },
+        {
+          "path": "core/include/atlas/wire/export.hpp",
+          "length": "851",
+          "sha256": "38c8150094623862ec78110b3024daf8095295ca2e7e30dad172384c3c9aac75"
+        },
+        {
+          "path": "core/include/atlas/wire/primitives.hpp",
+          "length": "1458",
+          "sha256": "3e3cde4e7748dd4dae45ed7eaaa33277816fc5cdac3d3bbbcfa92a0ef6883ef0"
+        },
+        {
+          "path": "core/include/atlas/wire/records.hpp",
+          "length": "21722",
+          "sha256": "caad6559fcf7fa4250729af80f16cbd86cfaf28a2cb1ada17f132a2b6c6c8a25"
+        },
+        {
+          "path": "core/src/catalog.cpp",
+          "length": "56467",
+          "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+        },
+        {
+          "path": "core/src/config.cpp",
+          "length": "80648",
+          "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+        },
+        {
+          "path": "core/src/contracts/api.cpp",
+          "length": "22794",
+          "sha256": "d7adf61745bbe9ecc9ff83ce8c73a1bbf4767c51c6339ba5ce8ab73a1ddf9b0f"
+        },
+        {
+          "path": "core/src/contracts/codec.cpp",
+          "length": "37555",
+          "sha256": "9b1cbce6277b2341dfb9d87665c0ea24330c203316ce7bf410a58e7c636131ce"
+        },
+        {
+          "path": "core/src/contracts/domain.cpp",
+          "length": "29926",
+          "sha256": "46f8926dc2616165a506931bc4d569104b503f9d91a01cfddb7443a81eff790f"
+        },
+        {
+          "path": "core/src/contracts/export.cpp",
+          "length": "9066",
+          "sha256": "b11337f9f16219b0de6490fd0f49cab83869e3fd14dcac61a78a72c031535fbc"
+        },
+        {
+          "path": "core/src/contracts/journal_json.cpp",
+          "length": "4795",
+          "sha256": "4f947cf628ffba022379389ac4592bb5c3d7b47dfdb438438fc1f4f44155374e"
+        },
+        {
+          "path": "core/src/contracts/wire_fields.inc",
+          "length": "13741",
+          "sha256": "7199ee6bfddcaa7a900f3ca45a43c74e039577cb3ce0bf4802a657ff11147c4e"
+        },
+        {
+          "path": "core/src/contracts/wire_json.inc",
+          "length": "22865",
+          "sha256": "9a9d8dbcfab2d95a40f908bd61e942324b1f1b5c95446b82e104f07e0221aa48"
+        },
+        {
+          "path": "core/src/identity.cpp",
+          "length": "1464",
+          "sha256": "5482f063cfbd35da4eadb969234dc06b81c992bf58af08d623b8ef8087ffc071"
+        },
+        {
+          "path": "core/src/numeric.cpp",
+          "length": "13006",
+          "sha256": "cd1d99ca72e1973d93b5cc2243725f5be94fb23f761f02b42b95b749e4c4803f"
+        },
+        {
+          "path": "core/src/sha256.cpp",
+          "length": "4844",
+          "sha256": "69d181606573c8e6e8f58a4621283f8fce94910714f657867e29b90f5b9d2a8e"
+        },
+        {
+          "path": "core/src/shared_schema.inc",
+          "length": "130225",
+          "sha256": "3d93704a8d236cabdbbecf8ffbaff11b06c39c0674ed80c1ebe15f21e83f85be"
+        },
+        {
+          "path": "core/src/ticks.cpp",
+          "length": "4781",
+          "sha256": "e2ee677f6c386ef6b5bc1b0a32b6b72e469884a173ffc3a4ef946f5319791459"
+        },
+        {
+          "path": "protocol/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/account-recovery.json",
+          "length": "1733",
+          "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+        },
+        {
+          "path": "scenarios/shared/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "scenarios/shared/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "scenarios/shared/api-endpoint-examples.json",
+          "length": "16544",
+          "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+        },
+        {
+          "path": "scenarios/shared/api-examples.json",
+          "length": "6182",
+          "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+        },
+        {
+          "path": "scenarios/shared/api-request.json",
+          "length": "730",
+          "sha256": "6278de71d2fc36b8d9a9eafa6ca9b7b97b96c28f6ef477e29c08fa4889658b06"
+        },
+        {
+          "path": "scenarios/shared/bundle.json",
+          "length": "5004",
+          "sha256": "a4d72f7180fcbebaaa55fd70079512cb7a6dd51451286250b1cd140e4634ee8b"
+        },
+        {
+          "path": "scenarios/shared/clock-registry.json",
+          "length": "1580",
+          "sha256": "d389fd84291b8350c9e041ad28fd04de387b98c9d80ee14cbe5c5eab13372106"
+        },
+        {
+          "path": "scenarios/shared/configuration-v1b.json",
+          "length": "7749",
+          "sha256": "7fc8546998a9f71efb97b3f26009a62455111bbbb025336aa812bfff76262240"
+        },
+        {
+          "path": "scenarios/shared/core-command.json",
+          "length": "2316",
+          "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+        },
+        {
+          "path": "scenarios/shared/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "scenarios/shared/execution-report.json",
+          "length": "893",
+          "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+        },
+        {
+          "path": "scenarios/shared/fixture-only.bin",
+          "length": "384",
+          "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+        },
+        {
+          "path": "scenarios/shared/foundation/bundle.json",
+          "length": "2134",
+          "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+        },
+        {
+          "path": "scenarios/shared/foundation/calendars.json",
+          "length": "651",
+          "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+        },
+        {
+          "path": "scenarios/shared/foundation/catalog.json",
+          "length": "271302",
+          "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+        },
+        {
+          "path": "scenarios/shared/foundation/configuration.json",
+          "length": "7748",
+          "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+        },
+        {
+          "path": "scenarios/shared/foundation/dependencies.lock.json",
+          "length": "9107",
+          "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+        },
+        {
+          "path": "scenarios/shared/foundation/evidence.json",
+          "length": "5912",
+          "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+        },
+        {
+          "path": "scenarios/shared/foundation/faults.json",
+          "length": "77",
+          "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+        },
+        {
+          "path": "scenarios/shared/foundation/fees-margin.json",
+          "length": "489",
+          "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+        },
+        {
+          "path": "scenarios/shared/foundation/fixtures.json",
+          "length": "1608",
+          "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+        },
+        {
+          "path": "scenarios/shared/foundation/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "scenarios/shared/foundation/holdings-scenarios.json",
+          "length": "1643",
+          "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+        },
+        {
+          "path": "scenarios/shared/foundation/profiles.json",
+          "length": "8229",
+          "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+        },
+        {
+          "path": "scenarios/shared/foundation/rules.json",
+          "length": "18098",
+          "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+        },
+        {
+          "path": "scenarios/shared/foundation/volumes.json",
+          "length": "221",
+          "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+        },
+        {
+          "path": "scenarios/shared/foundation/workload.json",
+          "length": "179",
+          "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+        },
+        {
+          "path": "scenarios/shared/golden-vectors.json",
+          "length": "19706",
+          "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+        },
+        {
+          "path": "scenarios/shared/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/limits.json",
+          "length": "740",
+          "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+        },
+        {
+          "path": "scenarios/shared/market-event.json",
+          "length": "1351",
+          "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+        },
+        {
+          "path": "scenarios/shared/market-snapshot.json",
+          "length": "3102",
+          "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+        },
+        {
+          "path": "scenarios/shared/native-layout.json",
+          "length": "475",
+          "sha256": "25ea090b8c15b2e28d9bc7437118d36aaa8bce97f4a1f967dd5cea51dbd57d77"
+        },
+        {
+          "path": "scenarios/shared/observability.json",
+          "length": "10673",
+          "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+        },
+        {
+          "path": "scenarios/shared/observation.json",
+          "length": "692",
+          "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+        },
+        {
+          "path": "scenarios/shared/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "scenarios/shared/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "scenarios/shared/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "scenarios/shared/run-manifest.json",
+          "length": "9982",
+          "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+        },
+        {
+          "path": "scenarios/shared/schema-examples.json",
+          "length": "42021",
+          "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+        },
+        {
+          "path": "scenarios/shared/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "tests/reference/test_shared_contracts.py",
+          "length": "20732",
+          "sha256": "c9b701e13c19d053b29a1d7946025083b924d3da58fd2e4e5df885985e36b38d"
+        },
+        {
+          "path": "tests/shared/api_consumer.cpp",
+          "length": "3390",
+          "sha256": "2b29a4f31d8587b4092d2e39154bfdc1b302c32fa086b401dc05a758052340a1"
+        },
+        {
+          "path": "tests/shared/contracts.cpp",
+          "length": "23904",
+          "sha256": "248a3670c6fef9b8cd5d6fc637ceba49eb74fc5cae1e72b8ab023faa0bb636e3"
+        },
+        {
+          "path": "tests/shared/engine_consumer.cpp",
+          "length": "2067",
+          "sha256": "2fe8fb39e24c8ce86400df206ebf87250a76f82baed34baa78977d9823dfcb3f"
+        },
+        {
+          "path": "tests/shared/golden_vectors.py",
+          "length": "6547",
+          "sha256": "5402b307f9fd44f3fdf4192c78d5f1832611a114fb92f97d4f32269e8d7cc10a"
+        },
+        {
+          "path": "tests/shared/simulator_consumer.cpp",
+          "length": "3144",
+          "sha256": "e0edaee9a8fd20672b3338f1d350005e8db8a7307d0b27595da3bda1a799ee16"
+        },
+        {
+          "path": "tools/shared/acquire_native_layout.py",
+          "length": "2301",
+          "sha256": "2c8375768156116922e61792aacc5d8259e83de857044b007bb1199cc6028f31"
+        },
+        {
+          "path": "tools/shared/check_shared.py",
+          "length": "845",
+          "sha256": "930dbeca9f0c10446127166b249e696242eede8276954361186b5eb438fcc00c"
+        },
+        {
+          "path": "tools/shared/export_fixture_bundle.py",
+          "length": "3664",
+          "sha256": "63bf5680aa14f68a5307f2683d1bb0e55861389efc8a649d7db90763d81e9b56"
+        },
+        {
+          "path": "tools/shared/generate_fixtures.py",
+          "length": "27152",
+          "sha256": "ff0883d5e310df528bc4fb6a1303aaa5fa697145b50d36182b4f87380b65ef66"
+        },
+        {
+          "path": "tools/shared/generate_protocol.py",
+          "length": "21035",
+          "sha256": "440c99103fc537c97b11427be462dda27f7468b2d4b4fc4d339509133ad5e727"
+        },
+        {
+          "path": "tools/shared/generate_schemas.py",
+          "length": "49919",
+          "sha256": "766ba792c612b2956d4239fa7778254daa049392b00520e1419a4b4e9c4a50f7"
+        },
+        {
+          "path": "tools/shared/record_release.py",
+          "length": "6363",
+          "sha256": "9ee5902f4c43a01a2550fba153c1ca8e00f2619c4cf6533afc96885bd3e37c15"
+        },
+        {
+          "path": "tools/shared/trace_export.cpp",
+          "length": "1741",
+          "sha256": "23cac5d7fd6f092d4c96d68a3447fc50c4a809ed06ce9d06252eaaff1813db93"
+        },
+        {
+          "path": "tools/shared/wire_probe.cpp",
+          "length": "2318",
+          "sha256": "40cbe1a3b9bbaf43f1e0549894dbee8a4b8c6b16fa58f737cae45a7493df3181"
+        }
+      ],
+      "dependency_note": "Combined static contract libraries share generated carriers/schema definitions; the full listed import closure is pinned for every subset. No partial byte-integration readiness is advertised.",
+      "consumer_acknowledgement": {
+        "engine": "PENDING_EXTERNAL_REVIEW",
+        "simulator": "PENDING_EXTERNAL_REVIEW",
+        "api_data": "PENDING_EXTERNAL_REVIEW"
+      },
+      "pending_1c": [
+        "comprehensive randomized/adversarial/max-bound/fragmentation verification",
+        "authoritative native Linux sanitizer/fuzz qualification",
+        "all-workstream acceptance and final A01-A14 closure"
+      ]
+    },
+    {
+      "name": "api",
+      "package": "atlas-contracts/1.0.0",
+      "wire_version": 1,
+      "status": "REVIEW_CANDIDATE_EXTERNAL_ACKNOWLEDGEMENT_PENDING",
+      "foundation_root": "7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe",
+      "shared_bundle_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+      "implemented": [
+        "OpenAPI 3.1.1 all master endpoints",
+        "closed JSON schemas/examples",
+        "exact normalization/ETag/cursor projection"
+      ],
+      "future_runtime": [
+        "reducers",
+        "reactors/servers/sockets",
+        "matching/search/risk/ledger/schedules",
+        "capture/Parquet/cloud"
+      ],
+      "included_files": [
+        {
+          "path": "contracts/account-recovery-v1.schema.json",
+          "length": "203",
+          "sha256": "927e664cec6284361282f213256f5f011395efa67dd07acd33f331ff1752ce80"
+        },
+        {
+          "path": "contracts/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/api-v1.schema.json",
+          "length": "188",
+          "sha256": "934d7860f314bdc3775b278dc48d70ec10381cbef2a58105d467b9e2d1bf8086"
+        },
+        {
+          "path": "contracts/baselines/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/baselines/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/baselines/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/baselines/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "contracts/baselines/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/baselines/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/baselines/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/baselines/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "contracts/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/market-snapshot-v1.schema.json",
+          "length": "201",
+          "sha256": "dd1f1a14608732b62ff1f644fcdeec00afb3d3d48b8d4e9ec7b643800359e07d"
+        },
+        {
+          "path": "contracts/native-layout-v1.schema.json",
+          "length": "197",
+          "sha256": "580719be0bca7dd01126a09cd96c57d19dc8e870033929d98cc71c8d38ce5bf5"
+        },
+        {
+          "path": "contracts/observability-v1.schema.json",
+          "length": "194",
+          "sha256": "64babef71fa703abd759f44aac31d29acca61797de862b44b2e25d560b1ad2c5"
+        },
+        {
+          "path": "contracts/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/run-result-v1.schema.json",
+          "length": "191",
+          "sha256": "42b7c0fa5d9a2d131d75a26a401e7ba5b66ed88081023d03bec1948e009fe972"
+        },
+        {
+          "path": "contracts/schemas/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "contracts/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "core/include/atlas/contracts/api.hpp",
+          "length": "1937",
+          "sha256": "51b4081560e93d22d9e21a9f66e0968e596b8969446ef2384af357ab9765b774"
+        },
+        {
+          "path": "core/include/atlas/contracts/candidate.hpp",
+          "length": "2181",
+          "sha256": "f63bdff1fe7876427661737c1458cbda2a7b6f3a35be406b3b2bd71df7467b1f"
+        },
+        {
+          "path": "core/include/atlas/contracts/common.hpp",
+          "length": "6146",
+          "sha256": "dde19147a197dc77b4ced303db2b893746d9b9071b0da58c69c35237cc510ff0"
+        },
+        {
+          "path": "core/include/atlas/contracts/dispatch.hpp",
+          "length": "1394",
+          "sha256": "b55931311168dd4a0cd39ce05a64737527a629b65c2c9176e226d61c0f079b11"
+        },
+        {
+          "path": "core/include/atlas/contracts/execution.hpp",
+          "length": "11727",
+          "sha256": "30ee64ef8650d21a3d9d87ef8f81859e705815a4bc2acb427adb614766e189f9"
+        },
+        {
+          "path": "core/include/atlas/contracts/market.hpp",
+          "length": "5286",
+          "sha256": "32f19b1e6e1969e7c7e3bc6253ac18a6af0089b18dab3a223479f8535335a12a"
+        },
+        {
+          "path": "core/include/atlas/contracts/observability.hpp",
+          "length": "4900",
+          "sha256": "6851c4ea4c89f7ee96ee1fe9123addb786c06f1aea0f35ccb932de0450015555"
+        },
+        {
+          "path": "core/include/atlas/core/bounded_vector.hpp",
+          "length": "3455",
+          "sha256": "51ef9492cea5525145b1243c45dd639145f593a54e8dd4372ba43a1ec9b9b868"
+        },
+        {
+          "path": "core/include/atlas/core/catalog.hpp",
+          "length": "11596",
+          "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+        },
+        {
+          "path": "core/include/atlas/core/config.hpp",
+          "length": "7030",
+          "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+        },
+        {
+          "path": "core/include/atlas/core/identity.hpp",
+          "length": "6990",
+          "sha256": "770a53ab34b5707b0df2007f2c707ca238dd975133e0ed18b383042c28c722bb"
+        },
+        {
+          "path": "core/include/atlas/core/numeric.hpp",
+          "length": "4118",
+          "sha256": "e16192391ad452c196724c1640d9f3a64b1c97999aefadbadfab5a3dba530e3e"
+        },
+        {
+          "path": "core/include/atlas/core/quantity.hpp",
+          "length": "6213",
+          "sha256": "e4c463ef9d0cd90c47ba974cd7ad56b8f39c6c577c8c5295f1c6f4dc68f06a3e"
+        },
+        {
+          "path": "core/include/atlas/core/result.hpp",
+          "length": "1895",
+          "sha256": "1f4b9914c14fb0ccc257b96ff754891898955e65645e2cd22e8d3c3fa86f9e01"
+        },
+        {
+          "path": "core/include/atlas/core/ticks.hpp",
+          "length": "1691",
+          "sha256": "68ec23ffff435376357c277671a2780cb2bcbb449a49e56c57d915cd5db219c6"
+        },
+        {
+          "path": "core/include/atlas/queues/pool.hpp",
+          "length": "3559",
+          "sha256": "116560c4a70ee442797246e759400a68750f43018e7809d440c0f1c12206b8d7"
+        },
+        {
+          "path": "core/include/atlas/queues/spsc.hpp",
+          "length": "2499",
+          "sha256": "b9b78acf712e9fba4e559b4e7e343a6b21c86e7974de18b43d936919c89c6b5c"
+        },
+        {
+          "path": "core/include/atlas/wire/codec.hpp",
+          "length": "5342",
+          "sha256": "b9663a48a37e62a8305d47650f273cab7282eca140820b7e43277e826f5c8e52"
+        },
+        {
+          "path": "core/include/atlas/wire/export.hpp",
+          "length": "851",
+          "sha256": "38c8150094623862ec78110b3024daf8095295ca2e7e30dad172384c3c9aac75"
+        },
+        {
+          "path": "core/include/atlas/wire/primitives.hpp",
+          "length": "1458",
+          "sha256": "3e3cde4e7748dd4dae45ed7eaaa33277816fc5cdac3d3bbbcfa92a0ef6883ef0"
+        },
+        {
+          "path": "core/include/atlas/wire/records.hpp",
+          "length": "21722",
+          "sha256": "caad6559fcf7fa4250729af80f16cbd86cfaf28a2cb1ada17f132a2b6c6c8a25"
+        },
+        {
+          "path": "core/src/catalog.cpp",
+          "length": "56467",
+          "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+        },
+        {
+          "path": "core/src/config.cpp",
+          "length": "80648",
+          "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+        },
+        {
+          "path": "core/src/contracts/api.cpp",
+          "length": "22794",
+          "sha256": "d7adf61745bbe9ecc9ff83ce8c73a1bbf4767c51c6339ba5ce8ab73a1ddf9b0f"
+        },
+        {
+          "path": "core/src/contracts/codec.cpp",
+          "length": "37555",
+          "sha256": "9b1cbce6277b2341dfb9d87665c0ea24330c203316ce7bf410a58e7c636131ce"
+        },
+        {
+          "path": "core/src/contracts/domain.cpp",
+          "length": "29926",
+          "sha256": "46f8926dc2616165a506931bc4d569104b503f9d91a01cfddb7443a81eff790f"
+        },
+        {
+          "path": "core/src/contracts/export.cpp",
+          "length": "9066",
+          "sha256": "b11337f9f16219b0de6490fd0f49cab83869e3fd14dcac61a78a72c031535fbc"
+        },
+        {
+          "path": "core/src/contracts/journal_json.cpp",
+          "length": "4795",
+          "sha256": "4f947cf628ffba022379389ac4592bb5c3d7b47dfdb438438fc1f4f44155374e"
+        },
+        {
+          "path": "core/src/contracts/wire_fields.inc",
+          "length": "13741",
+          "sha256": "7199ee6bfddcaa7a900f3ca45a43c74e039577cb3ce0bf4802a657ff11147c4e"
+        },
+        {
+          "path": "core/src/contracts/wire_json.inc",
+          "length": "22865",
+          "sha256": "9a9d8dbcfab2d95a40f908bd61e942324b1f1b5c95446b82e104f07e0221aa48"
+        },
+        {
+          "path": "core/src/identity.cpp",
+          "length": "1464",
+          "sha256": "5482f063cfbd35da4eadb969234dc06b81c992bf58af08d623b8ef8087ffc071"
+        },
+        {
+          "path": "core/src/numeric.cpp",
+          "length": "13006",
+          "sha256": "cd1d99ca72e1973d93b5cc2243725f5be94fb23f761f02b42b95b749e4c4803f"
+        },
+        {
+          "path": "core/src/sha256.cpp",
+          "length": "4844",
+          "sha256": "69d181606573c8e6e8f58a4621283f8fce94910714f657867e29b90f5b9d2a8e"
+        },
+        {
+          "path": "core/src/shared_schema.inc",
+          "length": "130225",
+          "sha256": "3d93704a8d236cabdbbecf8ffbaff11b06c39c0674ed80c1ebe15f21e83f85be"
+        },
+        {
+          "path": "core/src/ticks.cpp",
+          "length": "4781",
+          "sha256": "e2ee677f6c386ef6b5bc1b0a32b6b72e469884a173ffc3a4ef946f5319791459"
+        },
+        {
+          "path": "protocol/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/account-recovery.json",
+          "length": "1733",
+          "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+        },
+        {
+          "path": "scenarios/shared/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "scenarios/shared/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "scenarios/shared/api-endpoint-examples.json",
+          "length": "16544",
+          "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+        },
+        {
+          "path": "scenarios/shared/api-examples.json",
+          "length": "6182",
+          "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+        },
+        {
+          "path": "scenarios/shared/api-request.json",
+          "length": "730",
+          "sha256": "6278de71d2fc36b8d9a9eafa6ca9b7b97b96c28f6ef477e29c08fa4889658b06"
+        },
+        {
+          "path": "scenarios/shared/bundle.json",
+          "length": "5004",
+          "sha256": "a4d72f7180fcbebaaa55fd70079512cb7a6dd51451286250b1cd140e4634ee8b"
+        },
+        {
+          "path": "scenarios/shared/clock-registry.json",
+          "length": "1580",
+          "sha256": "d389fd84291b8350c9e041ad28fd04de387b98c9d80ee14cbe5c5eab13372106"
+        },
+        {
+          "path": "scenarios/shared/configuration-v1b.json",
+          "length": "7749",
+          "sha256": "7fc8546998a9f71efb97b3f26009a62455111bbbb025336aa812bfff76262240"
+        },
+        {
+          "path": "scenarios/shared/core-command.json",
+          "length": "2316",
+          "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+        },
+        {
+          "path": "scenarios/shared/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "scenarios/shared/execution-report.json",
+          "length": "893",
+          "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+        },
+        {
+          "path": "scenarios/shared/fixture-only.bin",
+          "length": "384",
+          "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+        },
+        {
+          "path": "scenarios/shared/foundation/bundle.json",
+          "length": "2134",
+          "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+        },
+        {
+          "path": "scenarios/shared/foundation/calendars.json",
+          "length": "651",
+          "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+        },
+        {
+          "path": "scenarios/shared/foundation/catalog.json",
+          "length": "271302",
+          "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+        },
+        {
+          "path": "scenarios/shared/foundation/configuration.json",
+          "length": "7748",
+          "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+        },
+        {
+          "path": "scenarios/shared/foundation/dependencies.lock.json",
+          "length": "9107",
+          "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+        },
+        {
+          "path": "scenarios/shared/foundation/evidence.json",
+          "length": "5912",
+          "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+        },
+        {
+          "path": "scenarios/shared/foundation/faults.json",
+          "length": "77",
+          "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+        },
+        {
+          "path": "scenarios/shared/foundation/fees-margin.json",
+          "length": "489",
+          "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+        },
+        {
+          "path": "scenarios/shared/foundation/fixtures.json",
+          "length": "1608",
+          "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+        },
+        {
+          "path": "scenarios/shared/foundation/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "scenarios/shared/foundation/holdings-scenarios.json",
+          "length": "1643",
+          "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+        },
+        {
+          "path": "scenarios/shared/foundation/profiles.json",
+          "length": "8229",
+          "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+        },
+        {
+          "path": "scenarios/shared/foundation/rules.json",
+          "length": "18098",
+          "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+        },
+        {
+          "path": "scenarios/shared/foundation/volumes.json",
+          "length": "221",
+          "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+        },
+        {
+          "path": "scenarios/shared/foundation/workload.json",
+          "length": "179",
+          "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+        },
+        {
+          "path": "scenarios/shared/golden-vectors.json",
+          "length": "19706",
+          "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+        },
+        {
+          "path": "scenarios/shared/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/limits.json",
+          "length": "740",
+          "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+        },
+        {
+          "path": "scenarios/shared/market-event.json",
+          "length": "1351",
+          "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+        },
+        {
+          "path": "scenarios/shared/market-snapshot.json",
+          "length": "3102",
+          "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+        },
+        {
+          "path": "scenarios/shared/native-layout.json",
+          "length": "475",
+          "sha256": "25ea090b8c15b2e28d9bc7437118d36aaa8bce97f4a1f967dd5cea51dbd57d77"
+        },
+        {
+          "path": "scenarios/shared/observability.json",
+          "length": "10673",
+          "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+        },
+        {
+          "path": "scenarios/shared/observation.json",
+          "length": "692",
+          "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+        },
+        {
+          "path": "scenarios/shared/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "scenarios/shared/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "scenarios/shared/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "scenarios/shared/run-manifest.json",
+          "length": "9982",
+          "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+        },
+        {
+          "path": "scenarios/shared/schema-examples.json",
+          "length": "42021",
+          "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+        },
+        {
+          "path": "scenarios/shared/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "tests/reference/test_shared_contracts.py",
+          "length": "20732",
+          "sha256": "c9b701e13c19d053b29a1d7946025083b924d3da58fd2e4e5df885985e36b38d"
+        },
+        {
+          "path": "tests/shared/api_consumer.cpp",
+          "length": "3390",
+          "sha256": "2b29a4f31d8587b4092d2e39154bfdc1b302c32fa086b401dc05a758052340a1"
+        },
+        {
+          "path": "tests/shared/contracts.cpp",
+          "length": "23904",
+          "sha256": "248a3670c6fef9b8cd5d6fc637ceba49eb74fc5cae1e72b8ab023faa0bb636e3"
+        },
+        {
+          "path": "tests/shared/engine_consumer.cpp",
+          "length": "2067",
+          "sha256": "2fe8fb39e24c8ce86400df206ebf87250a76f82baed34baa78977d9823dfcb3f"
+        },
+        {
+          "path": "tests/shared/golden_vectors.py",
+          "length": "6547",
+          "sha256": "5402b307f9fd44f3fdf4192c78d5f1832611a114fb92f97d4f32269e8d7cc10a"
+        },
+        {
+          "path": "tests/shared/simulator_consumer.cpp",
+          "length": "3144",
+          "sha256": "e0edaee9a8fd20672b3338f1d350005e8db8a7307d0b27595da3bda1a799ee16"
+        },
+        {
+          "path": "tools/shared/acquire_native_layout.py",
+          "length": "2301",
+          "sha256": "2c8375768156116922e61792aacc5d8259e83de857044b007bb1199cc6028f31"
+        },
+        {
+          "path": "tools/shared/check_shared.py",
+          "length": "845",
+          "sha256": "930dbeca9f0c10446127166b249e696242eede8276954361186b5eb438fcc00c"
+        },
+        {
+          "path": "tools/shared/export_fixture_bundle.py",
+          "length": "3664",
+          "sha256": "63bf5680aa14f68a5307f2683d1bb0e55861389efc8a649d7db90763d81e9b56"
+        },
+        {
+          "path": "tools/shared/generate_fixtures.py",
+          "length": "27152",
+          "sha256": "ff0883d5e310df528bc4fb6a1303aaa5fa697145b50d36182b4f87380b65ef66"
+        },
+        {
+          "path": "tools/shared/generate_protocol.py",
+          "length": "21035",
+          "sha256": "440c99103fc537c97b11427be462dda27f7468b2d4b4fc4d339509133ad5e727"
+        },
+        {
+          "path": "tools/shared/generate_schemas.py",
+          "length": "49919",
+          "sha256": "766ba792c612b2956d4239fa7778254daa049392b00520e1419a4b4e9c4a50f7"
+        },
+        {
+          "path": "tools/shared/record_release.py",
+          "length": "6363",
+          "sha256": "9ee5902f4c43a01a2550fba153c1ca8e00f2619c4cf6533afc96885bd3e37c15"
+        },
+        {
+          "path": "tools/shared/trace_export.cpp",
+          "length": "1741",
+          "sha256": "23cac5d7fd6f092d4c96d68a3447fc50c4a809ed06ce9d06252eaaff1813db93"
+        },
+        {
+          "path": "tools/shared/wire_probe.cpp",
+          "length": "2318",
+          "sha256": "40cbe1a3b9bbaf43f1e0549894dbee8a4b8c6b16fa58f737cae45a7493df3181"
+        }
+      ],
+      "dependency_note": "Combined static contract libraries share generated carriers/schema definitions; the full listed import closure is pinned for every subset. No partial byte-integration readiness is advertised.",
+      "consumer_acknowledgement": {
+        "engine": "PENDING_EXTERNAL_REVIEW",
+        "simulator": "PENDING_EXTERNAL_REVIEW",
+        "api_data": "PENDING_EXTERNAL_REVIEW"
+      },
+      "pending_1c": [
+        "comprehensive randomized/adversarial/max-bound/fragmentation verification",
+        "authoritative native Linux sanitizer/fuzz qualification",
+        "all-workstream acceptance and final A01-A14 closure"
+      ]
+    },
+    {
+      "name": "observability",
+      "package": "atlas-contracts/1.0.0",
+      "wire_version": 1,
+      "status": "REVIEW_CANDIDATE_EXTERNAL_ACKNOWLEDGEMENT_PENDING",
+      "foundation_root": "7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe",
+      "shared_bundle_root": "c4c16151b1ee45ec4d968595ea68aead2679d3d2eb4bd5379b250e880f50a048",
+      "implemented": [
+        "ATJR typed codec and CRC32C",
+        "clock/mapping/DAG/byte-range validation",
+        "health/archive/result schemas",
+        "verified-prefix and six-dataset JSONL fixture export"
+      ],
+      "future_runtime": [
+        "reducers",
+        "reactors/servers/sockets",
+        "matching/search/risk/ledger/schedules",
+        "capture/Parquet/cloud"
+      ],
+      "included_files": [
+        {
+          "path": "contracts/account-recovery-v1.schema.json",
+          "length": "203",
+          "sha256": "927e664cec6284361282f213256f5f011395efa67dd07acd33f331ff1752ce80"
+        },
+        {
+          "path": "contracts/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/api-v1.schema.json",
+          "length": "188",
+          "sha256": "934d7860f314bdc3775b278dc48d70ec10381cbef2a58105d467b9e2d1bf8086"
+        },
+        {
+          "path": "contracts/baselines/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "contracts/baselines/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "contracts/baselines/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/baselines/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "contracts/baselines/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/baselines/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/baselines/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/baselines/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "contracts/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "contracts/market-snapshot-v1.schema.json",
+          "length": "201",
+          "sha256": "dd1f1a14608732b62ff1f644fcdeec00afb3d3d48b8d4e9ec7b643800359e07d"
+        },
+        {
+          "path": "contracts/native-layout-v1.schema.json",
+          "length": "197",
+          "sha256": "580719be0bca7dd01126a09cd96c57d19dc8e870033929d98cc71c8d38ce5bf5"
+        },
+        {
+          "path": "contracts/observability-v1.schema.json",
+          "length": "194",
+          "sha256": "64babef71fa703abd759f44aac31d29acca61797de862b44b2e25d560b1ad2c5"
+        },
+        {
+          "path": "contracts/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "contracts/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "contracts/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "contracts/run-result-v1.schema.json",
+          "length": "191",
+          "sha256": "42b7c0fa5d9a2d131d75a26a401e7ba5b66ed88081023d03bec1948e009fe972"
+        },
+        {
+          "path": "contracts/schemas/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "contracts/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "core/include/atlas/contracts/api.hpp",
+          "length": "1937",
+          "sha256": "51b4081560e93d22d9e21a9f66e0968e596b8969446ef2384af357ab9765b774"
+        },
+        {
+          "path": "core/include/atlas/contracts/candidate.hpp",
+          "length": "2181",
+          "sha256": "f63bdff1fe7876427661737c1458cbda2a7b6f3a35be406b3b2bd71df7467b1f"
+        },
+        {
+          "path": "core/include/atlas/contracts/common.hpp",
+          "length": "6146",
+          "sha256": "dde19147a197dc77b4ced303db2b893746d9b9071b0da58c69c35237cc510ff0"
+        },
+        {
+          "path": "core/include/atlas/contracts/dispatch.hpp",
+          "length": "1394",
+          "sha256": "b55931311168dd4a0cd39ce05a64737527a629b65c2c9176e226d61c0f079b11"
+        },
+        {
+          "path": "core/include/atlas/contracts/execution.hpp",
+          "length": "11727",
+          "sha256": "30ee64ef8650d21a3d9d87ef8f81859e705815a4bc2acb427adb614766e189f9"
+        },
+        {
+          "path": "core/include/atlas/contracts/market.hpp",
+          "length": "5286",
+          "sha256": "32f19b1e6e1969e7c7e3bc6253ac18a6af0089b18dab3a223479f8535335a12a"
+        },
+        {
+          "path": "core/include/atlas/contracts/observability.hpp",
+          "length": "4900",
+          "sha256": "6851c4ea4c89f7ee96ee1fe9123addb786c06f1aea0f35ccb932de0450015555"
+        },
+        {
+          "path": "core/include/atlas/core/bounded_vector.hpp",
+          "length": "3455",
+          "sha256": "51ef9492cea5525145b1243c45dd639145f593a54e8dd4372ba43a1ec9b9b868"
+        },
+        {
+          "path": "core/include/atlas/core/catalog.hpp",
+          "length": "11596",
+          "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+        },
+        {
+          "path": "core/include/atlas/core/config.hpp",
+          "length": "7030",
+          "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+        },
+        {
+          "path": "core/include/atlas/core/identity.hpp",
+          "length": "6990",
+          "sha256": "770a53ab34b5707b0df2007f2c707ca238dd975133e0ed18b383042c28c722bb"
+        },
+        {
+          "path": "core/include/atlas/core/numeric.hpp",
+          "length": "4118",
+          "sha256": "e16192391ad452c196724c1640d9f3a64b1c97999aefadbadfab5a3dba530e3e"
+        },
+        {
+          "path": "core/include/atlas/core/quantity.hpp",
+          "length": "6213",
+          "sha256": "e4c463ef9d0cd90c47ba974cd7ad56b8f39c6c577c8c5295f1c6f4dc68f06a3e"
+        },
+        {
+          "path": "core/include/atlas/core/result.hpp",
+          "length": "1895",
+          "sha256": "1f4b9914c14fb0ccc257b96ff754891898955e65645e2cd22e8d3c3fa86f9e01"
+        },
+        {
+          "path": "core/include/atlas/core/ticks.hpp",
+          "length": "1691",
+          "sha256": "68ec23ffff435376357c277671a2780cb2bcbb449a49e56c57d915cd5db219c6"
+        },
+        {
+          "path": "core/include/atlas/queues/pool.hpp",
+          "length": "3559",
+          "sha256": "116560c4a70ee442797246e759400a68750f43018e7809d440c0f1c12206b8d7"
+        },
+        {
+          "path": "core/include/atlas/queues/spsc.hpp",
+          "length": "2499",
+          "sha256": "b9b78acf712e9fba4e559b4e7e343a6b21c86e7974de18b43d936919c89c6b5c"
+        },
+        {
+          "path": "core/include/atlas/wire/codec.hpp",
+          "length": "5342",
+          "sha256": "b9663a48a37e62a8305d47650f273cab7282eca140820b7e43277e826f5c8e52"
+        },
+        {
+          "path": "core/include/atlas/wire/export.hpp",
+          "length": "851",
+          "sha256": "38c8150094623862ec78110b3024daf8095295ca2e7e30dad172384c3c9aac75"
+        },
+        {
+          "path": "core/include/atlas/wire/primitives.hpp",
+          "length": "1458",
+          "sha256": "3e3cde4e7748dd4dae45ed7eaaa33277816fc5cdac3d3bbbcfa92a0ef6883ef0"
+        },
+        {
+          "path": "core/include/atlas/wire/records.hpp",
+          "length": "21722",
+          "sha256": "caad6559fcf7fa4250729af80f16cbd86cfaf28a2cb1ada17f132a2b6c6c8a25"
+        },
+        {
+          "path": "core/src/catalog.cpp",
+          "length": "56467",
+          "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+        },
+        {
+          "path": "core/src/config.cpp",
+          "length": "80648",
+          "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+        },
+        {
+          "path": "core/src/contracts/api.cpp",
+          "length": "22794",
+          "sha256": "d7adf61745bbe9ecc9ff83ce8c73a1bbf4767c51c6339ba5ce8ab73a1ddf9b0f"
+        },
+        {
+          "path": "core/src/contracts/codec.cpp",
+          "length": "37555",
+          "sha256": "9b1cbce6277b2341dfb9d87665c0ea24330c203316ce7bf410a58e7c636131ce"
+        },
+        {
+          "path": "core/src/contracts/domain.cpp",
+          "length": "29926",
+          "sha256": "46f8926dc2616165a506931bc4d569104b503f9d91a01cfddb7443a81eff790f"
+        },
+        {
+          "path": "core/src/contracts/export.cpp",
+          "length": "9066",
+          "sha256": "b11337f9f16219b0de6490fd0f49cab83869e3fd14dcac61a78a72c031535fbc"
+        },
+        {
+          "path": "core/src/contracts/journal_json.cpp",
+          "length": "4795",
+          "sha256": "4f947cf628ffba022379389ac4592bb5c3d7b47dfdb438438fc1f4f44155374e"
+        },
+        {
+          "path": "core/src/contracts/wire_fields.inc",
+          "length": "13741",
+          "sha256": "7199ee6bfddcaa7a900f3ca45a43c74e039577cb3ce0bf4802a657ff11147c4e"
+        },
+        {
+          "path": "core/src/contracts/wire_json.inc",
+          "length": "22865",
+          "sha256": "9a9d8dbcfab2d95a40f908bd61e942324b1f1b5c95446b82e104f07e0221aa48"
+        },
+        {
+          "path": "core/src/identity.cpp",
+          "length": "1464",
+          "sha256": "5482f063cfbd35da4eadb969234dc06b81c992bf58af08d623b8ef8087ffc071"
+        },
+        {
+          "path": "core/src/numeric.cpp",
+          "length": "13006",
+          "sha256": "cd1d99ca72e1973d93b5cc2243725f5be94fb23f761f02b42b95b749e4c4803f"
+        },
+        {
+          "path": "core/src/sha256.cpp",
+          "length": "4844",
+          "sha256": "69d181606573c8e6e8f58a4621283f8fce94910714f657867e29b90f5b9d2a8e"
+        },
+        {
+          "path": "core/src/shared_schema.inc",
+          "length": "130225",
+          "sha256": "3d93704a8d236cabdbbecf8ffbaff11b06c39c0674ed80c1ebe15f21e83f85be"
+        },
+        {
+          "path": "core/src/ticks.cpp",
+          "length": "4781",
+          "sha256": "e2ee677f6c386ef6b5bc1b0a32b6b72e469884a173ffc3a4ef946f5319791459"
+        },
+        {
+          "path": "protocol/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/account-recovery.json",
+          "length": "1733",
+          "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+        },
+        {
+          "path": "scenarios/shared/analytics-v1.json",
+          "length": "19579",
+          "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+        },
+        {
+          "path": "scenarios/shared/api-behavior-v1.json",
+          "length": "2130",
+          "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+        },
+        {
+          "path": "scenarios/shared/api-endpoint-examples.json",
+          "length": "16544",
+          "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+        },
+        {
+          "path": "scenarios/shared/api-examples.json",
+          "length": "6182",
+          "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+        },
+        {
+          "path": "scenarios/shared/api-request.json",
+          "length": "730",
+          "sha256": "6278de71d2fc36b8d9a9eafa6ca9b7b97b96c28f6ef477e29c08fa4889658b06"
+        },
+        {
+          "path": "scenarios/shared/bundle.json",
+          "length": "5004",
+          "sha256": "a4d72f7180fcbebaaa55fd70079512cb7a6dd51451286250b1cd140e4634ee8b"
+        },
+        {
+          "path": "scenarios/shared/clock-registry.json",
+          "length": "1580",
+          "sha256": "d389fd84291b8350c9e041ad28fd04de387b98c9d80ee14cbe5c5eab13372106"
+        },
+        {
+          "path": "scenarios/shared/configuration-v1b.json",
+          "length": "7749",
+          "sha256": "7fc8546998a9f71efb97b3f26009a62455111bbbb025336aa812bfff76262240"
+        },
+        {
+          "path": "scenarios/shared/core-command.json",
+          "length": "2316",
+          "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+        },
+        {
+          "path": "scenarios/shared/domain-v1.json",
+          "length": "383201",
+          "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+        },
+        {
+          "path": "scenarios/shared/execution-report.json",
+          "length": "893",
+          "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+        },
+        {
+          "path": "scenarios/shared/fixture-only.bin",
+          "length": "384",
+          "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+        },
+        {
+          "path": "scenarios/shared/foundation/bundle.json",
+          "length": "2134",
+          "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+        },
+        {
+          "path": "scenarios/shared/foundation/calendars.json",
+          "length": "651",
+          "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+        },
+        {
+          "path": "scenarios/shared/foundation/catalog.json",
+          "length": "271302",
+          "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+        },
+        {
+          "path": "scenarios/shared/foundation/configuration.json",
+          "length": "7748",
+          "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+        },
+        {
+          "path": "scenarios/shared/foundation/dependencies.lock.json",
+          "length": "9107",
+          "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+        },
+        {
+          "path": "scenarios/shared/foundation/evidence.json",
+          "length": "5912",
+          "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+        },
+        {
+          "path": "scenarios/shared/foundation/faults.json",
+          "length": "77",
+          "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+        },
+        {
+          "path": "scenarios/shared/foundation/fees-margin.json",
+          "length": "489",
+          "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+        },
+        {
+          "path": "scenarios/shared/foundation/fixtures.json",
+          "length": "1608",
+          "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+        },
+        {
+          "path": "scenarios/shared/foundation/foundations.schema.json",
+          "length": "97674",
+          "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+        },
+        {
+          "path": "scenarios/shared/foundation/holdings-scenarios.json",
+          "length": "1643",
+          "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+        },
+        {
+          "path": "scenarios/shared/foundation/profiles.json",
+          "length": "8229",
+          "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+        },
+        {
+          "path": "scenarios/shared/foundation/rules.json",
+          "length": "18098",
+          "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+        },
+        {
+          "path": "scenarios/shared/foundation/volumes.json",
+          "length": "221",
+          "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+        },
+        {
+          "path": "scenarios/shared/foundation/workload.json",
+          "length": "179",
+          "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+        },
+        {
+          "path": "scenarios/shared/golden-vectors.json",
+          "length": "19706",
+          "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+        },
+        {
+          "path": "scenarios/shared/lab-v1.json",
+          "length": "128009",
+          "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+        },
+        {
+          "path": "scenarios/shared/limits.json",
+          "length": "740",
+          "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+        },
+        {
+          "path": "scenarios/shared/market-event.json",
+          "length": "1351",
+          "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+        },
+        {
+          "path": "scenarios/shared/market-snapshot.json",
+          "length": "3102",
+          "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+        },
+        {
+          "path": "scenarios/shared/native-layout.json",
+          "length": "475",
+          "sha256": "25ea090b8c15b2e28d9bc7437118d36aaa8bce97f4a1f967dd5cea51dbd57d77"
+        },
+        {
+          "path": "scenarios/shared/observability.json",
+          "length": "10673",
+          "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+        },
+        {
+          "path": "scenarios/shared/observation.json",
+          "length": "692",
+          "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+        },
+        {
+          "path": "scenarios/shared/openapi.json",
+          "length": "105190",
+          "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+        },
+        {
+          "path": "scenarios/shared/operational-enums-v1.json",
+          "length": "4765",
+          "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+        },
+        {
+          "path": "scenarios/shared/ownership-v1.json",
+          "length": "1823",
+          "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+        },
+        {
+          "path": "scenarios/shared/run-manifest.json",
+          "length": "9982",
+          "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+        },
+        {
+          "path": "scenarios/shared/schema-examples.json",
+          "length": "42021",
+          "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+        },
+        {
+          "path": "scenarios/shared/shared-v1.schema.json",
+          "length": "130111",
+          "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+        },
+        {
+          "path": "tests/reference/test_shared_contracts.py",
+          "length": "20732",
+          "sha256": "c9b701e13c19d053b29a1d7946025083b924d3da58fd2e4e5df885985e36b38d"
+        },
+        {
+          "path": "tests/shared/api_consumer.cpp",
+          "length": "3390",
+          "sha256": "2b29a4f31d8587b4092d2e39154bfdc1b302c32fa086b401dc05a758052340a1"
+        },
+        {
+          "path": "tests/shared/contracts.cpp",
+          "length": "23904",
+          "sha256": "248a3670c6fef9b8cd5d6fc637ceba49eb74fc5cae1e72b8ab023faa0bb636e3"
+        },
+        {
+          "path": "tests/shared/engine_consumer.cpp",
+          "length": "2067",
+          "sha256": "2fe8fb39e24c8ce86400df206ebf87250a76f82baed34baa78977d9823dfcb3f"
+        },
+        {
+          "path": "tests/shared/golden_vectors.py",
+          "length": "6547",
+          "sha256": "5402b307f9fd44f3fdf4192c78d5f1832611a114fb92f97d4f32269e8d7cc10a"
+        },
+        {
+          "path": "tests/shared/simulator_consumer.cpp",
+          "length": "3144",
+          "sha256": "e0edaee9a8fd20672b3338f1d350005e8db8a7307d0b27595da3bda1a799ee16"
+        },
+        {
+          "path": "tools/shared/acquire_native_layout.py",
+          "length": "2301",
+          "sha256": "2c8375768156116922e61792aacc5d8259e83de857044b007bb1199cc6028f31"
+        },
+        {
+          "path": "tools/shared/check_shared.py",
+          "length": "845",
+          "sha256": "930dbeca9f0c10446127166b249e696242eede8276954361186b5eb438fcc00c"
+        },
+        {
+          "path": "tools/shared/export_fixture_bundle.py",
+          "length": "3664",
+          "sha256": "63bf5680aa14f68a5307f2683d1bb0e55861389efc8a649d7db90763d81e9b56"
+        },
+        {
+          "path": "tools/shared/generate_fixtures.py",
+          "length": "27152",
+          "sha256": "ff0883d5e310df528bc4fb6a1303aaa5fa697145b50d36182b4f87380b65ef66"
+        },
+        {
+          "path": "tools/shared/generate_protocol.py",
+          "length": "21035",
+          "sha256": "440c99103fc537c97b11427be462dda27f7468b2d4b4fc4d339509133ad5e727"
+        },
+        {
+          "path": "tools/shared/generate_schemas.py",
+          "length": "49919",
+          "sha256": "766ba792c612b2956d4239fa7778254daa049392b00520e1419a4b4e9c4a50f7"
+        },
+        {
+          "path": "tools/shared/record_release.py",
+          "length": "6363",
+          "sha256": "9ee5902f4c43a01a2550fba153c1ca8e00f2619c4cf6533afc96885bd3e37c15"
+        },
+        {
+          "path": "tools/shared/trace_export.cpp",
+          "length": "1741",
+          "sha256": "23cac5d7fd6f092d4c96d68a3447fc50c4a809ed06ce9d06252eaaff1813db93"
+        },
+        {
+          "path": "tools/shared/wire_probe.cpp",
+          "length": "2318",
+          "sha256": "40cbe1a3b9bbaf43f1e0549894dbee8a4b8c6b16fa58f737cae45a7493df3181"
+        }
+      ],
+      "dependency_note": "Combined static contract libraries share generated carriers/schema definitions; the full listed import closure is pinned for every subset. No partial byte-integration readiness is advertised.",
+      "consumer_acknowledgement": {
+        "engine": "PENDING_EXTERNAL_REVIEW",
+        "simulator": "PENDING_EXTERNAL_REVIEW",
+        "api_data": "PENDING_EXTERNAL_REVIEW"
+      },
+      "pending_1c": [
+        "comprehensive randomized/adversarial/max-bound/fragmentation verification",
+        "authoritative native Linux sanitizer/fuzz qualification",
+        "all-workstream acceptance and final A01-A14 closure"
+      ]
+    }
+  ],
+  "g1a": "Inherited native CI/TSan and affected-consumer acknowledgement remain open",
+  "g1b": "Owned implementation and local focused checks complete; external review/entry acceptance remain open",
+  "deviations": [],
+  "unverified": [
+    "authoritative native Linux CI/TSan",
+    "independent affected-consumer vector/contract review",
+    "Task 1C comprehensive qualification"
+  ],
+  "non_goals": "No runtime matching, routing, ledger, recovery, API server, sockets, packet capture or deployment implemented",
+  "additional_evidence": [
+    {
+      "path": "evidence/task1b-api-focused.log",
+      "length": "67",
+      "sha256": "2106e52606f7e82e04974d92c2872015a196f6fdfe02f095c4c01502e7a53d55"
+    },
+    {
+      "path": "evidence/task1b-asan-ubsan-build.log",
+      "length": "10608",
+      "sha256": "32ecf7fb829afa1e499db33ace638c6d8fd323ca310a81058146f7ca82675211"
+    },
+    {
+      "path": "evidence/task1b-asan-ubsan-configure.log",
+      "length": "278",
+      "sha256": "1411ae8124cd4a4e9386df1c5fa0b9c2ff0a39cfd72ce30766b92a45d0d3e68a"
+    },
+    {
+      "path": "evidence/task1b-asan-ubsan-ctest.log",
+      "length": "1195",
+      "sha256": "e26f972df7ef81a16002c3293dbe8a4e518ac96b2958b22d859d97c70723ba17"
+    },
+    {
+      "path": "evidence/task1b-asan-ubsan-detailed.log",
+      "length": "46388",
+      "sha256": "ddb13bb753f09b602421fe0912e17b93770f6d3a7397c17a721d283f77fa9fa2"
+    },
+    {
+      "path": "evidence/task1b-debug-build.log",
+      "length": "10503",
+      "sha256": "e075644f4f9066d588b4a194a6baa94e6d346f74e4d5ca0156abdcf6258b6201"
+    },
+    {
+      "path": "evidence/task1b-debug-configure.log",
+      "length": "266",
+      "sha256": "1f42ffc9f6f1c27bc5a844d6984fb5c3033efd736aa7f22f0221d04594b9f70a"
+    },
+    {
+      "path": "evidence/task1b-debug-ctest.log",
+      "length": "1190",
+      "sha256": "63203e84b273301d6d2a2ace104166a7a6fefae0c5dd1c87cb7e884983e249ae"
+    },
+    {
+      "path": "evidence/task1b-debug-detailed.log",
+      "length": "46289",
+      "sha256": "9b82e263b319e62d14c08156d7ec3e8be688d4bfd79414ce1c8b208ab7712b99"
+    },
+    {
+      "path": "evidence/task1b-entry-regression.log",
+      "length": "715",
+      "sha256": "55fba8dc6a390093268a7488e1649ab2fd347dece50f42cfe75e5867021c8427"
+    },
+    {
+      "path": "evidence/task1b-fixture.atjr",
+      "length": "4193",
+      "sha256": "9a3552bda21168afb8f4fed82ff048614aa3af84a13b13eba906597a066320b3"
+    },
+    {
+      "path": "evidence/task1b-focused.log",
+      "length": "1363",
+      "sha256": "5bc456a7863836abd73f7cce4975e0581874f0573aec49d9e7356a4166c27893"
+    },
+    {
+      "path": "evidence/task1b-format-check.log",
+      "length": "0",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "evidence/task1b-fuzz-build.log",
+      "length": "10976",
+      "sha256": "6654593d5cd8fafab004884d6587735045ae1a7e5e413d75b5c479d8ae4c3bb7"
+    },
+    {
+      "path": "evidence/task1b-fuzz-config.log",
+      "length": "54616",
+      "sha256": "9634645850fd1ddebb3749ae71e7a1442ac18ec6ddf3ff8dd1850e88567f5979"
+    },
+    {
+      "path": "evidence/task1b-fuzz-configure.log",
+      "length": "271",
+      "sha256": "1b4128f2777031028c6aeddd1662b84b198621dad985a406885e33aca2a0bc48"
+    },
+    {
+      "path": "evidence/task1b-fuzz-decimal.log",
+      "length": "1188",
+      "sha256": "14ffb5477dc662a41b7a282f1d600ba962ea59e885294824846c70b869b5bc0b"
+    },
+    {
+      "path": "evidence/task1b-fuzz-wire.log",
+      "length": "5991",
+      "sha256": "38031cb2e386779ef8c5a322540a089255d367f3e45f19e71dd1c284cf0fbdf0"
+    },
+    {
+      "path": "evidence/task1b-journal-export.log",
+      "length": "46",
+      "sha256": "bd16db1dcd74329faad2919494334daa15d999c563985c3f2267b961b9b4dffb"
+    },
+    {
+      "path": "evidence/task1b-jsonl-export.log",
+      "length": "50",
+      "sha256": "f2d63faefd7d2567b043b290472f5d13a0c9a45bb82ab1340f206ded4440092b"
+    },
+    {
+      "path": "evidence/task1b-probe.json",
+      "length": "185",
+      "sha256": "721b44e793cb7da7a4817ea5f83b5797420c2ac99cba4ae8b4558db25daa3c33"
+    },
+    {
+      "path": "evidence/task1b-release-build.log",
+      "length": "10545",
+      "sha256": "b9022cb799e3077a1268824b11521fcdbf393de2a1c84961b2e6dd2f64a497fa"
+    },
+    {
+      "path": "evidence/task1b-release-configure.log",
+      "length": "271",
+      "sha256": "9ceeee80cff7e76d65db9d763463ead6b06e0206fb2aa3a42c35abf615a7b1f8"
+    },
+    {
+      "path": "evidence/task1b-release-ctest.log",
+      "length": "1192",
+      "sha256": "7289e23dac9216403fa9c51f6c012b9294b1f008672f6062b4a2a6dfda441a62"
+    },
+    {
+      "path": "evidence/task1b-release-detailed.log",
+      "length": "46327",
+      "sha256": "cf75033123b416e246058048bab5e33b3febbf803f1750914781ed6c890f95a1"
+    },
+    {
+      "path": "evidence/task1b-tsan-build.log",
+      "length": "10482",
+      "sha256": "7c74448fd842dd99c4b027a64337581eb783af04d51d8e36a7e81b472c27d3a6"
+    },
+    {
+      "path": "evidence/task1b-tsan-configure.log",
+      "length": "271",
+      "sha256": "2e9c01338bd7b91dca1aaddfba2bd0f449fe3dd22be0b8b4479286973d2775d6"
+    },
+    {
+      "path": "evidence/task1b-tsan-runtime.log",
+      "length": "299",
+      "sha256": "ba864cb812ae26cfe52b3a11ed809e1799bceb66ff9470cb2fa546360e86ce17"
+    },
+    {
+      "path": "evidence/task1b-type-sizes.json",
+      "length": "212",
+      "sha256": "6ad8832e4a08f72e9e70a062adc5a8e387f079d98f58fbaa39dac46f310961a8"
+    }
+  ],
+  "exported_artifacts": [
+    {
+      "path": "evidence/task1b-jsonl/events.jsonl",
+      "length": "3356",
+      "sha256": "e078c18f00f88753fc6ebb73abe4ac7c00d4e4da69ea485c488fc13f13b68e1a"
+    },
+    {
+      "path": "evidence/task1b-jsonl/health_clocks.jsonl",
+      "length": "704",
+      "sha256": "62ee3b52d643c0023cb8bfa2d4f500f648f1b20fbc41f3d6ba819b2674a48e77"
+    },
+    {
+      "path": "evidence/task1b-jsonl/links.jsonl",
+      "length": "5677",
+      "sha256": "e3f93bb8c132526a05f863da26d4af7b6a6d45dbb0aa648cef9d9516cf931ac9"
+    },
+    {
+      "path": "evidence/task1b-jsonl/manifest.json",
+      "length": "1388",
+      "sha256": "9ae36c36e26269973077f909d16fe4ccab7b041df27f51ffa49249e22266bfa9"
+    },
+    {
+      "path": "evidence/task1b-jsonl/orders.jsonl",
+      "length": "883",
+      "sha256": "36ea8117fb5ff57bdbebd63eb054a3d9258d34f2201173bec44eaaa836d71475"
+    },
+    {
+      "path": "evidence/task1b-jsonl/packets.jsonl",
+      "length": "1923",
+      "sha256": "3390f752c144f58b3b5ad13d68722112ae418c75aa5a82f90a2e53fe165a0ffb"
+    },
+    {
+      "path": "evidence/task1b-jsonl/runs.jsonl",
+      "length": "2280",
+      "sha256": "106ddfc4593d2d2cf78e044bff3c5a9e3e8e260153d8f3d04a9894b6227d3ce8"
+    },
+    {
+      "path": "evidence/task1b-journal-jsonl/events.jsonl",
+      "length": "7093",
+      "sha256": "e64db486a39cda38d394e86664c771f0a03ca569a9801c0efd2844aa395d7285"
+    },
+    {
+      "path": "evidence/task1b-journal-jsonl/health_clocks.jsonl",
+      "length": "1854",
+      "sha256": "e862f53069e8ec38fdc1650e9f655306d01971525bd6b165580319de94a57ee1"
+    },
+    {
+      "path": "evidence/task1b-journal-jsonl/links.jsonl",
+      "length": "658",
+      "sha256": "ddee1beff58037ef1754e6623a539d8094bd8b7ea5167f0074ea5d25bb051060"
+    },
+    {
+      "path": "evidence/task1b-journal-jsonl/scan.json",
+      "length": "150",
+      "sha256": "f533435bf5f7bcddc59092477aad9d93b4cc61694a8318c98af776699c45860b"
+    }
+  ],
+  "fuzz_binaries": [
+    {
+      "path": "build/linux-fuzz/fuzz-decimal",
+      "length": "5461272",
+      "sha256": "c8dfc84373f67670c40e3e50745b7a4e3b2467cf69abd9a70150caec398152a8"
+    },
+    {
+      "path": "build/linux-fuzz/fuzz-config",
+      "length": "40707624",
+      "sha256": "52c976a3754daab600ca7ac81847cd1e9841e7705caeaeb979552a7449d8917e"
+    },
+    {
+      "path": "build/linux-fuzz/fuzz-wire",
+      "length": "55198480",
+      "sha256": "3e365e3ac40763c82ae25f2963012f1684ab98211bde13f88e07ee08a90863b0"
+    }
+  ],
+  "changed_implementation_files": [
+    "CMakeLists.txt",
+    "README.md",
+    "contracts/account-recovery-v1.schema.json",
+    "contracts/analytics-v1.json",
+    "contracts/api-behavior-v1.json",
+    "contracts/api-v1.schema.json",
+    "contracts/baselines/analytics-v1.json",
+    "contracts/baselines/api-behavior-v1.json",
+    "contracts/baselines/domain-v1.json",
+    "contracts/baselines/lab-v1.json",
+    "contracts/baselines/openapi.json",
+    "contracts/baselines/operational-enums-v1.json",
+    "contracts/baselines/ownership-v1.json",
+    "contracts/baselines/shared-v1.schema.json",
+    "contracts/domain-v1.json",
+    "contracts/market-snapshot-v1.schema.json",
+    "contracts/native-layout-v1.schema.json",
+    "contracts/observability-v1.schema.json",
+    "contracts/openapi.json",
+    "contracts/operational-enums-v1.json",
+    "contracts/ownership-v1.json",
+    "contracts/run-result-v1.schema.json",
+    "contracts/shared-v1.schema.json",
+    "core/include/atlas/contracts/api.hpp",
+    "core/include/atlas/contracts/candidate.hpp",
+    "core/include/atlas/contracts/common.hpp",
+    "core/include/atlas/contracts/dispatch.hpp",
+    "core/include/atlas/contracts/execution.hpp",
+    "core/include/atlas/contracts/market.hpp",
+    "core/include/atlas/contracts/observability.hpp",
+    "core/include/atlas/core/config.hpp",
+    "core/include/atlas/queues/pool.hpp",
+    "core/include/atlas/queues/spsc.hpp",
+    "core/include/atlas/wire/codec.hpp",
+    "core/include/atlas/wire/export.hpp",
+    "core/include/atlas/wire/primitives.hpp",
+    "core/include/atlas/wire/records.hpp",
+    "core/src/config.cpp",
+    "core/src/contracts/api.cpp",
+    "core/src/contracts/codec.cpp",
+    "core/src/contracts/domain.cpp",
+    "core/src/contracts/export.cpp",
+    "core/src/contracts/journal_json.cpp",
+    "core/src/contracts/wire_fields.inc",
+    "core/src/contracts/wire_json.inc",
+    "core/src/shared_schema.inc",
+    "docs/contracts/task1b-protocol.md",
+    "docs/contracts/task1b-release.md",
+    "protocol/lab-v1.json",
+    "scenarios/shared/account-recovery.json",
+    "scenarios/shared/analytics-v1.json",
+    "scenarios/shared/api-behavior-v1.json",
+    "scenarios/shared/api-endpoint-examples.json",
+    "scenarios/shared/api-examples.json",
+    "scenarios/shared/api-request.json",
+    "scenarios/shared/bundle.json",
+    "scenarios/shared/clock-registry.json",
+    "scenarios/shared/configuration-v1b.json",
+    "scenarios/shared/core-command.json",
+    "scenarios/shared/domain-v1.json",
+    "scenarios/shared/execution-report.json",
+    "scenarios/shared/fixture-only.bin",
+    "scenarios/shared/foundation/bundle.json",
+    "scenarios/shared/foundation/calendars.json",
+    "scenarios/shared/foundation/catalog.json",
+    "scenarios/shared/foundation/configuration.json",
+    "scenarios/shared/foundation/dependencies.lock.json",
+    "scenarios/shared/foundation/evidence.json",
+    "scenarios/shared/foundation/faults.json",
+    "scenarios/shared/foundation/fees-margin.json",
+    "scenarios/shared/foundation/fixtures.json",
+    "scenarios/shared/foundation/foundations.schema.json",
+    "scenarios/shared/foundation/holdings-scenarios.json",
+    "scenarios/shared/foundation/profiles.json",
+    "scenarios/shared/foundation/rules.json",
+    "scenarios/shared/foundation/volumes.json",
+    "scenarios/shared/foundation/workload.json",
+    "scenarios/shared/golden-vectors.json",
+    "scenarios/shared/lab-v1.json",
+    "scenarios/shared/limits.json",
+    "scenarios/shared/market-event.json",
+    "scenarios/shared/market-snapshot.json",
+    "scenarios/shared/native-layout.json",
+    "scenarios/shared/observability.json",
+    "scenarios/shared/observation.json",
+    "scenarios/shared/openapi.json",
+    "scenarios/shared/operational-enums-v1.json",
+    "scenarios/shared/ownership-v1.json",
+    "scenarios/shared/run-manifest.json",
+    "scenarios/shared/schema-examples.json",
+    "scenarios/shared/shared-v1.schema.json",
+    "tests/fuzz/corpus/wire/gateway-1",
+    "tests/fuzz/corpus/wire/gateway-10",
+    "tests/fuzz/corpus/wire/gateway-11",
+    "tests/fuzz/corpus/wire/gateway-12",
+    "tests/fuzz/corpus/wire/gateway-13",
+    "tests/fuzz/corpus/wire/gateway-14",
+    "tests/fuzz/corpus/wire/gateway-15",
+    "tests/fuzz/corpus/wire/gateway-16",
+    "tests/fuzz/corpus/wire/gateway-17",
+    "tests/fuzz/corpus/wire/gateway-18",
+    "tests/fuzz/corpus/wire/gateway-19",
+    "tests/fuzz/corpus/wire/gateway-2",
+    "tests/fuzz/corpus/wire/gateway-20",
+    "tests/fuzz/corpus/wire/gateway-3",
+    "tests/fuzz/corpus/wire/gateway-4",
+    "tests/fuzz/corpus/wire/gateway-5",
+    "tests/fuzz/corpus/wire/gateway-6",
+    "tests/fuzz/corpus/wire/gateway-7",
+    "tests/fuzz/corpus/wire/gateway-8",
+    "tests/fuzz/corpus/wire/gateway-9",
+    "tests/fuzz/corpus/wire/group-1",
+    "tests/fuzz/corpus/wire/journal-1",
+    "tests/fuzz/corpus/wire/journal-10",
+    "tests/fuzz/corpus/wire/journal-2",
+    "tests/fuzz/corpus/wire/journal-3",
+    "tests/fuzz/corpus/wire/journal-4",
+    "tests/fuzz/corpus/wire/journal-5",
+    "tests/fuzz/corpus/wire/journal-6",
+    "tests/fuzz/corpus/wire/journal-7",
+    "tests/fuzz/corpus/wire/journal-8",
+    "tests/fuzz/corpus/wire/journal-9",
+    "tests/fuzz/corpus/wire/journal_header-1",
+    "tests/fuzz/corpus/wire/market-1",
+    "tests/fuzz/corpus/wire/market-2",
+    "tests/fuzz/corpus/wire/market-3",
+    "tests/fuzz/corpus/wire/market-4",
+    "tests/fuzz/corpus/wire/market-5",
+    "tests/fuzz/corpus/wire/recovery-1",
+    "tests/fuzz/corpus/wire/recovery-2",
+    "tests/fuzz/corpus/wire/recovery-3",
+    "tests/fuzz/corpus/wire/recovery-4",
+    "tests/fuzz/wire.cpp",
+    "tests/reference/test_shared_contracts.py",
+    "tests/shared/api_consumer.cpp",
+    "tests/shared/contracts.cpp",
+    "tests/shared/engine_consumer.cpp",
+    "tests/shared/golden_vectors.py",
+    "tests/shared/simulator_consumer.cpp",
+    "tools/check_contracts",
+    "tools/contract_probe.cpp",
+    "tools/fuzz_smoke.py",
+    "tools/shared/acquire_native_layout.py",
+    "tools/shared/check_shared.py",
+    "tools/shared/export_fixture_bundle.py",
+    "tools/shared/generate_fixtures.py",
+    "tools/shared/generate_protocol.py",
+    "tools/shared/generate_schemas.py",
+    "tools/shared/record_release.py",
+    "tools/shared/trace_export.cpp",
+    "tools/shared/wire_probe.cpp"
+  ],
+  "commands": [
+    "cmake --preset linux-{debug,release,asan-ubsan,tsan,fuzz}",
+    "cmake --build --preset linux-{debug,release,asan-ubsan,tsan,fuzz}",
+    "python3.12 tools/ctest_emulated.py --preset linux-{debug,release,asan-ubsan} --timeout 900",
+    "python3.12 tools/fuzz_smoke.py --build build/linux-fuzz --seconds 60 --seed 173 --log-prefix task1b-",
+    "TSAN_OPTIONS=verbosity=2 build/linux-tsan/shared-contract-tests --run_test=queue_two_thread_ordered_transfer",
+    "python3.12 tools/format_check.py /opt/atlas/llvm/bin/clang-format",
+    "build/linux-debug/atlas-contract-probe --shared scenarios/shared/bundle.json",
+    "python3.12 tools/shared/export_fixture_bundle.py --bundle scenarios/shared/bundle.json --build build/linux-debug --output evidence/task1b-jsonl",
+    "build/linux-debug/atlas-trace-export evidence/task1b-fixture.atjr evidence/task1b-journal-jsonl",
+    "git diff --check"
+  ]
+}
