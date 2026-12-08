@@ -40,7 +40,7 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.4 With the v2 catalog: a butterfly against two calendars keeps exact private leg prices and publishes three strategy prints, and a coarse-tick SP improves the source spread when its outright rounds outward
 - [x] §9.6 FX endpoint 4 with the v2 catalog: FX futures and their calendars (policy K)
 - [x] §9.6 `RFQ` on the gateway and as a scenario event, answered with `RFQAcknowledgement`; `CreateUDS` resolves a recognized option shape over existing options to its listed definition, gives equivalent requests the first one's definition ID and starts the automatic RFQ in an OPEN group. Futures legs, nested legs and unlisted shapes are refused
-- [ ] §9.6 `CreateUDS` for shapes the catalog does not list: needs a shared-contract decision first. Orders, accounts, publishers and `wire::validate_order` resolve instruments in the hashed, immutable catalog that clients bind at `Connect`; a definition compiled at run time lives outside that hash
+- [ ] §9.6 `CreateUDS` for shapes the catalog does not list: outstanding requirement, deferred past the current milestone, which supports listed shapes only. It needs a shared-contract decision first. Orders, accounts, publishers and `wire::validate_order` resolve instruments in the hashed, immutable catalog that clients bind at `Connect`; a definition compiled at run time lives outside that hash
 - [x] §9.7 Shared `ALMD` market data: definitions, status, trades and best-10 explicit depth and catalog-permitted implied depth per complete event, 1,200-byte datagrams, A/B UDP with per-path delay/jitter/loss; `ALRC` request/response snapshots cut at the last published event and valid under the shared schema
 - [x] §9.7 CME MDP 3.0 packets, schema 1 version 13 (`CmePublisher`): security status 30, book 46, trade summary 48, snapshot 52, future and spread definitions 54 and 56 with `MatchAlgorithm`, rebuilt from the LAB packets of the same events. Byte layout in `cme-mdp3-v13.json`, derived from CME's schema by `tools/cme_layout.py`; `tools/test_cme_sbe.py` decodes the packets with it and rebuilds every book
 - [x] §9.7 CME packets on live A/B UDP sockets with the v2 publisher bundle (`scenarios/catalog-contract-v2/publisher`): incremental, definition and snapshot streams, per-path faults, native-cut `ALRC` recovery and journal replay (`marketlab-native-live`)
@@ -52,7 +52,7 @@ Independent process. The engine sees it only through network protocols; it never
 - [x] §9.9 WebSocket stream and REST snapshot rebuilt only from published packets; PRECISE (every event with its cut) and CONFLATED (merged per interval, no identities) profiles, seeded delay and jitter; LAB JSON, because the shared contracts define no WS/REST payload
 - [x] §9.10 Fault script (simulator format until the shared contracts admit events), run sealing with drained reports, shared-schema `RunResult` (`--result`) with artifact hashes and final cuts, restricted truth file (`--truth`)
 - [x] §9.10 Readiness as the shared `Health` record (`GET /health/ready`); scripted trade busts and price corrections; duplicated reports
-- [ ] §9.10 Capture failure (the collector's); automatic DAY session end; account snapshots above 1 MiB (about 1,000 orders)
+- [ ] §9.10 Capture failure (the collector's); automatic DAY session end; account snapshots above the 32 MiB ALRC aggregate (v2 runs: the admitted recovery bytes)
 
 Week 1 gate (§12.2): event kernel, gateway protocol, direct matcher.
 
