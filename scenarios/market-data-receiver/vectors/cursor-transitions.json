@@ -1,0 +1,105 @@
+{
+  "schema_version": "atlas-md-receiver-vectors/1",
+  "description": "Independently authored expected cursor transitions for the specification's concrete vectors. Processing cursors, receipt evidence and state coverage are separate fields: installing a snapshot or rebasing an auxiliary segment never fills a missing receipt interval, advances the received prefix or creates a physical observation.",
+  "vectors": [
+    {
+      "id": "CT-01",
+      "name": "midstream definition start",
+      "input": {"stream": 201, "first_verified_sequence": 400, "required_instruments": ["A", "B", "C"], "packet_400_reports": ["B", "C"], "packet_401_reports": ["A", "B", "C"]},
+      "expected": {
+        "processing_next_after_400": 400,
+        "unknown_receipt_prefix": [1, 399],
+        "received_prefix": 0,
+        "loop_state_after_400": "SEEK_LOOP_START",
+        "packet_400_loop_accepted": false,
+        "packet_401_loop_accepted": true,
+        "reason": "A candidate loop starts only at the first required instrument in serialized InstrumentId order with a matching nonnull TotNumReports; a suffix of a loop is never usable."
+      }
+    },
+    {
+      "id": "CT-02",
+      "name": "midstream snapshot start seeds a receipt segment only",
+      "input": {"stream": 301, "first_verified_sequence": 900},
+      "expected": {
+        "processing_next": 900,
+        "unknown_receipt_prefix": [1, 899],
+        "received_prefix": 0,
+        "incremental_event_ordinal_anchored": false,
+        "reason": "Snapshot delivery has its own continuous sequence domain and cannot anchor an incremental event ordinal."
+      }
+    },
+    {
+      "id": "CT-03",
+      "name": "midstream incremental start with an ALRC baseline",
+      "input": {"stream": 101, "first_verified_sequence": 800, "startup_policy": "MIDSTREAM_SNAPSHOT", "alrc_cut": {"packet_sequence": 802, "message_ordinal": 0, "event_ordinal": 70}, "cut_packet_message_count": 1, "baselines": {"A": 5, "B": 0, "C": 2}, "successor_packet": 803, "successor_event_ordinal": 71, "successor_reports": {"A": 6}},
+      "expected": {
+        "state_anchored_before_recovery": false,
+        "processing_next_after_install": 803,
+        "next_event_ordinal_after_install": 71,
+        "report_baselines_after_install": {"A": 5, "B": 0, "C": 2},
+        "a_report_applied_once": 6,
+        "received_prefix": 0,
+        "reason": "Coverage permits the processing jump over the missing prefix 1..802 while receipt continuity stays broken; k = message_ordinal + 1 means the cut packet is fully covered."
+      }
+    },
+    {
+      "id": "CT-04",
+      "name": "auxiliary definition hole then a new complete loop",
+      "input": {"stream": 201, "received": [1, 11], "lost": 12, "buffered_partial_loop": [13, 20], "new_complete_loop": [21, 30], "repair_deadline_ns": 2000000},
+      "expected": {
+        "processing_next_after_rebase": 13,
+        "processing_generation_increment": 1,
+        "abandoned_interval": [12, 12],
+        "loop_state_after_rebase": "SEEK_LOOP_START",
+        "accepted_loop": [21, 30],
+        "processing_next_after_accept": 31,
+        "received_prefix": 11,
+        "permanent_hole": 12,
+        "late_12_classification": "AUX_DISCARDED_LATE",
+        "freshness_deadline_changed": false,
+        "reason": "Rebase abandons the blocking cursor without extending the freshness deadline or refreshing readiness; a late packet below the abandoned floor cannot contaminate the accepted loop."
+      }
+    },
+    {
+      "id": "CT-05",
+      "name": "auxiliary snapshot hole then a new complete loop",
+      "input": {"stream": 301, "first_loop": [1, 2], "received": [1, 3], "lost_second_loop_tail": 4, "new_complete_loop": [5, 6]},
+      "expected": {
+        "processing_next_after_accept": 7,
+        "received_prefix": 3,
+        "permanent_hole": 4,
+        "frozen_loop_key_changed": true,
+        "reason": "A key change before completion discards the candidate; partial loops are never concatenated to reach the report count."
+      }
+    },
+    {
+      "id": "CT-06",
+      "name": "snapshot covers an incremental loss and live processing continues",
+      "input": {"received_prefix": 10, "installed_cut": {"packet_sequence": 10, "message_ordinal": 0, "event_ordinal": 7}, "a_report_at_installed_cut": 20, "missing_packet": 11, "buffered": [12, 13], "snapshot_cut": {"packet_sequence": 12, "message_ordinal": 1, "event_ordinal": 9}, "cut_packet_message_count": 2, "snapshot_a_report": 22, "packet_13_event_ordinal": 10, "packet_13_a_report": 23, "packet_14_event_ordinal": 11, "packet_14_a_report": 24},
+      "expected": {
+        "discarded_semantic_packets": [12],
+        "processing_next_after_install": 13,
+        "next_event_ordinal_after_install": 10,
+        "commits_after_install": [{"packet_sequence": 13, "event_ordinal": 10, "a_report": 23}, {"packet_sequence": 14, "event_ordinal": 11, "a_report": 24}],
+        "received_prefix": 10,
+        "state_cut_packet": 14,
+        "delayed_packet_11_classification": "COVERED_LATE_UNVERIFIABLE",
+        "delayed_packet_11_adds_trade": false,
+        "reason": "A delayed uncached covered packet is a first actual receipt with unavailable historical byte comparison and no market effect; it never becomes a second trade."
+      }
+    },
+    {
+      "id": "CT-07",
+      "name": "interior cut requires the retained cut packet",
+      "input": {"snapshot_cut": {"packet_sequence": 10, "message_ordinal": 1, "event_ordinal": 7}, "cut_packet_message_count": 3, "a_baseline": 20, "packet_10_ordinal_2_event": 8, "packet_10_ordinal_2_report": 21, "event_8_completed_in_packet": 11},
+      "expected": {
+        "discarded_message_ordinals": [0, 1],
+        "cut_packet_suffix_next": 2,
+        "applied_message_ordinals": [2],
+        "processing_next_after_suffix": 11,
+        "install_blocked_when_packet_10_absent": true,
+        "reason": "A missing interior-cut packet cannot be skipped: installation waits or fails within bounds."
+      }
+    }
+  ]
+}

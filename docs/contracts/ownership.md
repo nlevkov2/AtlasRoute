@@ -25,3 +25,31 @@ Paths are bundle relative with no dot/traversal components, unapproved absolute 
 ## Future barriers (metadata only)
 
 Static economics/holdings/scenario changes require stop, reconciliation and a new run/config fence with fresh hashes. Additive recognized option UDS requires an affected-component pause, validated capacity, public definition commit, atomic catalog/recipe installation, affected-job invalidation and only then tradability. Existing instrument IDs survive additive catalog epochs. Dynamic eligibility/state changes use ordered events and immediately invalidate affected candidates. Session/channel resets create explicit new epochs and synchronization; reconnect reuse is permitted only for the exact same accepted-order/sequence domain, with a fresh connection incarnation. No reducer for these future transitions is implemented by Task 1A.
+
+## Market-data receiver boundary (spec §10)
+
+The market-data receiver in `market_data/` is an engine-workstream component. It depends
+on `atlas::config`, `atlas::trace`, `atlas::queues` and Boost.Asio. It links no simulator
+target and includes no simulator header, so its engine receiver state is independent of
+the simulator's matching state; the real-socket test runs both binaries as separate
+processes and never shows simulator truth to the receiver.
+
+Native decoder capability is now implemented and tested rather than DECLARED, but
+deployment capability remains a configuration fact: a binding that does not record a
+tested-decoder capability for the executing binary reports `DECODER_CAPABILITY_UNTESTED`
+and the component is not receiver-ready. Matcher capability is unchanged by this work.
+
+The receiver introduces three owned contracts and one correction, all of which are
+proposals here and require the reviews listed below. **No approval has occurred.**
+
+| Change | Owner who must review | Status |
+| --- | --- | --- |
+| `atlas-contracts/3.0.0` tag; `atlas-native-market-snapshot/2` aggregate identity; `NATIVE_RECOVERY_SCHEMA` artifact role; the v3 shared and foundation schemas | Shared-contract owner | Proposed |
+| Publisher V2 recovery mode; the `recovery_mode` and `recovery_schema_sha256` native binding fields | Simulator owner | Proposed |
+| ATJR file version 2, file kind 3, record tags 11–13, payload identities 7–9, the `receiver_events` sidecar, `atlas-md-receiver/1` | API and data owners | Proposed |
+| Receiver capability evidence leaving the `IMPLEMENTED` state | Acceptance evidence from a recorded acceptance run | Not performed |
+
+Until the first two clear, the committed source binds native recovery mode V1, so
+full-channel ALRC installation stays blocked and the receiver reports
+`RECOVERY_LEGACY_MODE_V1`. Full engine trading is never promoted by this component: the
+runner reports `"engine_trading_ready": false` on every path, including a clean run.

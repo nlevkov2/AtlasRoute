@@ -4,10 +4,22 @@
 // capability. LAB wire identities and primary instrument channel IDs stay intact.
 #pragma once
 #include <atlas/core/config.hpp>
+#include <optional>
 
 namespace atlas::contracts {
 enum class FeedKind { incremental, definition, snapshot };
 enum class ConsumerRole { simulator_publisher, engine_trading };
+// Native ALRC recovery aggregate mode. V1 is the released legacy output, whose
+// instrument cuts copy a native RptSeq into a positive-counter field and therefore
+// cannot represent a never-updated instrument. V2 is the versioned correction: the
+// aggregate names report baselines explicitly and admits zero as NEVER_UPDATED. The
+// ALRC carrier wire version and the SBE schema are unchanged by either mode.
+enum class NativeRecoveryMode : std::uint8_t {
+  lab_alrc_native_cut_v1 = 1,
+  lab_alrc_native_cut_v2 = 2
+};
+// Return the exact serialized spelling of a recovery mode.
+const char *native_recovery_mode_name(NativeRecoveryMode mode) noexcept;
 struct NativeBinding {
   ChannelId incremental, definition, snapshot, source;
   std::string layout_id;
@@ -16,6 +28,13 @@ struct NativeBinding {
   EndpointBinding definition_a, definition_b, snapshot_a, snapshot_b;
   std::uint64_t definition_interval_ns{}, snapshot_interval_ns{};
   std::uint32_t max_datagram_bytes = 1420;
+  // Owned recovery-mode binding. Legacy tag-one and tag-two loader branches supply
+  // mode V1 and no schema hash; a tag-three binding selects the mode explicitly.
+  NativeRecoveryMode recovery_mode = NativeRecoveryMode::lab_alrc_native_cut_v1;
+  // Exact SHA-256 of the native recovery aggregate schema. Required exactly for mode
+  // V2 and absent for mode V1, so a legacy binding cannot carry a schema hash and a
+  // V2 binding cannot omit one.
+  std::optional<ContentHash> recovery_schema_hash;
 };
 struct ResolvedChannelStream {
   ChannelId channel_id;

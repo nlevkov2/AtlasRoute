@@ -1,0 +1,1057 @@
+// Boost.Asio UDP reception, ALRC TCP framing and bounded ingress publication.
+//
+// Purpose and responsibilities
+//   Implement `NativeReceiverIo`. One reactor thread owns every socket, buffer and
+//   receive ordinal; it copies admitted bytes into owned pool slots and publishes
+//   fixed-size descriptors on SPSC lanes.
+//
+// Role in the architecture
+//   The only socket owner in the receiver. It never decodes a template, resolves a
+//   definition or mutates a book, so a change in arbitration or book policy cannot
+//   require a transport change.
+//
+// Ownership and assumptions
+//   * Each receive uses a sentinel-sized buffer, one byte beyond the native envelope,
+//     so an oversized datagram is observed rather than trimmed. A truncation or
+//     excess indication marks the observation incomplete and the retained prefix stays
+//     evidence only.
+//   * Bytes are copied into a pool slot and ownership is transferred to the core before
+//     the descriptor is published, so the reactor can rearm its buffer immediately and
+//     no span outlives its owner.
+//   * On a full lane or pool the observation is counted and the loss latch is advanced
+//     under its own mutex. The latch is the core's authority, so a lost fault descriptor
+//     cannot hide the loss.
+//   * Every completion handler checks the socket generation and the stop flag first, so
+//     a callback from a closed socket cannot affect a new domain.
+//   * The ALRC exchange is reactor-owned and fully asynchronous: connect, write and every
+//     read are Asio operations on the same context as the UDP receives, so a stalled
+//     peer never delays market reception. One fixed transport deadline per attempt,
+//     armed before the connect and never extended by progress, closes the connection;
+//     the pending operation then completes with the exact bytes it had and is published
+//     as SEND_FAILED or READ_FAILED with reason TRANSPORT_DEADLINE. Handlers carry the
+//     connection incarnation, so an operation of a superseded attempt is ignored.
+//   * Only the reactor thread mutates sockets, generations and recovery buffers.
+//     `request_stop` from another thread posts the shutdown to the reactor and waits,
+//     bounded, for its acknowledgement; without a running reactor the caller is the
+//     sole owner and shuts down inline.
+#include <algorithm>
+#include <atlas/market_data/io.hpp>
+#include <atlas/queues/pool.hpp>
+#include <atlas/queues/spsc.hpp>
+#include <boost/asio.hpp>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <utility>
+
+namespace atlas::market_data {
+namespace {
+
+// Ingress slot width. The native envelope plus its detection sentinel rounded up to
+// the pool's slot size, which keeps the worst-case budget arithmetic simple.
+constexpr std::size_t kSlotBytes = 1536;
+// Ingress lane depth. The lane is fixed topology rather than a tunable, so the
+// descriptor type's static assertion below is a real bound on the transfer.
+constexpr std::size_t kMarketLaneCapacity = 4096;
+// A separate bounded recovery-control lane, independent of private cancel and status
+// capacity, so recovery control can never starve them.
+constexpr std::size_t kControlLaneCapacity = 256;
+// Recovery frames are admitted up to the ALRC carrier's maximum frame size.
+constexpr std::size_t kRecoverySlotBytes = 65536;
+// Two simultaneous recovery candidates per owner plus their in-flight frames.
+constexpr std::size_t kRecoverySlots = 8;
+// How long `request_stop` waits for the reactor to acknowledge shutdown. The reactor's
+// loop never blocks (every socket operation is asynchronous and its wait is bounded by
+// `run_for`), so this is a safety bound reported as a fault, not an expected wait.
+constexpr std::chrono::milliseconds kShutdownAcknowledgement{2000};
+// How many times the reactor retries a contended pool acquisition before it reports a
+// dropped observation. The pool uses try_lock, so a failure under contention means the
+// core momentarily held the lock rather than that the pool is exhausted.
+constexpr unsigned kAcquireAttempts = 8;
+// Pool identities. Nonzero and distinct so a handle from one pool cannot alias another.
+constexpr std::uint32_t kIngressPoolId = 1, kRecoveryPoolId = 2, kControlPoolId = 3;
+// Owner tokens for the pool's ownership assertions.
+constexpr std::uint64_t kIoOwner = 1, kCoreOwner = 2;
+
+static_assert(sizeof(IngressDescriptor) <= 256,
+              "ingress descriptors cross an SPSC lane and must stay within its bound");
+static_assert(std::is_trivially_copyable_v<IngressDescriptor>,
+              "ingress descriptors must be trivially copyable to cross an SPSC lane");
+static_assert(sizeof(RecoveryFrameDescriptor) <= 256,
+              "recovery descriptors cross an SPSC lane and must stay within its bound");
+
+// Return the monotonic clock reading the reactor stamps observations with.
+std::int64_t monotonic_now_ns() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// One control request the core asks the reactor to perform.
+struct ControlDescriptor {
+  std::array<std::uint8_t, 16> attempt{};
+  std::array<std::uint8_t, 16> request{};
+  std::uint32_t channel = 0;
+  std::uint64_t channel_epoch = 0;
+  contracts::PoolHandle frame{};
+  std::uint32_t length = 0;
+  // The ALRC endpoint to connect to, resolved by the caller from the owning channel's
+  // registered recovery binding rather than from a payload.
+  std::array<char, 46> peer_address{};
+  std::uint16_t peer_port = 0;
+};
+static_assert(sizeof(ControlDescriptor) <= 256,
+              "control descriptors cross an SPSC lane and must stay within its bound");
+static_assert(std::is_trivially_copyable_v<ControlDescriptor>,
+              "control descriptors must be trivially copyable to cross an SPSC lane");
+
+} // namespace
+
+// Return the stable spelling used in journals, evidence and tests.
+const char *io_error_name(IoError error) noexcept {
+  switch (error) {
+  case IoError::none:
+    return "NONE";
+  case IoError::bind_failed:
+    return "BIND_FAILED";
+  case IoError::socket_failed:
+    return "SOCKET_FAILED";
+  case IoError::connect_failed:
+    return "CONNECT_FAILED";
+  case IoError::frame_length:
+    return "FRAME_LENGTH";
+  case IoError::ingress_full:
+    return "INGRESS_FULL";
+  case IoError::counter_exhausted:
+    return "COUNTER_EXHAUSTED";
+  case IoError::drain_incomplete:
+    return "DRAIN_INCOMPLETE";
+  case IoError::unbound_flow:
+    return "UNBOUND_FLOW";
+  }
+  return "IO_UNKNOWN";
+}
+
+// All reactor state, kept out of the public header so Boost stays private.
+struct NativeReceiverIo::State {
+  Settings settings;
+  std::vector<DeliveryFlow> flows;
+  std::vector<MulticastFlow> multicast;
+  std::uint64_t id_prefix = 0;
+
+  boost::asio::io_context context;
+  // One socket per flow and path. The generation lets a late callback from a closed
+  // socket be rejected rather than attributed to the new domain.
+  struct Socket {
+    // Create the socket on the reactor's own context; it is opened and bound later.
+    explicit Socket(boost::asio::io_context &io) : handle(io) {}
+    boost::asio::ip::udp::socket handle;
+    boost::asio::ip::udp::endpoint peer;
+    ChannelId channel;
+    ChannelEpoch epoch;
+    std::uint8_t path = 0;
+    std::uint16_t local_port = 0;
+    std::uint64_t generation = 0;
+    // One byte beyond the native envelope, so excess is detected rather than trimmed.
+    std::array<std::uint8_t, kReceiveSentinelBytes> buffer{};
+  };
+  std::vector<std::unique_ptr<Socket>> sockets;
+
+  // ALRC client state. One connection incarnation at a time per owner.
+  boost::asio::ip::tcp::socket recovery{context};
+  // The attempt's fixed transport deadline, armed before the connect.
+  boost::asio::steady_timer recovery_deadline{context};
+  // Set when the deadline closed the connection, so the aborted operation reports the
+  // deadline rather than an ordinary cancellation.
+  bool recovery_deadline_hit = false;
+  // The request bytes stay owned here until the asynchronous write completes.
+  std::vector<std::uint8_t> recovery_request_frame;
+  std::array<std::uint8_t, 8192> recovery_chunk{};
+  std::uint64_t incarnation = 0;
+  std::vector<std::uint8_t> recovery_buffer;
+  std::uint64_t recovery_stream_offset = 0;
+  std::array<std::uint8_t, 16> recovery_attempt{}, recovery_request{};
+  std::uint32_t recovery_channel = 0;
+  std::uint64_t recovery_epoch = 0;
+  // The exact partial frame retained at close, so a truncated tail stays evidence.
+  std::vector<std::uint8_t> recovery_partial;
+  // The current connection's endpoints, copied into every recovery descriptor.
+  std::uint16_t recovery_local_port = 0, recovery_peer_port = 0;
+  std::array<std::uint8_t, 4> recovery_local_ipv4{};
+
+  queues::OwnedPool<kMarketLaneCapacity, kSlotBytes> ingress_pool{kIngressPoolId};
+  queues::OwnedPool<kRecoverySlots, kRecoverySlotBytes> recovery_pool{kRecoveryPoolId};
+  queues::OwnedPool<kRecoverySlots, kRecoverySlotBytes> control_pool{kControlPoolId};
+  queues::SpscQueue<IngressDescriptor, kMarketLaneCapacity> market_lane;
+  queues::SpscQueue<RecoveryFrameDescriptor, kControlLaneCapacity> recovery_lane;
+  queues::SpscQueue<ControlDescriptor, kControlLaneCapacity> control_lane;
+  queues::StopLatch stop;
+
+  std::thread reactor;
+  // Set by the reactor once `shutdown` has run; the reactor loop then exits.
+  std::atomic<bool> shut_down{false};
+  std::mutex shutdown_mutex;
+  std::condition_variable shutdown_acknowledged;
+  mutable std::mutex bookkeeping;
+  IngressLatch latch;
+  std::vector<IoFault> faults;
+  std::uint64_t receive_ordinal = 0;
+  std::uint64_t id_counter = 0;
+  std::uint64_t received = 0, dropped = 0;
+  std::uint64_t queue_high_water = 0, pool_high_water = 0;
+  std::uint64_t outstanding_handles = 0;
+
+  // Record one fault for evidence without clearing anything the core may still need.
+  void record(IoFault fault) {
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    faults.push_back(std::move(fault));
+  }
+
+  // Advance the monotone ingress-loss latch atomically with its counters.
+  //
+  // The latch is the core's authority: it sees the loss even when no fault descriptor
+  // could be enqueued. An unknown scope fences every selected native group.
+  void latch_loss(std::optional<ChannelId> channel, std::string reason,
+                  std::optional<std::uint32_t> header) {
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    ++dropped;
+    // Counter exhaustion requests a stop rather than wrapping a loss generation.
+    if (latch.generation == UINT64_MAX) {
+      stop.request();
+      faults.push_back({IoError::counter_exhausted, "ingress loss generation exhausted", channel,
+                        latch.generation});
+      return;
+    }
+    ++latch.generation;
+    // The loss is observed now, on the reactor's own clock, so the latch carries a real
+    // observation time rather than a zero one.
+    latch.observed_at_ns = monotonic_now_ns();
+    if (!channel)
+      latch.all_selected = true;
+    else if (latch.channel && *latch.channel != *channel)
+      // Two different streams have now lost observations, so the scope is no longer a
+      // single stream and the conservative outcome is to fence all selected groups.
+      latch.all_selected = true;
+    latch.channel = channel;
+    ++latch.lost_observations;
+    latch.receive_ordinal = receive_ordinal;
+    if (header && (!latch.highest_header_observed || *header > *latch.highest_header_observed))
+      latch.highest_header_observed = header;
+    latch.reason = std::move(reason);
+    faults.push_back({IoError::ingress_full, latch.reason, channel, latch.generation});
+  }
+
+  // Generate the next run-local identity bytes from the reactor's assigned prefix.
+  std::optional<std::array<std::uint8_t, 16>> next_id() {
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    if (id_counter == UINT64_MAX) {
+      stop.request();
+      return std::nullopt;
+    }
+    ++id_counter;
+    std::array<std::uint8_t, 16> bytes{};
+    for (unsigned i = 0; i < 8; ++i) {
+      bytes[i] = static_cast<std::uint8_t>(id_prefix >> (8 * i));
+      bytes[i + 8] = static_cast<std::uint8_t>(id_counter >> (8 * i));
+    }
+    return bytes;
+  }
+
+  // Return whether a peer address is on the admitted allowlist.
+  //
+  // Peer identity is never inferred from an SBE payload, and a private-network address
+  // must be declared explicitly in the receiver configuration.
+  bool admitted_peer(const boost::asio::ip::address &address) const {
+    const auto text = address.to_string();
+    for (const auto &allowed : settings.peer_addresses)
+      if (allowed == text)
+        return true;
+    return false;
+  }
+
+  // Arm one socket's next receive.
+  void arm(Socket &socket) {
+    if (stop.requested())
+      return;
+    const auto generation = socket.generation;
+    socket.handle.async_receive_from(
+        boost::asio::buffer(socket.buffer), socket.peer,
+        [this, &socket, generation](const boost::system::error_code &error, std::size_t length) {
+          // A callback carrying a stale socket generation belongs to a closed domain and
+          // can never affect the new one.
+          if (generation != socket.generation)
+            return;
+          if (stop.requested())
+            return;
+          if (error) {
+            if (error != boost::asio::error::operation_aborted)
+              record({IoError::socket_failed, error.message(), socket.channel, 0});
+            return;
+          }
+          complete_receive(socket, length);
+          arm(socket);
+        });
+  }
+
+  // Record one completed receive and publish it, or latch the loss.
+  void complete_receive(Socket &socket, std::size_t length) {
+    const auto stamp = monotonic_now_ns();
+    // A datagram from an unlisted peer is not admitted at all; its bytes are not
+    // retained and no canonical identity is generated for it.
+    if (!admitted_peer(socket.peer.address())) {
+      record({IoError::unbound_flow, "datagram from an unlisted peer", socket.channel, 0});
+      return;
+    }
+    // An operating-system truncation indication, or any length beyond the native
+    // envelope, marks the observation incomplete. The retained prefix is evidence and
+    // the decoder will refuse it rather than reading a plausible prefix as a packet.
+    const bool complete = length <= kMaxDatagramBytes;
+    const auto retained = std::min(length, kReceiveSentinelBytes);
+
+    std::optional<std::uint32_t> header;
+    if (retained >= 4) {
+      std::uint32_t value = 0;
+      for (std::size_t i = 0; i < 4; ++i)
+        value |= static_cast<std::uint32_t>(socket.buffer[i]) << (8 * i);
+      if (value != 0)
+        header = value;
+    }
+
+    auto observation = next_id();
+    auto raw_span = next_id();
+    if (!observation || !raw_span) {
+      latch_loss(socket.channel, "receive identity counter exhausted", header);
+      return;
+    }
+    // Copy the admitted bytes into an owned pool slot before the buffer is rearmed, so
+    // no span outlives the reactor's own frame.
+    //
+    // The pool's ownership methods use try_lock, so contention is explicit backpressure
+    // rather than a blocked core. A momentary failure therefore means the core held the
+    // lock, not that the pool is exhausted, and the reactor yields and retries a bounded
+    // number of times before reporting a genuinely dropped observation. The core is
+    // never the thread that waits.
+    std::optional<contracts::PoolHandle> slot;
+    for (unsigned attempt = 0; attempt < kAcquireAttempts && !slot; ++attempt) {
+      slot = ingress_pool.acquire(kIoOwner,
+                                  std::span<const std::uint8_t>(socket.buffer.data(), retained));
+      if (!slot && attempt + 1 < kAcquireAttempts)
+        std::this_thread::yield();
+    }
+    if (!slot) {
+      latch_loss(socket.channel, "ingress pool full", header);
+      return;
+    }
+    // Transfer ownership to the core before publishing; the reactor's handle is stale
+    // from this point on.
+    auto transferred = ingress_pool.transfer(*slot, kCoreOwner);
+    if (!transferred) {
+      ingress_pool.release(*slot);
+      latch_loss(socket.channel, "ingress ownership transfer refused", header);
+      return;
+    }
+
+    IngressDescriptor descriptor;
+    descriptor.observation = *observation;
+    descriptor.raw_span = *raw_span;
+    {
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      if (receive_ordinal == UINT64_MAX) {
+        stop.request();
+        faults.push_back(
+            {IoError::counter_exhausted, "receive ordinal exhausted", socket.channel, 0});
+        return;
+      }
+      descriptor.receive_ordinal = ++receive_ordinal;
+    }
+    descriptor.channel = socket.channel.value();
+    descriptor.channel_epoch = socket.epoch.value();
+    descriptor.path = socket.path;
+    descriptor.socket_generation = socket.generation;
+    descriptor.payload = *transferred;
+    descriptor.length = static_cast<std::uint32_t>(retained);
+    descriptor.complete = complete;
+    descriptor.peer_port = socket.peer.port();
+    descriptor.local_port = socket.local_port;
+    {
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      descriptor.ingress_loss_generation = latch.generation;
+    }
+    // Socket completion is the observed application datagram-available time. UDP has no
+    // observed wire first-bit time, so both stamps share it and the exporter labels the
+    // method rather than calling it NIC ingress.
+    descriptor.first_byte_ns = stamp;
+    descriptor.final_byte_ns = stamp;
+
+    // Account for the handle before publishing it. The core can dequeue and release the
+    // descriptor the instant it becomes visible, so incrementing afterwards would race
+    // with that release and leave the counter permanently one too high.
+    {
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      ++outstanding_handles;
+      pool_high_water = std::max(pool_high_water, outstanding_handles);
+    }
+    if (!market_lane.try_push(descriptor)) {
+      // The lane is full: release the slot the core will never receive, undo the
+      // accounting, then latch the dropped observation.
+      ingress_pool.release(*transferred);
+      {
+        std::lock_guard<std::mutex> lock(bookkeeping);
+        if (outstanding_handles != 0)
+          --outstanding_handles;
+      }
+      latch_loss(socket.channel, "ingress market lane full", header);
+      return;
+    }
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    ++received;
+    const auto depth = kMarketLaneCapacity - market_lane.write_available();
+    queue_high_water = std::max<std::uint64_t>(queue_high_water, depth);
+  }
+
+  // Start one recovery-control request: open, bind and begin the asynchronous connect.
+  //
+  // Nothing here waits on the peer. The fixed transport deadline is armed first, so a
+  // connect, write or read that never completes is closed at the deadline.
+  void service_control(const ControlDescriptor &control) {
+    std::vector<std::uint8_t> frame(control.length);
+    const bool readable = control_pool.read(control.frame, frame);
+    control_pool.release(control.frame);
+    if (stop.requested())
+      return;
+    if (!readable) {
+      record(
+          {IoError::unbound_flow, "control frame slot unreadable", ChannelId(control.channel), 0});
+      return;
+    }
+    boost::system::error_code error;
+    // A new connection is a new incarnation, so a late reply from a previous one is an
+    // observation only and cannot mix into the current attempt. Raising the incarnation
+    // before the close makes the old connection's aborted handlers stale.
+    ++incarnation;
+    recovery_deadline.cancel();
+    recovery_deadline_hit = false;
+    if (recovery.is_open())
+      recovery.close(error);
+    recovery_buffer.clear();
+    recovery_partial.clear();
+    recovery_stream_offset = 0;
+    recovery_request_frame = std::move(frame);
+    recovery_attempt = control.attempt;
+    recovery_request = control.request;
+    recovery_channel = control.channel;
+    recovery_epoch = control.channel_epoch;
+    // The address is a fixed-width NUL-padded field in the trivially copyable
+    // descriptor, so its logical length is the prefix before the first NUL.
+    const auto *begin = control.peer_address.data();
+    const auto *end = std::find(begin, begin + control.peer_address.size(), '\0');
+    const std::string address(begin, end);
+    recovery_peer_port = control.peer_port;
+    recovery_local_port = 0;
+    recovery_local_ipv4 = {};
+    const boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::make_address(address, error),
+                                                  control.peer_port);
+    if (error) {
+      record({IoError::connect_failed, error.message(), ChannelId(control.channel), 0});
+      publish_transport(kTransportSendFailed, kTransportReasonAddress, {}, 0, 0, false);
+      return;
+    }
+    recovery.open(endpoint.protocol(), error);
+    // Binding an ephemeral local port before connecting makes the local endpoint known
+    // even when the connection fails, so the journal's ConnectionRef never needs an
+    // invented port.
+    if (!error)
+      recovery.bind(boost::asio::ip::tcp::endpoint(endpoint.protocol(), 0), error);
+    if (!error)
+      note_local_endpoint();
+    if (error) {
+      record({IoError::connect_failed, error.message(), ChannelId(control.channel), 0});
+      publish_transport(kTransportSendFailed, kTransportReasonConnectFailed, {}, 0, 0, false);
+      close_recovery();
+      return;
+    }
+    const auto current = incarnation;
+    recovery_deadline.expires_after(std::chrono::nanoseconds(
+        static_cast<std::int64_t>(settings.recovery_transport_deadline_ns)));
+    recovery_deadline.async_wait([this, current](const boost::system::error_code &waited) {
+      // A canceled wait (a newer attempt, completion or shutdown) does nothing.
+      if (waited || current != incarnation || shutting_down() || !recovery.is_open())
+        return;
+      recovery_deadline_hit = true;
+      boost::system::error_code ignored;
+      recovery.cancel(ignored);
+      recovery.close(ignored);
+    });
+    recovery.async_connect(endpoint, [this, current](const boost::system::error_code &connected) {
+      if (current != incarnation || shutting_down())
+        return;
+      if (connected) {
+        record({IoError::connect_failed,
+                recovery_deadline_hit ? "ALRC connect missed the transport deadline"
+                                      : connected.message(),
+                ChannelId(recovery_channel), 0});
+        // No byte of the request left this host, so this is a failed send with no span.
+        publish_transport(kTransportSendFailed,
+                          recovery_deadline_hit ? kTransportReasonDeadline
+                                                : kTransportReasonConnectFailed,
+                          {}, 0, 0, false);
+        close_recovery();
+        return;
+      }
+      note_local_endpoint();
+      publish_transport(kTransportConnected, kTransportReasonNone, {}, 0, 0, false);
+      send_request(current);
+    });
+  }
+
+  // Write the whole request asynchronously, then start reading replies.
+  void send_request(std::uint64_t current) {
+    boost::asio::async_write(
+        recovery, boost::asio::buffer(recovery_request_frame),
+        [this, current](const boost::system::error_code &error, std::size_t written) {
+          if (current != incarnation || shutting_down())
+            return;
+          if (error) {
+            // A partial send is not successful submission. The bytes that did leave are
+            // kept with their exact TX range, and the attempt fails rather than waiting
+            // out its deadline.
+            record(
+                {IoError::connect_failed,
+                 "ALRC request send failed: " +
+                     (recovery_deadline_hit ? std::string("transport deadline") : error.message()),
+                 ChannelId(recovery_channel), 0});
+            publish_transport(kTransportSendFailed,
+                              recovery_deadline_hit ? kTransportReasonDeadline
+                                                    : kTransportReasonWriteFailed,
+                              std::span<const std::uint8_t>(recovery_request_frame.data(), written),
+                              0, written, written != 0);
+            close_recovery();
+            return;
+          }
+          publish_transport(kTransportSendComplete, kTransportReasonNone, recovery_request_frame, 0,
+                            recovery_request_frame.size(), true);
+          read_recovery(current);
+        });
+  }
+
+  // Arm one asynchronous read of ALRC reply bytes and frame whatever arrives.
+  //
+  // Framing uses the carrier's own declared total length at byte four, and every split
+  // and concatenated arrival is handled identically because the buffer is append only.
+  // Reading continues for as long as the connection is open; the attempt's fixed
+  // transport deadline, not a quiet budget, ends an idle connection.
+  void read_recovery(std::uint64_t current) {
+    recovery.async_read_some(
+        boost::asio::buffer(recovery_chunk),
+        [this, current](const boost::system::error_code &error, std::size_t read) {
+          if (current != incarnation || shutting_down())
+            return;
+          if (error) {
+            // An aborted read belongs to a connection this reactor closed itself (for a
+            // newer attempt, or after a frame-length failure); only the deadline's own
+            // close is reported, as the deadline.
+            if (error == boost::asio::error::operation_aborted && !recovery_deadline_hit)
+              return;
+            // EOF, a read error and the deadline all end this connection. Whatever
+            // partial frame is buffered is retained with its exact RX range; it is never
+            // completed by synthesis and never presented as a frame.
+            const bool eof = error == boost::asio::error::eof && !recovery_deadline_hit;
+            if (!eof)
+              record({IoError::connect_failed,
+                      recovery_deadline_hit ? std::string("ALRC read missed the transport deadline")
+                                            : "ALRC read failed: " + error.message(),
+                      ChannelId(recovery_channel), 0});
+            publish_transport(eof ? kTransportClosed : kTransportReadFailed,
+                              eof                     ? kTransportReasonEof
+                              : recovery_deadline_hit ? kTransportReasonDeadline
+                                                      : kTransportReasonReadError,
+                              recovery_buffer, recovery_stream_offset,
+                              recovery_stream_offset + recovery_buffer.size(),
+                              !recovery_buffer.empty());
+            recovery_partial = recovery_buffer;
+            close_recovery();
+            return;
+          }
+          recovery_buffer.insert(recovery_buffer.end(), recovery_chunk.begin(),
+                                 recovery_chunk.begin() + static_cast<long>(read));
+          while (recovery_buffer.size() >= 12) {
+            // Total length lives at byte four of the unchanged ALRC v1 carrier.
+            std::uint32_t total = 0;
+            for (std::size_t i = 0; i < 4; ++i)
+              total |= static_cast<std::uint32_t>(recovery_buffer[4 + i]) << (8 * i);
+            // An invalid declared length closes the connection with an explicit failure
+            // before anything is allocated for it.
+            if (total < 56 || total > kRecoverySlotBytes) {
+              record({IoError::frame_length, "ALRC declared length outside the carrier envelope",
+                      ChannelId(recovery_channel), 0});
+              const auto kept = std::min<std::size_t>(recovery_buffer.size(), kRecoverySlotBytes);
+              publish_transport(kTransportReadFailed, kTransportReasonFrameLength,
+                                std::span<const std::uint8_t>(recovery_buffer.data(), kept),
+                                recovery_stream_offset, recovery_stream_offset + kept, true);
+              recovery_buffer.clear();
+              close_recovery();
+              return;
+            }
+            if (recovery_buffer.size() < total)
+              break;
+            publish_recovery_frame(total);
+            recovery_buffer.erase(recovery_buffer.begin(),
+                                  recovery_buffer.begin() + static_cast<long>(total));
+          }
+          // Whatever remains is an exact partial frame: retained as evidence and never
+          // completed by synthesis.
+          recovery_partial = recovery_buffer;
+          read_recovery(current);
+        });
+  }
+
+  // End the current connection: cancel its deadline and close the socket.
+  void close_recovery() {
+    recovery_deadline.cancel();
+    boost::system::error_code ignored;
+    if (recovery.is_open())
+      recovery.close(ignored);
+  }
+
+  // Return whether shutdown has begun, after which no handler publishes anything.
+  bool shutting_down() const noexcept { return shut_down.load(std::memory_order_acquire); }
+
+  // Shut the reactor's resources down. Runs on the reactor thread (posted by
+  // `request_stop`), or inline when no reactor thread exists.
+  //
+  // Old sockets are closed and their generations invalidated so a delayed callback
+  // cannot affect a new domain. Draining a socket alone is never proof that old network
+  // packets are gone, which is why an epoch transition also needs disjoint tuples. The
+  // ALRC connection's exact partial frame is recorded before its close.
+  void shutdown() {
+    if (shut_down.load(std::memory_order_acquire))
+      return;
+    boost::system::error_code error;
+    for (auto &socket : sockets) {
+      socket->handle.cancel(error);
+      socket->handle.close(error);
+      socket->generation = 0;
+    }
+    recovery_deadline.cancel();
+    if (recovery.is_open()) {
+      recovery_partial = recovery_buffer;
+      recovery.cancel(error);
+      recovery.close(error);
+    }
+    {
+      std::lock_guard<std::mutex> lock(shutdown_mutex);
+      shut_down.store(true, std::memory_order_release);
+    }
+    shutdown_acknowledged.notify_all();
+  }
+
+  // Remember the connection's bound local endpoint for every descriptor that follows.
+  void note_local_endpoint() {
+    boost::system::error_code error;
+    const auto local = recovery.local_endpoint(error);
+    if (error)
+      return;
+    recovery_local_port = local.port();
+    if (local.address().is_v4())
+      recovery_local_ipv4 = local.address().to_v4().to_bytes();
+  }
+
+  // Publish one recovery transport outcome to the core on the recovery lane.
+  //
+  // Frames and transport outcomes share the lane, so the core sees them in exactly the
+  // order the reactor observed them: a close can never overtake the frames before it.
+  void publish_transport(std::uint8_t event, std::uint8_t reason,
+                         std::span<const std::uint8_t> bytes, std::uint64_t begin,
+                         std::uint64_t end, bool has_span) {
+    RecoveryFrameDescriptor descriptor;
+    descriptor.attempt = recovery_attempt;
+    descriptor.request = recovery_request;
+    descriptor.channel = recovery_channel;
+    descriptor.channel_epoch = recovery_epoch;
+    descriptor.incarnation = incarnation;
+    descriptor.transport_event = event;
+    descriptor.transport_reason = reason;
+    descriptor.local_port = recovery_local_port;
+    descriptor.peer_port = recovery_peer_port;
+    descriptor.local_ipv4 = recovery_local_ipv4;
+    descriptor.first_byte_ns = descriptor.final_byte_ns = monotonic_now_ns();
+    if (has_span && !bytes.empty()) {
+      auto slot = recovery_pool.acquire(kIoOwner, bytes);
+      auto transferred = slot ? recovery_pool.transfer(*slot, kCoreOwner) : std::nullopt;
+      if (!transferred) {
+        if (slot)
+          recovery_pool.release(*slot);
+        // Without its bytes the outcome is still reported, honestly without a range.
+        record({IoError::ingress_full, "recovery pool full for transport bytes",
+                ChannelId(recovery_channel), 0});
+        has_span = false;
+      } else {
+        descriptor.payload = *transferred;
+        descriptor.length = static_cast<std::uint32_t>(bytes.size());
+        descriptor.stream_begin = begin;
+        descriptor.stream_end = end;
+      }
+    }
+    descriptor.has_span = has_span ? 1 : 0;
+    const bool holds = descriptor.length != 0;
+    if (holds) {
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      ++outstanding_handles;
+    }
+    if (!recovery_lane.try_push(descriptor)) {
+      if (holds) {
+        recovery_pool.release(descriptor.payload);
+        std::lock_guard<std::mutex> lock(bookkeeping);
+        if (outstanding_handles != 0)
+          --outstanding_handles;
+      }
+      record({IoError::ingress_full, "recovery lane full", ChannelId(recovery_channel), 0});
+    }
+  }
+
+  // Publish one complete received ALRC frame to the core.
+  void publish_recovery_frame(std::uint32_t total) {
+    const auto stamp = monotonic_now_ns();
+    auto slot = recovery_pool.acquire(kIoOwner,
+                                      std::span<const std::uint8_t>(recovery_buffer.data(), total));
+    if (!slot) {
+      record({IoError::ingress_full, "recovery pool full", ChannelId(recovery_channel), 0});
+      return;
+    }
+    auto transferred = recovery_pool.transfer(*slot, kCoreOwner);
+    if (!transferred) {
+      recovery_pool.release(*slot);
+      record({IoError::ingress_full, "recovery ownership transfer refused",
+              ChannelId(recovery_channel), 0});
+      return;
+    }
+    RecoveryFrameDescriptor descriptor;
+    descriptor.attempt = recovery_attempt;
+    descriptor.request = recovery_request;
+    descriptor.channel = recovery_channel;
+    descriptor.channel_epoch = recovery_epoch;
+    descriptor.incarnation = incarnation;
+    descriptor.stream_begin = recovery_stream_offset;
+    descriptor.stream_end = recovery_stream_offset + total;
+    recovery_stream_offset = descriptor.stream_end;
+    descriptor.payload = *transferred;
+    descriptor.length = total;
+    descriptor.local_port = recovery_local_port;
+    descriptor.peer_port = recovery_peer_port;
+    descriptor.local_ipv4 = recovery_local_ipv4;
+    descriptor.first_byte_ns = stamp;
+    descriptor.final_byte_ns = stamp;
+    // Account for the handle before publishing it, for the same reason the ingress path
+    // does: the core may release it before this thread resumes.
+    {
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      ++outstanding_handles;
+    }
+    if (!recovery_lane.try_push(descriptor)) {
+      recovery_pool.release(*transferred);
+      std::lock_guard<std::mutex> lock(bookkeeping);
+      if (outstanding_handles != 0)
+        --outstanding_handles;
+      record({IoError::ingress_full, "recovery lane full", ChannelId(recovery_channel), 0});
+      return;
+    }
+  }
+
+  // The reactor loop: start control requests and run the asio event loop until the
+  // posted shutdown has run. After a stop request no new control request is started,
+  // but the loop keeps running so the shutdown it was asked for executes here.
+  void run() {
+    while (!shut_down.load(std::memory_order_acquire)) {
+      ControlDescriptor control;
+      if (!stop.requested() && control_lane.try_pop(control)) {
+        service_control(control);
+        continue;
+      }
+      // `run_for` bounds the wait so a control request never waits on a quiet socket
+      // set, and so the shutdown is executed promptly.
+      context.restart();
+      context.run_for(std::chrono::milliseconds(5));
+    }
+  }
+};
+
+// Only `create` constructs a validated reactor.
+NativeReceiverIo::NativeReceiverIo() : state_(std::make_unique<State>()) {}
+
+NativeReceiverIo::~NativeReceiverIo() {
+  request_stop();
+  if (state_ && state_->reactor.joinable())
+    state_->reactor.join();
+}
+
+// Construct a reactor over the selected delivery flows; see the header contract.
+Result<std::unique_ptr<NativeReceiverIo>, IoFault>
+NativeReceiverIo::create(Settings settings, std::vector<DeliveryFlow> flows,
+                         std::vector<MulticastFlow> multicast, std::uint64_t id_prefix) {
+  using Failure = Result<std::unique_ptr<NativeReceiverIo>, IoFault>;
+  if (flows.empty() || id_prefix == 0)
+    return Failure::failure({IoError::unbound_flow, "no delivery flow bound", std::nullopt, 0});
+  // Eighteen sockets is the current ceiling: six per native group for three groups.
+  if (flows.size() > 9)
+    return Failure::failure(
+        {IoError::unbound_flow, "more delivery flows than the registry admits", std::nullopt, 0});
+  if (settings.market_descriptors == 0 || settings.market_descriptors > kMarketLaneCapacity ||
+      settings.recovery_control_descriptors == 0 ||
+      settings.recovery_control_descriptors > kControlLaneCapacity)
+    return Failure::failure(
+        {IoError::unbound_flow, "lane capacity outside its fixed topology", std::nullopt, 0});
+  if (settings.peer_addresses.empty())
+    return Failure::failure(
+        {IoError::unbound_flow, "an explicit peer allowlist is required", std::nullopt, 0});
+  // A nonempty multicast flow list is admitted only for the explicit test transport.
+  if (settings.test_multicast == multicast.empty())
+    return Failure::failure({IoError::unbound_flow,
+                             "multicast flows are required exactly for the test transport",
+                             std::nullopt, 0});
+  auto io = std::unique_ptr<NativeReceiverIo>(new NativeReceiverIo());
+  io->state_->settings = std::move(settings);
+  io->state_->flows = std::move(flows);
+  io->state_->multicast = std::move(multicast);
+  io->state_->id_prefix = id_prefix;
+  return io;
+}
+
+// Bind every selected flow's A and B sockets and start the reactor thread.
+Result<bool, IoFault> NativeReceiverIo::start() {
+  using Failure = Result<bool, IoFault>;
+  auto &state = *state_;
+  std::uint64_t generation = 0;
+  // Every local destination tuple is bound exclusively: there is no duplicate bind and
+  // no SO_REUSEPORT load distribution.
+  std::set<std::pair<std::string, std::uint16_t>> bound;
+  for (const auto &flow : state.flows)
+    for (const auto *endpoint : {&flow.path_a, &flow.path_b}) {
+      boost::system::error_code error;
+      const auto address = boost::asio::ip::make_address(endpoint->address, error);
+      if (error)
+        return Failure::failure({IoError::bind_failed,
+                                 "noncanonical local address: " + endpoint->address, flow.channel,
+                                 0});
+      if (!bound.emplace(endpoint->address, endpoint->port).second)
+        return Failure::failure(
+            {IoError::bind_failed, "duplicate local destination tuple", flow.channel, 0});
+      auto socket = std::make_unique<State::Socket>(state.context);
+      socket->channel = flow.channel;
+      socket->epoch = flow.epoch;
+      socket->path = endpoint == &flow.path_a ? 1 : 2;
+      socket->local_port = endpoint->port;
+      socket->generation = ++generation;
+      const boost::asio::ip::udp::endpoint local(address, endpoint->port);
+      socket->handle.open(local.protocol(), error);
+      if (!error)
+        socket->handle.bind(local, error);
+      if (error)
+        return Failure::failure({IoError::bind_failed, error.message(), flow.channel, 0});
+      if (state.settings.test_multicast) {
+        // The explicit test binding joins a validated group on a numeric interface. It
+        // exercises the same decoder and reducers and claims no live multicast support.
+        const auto flow_match = std::find_if(
+            state.multicast.begin(), state.multicast.end(), [&](const MulticastFlow &row) {
+              return row.channel == flow.channel && row.path == socket->path;
+            });
+        if (flow_match == state.multicast.end())
+          return Failure::failure(
+              {IoError::bind_failed, "no multicast flow bound for this path", flow.channel, 0});
+        const auto group = boost::asio::ip::make_address(flow_match->group_address, error);
+        const auto interface = boost::asio::ip::make_address(flow_match->interface_address, error);
+        if (error || !group.is_multicast())
+          return Failure::failure(
+              {IoError::bind_failed, "invalid multicast group or interface", flow.channel, 0});
+        socket->handle.set_option(
+            boost::asio::ip::multicast::join_group(group.to_v4(), interface.to_v4()), error);
+        if (error)
+          return Failure::failure({IoError::bind_failed, error.message(), flow.channel, 0});
+      }
+      state.sockets.push_back(std::move(socket));
+    }
+  for (auto &socket : state.sockets)
+    state.arm(*socket);
+  state.reactor = std::thread([&state] { state.run(); });
+  return true;
+}
+
+// Stop new admission and availability; the reactor itself cancels receives and closes
+// the connection. See the header for the threading contract.
+void NativeReceiverIo::request_stop() {
+  if (!state_)
+    return;
+  auto &state = *state_;
+  stopping_.store(true, std::memory_order_release);
+  state.stop.request();
+  const bool reactor_running = state.reactor.joinable();
+  if (!reactor_running || std::this_thread::get_id() == state.reactor.get_id()) {
+    // No other thread owns the resources: shut down inline.
+    state.shutdown();
+    return;
+  }
+  if (state.shut_down.load(std::memory_order_acquire))
+    return;
+  boost::asio::post(state.context, [&state] { state.shutdown(); });
+  std::unique_lock<std::mutex> lock(state.shutdown_mutex);
+  if (!state.shutdown_acknowledged.wait_for(lock, kShutdownAcknowledgement, [&state] {
+        return state.shut_down.load(std::memory_order_acquire);
+      })) {
+    lock.unlock();
+    state.record(
+        {IoError::socket_failed, "reactor did not acknowledge shutdown in time", std::nullopt, 0});
+  }
+}
+
+// Return whether a stop was requested by the core or latched by the reactor itself
+// (counter exhaustion), for the core's per-turn check.
+bool NativeReceiverIo::stopping() const noexcept {
+  return stopping_.load(std::memory_order_acquire) || (state_ && state_->stop.requested());
+}
+
+// Wait for the core to drain, then report the seal.
+SealResult NativeReceiverIo::seal() {
+  request_stop();
+  auto &state = *state_;
+  if (state.reactor.joinable())
+    // Join I/O before destroying callbacks or reducers.
+    state.reactor.join();
+  const auto deadline =
+      monotonic_now_ns() + static_cast<std::int64_t>(state.settings.drain_timeout_ns);
+  while (monotonic_now_ns() < deadline) {
+    std::lock_guard<std::mutex> lock(state.bookkeeping);
+    if (state.outstanding_handles == 0)
+      break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  SealResult result;
+  std::lock_guard<std::mutex> lock(state.bookkeeping);
+  result.outstanding_inputs = kMarketLaneCapacity - state.market_lane.write_available();
+  result.outstanding_handles = state.outstanding_handles;
+  result.received_observations = state.received;
+  result.dropped_observations = state.dropped;
+  result.queue_high_water = state.queue_high_water;
+  result.pool_high_water = state.pool_high_water;
+  // Two different facts are reported separately. `application_drained` is delivery
+  // accounting: every observation this reactor admitted reached the core and every
+  // handle came back. `packets` is packet-capture completeness, which application
+  // continuity cannot prove: an application UDP socket cannot observe kernel or network
+  // loss, so a clean drain leaves capture completeness UNKNOWN, and a known drop or an
+  // undrained backlog makes it INCOMPLETE. This reactor never reports COMPLETE.
+  result.application_drained = result.outstanding_inputs == 0 && result.outstanding_handles == 0;
+  if (!result.application_drained) {
+    result.success = false;
+    result.packets = contracts::Completeness::incomplete;
+    result.reason = "DRAIN_INCOMPLETE";
+    state.faults.push_back(
+        {IoError::drain_incomplete, result.reason, std::nullopt, state.latch.generation});
+  } else if (state.dropped != 0) {
+    result.success = false;
+    result.packets = contracts::Completeness::incomplete;
+    result.reason = "INGRESS_LOSS";
+  } else {
+    result.success = true;
+    result.packets = contracts::Completeness::unknown;
+    result.reason = "CAPTURE_COMPLETENESS_UNESTABLISHED";
+  }
+  return result;
+}
+
+// Dequeue one physical observation, or return false when the lane is empty.
+bool NativeReceiverIo::try_pop(IngressDescriptor &descriptor) {
+  return state_->market_lane.try_pop(descriptor);
+}
+
+// Copy a descriptor's retained bytes into caller-owned storage.
+bool NativeReceiverIo::read(const contracts::PoolHandle &handle, std::vector<std::uint8_t> &out) {
+  out.assign(handle.bytes, 0);
+  if (handle.pool == kIngressPoolId)
+    return state_->ingress_pool.read(handle, out);
+  if (handle.pool == kRecoveryPoolId)
+    return state_->recovery_pool.read(handle, out);
+  return false;
+}
+
+// Release one pool slot after every retained reference to it is safe.
+//
+// The pool's ownership methods use try_lock, so a release can fail because the reactor
+// momentarily held the lock rather than because the handle is wrong. Dropping such a
+// release would leak the slot and leave the outstanding-handle count permanently high,
+// so the attempt is retried a bounded number of times. A handle that is genuinely not
+// ours — wrong pool, owner or generation — fails every attempt and is reported as
+// refused. The core yields between attempts and never waits on the lock itself.
+bool NativeReceiverIo::release(const contracts::PoolHandle &handle) {
+  bool released = false;
+  for (unsigned attempt = 0; attempt < kAcquireAttempts && !released; ++attempt) {
+    released = handle.pool == kIngressPoolId    ? state_->ingress_pool.release(handle)
+               : handle.pool == kRecoveryPoolId ? state_->recovery_pool.release(handle)
+                                                : false;
+    if (!released && attempt + 1 < kAcquireAttempts)
+      std::this_thread::yield();
+  }
+  if (released) {
+    std::lock_guard<std::mutex> lock(state_->bookkeeping);
+    if (state_->outstanding_handles != 0)
+      --state_->outstanding_handles;
+  }
+  return released;
+}
+
+// Dequeue one received ALRC application frame, or return false when none is ready.
+bool NativeReceiverIo::try_pop(RecoveryFrameDescriptor &descriptor) {
+  return state_->recovery_lane.try_pop(descriptor);
+}
+
+// Ask the reactor to connect, send one ALRC request and read replies.
+bool NativeReceiverIo::submit_recovery_request(ChannelId owner, const EndpointBinding &recovery,
+                                               const contracts::AttemptId &attempt,
+                                               const CommandId &request,
+                                               const std::vector<std::uint8_t> &frame) {
+  if (stopping() || frame.empty() || frame.size() > kRecoverySlotBytes)
+    return false;
+  auto slot = state_->control_pool.acquire(kCoreOwner, frame);
+  if (!slot)
+    return false;
+  auto transferred = state_->control_pool.transfer(*slot, kIoOwner);
+  if (!transferred) {
+    state_->control_pool.release(*slot);
+    return false;
+  }
+  ControlDescriptor control;
+  control.attempt = attempt.bytes();
+  control.request = request.bytes();
+  control.channel = owner.value();
+  control.channel_epoch = recovery.session_epoch.value();
+  control.frame = *transferred;
+  control.length = static_cast<std::uint32_t>(frame.size());
+  // The ALRC endpoint comes from the owning channel's registered recovery binding, not
+  // from the source LAB recovery port and not from an auxiliary stream.
+  const auto copied = std::min(recovery.address.size(), control.peer_address.size() - 1);
+  std::copy_n(recovery.address.begin(), copied, control.peer_address.begin());
+  control.peer_port = recovery.port;
+  if (!state_->control_lane.try_push(control)) {
+    // A full control lane is a bounded resource fault, not a retry loop.
+    state_->control_pool.release(*transferred);
+    return false;
+  }
+  return true;
+}
+
+// Return the current ingress-loss latch.
+IngressLatch NativeReceiverIo::latch() const {
+  std::lock_guard<std::mutex> lock(state_->bookkeeping);
+  return state_->latch;
+}
+
+// Return the faults recorded so far, for evidence.
+std::vector<IoFault> NativeReceiverIo::faults() const {
+  std::lock_guard<std::mutex> lock(state_->bookkeeping);
+  return state_->faults;
+}
+
+// Return the sockets actually bound, for admission evidence.
+std::size_t NativeReceiverIo::bound_sockets() const noexcept { return state_->sockets.size(); }
+
+} // namespace atlas::market_data

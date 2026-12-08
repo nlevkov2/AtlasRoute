@@ -23,12 +23,17 @@ def main():
     root=pathlib.Path(__file__).resolve().parent.parent
     logs=root/'evidence'
     logs.mkdir(exist_ok=True)
-    for name in ('decimal','config','wire'):
+    # The receiver's two untrusted boundaries are smoked alongside the committed
+    # parsers, so a regression on either is caught by the same fixed-seed run.
+    for name in ('decimal','config','wire','native','recovery-aggregate'):
         corpus=arguments.build/'corpus'/name
         corpus.mkdir(parents=True,exist_ok=True)
         for source in (root/'tests/fuzz/corpus'/name).iterdir():
             shutil.copyfile(source,corpus/source.name)
-        command=[str((arguments.build/('fuzz-'+name)).resolve()),str(corpus.resolve()),'-max_total_time='+str(arguments.seconds),'-seed='+str(arguments.seed),'-max_len=4096','-timeout=5','-rss_limit_mb=1024','-artifact_prefix='+str(arguments.build.resolve())+'/']
+        # The native decoder accepts a datagram up to the receive sentinel, so its
+        # inputs are allowed to reach that width rather than the default cap.
+        longest='1421' if name=='native' else '4096'
+        command=[str((arguments.build/('fuzz-'+name)).resolve()),str(corpus.resolve()),'-max_total_time='+str(arguments.seconds),'-seed='+str(arguments.seed),'-max_len='+longest,'-timeout=5','-rss_limit_mb=1024','-artifact_prefix='+str(arguments.build.resolve())+'/']
         with (logs/(arguments.log_prefix+'fuzz-'+name+'.log')).open('w') as output:
             output.write('COMMAND: '+' '.join(command)+'\n')
             output.flush()

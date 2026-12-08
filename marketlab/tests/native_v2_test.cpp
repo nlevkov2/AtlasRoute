@@ -152,8 +152,12 @@ int main(int argc, char **argv) {
       const auto key = binding.incremental.value();
       publishers[key] = std::make_unique<CmePublisher>(
           *shared.foundation->catalog, binding.source.value(),
-          CmePublisher::Options{key, binding.instruments, scenario.native.matching_policies,
-                                scenario.native.depth});
+          // The committed fixture binds the released legacy recovery mode, so this
+          // publisher keeps its byte-identical mode-V1 output and needs no owner
+          // context.
+          CmePublisher::Options{
+              key, binding.instruments, scenario.native.matching_policies, scenario.native.depth,
+              atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v1, std::nullopt});
       for (const auto &stream : shared.configuration.v2->channels)
         if (stream.incremental_channel_id == binding.incremental) {
           const auto number = stream.channel_id.value();
@@ -324,8 +328,14 @@ int main(int argc, char **argv) {
     // One source event with sixty trades must buffer every intermediate input
     // and publish multiple packets with exactly one final event-end marker.
     const auto instrument = atlas::InstrumentId::generated(1, 30).value();
-    CmePublisher multi(*shared.foundation->catalog, 3,
-                       CmePublisher::Options{103, {instrument}, {}, 1});
+    CmePublisher multi(
+        *shared.foundation->catalog, 3,
+        CmePublisher::Options{103,
+                              {instrument},
+                              {},
+                              1,
+                              atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v1,
+                              std::nullopt});
     for (std::uint64_t index = 1; index <= 60; ++index) {
       atlas::wire::Trade trade;
       trade.instrument_id = instrument.bytes();

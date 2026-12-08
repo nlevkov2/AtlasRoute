@@ -1,0 +1,84 @@
+Test project /workspace/build/linux-asan-ubsan
+      Start  1: consumer-engine
+ 1/43 Test  #1: consumer-engine ..................   Passed    1.18 sec
+      Start  2: consumer-simulator
+ 2/43 Test  #2: consumer-simulator ...............   Passed    1.17 sec
+      Start  3: consumer-api_data
+ 3/43 Test  #3: consumer-api_data ................   Passed    1.15 sec
+      Start  4: foundations
+ 4/43 Test  #4: foundations ......................   Passed    1.25 sec
+      Start  5: python-reference
+ 5/43 Test  #5: python-reference .................   Passed   43.77 sec
+      Start  6: contract-fixtures
+ 6/43 Test  #6: contract-fixtures ................   Passed   61.60 sec
+      Start  7: shared-contracts
+ 7/43 Test  #7: shared-contracts .................   Passed    4.88 sec
+      Start  8: shared-engine-consumer
+ 8/43 Test  #8: shared-engine-consumer ...........   Passed    1.53 sec
+      Start  9: shared-simulator-consumer
+ 9/43 Test  #9: shared-simulator-consumer ........   Passed    1.59 sec
+      Start 10: shared-api-consumer
+10/43 Test #10: shared-api-consumer ..............   Passed    1.74 sec
+      Start 11: shared-receiver-consumer
+11/43 Test #11: shared-receiver-consumer .........   Passed    0.12 sec
+      Start 12: correction-accounting
+12/43 Test #12: correction-accounting ............   Passed    3.29 sec
+      Start 13: catalog-v2-contracts
+13/43 Test #13: catalog-v2-contracts .............   Passed    0.82 sec
+      Start 14: catalog-v2-corpus
+14/43 Test #14: catalog-v2-corpus ................   Passed   58.37 sec
+      Start 15: marketlab-event_kernel
+15/43 Test #15: marketlab-event_kernel ...........   Passed    0.07 sec
+      Start 16: marketlab-order_book
+16/43 Test #16: marketlab-order_book .............   Passed    0.39 sec
+      Start 17: marketlab-gateway
+17/43 Test #17: marketlab-gateway ................   Passed    4.24 sec
+      Start 18: marketlab-tcp_server
+18/43 Test #18: marketlab-tcp_server .............   Passed    2.75 sec
+      Start 19: marketlab-background_generator
+19/43 Test #19: marketlab-background_generator ...   Passed    4.29 sec
+      Start 20: marketlab-market_data
+20/43 Test #20: marketlab-market_data ............   Passed   14.68 sec
+      Start 21: marketlab-segment_engine
+21/43 Test #21: marketlab-segment_engine .........   Passed    9.90 sec
+      Start 22: marketlab-allocation
+22/43 Test #22: marketlab-allocation .............   Passed    6.53 sec
+      Start 23: marketlab-exchange
+23/43 Test #23: marketlab-exchange ...............   Passed   13.76 sec
+      Start 24: marketlab-broker
+24/43 Test #24: marketlab-broker .................   Passed    7.84 sec
+      Start 25: marketlab-faults
+25/43 Test #25: marketlab-faults .................   Passed   15.13 sec
+      Start 26: marketlab-public_feeds
+26/43 Test #26: marketlab-public_feeds ...........   Passed   20.51 sec
+      Start 27: marketlab-virtual_run
+27/43 Test #27: marketlab-virtual_run ............   Passed   51.61 sec
+      Start 28: marketlab-catalog_v2
+28/43 Test #28: marketlab-catalog_v2 .............   Passed   64.74 sec
+      Start 29: marketlab-native-v2-capture
+29/43 Test #29: marketlab-native-v2-capture ......   Passed    3.85 sec
+      Start 30: marketlab-native-live
+30/43 Test #30: marketlab-native-live ............   Passed   16.11 sec
+      Start 31: marketlab-cme-sbe
+31/43 Test #31: marketlab-cme-sbe ................   Passed    5.64 sec
+      Start 32: marketlab-mdp3-inspect
+32/43 Test #32: marketlab-mdp3-inspect ...........   Passed    0.20 sec
+      Start 33: md-native-decode
+33/43 Test #33: md-native-decode .................   Passed    2.65 sec
+      Start 34: md-native-state
+34/43 Test #34: md-native-state ..................   Passed    3.03 sec
+      Start 35: md-native-recovery
+35/43 Test #35: md-native-recovery ...............   Passed    2.97 sec
+      Start 36: md-receiver-config
+36/43 Test #36: md-receiver-config ...............   Passed   50.75 sec
+      Start 37: md-native-runtime
+37/43 Test #37: md-native-runtime ................   Passed    5.37 sec
+      Start 38: md-native-review
+38/43 Test #38: md-native-review .................   Passed    3.21 sec
+      Start 39: md-native-io
+39/43 Test #39: md-native-io .....................   Passed    3.89 sec
+      Start 40: md-native-contracts
+40/43 Test #40: md-native-contracts ..............   Passed    6.76 sec
+      Start 41: md-native-trace
+41/43 Test #41: md-native-trace ..................   Passed    0.69 sec
+      Start 42: md-native-live

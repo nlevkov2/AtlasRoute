@@ -1,0 +1,52 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-native /workspace/build/linux-fuzz/corpus/native -max_total_time=60 -seed=173 -max_len=1421 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (221486 inline 8-bit counters): 221486 [0x5555577b2fe8, 0x5555577e9116), 
+INFO: Loaded 1 PC tables (221486 PCs): 221486 [0x5555577e9118,0x555557b4a3f8), 
+INFO:       10 files found in /workspace/build/linux-fuzz/corpus/native
+INFO: seed corpus: files: 10 min: 12b max: 757b total: 1579b rss: 77Mb
+#11	INITED cov: 13192 ft: 15771 corp: 7/1133b exec/s: 0 rss: 100Mb
+#23	NEW    cov: 13194 ft: 15773 corp: 8/1245b lim: 757 exec/s: 23 rss: 111Mb L: 112/757 MS: 2 CopyPart-CrossOver-
+#32	pulse  cov: 13194 ft: 15773 corp: 8/1245b lim: 757 exec/s: 16 rss: 119Mb
+#43	NEW    cov: 13194 ft: 15774 corp: 9/1472b lim: 757 exec/s: 14 rss: 129Mb L: 227/757 MS: 2 InsertRepeatedBytes-CrossOver-
+#45	NEW    cov: 13195 ft: 15775 corp: 10/1699b lim: 757 exec/s: 15 rss: 131Mb L: 227/757 MS: 2 ChangeASCIIInt-ChangeByte-
+#64	pulse  cov: 13195 ft: 15775 corp: 10/1699b lim: 757 exec/s: 12 rss: 147Mb
+#66	NEW    cov: 13200 ft: 15837 corp: 11/2456b lim: 757 exec/s: 13 rss: 149Mb L: 757/757 MS: 1 ChangeBinInt-
+#67	NEW    cov: 13201 ft: 15838 corp: 12/2473b lim: 757 exec/s: 13 rss: 150Mb L: 17/757 MS: 1 CrossOver-
+#97	NEW    cov: 13201 ft: 15844 corp: 13/2858b lim: 757 exec/s: 13 rss: 176Mb L: 385/757 MS: 5 CrossOver-ChangeBit-ShuffleBytes-ChangeBinInt-EraseBytes-
+#101	REDUCE cov: 13201 ft: 15844 corp: 13/2756b lim: 757 exec/s: 12 rss: 180Mb L: 125/757 MS: 4 InsertByte-CrossOver-ChangeByte-EraseBytes-
+#105	NEW    cov: 13201 ft: 15846 corp: 14/2907b lim: 757 exec/s: 13 rss: 183Mb L: 151/757 MS: 4 EraseBytes-InsertByte-EraseBytes-InsertRepeatedBytes-
+#121	REDUCE cov: 13201 ft: 15846 corp: 14/2893b lim: 757 exec/s: 13 rss: 198Mb L: 98/757 MS: 1 EraseBytes-
+#128	pulse  cov: 13201 ft: 15855 corp: 14/2893b lim: 757 exec/s: 12 rss: 204Mb
+#128	NEW    cov: 13203 ft: 15855 corp: 15/2904b lim: 757 exec/s: 12 rss: 204Mb L: 11/757 MS: 2 EraseBytes-EraseBytes-
+#138	REDUCE cov: 13203 ft: 15855 corp: 15/2892b lim: 757 exec/s: 12 rss: 213Mb L: 139/757 MS: 5 ShuffleBytes-CrossOver-ShuffleBytes-ChangeBit-EraseBytes-
+#155	NEW    cov: 13213 ft: 15931 corp: 16/2903b lim: 757 exec/s: 12 rss: 228Mb L: 11/757 MS: 2 ChangeBinInt-ShuffleBytes-
+#171	NEW    cov: 13213 ft: 15932 corp: 17/3660b lim: 757 exec/s: 13 rss: 243Mb L: 757/757 MS: 1 ShuffleBytes-
+#173	REDUCE cov: 13213 ft: 15932 corp: 17/3658b lim: 757 exec/s: 13 rss: 244Mb L: 9/757 MS: 2 InsertByte-EraseBytes-
+#177	REDUCE cov: 13213 ft: 15932 corp: 17/3655b lim: 757 exec/s: 12 rss: 248Mb L: 14/757 MS: 4 ChangeByte-CrossOver-ShuffleBytes-EraseBytes-
+#178	REDUCE cov: 13213 ft: 15932 corp: 17/3653b lim: 757 exec/s: 12 rss: 249Mb L: 7/757 MS: 1 EraseBytes-
+#250	REDUCE cov: 13213 ft: 15932 corp: 17/3652b lim: 757 exec/s: 12 rss: 312Mb L: 10/757 MS: 2 InsertRepeatedBytes-EraseBytes-
+	NEW_FUNC[1/5]: 0x555556891188 in unsigned long nlohmann::json_abi_v3_11_3::detail::concat_length<char const*>(char const*, char const* const&) /opt/atlas/json/include/nlohmann/detail/string_concat.hpp:41
+	NEW_FUNC[2/5]: 0x555556891448 in void nlohmann::json_abi_v3_11_3::detail::concat_into<std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, char const*, 0>(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>&, char const*&&) /opt/atlas/json/include/nlohmann/detail/string_concat.hpp:101
+#253	REDUCE cov: 13245 ft: 16117 corp: 18/3659b lim: 757 exec/s: 12 rss: 315Mb L: 7/757 MS: 3 ChangeBinInt-ShuffleBytes-ChangeByte-
+#256	pulse  cov: 13245 ft: 16117 corp: 18/3659b lim: 757 exec/s: 12 rss: 315Mb
+#336	NEW    cov: 13246 ft: 16118 corp: 19/4416b lim: 757 exec/s: 12 rss: 371Mb L: 757/757 MS: 3 ChangeByte-ChangeByte-CrossOver-
+#468	REDUCE cov: 13246 ft: 16118 corp: 19/4414b lim: 757 exec/s: 12 rss: 477Mb L: 123/757 MS: 2 CrossOver-EraseBytes-
+#512	pulse  cov: 13246 ft: 16118 corp: 19/4414b lim: 757 exec/s: 12 rss: 479Mb
+#531	NEW    cov: 13247 ft: 16119 corp: 20/5171b lim: 757 exec/s: 12 rss: 479Mb L: 757/757 MS: 3 ChangeByte-ShuffleBytes-CopyPart-
+#552	REDUCE cov: 13253 ft: 16130 corp: 21/5274b lim: 757 exec/s: 12 rss: 480Mb L: 103/757 MS: 1 CopyPart-
+#581	REDUCE cov: 13253 ft: 16130 corp: 21/4938b lim: 757 exec/s: 12 rss: 480Mb L: 421/757 MS: 4 CrossOver-ChangeBit-ChangeBit-EraseBytes-
+#594	REDUCE cov: 13253 ft: 16130 corp: 21/4909b lim: 757 exec/s: 12 rss: 480Mb L: 198/757 MS: 3 InsertByte-ChangeByte-EraseBytes-
+#597	NEW    cov: 13253 ft: 16136 corp: 22/5009b lim: 757 exec/s: 12 rss: 480Mb L: 100/757 MS: 3 ShuffleBytes-CrossOver-InsertByte-
+#601	NEW    cov: 13254 ft: 16138 corp: 23/5103b lim: 757 exec/s: 12 rss: 480Mb L: 94/757 MS: 4 CrossOver-InsertByte-ChangeASCIIInt-InsertByte-
+#620	REDUCE cov: 13254 ft: 16138 corp: 23/4791b lim: 757 exec/s: 12 rss: 480Mb L: 109/757 MS: 4 InsertByte-ChangeByte-CMP-CrossOver- DE: "\000\012"-
+#627	REDUCE cov: 13260 ft: 16150 corp: 24/4966b lim: 757 exec/s: 12 rss: 480Mb L: 175/757 MS: 2 ShuffleBytes-CrossOver-
+#634	NEW    cov: 13260 ft: 16156 corp: 25/5137b lim: 757 exec/s: 12 rss: 480Mb L: 171/757 MS: 2 ChangeBit-CopyPart-
+#657	REDUCE cov: 13260 ft: 16156 corp: 25/5135b lim: 757 exec/s: 12 rss: 480Mb L: 8/757 MS: 3 ChangeBinInt-CopyPart-EraseBytes-
+#728	REDUCE cov: 13260 ft: 16156 corp: 25/5105b lim: 757 exec/s: 12 rss: 480Mb L: 168/757 MS: 1 EraseBytes-
+#746	REDUCE cov: 13260 ft: 16156 corp: 25/5102b lim: 757 exec/s: 12 rss: 480Mb L: 4/757 MS: 3 PersAutoDict-CrossOver-EraseBytes- DE: "\000\012"-
+#766	DONE   cov: 13260 ft: 16156 corp: 25/5102b lim: 757 exec/s: 12 rss: 480Mb
+###### Recommended dictionary. ######
+"\000\012" # Uses: 12
+###### End of recommended dictionary. ######
+Done 766 runs in 61 second(s)

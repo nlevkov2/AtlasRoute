@@ -55,6 +55,35 @@ void Exchange::Endpoint::deliver(const Packets &packets, SimTime now) {
 }
 
 // Construct selected owners and immutable scenario settings before market opening.
+namespace {
+// Return one admitted shared artifact's exact hash, refusing an absent role.
+//
+// The aggregate's `config_hash` is the shared bundle's own CONFIGURATION artifact hash,
+// which in the inspected baseline differs from the nested foundation CONFIGURATION
+// reference; binding the wrong one would make a receiver reject every aggregate.
+atlas::ContentHash shared_artifact_hash(const atlas::SharedContractBundle &shared,
+                                        std::string_view role) {
+  for (const auto &artifact : shared.artifacts)
+    if (artifact.role == role)
+      return artifact.hash;
+  for (const auto &artifact : shared.foundation->artifacts)
+    if (artifact.role == role)
+      return artifact.hash;
+  throw std::invalid_argument("RECOVERY_CONTRACT_UNAVAILABLE: missing admitted artifact role");
+}
+// Return one registered channel's admitted epoch.
+//
+// The LAB source and the native owner have independent epoch domains, so each is read
+// from its own channel binding rather than assumed equal.
+std::uint64_t native_channel_epoch(const atlas::SharedContractBundle &shared,
+                                   atlas::ChannelId channel) {
+  for (const auto &binding : shared.configuration.channels)
+    if (binding.id == channel)
+      return binding.epoch.value();
+  throw std::invalid_argument("CHANNEL_SELECTION: unregistered native channel");
+}
+} // namespace
+
 Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    const std::filesystem::path &bundle_file, std::uint64_t seed, bool background,
                    std::optional<Scenario> scenario, bool gross_cap,
@@ -147,10 +176,29 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       if (source == endpoints_.end())
         throw std::invalid_argument("CHANNEL_SELECTION: native source not running");
       auto &endpoint = source->second;
-      endpoint.native = std::make_unique<CmePublisher>(
-          catalog, binding.source.value(),
-          CmePublisher::Options{binding.incremental.value(), binding.instruments,
-                                native_options_.matching_policies, native_options_.depth});
+      // Pass the frozen owner context into the native publisher. These are admitted
+      // immutable facts of the owning run manifest, configuration and shared bundle;
+      // the publisher copies them into a mode-V2 aggregate and never derives them from
+      // observed bytes. Mode V1 leaves the context unused and its output byte
+      // identical.
+      CmePublisher::OwnerContext owner;
+      owner.run_id = shared.configuration.run.bytes();
+      owner.owner_channel_id = binding.incremental.value();
+      owner.channel_epoch = native_channel_epoch(shared, binding.incremental);
+      owner.source_lab_channel_id = binding.source.value();
+      owner.source_lab_epoch = native_channel_epoch(shared, binding.source);
+      owner.config_hash = shared_artifact_hash(shared, "CONFIGURATION").bytes;
+      owner.catalog_hash = shared_artifact_hash(shared, "CATALOG").bytes;
+      owner.native_layout_sha256 = shared_artifact_hash(shared, "NATIVE_LAYOUT").bytes;
+      owner.shared_bundle_root = shared.root.bytes;
+      owner.run_manifest_sha256 = shared_artifact_hash(shared, "CONFIGURATION").bytes;
+      if (binding.recovery_schema_hash)
+        owner.recovery_schema_sha256 = binding.recovery_schema_hash->bytes;
+      CmePublisher::Options options{
+          binding.incremental.value(), binding.instruments,   native_options_.matching_policies,
+          native_options_.depth,       binding.recovery_mode, owner};
+      endpoint.native =
+          std::make_unique<CmePublisher>(catalog, binding.source.value(), std::move(options));
       endpoint.utc_origin = *v.native_utc_origin;
       endpoint.native_feed = [this, channel = binding.incremental.value()](const Packets &packets) {
         native_packets(channel, packets);

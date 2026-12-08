@@ -6,11 +6,13 @@
 #pragma once
 #include "marketlab/md_publisher.hpp"
 
+#include <atlas/contracts/native.hpp>
 #include <atlas/core/catalog.hpp>
 
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace marketlab {
@@ -27,11 +29,35 @@ class CmePublisher {
 public:
   static constexpr std::size_t kMaxPacket = 1'420; // the largest in the reference captures
 
+  // Frozen owner context for native recovery mode V2.
+  //
+  // Every field is an admitted immutable fact supplied by the owning run manifest,
+  // configuration and shared bundle. The publisher copies them into the aggregate; it
+  // never derives them from observed bytes or from the ALRC request. Mode V2 also uses
+  // the owner's channel epoch for its cut and remaps both the source LAB channel and
+  // the source LAB epoch when delegating, because the two epoch domains are
+  // independent and are never compared numerically.
+  struct OwnerContext {
+    atlas::wire::Id run_id{};
+    std::uint32_t owner_channel_id = 0;
+    std::uint64_t channel_epoch = 1;
+    std::uint32_t source_lab_channel_id = 0;
+    std::uint64_t source_lab_epoch = 1;
+    atlas::wire::Hash run_manifest_sha256{}, shared_bundle_root{}, config_hash{}, catalog_hash{},
+        native_layout_sha256{}, recovery_schema_sha256{};
+  };
+
   struct Options {
     std::uint32_t incremental_channel = 0;
     std::vector<atlas::InstrumentId> allowlist;
     std::map<std::uint32_t, atlas::MatchingPolicyId> matching_policies;
     unsigned implied_depth = 1;
+    // Mode V1 is the released legacy output and stays byte identical. Mode V2 emits the
+    // versioned native aggregate in which a report baseline of zero is NEVER_UPDATED,
+    // and requires `owner` to be supplied.
+    atlas::contracts::NativeRecoveryMode recovery_mode =
+        atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v1;
+    std::optional<OwnerContext> owner;
   };
   // Bind explicit v2 stream identity and allowlisted effective policies.
   CmePublisher(const atlas::Catalog &catalog, std::uint32_t source_channel, Options options);
@@ -89,6 +115,19 @@ private:
   void book(Instrument &i, const atlas::wire::BookDelta &b);
   // Flush the owned output and refuse incomplete persistent evidence.
   Packets finish(std::uint64_t utc);
+  // Build the versioned native recovery aggregate for mode V2.
+  //
+  // `source_json` is the reassembled source snapshot aggregate and `snapshot_id` the
+  // envelope identity. The result replaces the legacy `instrument_cuts` with explicitly
+  // named `native_report_baselines`, in which zero means NEVER_UPDATED, restores the
+  // native cut, adds the frozen owner context and the cut packet's message count,
+  // orders every array canonically and validates the aggregate before it is hashed and
+  // chunked. Returns an empty string when the owner boundary cannot produce a complete
+  // aggregate, which the caller turns into an explicit reject rather than a partial
+  // reply. No raw source `instrument_cuts` survives in mode V2. JSON stays private to
+  // the implementation: this boundary exchanges owned strings only.
+  std::string native_aggregate(std::string_view source_json,
+                               const atlas::wire::Id &snapshot_id) const;
 
   std::uint32_t channel_;
   std::map<atlas::wire::Id, Instrument> instruments_;

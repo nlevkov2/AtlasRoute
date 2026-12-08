@@ -1,0 +1,21 @@
+Test project /workspace/build/linux-debug
+    Start 40: md-native-live
+1/1 Test #40: md-native-live ...................***Timeout 600.11 sec
+[live] starting publisher
+[live] publisher ready; running receiver
+[live] replaying recorded journal
+[live] exporting journal
+[live] independent consumer read
+[live] silent feed run
+[live] silent feed replay
+[live] run without journal
+PASS actual concurrent energy/equity native sockets; 12 bound destination endpoints; real A/B datagrams admitted through bounded lanes; complete definition loops verified against the immutable catalog; clean seal with UNKNOWN packet completeness and no dropped observation; recorded journal replayed record-for-record through the same owner runtimes with sockets disabled; silent feed expired every auxiliary freshness deadline through real runner timers and replayed exactly; no-journal run reports INCOMPLETE traces; journal and companion read by an independent consumer; component readiness and full engine trading both reported unavailable; this run is not B1 recovery acceptance
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) = 600.14 sec
+
+The following tests FAILED:
+	 40 - md-native-live (Timeout)
+Errors while running CTest

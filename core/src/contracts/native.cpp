@@ -20,6 +20,17 @@ void require(bool condition, const char *code, const std::string &path) {
 }
 } // namespace
 
+// Return the exact serialized spelling of a recovery mode.
+const char *native_recovery_mode_name(NativeRecoveryMode mode) noexcept {
+  switch (mode) {
+  case NativeRecoveryMode::lab_alrc_native_cut_v1:
+    return "LAB_ALRC_NATIVE_CUT_V1";
+  case NativeRecoveryMode::lab_alrc_native_cut_v2:
+    return "LAB_ALRC_NATIVE_CUT_V2";
+  }
+  return "LAB_ALRC_NATIVE_CUT_UNKNOWN";
+}
+
 // Build one globally unique delivery registry including the unchanged LAB feeds.
 Result<std::vector<ResolvedChannelStream>, ValidationError>
 resolve_channel_streams(const std::vector<ChannelBinding> &channels,
@@ -69,6 +80,14 @@ resolve_channel_streams(const std::vector<ChannelBinding> &channels,
                   std::adjacent_find(n.instruments.begin(), n.instruments.end()) ==
                       n.instruments.end(),
               "CHANNEL_ALLOWLIST", "/channels/native/instrument_ids");
+      // The schema hash is bound to mode V2 and forbidden for mode V1, so a legacy
+      // binding cannot smuggle an aggregate schema and a V2 binding cannot omit one.
+      require((n.recovery_mode == NativeRecoveryMode::lab_alrc_native_cut_v2) ==
+                  n.recovery_schema_hash.has_value(),
+              "RECOVERY_MODE_MISMATCH", "/channels/native/recovery_schema_sha256");
+      if (n.recovery_schema_hash)
+        require(bool(parse_hash(hash_hex(*n.recovery_schema_hash))), "HASH_MISMATCH",
+                "/channels/native/recovery_schema_sha256");
       require(n.max_datagram_bytes == 1420 && n.definition_interval_ns > 0 &&
                   n.definition_interval_ns <= INT64_MAX && n.snapshot_interval_ns > 0 &&
                   n.snapshot_interval_ns <= INT64_MAX,

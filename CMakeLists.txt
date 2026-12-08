@@ -93,6 +93,14 @@ target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_HASH="${schema_hash
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v2.schema.json")
 file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v2.schema.json" schema_v2_hash)
 target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_V2_HASH="${schema_v2_hash}")
+# P0 adds the tag-three foundation root and the native recovery aggregate schema. Both
+# are compiled identities so an edited artifact cannot pass an unchanged binary.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v3.schema.json")
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v3.schema.json" schema_v3_hash)
+target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_V3_HASH="${schema_v3_hash}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/native-market-snapshot-v2.schema.json")
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/native-market-snapshot-v2.schema.json" native_snapshot_v2_hash)
+target_compile_definitions(atlas_config PRIVATE ATLAS_NATIVE_SNAPSHOT_V2_HASH="${native_snapshot_v2_hash}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/scenario-v1.schema.json")
 file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/scenario-v1.schema.json" scenario_schema_hash)
 target_compile_definitions(atlas_config PRIVATE ATLAS_SCENARIO_SCHEMA_HASH="${scenario_schema_hash}")
@@ -177,7 +185,10 @@ if(BUILD_TESTING)
     atlas_target(header-${name})
   endforeach()
 endif()
-add_library(atlas_trace core/src/contracts/export.cpp)
+# The receiver journal is ATJR file version two, file kind three. It is a sibling of
+# the version-one codec rather than a change to it, so every version-one byte, dataset
+# and validator stays exactly as released.
+add_library(atlas_trace core/src/contracts/export.cpp core/src/contracts/receiver_journal.cpp)
 add_library(atlas::trace ALIAS atlas_trace)
 target_link_libraries(atlas_trace PUBLIC atlas::wire)
 target_include_directories(atlas_trace SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
@@ -205,6 +216,19 @@ endforeach()
 set_tests_properties(shared-engine-consumer PROPERTIES FIXTURES_SETUP engine-command)
 set_tests_properties(shared-simulator-consumer PROPERTIES FIXTURES_REQUIRED engine-command FIXTURES_SETUP simulator-report)
 set_tests_properties(shared-api-consumer PROPERTIES FIXTURES_REQUIRED simulator-report)
+
+# The receiver's published contracts must be readable by a program that is not the
+# receiver. This consumer links the shared contract and wire libraries only; it would
+# fail to compile if either contract needed a receiver header.
+add_executable(atlas-receiver-consumer tests/contracts/receiver_consumer.cpp)
+target_link_libraries(atlas-receiver-consumer PRIVATE atlas::config atlas::trace)
+atlas_target(atlas-receiver-consumer)
+if(BUILD_TESTING)
+  add_test(NAME shared-receiver-consumer COMMAND atlas-receiver-consumer
+    "${PROJECT_SOURCE_DIR}/scenarios/catalog-contract-v2/publisher/receiver-binding.json")
+  set_tests_properties(shared-receiver-consumer PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Fuzz")
   add_executable(fuzz-wire tests/fuzz/wire.cpp)
   target_link_libraries(fuzz-wire PRIVATE atlas::trace)
@@ -242,3 +266,8 @@ if(BUILD_TESTING)
   add_test(NAME catalog-v2-corpus COMMAND "${Python3_EXECUTABLE}" tools/check_contracts --build "${PROJECT_BINARY_DIR}" --corpus catalog-contract-v2)
   set_tests_properties(catalog-v2-corpus PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
+
+# The engine market-data receiver is downstream of the shared contract/wire libraries
+# and strictly independent of marketlab: tests may launch that simulator as a separate
+# process, but no receiver library includes its headers or links its targets.
+add_subdirectory(market_data)

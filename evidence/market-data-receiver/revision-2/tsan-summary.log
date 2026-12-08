@@ -1,0 +1,12 @@
+linux-tsan, revision 2 of the market-data receiver, x86-64 emulation on an arm64 host,
+container run with --security-opt seccomp=unconfined.
+
+Build: clean.
+ctest --preset linux-tsan --timeout 300: 5% tests passed, 39 tests failed out of 41.
+  Passed: marketlab-mdp3-inspect and md-native-reference (Python, no TSan binary runs).
+  Every other test fails in about 0.02 s, before any test case runs.
+./build/linux-tsan/market_data/md-native-runtime-tests: exit status 66, no output.
+
+This is the same failure recorded for the previous revision: the ThreadSanitizer
+runtime cannot set up its shadow memory under emulation. It is not a race finding.
+TSan is UNVERIFIED for this revision.

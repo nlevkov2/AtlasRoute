@@ -192,7 +192,16 @@ CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel)
 CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel, Options options)
     : channel_(channel), options_(std::move(options)) {
   cut_.channel_id = options_.incremental_channel ? options_.incremental_channel : channel;
+  // Mode V1's committed epoch-one path stays byte identical. Mode V2 takes the epoch
+  // from the admitted native owner, and refuses to run without that owner context.
   cut_.channel_epoch = 1;
+  if (options_.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2) {
+    if (!options_.owner || options_.owner->channel_epoch == 0 ||
+        options_.owner->owner_channel_id != cut_.channel_id)
+      throw std::invalid_argument(
+          "RECOVERY_CONTRACT_UNAVAILABLE: mode V2 requires the admitted native owner context");
+    cut_.channel_epoch = options_.owner->channel_epoch;
+  }
   const auto &data = catalog.definitions();
   for (const auto &s : data.instruments) {
     const bool strategy =
@@ -548,6 +557,137 @@ Packets CmePublisher::snapshot(std::uint64_t utc) const {
   return pack(messages, options_.incremental_channel ? snapshot_sequence_ : sequence, utc);
 }
 
+// Build the versioned native recovery aggregate for mode V2; see the header contract.
+std::string CmePublisher::native_aggregate(std::string_view source_json,
+                                           const wire::Id &snapshot_id) const {
+  const auto &owner = *options_.owner;
+  const auto source = nlohmann::json::parse(source_json);
+  // Restore the native cut: the source reply names the LAB delivery domain.
+  const nlohmann::json native_cut{{"channel_id", cut_.channel_id},
+                                  {"channel_epoch", std::to_string(cut_.channel_epoch)},
+                                  {"packet_sequence", std::to_string(cut_.packet_sequence)},
+                                  {"message_ordinal", cut_.message_ordinal},
+                                  {"event_ordinal", std::to_string(cut_.event_ordinal)}};
+  // Freeze the full owner allowlist: recovery establishes one coherent channel
+  // baseline, so every allowlisted instrument appears exactly once with a definition,
+  // a status and a report baseline, including the untouched empty ones.
+  std::map<std::string, const atlas::InstrumentSpec *> scope;
+  std::map<std::string, std::uint32_t> baselines;
+  for (const auto &[key, instrument] : instruments_) {
+    (void)key;
+    // An instrument that was never activated has no published status, so this owner
+    // boundary cannot yet produce a complete coherent aggregate for the whole scope.
+    if (!instrument.status)
+      return {};
+    const auto hex = instrument.spec->id.hex();
+    scope.emplace(hex, instrument.spec);
+    baselines.emplace(hex, instrument.sequence);
+  }
+  if (scope.empty())
+    return {};
+
+  // Index the source rows by instrument so the owner scope drives the output order
+  // rather than the source's own ordering.
+  std::map<std::string, nlohmann::json> definitions, states;
+  for (const auto &row : source.at("definitions"))
+    definitions.emplace(row.at("instrument").at("id").get<std::string>(), row);
+  for (const auto &row : source.at("states"))
+    states.emplace(row.at("instrument_id").get<std::string>(), row);
+
+  nlohmann::json definition_array = nlohmann::json::array();
+  nlohmann::json state_array = nlohmann::json::array();
+  nlohmann::json baseline_array = nlohmann::json::array();
+  for (const auto &[hex, spec] : scope) {
+    (void)spec;
+    const auto definition = definitions.find(hex);
+    const auto state = states.find(hex);
+    // Preserve immutable economics and the full empty-instrument scope: a missing
+    // source definition or status is an incomplete boundary, not an omission.
+    if (definition == definitions.end() || state == states.end())
+      return {};
+    definition_array.push_back(definition->second);
+    state_array.push_back(state->second);
+    // Zero is NEVER_UPDATED. It is a U32S decimal string, not a positive counter.
+    baseline_array.push_back(
+        {{"instrument_id", hex}, {"last_report_sequence", std::to_string(baselines.at(hex))}});
+  }
+
+  // Depth rows are ordered by InstrumentId, then BUY before SELL, then best-first
+  // price. Each row's sequence is replaced with that instrument's native baseline, and
+  // a row for a never-updated instrument cannot exist.
+  const auto depth_array = [&](const char *name) -> std::optional<nlohmann::json> {
+    std::vector<nlohmann::json> rows;
+    for (const auto &row : source.at(name)) {
+      const auto hex = row.at("instrument_id").get<std::string>();
+      const auto baseline = baselines.find(hex);
+      if (baseline == baselines.end() || baseline->second == 0)
+        return std::nullopt;
+      auto copy = row;
+      copy["instrument_sequence"] = std::to_string(baseline->second);
+      rows.push_back(std::move(copy));
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
+      const auto left = a.at("instrument_id").template get<std::string>();
+      const auto right = b.at("instrument_id").template get<std::string>();
+      if (left != right)
+        return left < right;
+      const auto left_side = a.at("side").template get<std::string>();
+      const auto right_side = b.at("side").template get<std::string>();
+      if (left_side != right_side)
+        return left_side == "BUY";
+      // Best first: a buy side descends in price, a sell side ascends.
+      const auto left_price = std::stoll(a.at("price").template get<std::string>());
+      const auto right_price = std::stoll(b.at("price").template get<std::string>());
+      return left_side == "BUY" ? left_price > right_price : left_price < right_price;
+    });
+    nlohmann::json out = nlohmann::json::array();
+    for (auto &row : rows)
+      out.push_back(std::move(row));
+    return out;
+  };
+  const auto direct = depth_array("direct_depth");
+  const auto implied = depth_array("implied_depth");
+  if (!direct || !implied)
+    return {};
+
+  // `CmePublisher::finish` always ends an event at the last message of its last
+  // packet, so this producer's cut packet holds exactly message_ordinal + 1 messages.
+  // An interior cut is a valid receiver contract but is not generated here.
+  const auto message_count = cut_.message_ordinal + 1;
+  nlohmann::json aggregate{{"schema_version", "atlas-native-market-snapshot/2"},
+                           {"format_version", 2},
+                           {"snapshot_id", atlas::id_hex(snapshot_id)},
+                           {"run_id", atlas::id_hex(owner.run_id)},
+                           {"config_hash", atlas::hash_hex({owner.config_hash})},
+                           {"catalog_hash", atlas::hash_hex({owner.catalog_hash})},
+                           {"run_manifest_sha256", atlas::hash_hex({owner.run_manifest_sha256})},
+                           {"shared_bundle_root", atlas::hash_hex({owner.shared_bundle_root})},
+                           {"native_layout_sha256", atlas::hash_hex({owner.native_layout_sha256})},
+                           {"cut", native_cut},
+                           {"cut_packet_message_count", message_count},
+                           {"definitions", std::move(definition_array)},
+                           {"states", std::move(state_array)},
+                           {"direct_depth", *direct},
+                           {"implied_depth", *implied},
+                           {"native_report_baselines", std::move(baseline_array)}};
+  // Validate the new aggregate against the trusted schema and semantics before it is
+  // sent, so a malformed aggregate never reaches a receiver.
+  const auto encoded = aggregate.dump();
+  const std::span<const std::uint8_t> view{reinterpret_cast<const std::uint8_t *>(encoded.data()),
+                                           encoded.size()};
+  wire::NativeSnapshotContext context;
+  context.run_id = owner.run_id;
+  context.config_hash = owner.config_hash;
+  context.catalog_hash = owner.catalog_hash;
+  context.run_manifest_sha256 = owner.run_manifest_sha256;
+  context.shared_bundle_root = owner.shared_bundle_root;
+  context.native_layout_sha256 = owner.native_layout_sha256;
+  auto validated = wire::validate_native_market_snapshot(view, context, cut_);
+  if (!validated)
+    return {};
+  return validated.value();
+}
+
 // Reuse the frozen source state and unchanged ALRC carrier, replacing every cut
 // and instrument sequence with its native domain before hashing/chunking again.
 Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPublisher &source) {
@@ -558,6 +698,12 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
     return {};
   const auto *request = std::get_if<wire::SnapshotRequest>(&decoded.frame->payload);
   if (!request)
+    return {};
+  const bool mode_v2 =
+      options_.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2;
+  // Mode V2 validates the request's run against the admitted owner as well as its
+  // channel and epoch, which the frame check above already compared.
+  if (mode_v2 && decoded.frame->run_id != options_.owner->run_id)
     return {};
   auto output = [&](wire::RecoveryPayload payload) {
     auto frame =
@@ -585,7 +731,14 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
           static_cast<std::uint16_t>(wire::ReasonCode::unsupported_definition_value),
           {"instrument outside native allowlist"}})};
   scope.after_cut.reset();
+  // The LAB source and the native owner have independent epoch domains, so mode V2
+  // remaps both halves of the source identity rather than only the channel. The native
+  // cut is restored afterwards, below, when the aggregate is rewritten.
   query.channel_id = channel_;
+  if (mode_v2) {
+    query.channel_id = options_.owner->source_lab_channel_id;
+    query.channel_epoch = options_.owner->source_lab_epoch;
+  }
   const auto encoded = wire::encode(query);
   if (!encoded)
     return {};
@@ -603,18 +756,33 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
                   chunk->content.value.size());
     }
   }
-  auto document = nlohmann::json::parse(json);
-  document["cut"] = {{"channel_id", cut_.channel_id},
-                     {"channel_epoch", std::to_string(cut_.channel_epoch)},
-                     {"packet_sequence", std::to_string(cut_.packet_sequence)},
-                     {"message_ordinal", cut_.message_ordinal},
-                     {"event_ordinal", std::to_string(cut_.event_ordinal)}};
-  for (const char *name : {"instrument_cuts", "direct_depth", "implied_depth"})
-    for (auto &row : document[name]) {
-      auto id = atlas::InstrumentId::parse(row["instrument_id"].get<std::string>()).value().bytes();
-      row["instrument_sequence"] = std::to_string(instruments_.at(id).sequence);
-    }
-  json = document.dump();
+  if (mode_v2) {
+    // Mode V2 rewrites the whole aggregate: the native cut, the frozen owner context,
+    // the cut packet's message count and explicitly named report baselines in which
+    // zero is NEVER_UPDATED. No raw source `instrument_cuts` survives.
+    json = native_aggregate(json, snapshot_id);
+    if (json.empty())
+      return {output(wire::RecoveryReject{
+          static_cast<std::uint16_t>(wire::ReasonCode::recovery_incomplete_value),
+          {"native aggregate incomplete at this owner boundary"}})};
+  } else {
+    // Mode V1 executes its unchanged output path, replacing only the cut and the
+    // instrument sequences. Its baseline-zero issue is retained as a negative
+    // compatibility fixture rather than being silently repaired here.
+    auto document = nlohmann::json::parse(json);
+    document["cut"] = {{"channel_id", cut_.channel_id},
+                       {"channel_epoch", std::to_string(cut_.channel_epoch)},
+                       {"packet_sequence", std::to_string(cut_.packet_sequence)},
+                       {"message_ordinal", cut_.message_ordinal},
+                       {"event_ordinal", std::to_string(cut_.event_ordinal)}};
+    for (const char *name : {"instrument_cuts", "direct_depth", "implied_depth"})
+      for (auto &row : document[name]) {
+        auto id =
+            atlas::InstrumentId::parse(row["instrument_id"].get<std::string>()).value().bytes();
+        row["instrument_sequence"] = std::to_string(instruments_.at(id).sequence);
+      }
+    json = document.dump();
+  }
   const auto hash = atlas::sha256(json).bytes;
   constexpr std::size_t width = 60000;
   const auto count = static_cast<std::uint16_t>((json.size() + width - 1) / width);

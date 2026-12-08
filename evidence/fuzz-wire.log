@@ -1,0 +1,21 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-wire /workspace/build/linux-fuzz/corpus/wire -max_total_time=60 -seed=173 -max_len=4096 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (216920 inline 8-bit counters): 216920 [0x5555577fc4b8, 0x555557831410), 
+INFO: Loaded 1 PC tables (216920 PCs): 216920 [0x555557831410,0x555557b80990), 
+INFO:      618 files found in /workspace/build/linux-fuzz/corpus/wire
+INFO: seed corpus: files: 618 min: 1b max: 1458b total: 451025b rss: 73Mb
+#512	pulse  cov: 25548 ft: 48615 corp: 361/212Kb exec/s: 22 rss: 367Mb
+#619	INITED cov: 25815 ft: 49513 corp: 442/324Kb exec/s: 16 rss: 503Mb
+#922	REDUCE cov: 25815 ft: 49513 corp: 442/324Kb lim: 1458 exec/s: 20 rss: 510Mb L: 1431/1458 MS: 3 EraseBytes-CrossOver-CopyPart-
+#994	NEW    cov: 25815 ft: 49579 corp: 443/324Kb lim: 1458 exec/s: 19 rss: 510Mb L: 158/1458 MS: 2 ChangeBit-ShuffleBytes-
+#1024	pulse  cov: 25815 ft: 49579 corp: 443/324Kb lim: 1458 exec/s: 20 rss: 510Mb
+#1155	REDUCE cov: 25815 ft: 49579 corp: 443/324Kb lim: 1458 exec/s: 21 rss: 510Mb L: 128/1458 MS: 1 EraseBytes-
+#1172	NEW    cov: 25815 ft: 49581 corp: 444/325Kb lim: 1458 exec/s: 20 rss: 510Mb L: 1439/1458 MS: 2 InsertRepeatedBytes-ChangeBit-
+#1184	REDUCE cov: 25815 ft: 49581 corp: 444/325Kb lim: 1458 exec/s: 20 rss: 510Mb L: 1402/1458 MS: 2 ShuffleBytes-EraseBytes-
+#1272	REDUCE cov: 25815 ft: 49581 corp: 444/325Kb lim: 1458 exec/s: 21 rss: 510Mb L: 107/1458 MS: 3 CMP-CopyPart-EraseBytes- DE: "channel_ep"-
+#1372	DONE   cov: 25815 ft: 49581 corp: 444/325Kb lim: 1458 exec/s: 22 rss: 510Mb
+###### Recommended dictionary. ######
+"channel_ep" # Uses: 9
+###### End of recommended dictionary. ######
+Done 1372 runs in 61 second(s)

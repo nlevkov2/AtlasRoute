@@ -16,6 +16,8 @@
 namespace atlas {
 namespace {
 using Json = nlohmann::json;
+// Classify one owning artifact's package tag; defined with the artifact helpers below.
+unsigned owning_tag(const Json &document);
 struct Invalid {
   ValidationError error;
 };
@@ -985,7 +987,10 @@ RunManifest manifest(const Json &j) {
                registries<ProducerId>(c.at("expected_health")),
                c.at("failure_policy")};
   v.secret_references = strings(j.at("secret_references"));
-  if (j.at("schema_version") == "atlas-contracts/2.0.0") {
+  // Tag three keeps every v2 material field and adds only the native recovery-mode
+  // binding, so the same typed projection serves both owning tags.
+  const auto configuration_tag = owning_tag(j);
+  if (configuration_tag >= 2) {
     auto data = std::make_shared<contracts::V2RunConfiguration>();
     const auto &selection = j.at("selection");
     data->instruments =
@@ -1026,6 +1031,23 @@ RunManifest manifest(const Json &j) {
       if (!channel.contains("native"))
         continue;
       const auto &n = channel.at("native");
+      // Tag two declares the legacy mode by constant and carries no schema hash; tag
+      // three selects the mode explicitly. A V2 mode under a tag-two manifest is
+      // rejected rather than accepted by widening the old constant.
+      const auto declared = n.value("recovery_mode", std::string("LAB_ALRC_NATIVE_CUT_V1"));
+      auto mode = contracts::NativeRecoveryMode::lab_alrc_native_cut_v1;
+      if (declared == "LAB_ALRC_NATIVE_CUT_V2") {
+        if (configuration_tag < 3)
+          fail("RECOVERY_MODE_MISMATCH", "/channels/native/recovery_mode",
+               "native recovery mode V2 requires the tag-three owning contract");
+        mode = contracts::NativeRecoveryMode::lab_alrc_native_cut_v2;
+      } else if (declared != "LAB_ALRC_NATIVE_CUT_V1")
+        fail("RECOVERY_MODE_MISMATCH", "/channels/native/recovery_mode",
+             "unknown native recovery mode");
+      std::optional<ContentHash> schema_hash;
+      if (n.contains("recovery_schema_sha256"))
+        schema_hash = numeric(parse_hash(n.at("recovery_schema_sha256").get<std::string>()),
+                              "/channels/native/recovery_schema_sha256");
       data->native.push_back(
           {reg<ChannelId>(channel.at("id")), reg<ChannelId>(n.at("definition_channel_id")),
            reg<ChannelId>(n.at("snapshot_channel_id")), reg<ChannelId>(n.at("source_channel_id")),
@@ -1036,7 +1058,7 @@ RunManifest manifest(const Json &j) {
            endpoint(n.at("definition_a")), endpoint(n.at("definition_b")),
            endpoint(n.at("snapshot_a")), endpoint(n.at("snapshot_b")),
            counter(n.at("definition_interval_ns")), counter(n.at("snapshot_interval_ns")),
-           n.at("max_datagram_bytes")});
+           n.at("max_datagram_bytes"), mode, schema_hash});
     }
     const auto layout_hash =
         data->native.empty() ? sha256("LAB-only registry") : data->native.front().layout_hash;
@@ -1211,14 +1233,78 @@ std::map<std::string, std::string> artifacts(const Json &descriptor,
   canonical_index = index.dump();
   return bytes;
 }
+// Classify one owning artifact's package tag.
+//
+// Only the owning run manifest, configuration and shared bundle move to tag three;
+// imported foundation, catalog, profile and economic artifacts keep their own tags and
+// are still validated by their original trusted schema. An unknown future tag refuses
+// rather than falling back to tag two.
+unsigned owning_tag(const Json &document) {
+  const auto version = document.value("schema_version", std::string{});
+  if (version == "atlas-contracts/3.0.0")
+    return 3;
+  if (version == "atlas-contracts/2.0.0")
+    return 2;
+  return 1;
+}
 // Find the trusted schema and verify it against the version compiled into this loader.
-Json trusted_schema(const std::map<std::string, std::string> &bytes, bool v2 = false) {
+//
+// Tag three has its own foundation root, so each tag binds a different compiled hash.
+// A user-supplied replacement with the same identity but different bytes is refused.
+Json trusted_schema(const std::map<std::string, std::string> &bytes, unsigned tag = 1) {
   if (!bytes.contains("CONFIG_SCHEMA"))
     fail("MISSING_ARTIFACT", "/artifacts/CONFIG_SCHEMA", "foundation schema required");
   const auto &content = bytes.at("CONFIG_SCHEMA");
-  if (hash_hex(sha256(content)) != (v2 ? ATLAS_SCHEMA_V2_HASH : ATLAS_SCHEMA_HASH))
+  const char *expected =
+      tag == 3 ? ATLAS_SCHEMA_V3_HASH : (tag == 2 ? ATLAS_SCHEMA_V2_HASH : ATLAS_SCHEMA_HASH);
+  if (hash_hex(sha256(content)) != expected)
     fail("SCHEMA_IDENTITY", "/artifacts/CONFIG_SCHEMA", "schema differs from compiled baseline");
   return parse(content, "/schema");
+}
+// Verify the native recovery aggregate schema binding of every selected channel.
+//
+// A mode-V1 channel must bind no schema, which keeps the released legacy behavior
+// byte identical. A mode-V2 channel requires the owning artifact set to carry the exact
+// aggregate schema bytes under the NATIVE_RECOVERY_SCHEMA role and the binding to name
+// those bytes, so a forged mode string or a same-identity replacement schema cannot be
+// admitted. Until the role is supplied, V2 admission fails with
+// RECOVERY_CONTRACT_UNAVAILABLE rather than silently falling back to V1.
+void validate_recovery_schema_binding(const std::map<std::string, std::string> &bytes,
+                                      const RunManifest &run) {
+  if (!run.v2)
+    return;
+  bool any_v2 = false;
+  for (const auto &binding : run.v2->native)
+    if (binding.recovery_mode == contracts::NativeRecoveryMode::lab_alrc_native_cut_v2)
+      any_v2 = true;
+  if (!any_v2) {
+    // No channel selects V2, so the role must be absent: a legacy manifest cannot
+    // reference a contract it does not use.
+    if (bytes.contains("NATIVE_RECOVERY_SCHEMA"))
+      fail("RECOVERY_MODE_MISMATCH", "/artifacts/NATIVE_RECOVERY_SCHEMA",
+           "native recovery schema supplied without any mode V2 channel");
+    return;
+  }
+  if (!bytes.contains("NATIVE_RECOVERY_SCHEMA"))
+    fail("RECOVERY_CONTRACT_UNAVAILABLE", "/artifacts/NATIVE_RECOVERY_SCHEMA",
+         "native recovery mode V2 requires the aggregate schema artifact");
+  const std::string trusted =
+#include "native_snapshot_v2_schema.inc"
+      ;
+  if (bytes.at("NATIVE_RECOVERY_SCHEMA") != trusted + "\n")
+    fail("SCHEMA_IDENTITY", "/artifacts/NATIVE_RECOVERY_SCHEMA",
+         "native recovery schema differs from compiled baseline");
+  const auto supplied = sha256(bytes.at("NATIVE_RECOVERY_SCHEMA"));
+  for (const auto &binding : run.v2->native) {
+    const bool v2_mode =
+        binding.recovery_mode == contracts::NativeRecoveryMode::lab_alrc_native_cut_v2;
+    if (v2_mode != binding.recovery_schema_hash.has_value())
+      fail("RECOVERY_MODE_MISMATCH", "/channels/native/recovery_schema_sha256",
+           "schema hash is bound exactly to native recovery mode V2");
+    if (v2_mode && *binding.recovery_schema_hash != supplied)
+      fail("HASH_MISMATCH", "/channels/native/recovery_schema_sha256",
+           "channel binds different native recovery schema bytes");
+  }
 }
 // Verify v2 native manifest metadata against the retained pinned byte descriptor.
 // Acquisition is necessary for audit promotion; declaration alone grants no binary capability.
@@ -1344,8 +1430,10 @@ load_foundation_bundle(const std::filesystem::path &path) {
     std::vector<ArtifactReference> refs;
     std::string index;
     const auto bytes = artifacts(descriptor, base, refs, index);
-    const bool v2 = descriptor.value("schema_version", "") == "atlas-contracts/2.0.0";
-    const auto rules = trusted_schema(bytes, v2);
+    // A foundation bundle's own tag selects its trusted root. Classifying it as a tag
+    // rather than a boolean keeps tag three distinguishable from tag two, which a
+    // bool-to-unsigned conversion would silently collapse.
+    const auto rules = trusted_schema(bytes, owning_tag(descriptor));
     schema(descriptor, rules.at("$defs").at("bundle"), rules, "");
     if (hash_hex(sha256(index)) != descriptor.at("root").get<std::string>())
       fail("BUNDLE_ROOT", "/root", "deterministic artifact index root differs");
@@ -1420,15 +1508,48 @@ Result<std::string, ValidationError> validate_shared_json(std::string_view kind,
   try {
     if (bytes.size() > 33554432)
       fail("FILE_SIZE_LIMIT", "/shared", "shared aggregate exceeds 32 MiB");
+    // An explicit prefix selects the trusted registry; there is no implicit fallback
+    // from a newer tag to an older schema, and no network `$ref` is ever fetched.
+    const bool native = kind.starts_with("native:");
+    const bool receiver = kind.starts_with("receiver:");
+    const bool journal = kind.starts_with("mdjournal:");
+    const bool v3 = kind.starts_with("v3:");
     const bool v2 = kind.starts_with("v2:");
-    if (v2)
+    if (native)
+      kind.remove_prefix(std::string_view("native:").size());
+    else if (receiver)
+      kind.remove_prefix(std::string_view("receiver:").size());
+    else if (journal)
+      kind.remove_prefix(std::string_view("mdjournal:").size());
+    else if (v3 || v2)
       kind.remove_prefix(3);
-    const Json rules = v2 ? Json::parse(
+    // Each registry is parsed only on the branch that selects it, so an unrelated
+    // registry is never built for a request that cannot use it.
+    Json rules;
+    if (native)
+      rules = Json::parse(
+#include "native_snapshot_v2_schema.inc"
+      );
+    else if (receiver)
+      rules = Json::parse(
+#include "receiver_schema.inc"
+      );
+    else if (journal)
+      rules = Json::parse(
+#include "receiver_journal_schema.inc"
+      );
+    else if (v3)
+      rules = Json::parse(
+#include "shared_v3_schema.inc"
+      );
+    else if (v2)
+      rules = Json::parse(
 #include "shared_v2_schema.inc"
-                                )
-                          : Json::parse(
+      );
+    else
+      rules = Json::parse(
 #include "shared_schema.inc"
-                            );
+      );
     if (!rules.at("$defs").contains(std::string(kind)))
       fail("SCHEMA_REFERENCE", "/shared", "unknown shared schema");
     auto value = parse(bytes, "/shared");
@@ -1461,9 +1582,10 @@ load_shared_bundle(const std::filesystem::path &path) {
     const auto base = std::filesystem::canonical(
         path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path());
     const auto content = read(base, path.filename().string());
-    const bool v2 =
-        parse(content, "/bundle").value("schema_version", "") == "atlas-contracts/2.0.0";
-    auto checked = validate_shared_json(v2 ? "v2:SharedBundle" : "SharedBundle", content);
+    const auto tag = owning_tag(parse(content, "/bundle"));
+    const char *bundle_kind =
+        tag == 3 ? "v3:SharedBundle" : (tag == 2 ? "v2:SharedBundle" : "SharedBundle");
+    auto checked = validate_shared_json(bundle_kind, content);
     if (!checked)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           checked.error());
@@ -1479,13 +1601,19 @@ load_shared_bundle(const std::filesystem::path &path) {
           "GOLDEN_VECTORS", "LIMITS", "CONFIGURATION", "CLOCK_REGISTRY"})
       if (!bytes.contains(role))
         fail("MISSING_ARTIFACT", std::string("/artifacts/") + role, "required shared artifact");
-    const std::string trusted = v2 ? std::string(
+    // The bundle's own SHARED_SCHEMA artifact must be the exact compiled bytes of the
+    // schema its tag names. A same-identity replacement cannot relax constraints.
+    const std::string trusted = tag == 3 ? std::string(
+#include "shared_v3_schema.inc"
+                                               ) +
+                                               "\n"
+                                         : (tag == 2 ? std::string(
 #include "shared_v2_schema.inc"
-                                         ) +
-                                         "\n"
-                                   : std::string(
+                                                           ) +
+                                                           "\n"
+                                                     : std::string(
 #include "shared_schema.inc"
-                                     );
+                                                           ));
     if (bytes.at("SHARED_SCHEMA") != trusted)
       fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA",
            "shared schema differs from compiled baseline");
@@ -1493,8 +1621,8 @@ load_shared_bundle(const std::filesystem::path &path) {
     if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != expected_lab)
       fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
            "wire registry differs from compiled baseline");
-    auto native =
-        validate_shared_json(v2 ? "v2:NativeLayout" : "NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    auto native = validate_shared_json(tag >= 2 ? "v2:NativeLayout" : "NativeLayout",
+                                       bytes.at("NATIVE_LAYOUT"));
     if (!native)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           native.error());
@@ -1522,8 +1650,9 @@ load_shared_bundle(const std::filesystem::path &path) {
           foundation.error());
     if (hash_hex(foundation.value()->root) != j.at("foundation_root").get<std::string>())
       fail("FOUNDATION_BINDING", "/foundation_root", "wrong foundation economics");
-    auto config_checked =
-        validate_shared_json(v2 ? "v2:configuration" : "configuration", bytes.at("CONFIGURATION"));
+    const char *configuration_kind =
+        tag == 3 ? "v3:configuration" : (tag == 2 ? "v2:configuration" : "configuration");
+    auto config_checked = validate_shared_json(configuration_kind, bytes.at("CONFIGURATION"));
     if (!config_checked)
       return Result<std::shared_ptr<const SharedContractBundle>, ValidationError>::failure(
           config_checked.error());
@@ -1556,7 +1685,7 @@ load_shared_bundle(const std::filesystem::path &path) {
         fail("CLOCK_BINDING", "/CLOCK_REGISTRY/local_clocks", "unknown host/boot/initial epoch");
     }
     configuration.artifacts = refs;
-    if (v2) {
+    if (tag >= 2) {
       validate_native_artifacts(bytes, configuration);
       for (const auto *role : {"NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
         if (!bytes.contains(role))
@@ -1601,6 +1730,11 @@ load_shared_bundle(const std::filesystem::path &path) {
         if (binding.layout_hash != sha256(bytes.at("NATIVE_LAYOUT")))
           fail("HASH_MISMATCH", "/channels/native/layout_sha256",
                "channel binds a different native manifest");
+      // Whenever any channel selects native recovery mode V2, the owning artifact set
+      // must carry the exact aggregate schema under its own v3 role and every V2
+      // binding must name those bytes. The role exists only in the v3 vocabulary, so a
+      // tag-two bundle cannot reference it at all.
+      validate_recovery_schema_binding(bytes, configuration);
       const auto scenario_ref = std::find_if(refs.begin(), refs.end(),
                                              [](const auto &a) { return a.role == "SCENARIO"; });
       contracts::ScenarioSupport support;
@@ -1642,15 +1776,15 @@ load_run_manifest_impl(const std::filesystem::path &path, RunConsumer consumer,
     std::vector<ArtifactReference> refs;
     std::string index;
     const auto bytes = artifacts(j, base, refs, index);
-    const bool v2 = j.value("schema_version", "") == "atlas-contracts/2.0.0";
-    const auto rules = trusted_schema(bytes, v2);
-    schema(j, rules.at("$defs").at(v2 ? "RunManifest" : "run_manifest"), rules, "");
-    if (v2)
+    const auto tag = owning_tag(j);
+    const auto rules = trusted_schema(bytes, tag);
+    schema(j, rules.at("$defs").at(tag >= 2 ? "RunManifest" : "run_manifest"), rules, "");
+    if (tag >= 2)
       for (const auto *role :
            {"SHARED_SCHEMA", "NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
         if (!bytes.contains(role))
           fail("MISSING_ARTIFACT", std::string("/artifacts/") + role,
-               "v2 runtime artifact required");
+               "runtime artifact required by this owning tag");
     for (const auto *role : {"CATALOG", "PROFILES", "EVIDENCE", "RULES", "CALENDARS", "FEES_MARGIN",
                              "HOLDINGS_SCENARIOS", "VOLUME_PROFILES", "FIXTURES", "WORKLOAD",
                              "FAULT_SCRIPT", "BUILD_LOCK", "NATIVE_LAYOUT", "LAB_SCHEMA"})
@@ -1660,8 +1794,8 @@ load_run_manifest_impl(const std::filesystem::path &path, RunConsumer consumer,
     if (hash_hex(sha256(bytes.at("LAB_SCHEMA"))) != ATLAS_LAB_HASH)
       fail("SCHEMA_IDENTITY", "/artifacts/LAB_SCHEMA",
            "wire registry differs from compiled baseline");
-    auto native =
-        validate_shared_json(v2 ? "v2:NativeLayout" : "NativeLayout", bytes.at("NATIVE_LAYOUT"));
+    auto native = validate_shared_json(tag >= 2 ? "v2:NativeLayout" : "NativeLayout",
+                                       bytes.at("NATIVE_LAYOUT"));
     if (!native)
       return Result<RunManifest, ValidationError>::failure(native.error());
     // Validate the imported economics and manifest before refusing unavailable runtime
@@ -1688,9 +1822,11 @@ load_run_manifest_impl(const std::filesystem::path &path, RunConsumer consumer,
     if (configuration.software.lock != sha256(bytes.at("BUILD_LOCK")))
       fail("HASH_MISMATCH", "/software/lock_hash", "wrong build lock");
     configuration.artifacts = refs;
-    if (v2)
+    if (tag >= 2) {
       validate_native_artifacts(bytes, configuration);
-    if (v2 && (consumer == RunConsumer::contract_only || compiled)) {
+      validate_recovery_schema_binding(bytes, configuration);
+    }
+    if (tag >= 2 && (consumer == RunConsumer::contract_only || compiled)) {
       auto admitted = std::make_shared<contracts::V2RunConfiguration>(*configuration.v2);
       const auto native_layout = parse(bytes.at("NATIVE_LAYOUT"), "/NATIVE_LAYOUT");
       admitted->native_audited = native_layout.at("audited").get<bool>();
