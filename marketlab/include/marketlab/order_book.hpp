@@ -1,0 +1,105 @@
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <list>
+#include <map>
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+namespace marketlab {
+
+using Price = std::int64_t;  // signed scaled integer; negative prices are legal (spec §9.3)
+using Qty = std::int64_t;    // whole lots; never floating point
+using OrderHandle = std::uint64_t;  // stable book-assigned handle; gateway maps client IDs to it
+
+enum class Side : std::uint8_t { Buy, Sell };
+enum class Tif : std::uint8_t { Day, Ioc };
+
+enum class RejectReason : std::uint8_t {
+    None,
+    InvalidQuantity,   // <= 0 or not a lot-step multiple
+    QuantityAboveMax,
+    InvalidPrice,      // not on the tick grid
+    PriceOutsideBand,
+};
+
+struct InstrumentRules {
+    Price tick;
+    Qty lot_step;
+    Qty max_order_qty;
+    Price min_price;  // price guard band, inclusive
+    Price max_price;
+};
+
+struct OrderRequest {
+    std::uint32_t owner;
+    Side side;
+    Price price;
+    Qty qty;
+    Tif tif;
+};
+
+struct Fill {
+    OrderHandle resting;
+    std::uint32_t resting_owner;
+    Price price;  // trade at the resting order's price
+    Qty qty;
+    Qty resting_left;  // resting order's remaining quantity after this fill
+};
+
+struct MatchResult {
+    RejectReason reject = RejectReason::None;
+    OrderHandle handle = 0;  // 0 when rejected
+    std::vector<Fill> fills;  // in execution order
+    Qty filled = 0;
+    Qty rested = 0;     // DAY remainder now on the book
+    Qty cancelled = 0;  // IOC remainder; terminal, never left resting
+
+    bool accepted() const { return reject == RejectReason::None; }
+};
+
+// Order-level single-instrument book, FIFO allocation (profile F, spec §9.4).
+// Single owner thread; each submit() is one atomic match transaction.
+// shortcut: no display/iceberg quantity, trading-state check, account capacity or implied sources yet;
+// add them with the gateway, instrument-state and implied-matching steps.
+class OrderBook {
+public:
+    explicit OrderBook(InstrumentRules rules);
+
+    MatchResult submit(const OrderRequest& request);
+
+    // Returns the cancelled remaining quantity, or nullopt if the order is not resting.
+    std::optional<Qty> cancel(OrderHandle handle);
+
+    // Remaining quantity of a resting order, or nullopt once it is filled or cancelled.
+    std::optional<Qty> remaining(OrderHandle handle) const;
+
+    std::optional<Price> best_bid() const;
+    std::optional<Price> best_ask() const;
+    Qty depth_at(Side side, Price price) const;  // aggregate MBP quantity at one level
+    std::size_t resting_orders() const { return index_.size(); }
+    const InstrumentRules& rules() const { return rules_; }
+
+    struct RestingOrder {
+        OrderHandle handle;
+        std::uint32_t owner;
+        Side side;
+        Price price;
+        Qty remaining;
+        std::uint64_t entry;  // priority ordinal; new liquidity always gets a new one
+    };
+    using Level = std::list<RestingOrder>;
+
+private:
+    RejectReason validate(const OrderRequest& request) const;
+
+    InstrumentRules rules_;
+    std::map<Price, Level, std::greater<Price>> bids_;  // best (highest) first
+    std::map<Price, Level> asks_;                       // best (lowest) first
+    std::unordered_map<OrderHandle, Level::iterator> index_;
+    OrderHandle next_handle_ = 1;
+    std::uint64_t next_entry_ = 0;
+};
+
+}  // namespace marketlab

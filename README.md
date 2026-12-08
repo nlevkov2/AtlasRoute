@@ -11,8 +11,16 @@ Low-latency C++ execution platform (implied liquidity, smart order routing) runn
 | `scenarios/` | Immutable run manifests | shared |
 | `tests/reference/` | Independent Python oracles | shared |
 
-## Build
+## Build and test
+
+Needs CMake ≥ 3.20 and Boost ≥ 1.80 (`brew install boost cmake`).
 
 ```bash
-cmake -S . -B build && cmake --build build
+cmake -S . -B build -DATLAS_SANITIZE=ON && cmake --build build -j && ctest --test-dir build
+```
+
+Run the simulator (equity segment on 9101, energy on 9102, live background market; `--seed N`, `--no-background`):
+
+```bash
+./build/atlas-marketlab
 ```
