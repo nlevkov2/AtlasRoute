@@ -83,3 +83,13 @@ python3 tools/mdp3_inspect.py data/cme/<file> --max-packets 1000000
 ```
 
 The material catalog/scenario package uses the isolated `scenarios/catalog-contract-v2` corpus. See [the v2 implementation and migration guide](../docs/contracts/catalog-contract-v2-migration.md) for pinned checks, source-audit requirements, native stream identity, exact scenario binding and correction accounting. LAB wire formats remain version 1, and native engine consumption remains separate.
+
+## Demo viewer
+
+`atlas-marketlab-watch` plays a scripted market in virtual time and redraws the public books, built from the published packets only. Explicit and implied depth sit side by side, with the last trade per instrument and the recent events below. Each scripted event is a beat: its caption shows on top and the view pauses there (`--step` waits for Enter instead). `scenarios/marketlab/demo.json` runs the seeded background market with four beats: the FX books imply a spot offer, the FX triangle trades, a crude halt removes the implied calendar spreads, and a large buy sweeps the front month. Run it from the repository root:
+
+```bash
+build/mac/marketlab/atlas-marketlab-watch --scenario scenarios/marketlab/demo.json --filter CL:M01,CL:M02,LAB:SP:LAB,USD_CAD --step
+```
+
+`--pace MS` is the pause per frame, `--tick MS` the simulated time between frames, `--beat MS` the pause at a beat without `--step`, and `--filter` limits the instruments shown (comma-separated name fragments).
