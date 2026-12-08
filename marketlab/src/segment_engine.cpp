@@ -441,8 +441,8 @@ bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side 
 
 // FX triangle: one whole contract of the contract source, and the third book's matching amount.
 template <class Take>
-bool SegmentEngine::fx_bundle(const Slot &target, const Recipe &recipe, Side aggressor,
-                              Take &&take, Bundle &out) const {
+bool SegmentEngine::fx_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
+                              Bundle &out) const {
   using Role = Recipe::Fx::Role;
   const Recipe::Fx &fx = *recipe.fx;
   Side resting[2];
@@ -535,8 +535,8 @@ bool SegmentEngine::fx_bundle(const Slot &target, const Recipe &recipe, Side agg
     }
     if (fx.target == Role::link) {
       out.exact = exact(atlas::subtract(otc(ratio(first)), rate));
-      out.price = round_outward(out.exact.numerator(), out.exact.denominator(),
-                                target.book.rules(), aggressor);
+      out.price = round_outward(out.exact.numerator(), out.exact.denominator(), target.book.rules(),
+                                aggressor);
       return true;
     }
     const Rational future = exact(atlas::add(rate, ratio(first))); // spot + link
@@ -1070,7 +1070,9 @@ void SegmentEngine::add_fx_route(std::uint32_t target, std::uint32_t future, std
   const auto f = slot_of(future), s = slot_of(spot), l = slot_of(link);
   const auto t = slot_of(target);
   if (f == s || f == l || s == l ||
-      t != (fx.target == Role::future ? f : fx.target == Role::spot ? s : l) ||
+      t != (fx.target == Role::future ? f
+            : fx.target == Role::spot ? s
+                                      : l) ||
       !slots_[f].spec.legs.empty() || !slots_[s].spec.legs.empty() ||
       !slots_[l].spec.legs.empty() || !slots_[t].book.allocation().direct_first || fx.one <= 0 ||
       fx.size <= 0)

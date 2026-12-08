@@ -670,7 +670,7 @@ void account_snapshots_cover_both_endpoints() {
 void large_account_snapshots() {
   auto config = gateway_config(shared(), kEquity);
   assert(config.recovery_bytes == wire::kRecoverySnapshotBytes); // v1 serves up to 32 MiB
-  config.recovery_bytes = 2 * 1'048'576;                          // keep the refusal case short
+  config.recovery_bytes = 2 * 1'048'576;                         // keep the refusal case short
   auto s = segment(kEquity, config);
   Client c{kEquity};
   login(s->gateway, c);

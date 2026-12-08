@@ -291,8 +291,8 @@ private:
     std::vector<Slices> slices; // by source, for one bundle
     Price price;                // rounded outward
     atlas::Rational exact;
-    Qty repeat;  // bundles available at exactly these prices
-    Qty quantum; // target lots of one bundle
+    Qty repeat;                   // bundles available at exactly these prices
+    Qty quantum;                  // target lots of one bundle
     std::optional<Price> fx_link; // FX: the link source's improved price
   };
 

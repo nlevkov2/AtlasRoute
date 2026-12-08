@@ -476,8 +476,8 @@ void add_fx_routes(const atlas::Catalog &catalog, SegmentEngine &engine) {
     const Price one = scaled(atlas::Rational::make(1).value(), fx->price_scale, "FX price unit");
     const std::uint32_t policy = triangle.implied_allocation.value();
     using Role = Recipe::Fx::Role;
-    for (const auto &[target, role] : {std::pair{future, Role::future}, {spot, Role::spot},
-                                       {link, Role::link}})
+    for (const auto &[target, role] :
+         {std::pair{future, Role::future}, {spot, Role::spot}, {link, Role::link}})
       engine.add_fx_route(target, future, spot, link, {role, inverted, size, one}, policy);
   }
 }

@@ -11,8 +11,8 @@ using wire::ReasonCode;
 
 namespace {
 constexpr std::uint32_t kFx = 4;
-constexpr Price kTick = 10'000;   // 0.0001 at scale 8
-constexpr Price kPoint = 1'000;   // the link tick, 0.00001
+constexpr Price kTick = 10'000; // 0.0001 at scale 8
+constexpr Price kPoint = 1'000; // the link tick, 0.00001
 
 Frames only(Frames f, std::size_t n) {
   assert(f.size() == n);
@@ -54,10 +54,10 @@ void spot_fee() {
   Client c{kFx};
   assert(s->gateway.on_frame(c.connect(), 0).size() == 1);
   rest(*s, "LAB:EUR_USD:SPOT", Side::Sell, 7'400 * kTick, 1'000'000);
-  auto g = group(only(s->gateway.on_frame(
-                          c.frame(order(1, "LAB:EUR_USD:SPOT", Side::Buy, 7'400 * kTick, 125'000)),
-                          0),
-                      3)[1]);
+  auto g =
+      group(only(s->gateway.on_frame(
+                     c.frame(order(1, "LAB:EUR_USD:SPOT", Side::Buy, 7'400 * kTick, 125'000)), 0),
+                 3)[1]);
   assert(g.target_quantity == 125'000 && g.cumulative_fees.value[0].amount == 125'000'000); // $1.25
   // A one-million-unit order is USD 10 of fees at most.
   g = group(only(s->gateway.on_frame(
@@ -110,9 +110,9 @@ void non_inverted() {
   rest(*s, "LAB:EUR_USD:FUTURE", Side::Sell, 7'405 * kTick, 1);
   rest(*s, "LAB:EUR_USD:SPOT", Side::Buy, 7'400 * kTick, 125'000);
   assert(s->engine.best_executable(link, Side::Buy) == 50 * kPoint);
-  g = group(only(
-      s->gateway.on_frame(c.frame(order(3, "LAB:EUR_USD:LINK", Side::Buy, 50 * kPoint, 1)), 0),
-      3)[1]);
+  g = group(
+      only(s->gateway.on_frame(c.frame(order(3, "LAB:EUR_USD:LINK", Side::Buy, 50 * kPoint, 1)), 0),
+           3)[1]);
   assert(g.target_quantity == 1 && g.target_price == points(1, 2000));
 }
 
@@ -213,8 +213,11 @@ void calendar_alternatives() {
   const InstrumentRules spread{kTick, 1, 1'000, -100'000'000, 100'000'000};
   const InstrumentRules spot{kTick, 1, 1'000'000, kTick, 2 * 100'000'000};
   const InstrumentRules basis{kPoint, 1, 1'000, -100'000'000, 100'000'000};
-  SegmentEngine e({{1, outright, {}}, {2, outright, {}}, {3, spread, {{1, 1}, {2, -1}}},
-                   {4, spot, {}}, {5, basis, {}}});
+  SegmentEngine e({{1, outright, {}},
+                   {2, outright, {}},
+                   {3, spread, {{1, 1}, {2, -1}}},
+                   {4, spot, {}},
+                   {5, basis, {}}});
   using Role = Recipe::Fx::Role;
   e.add_fx_route(1, 1, 4, 5, {Role::future, false, 125'000, 100'000'000});
   assert(e.recipes(1).size() == 2 && !e.recipes(1)[0].fx && e.recipes(1)[1].fx);
