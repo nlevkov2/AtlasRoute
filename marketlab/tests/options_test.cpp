@@ -52,9 +52,9 @@ void admission() {
   auto plain = segment(kEnergy);
   Client c{kEnergy};
   assert(plain->gateway.on_frame(c.connect(), 0).size() == 1);
-  assert(reason(only(plain->gateway.on_frame(
-                         c.frame(order(1, "LAB:CL_OPTION:1", Side::Buy, 100, 1)), 0),
-                     1)[0]) == code(ReasonCode::unsupported_definition_value));
+  assert(reason(only(
+             plain->gateway.on_frame(c.frame(order(1, "LAB:CL_OPTION:1", Side::Buy, 100, 1)), 0),
+             1)[0]) == code(ReasonCode::unsupported_definition_value));
   assert(reason(only(plain->gateway.on_frame(c.frame(rfq(2, "LAB:STRADDLE:PAIR")), 0), 1)[0]) ==
          code(ReasonCode::unsupported_definition_value));
 }
@@ -73,8 +73,7 @@ void tick_bands() {
 
   // Premium reservation: 100.00 x 1,000 a lot against USD 1,000,000 of cash and the order's fee.
   const auto buy = [&](std::uint64_t child, std::uint64_t qty) {
-    return s->gateway.on_frame(c.frame(order(child, "LAB:CL_OPTION:0", Side::Buy, 10'000, qty)),
-                               0);
+    return s->gateway.on_frame(c.frame(order(child, "LAB:CL_OPTION:0", Side::Buy, 10'000, qty)), 0);
   };
   assert(only(buy(5, 9), 2).size() == 2);
   assert(reason(only(buy(6, 10), 1)[0]) == code(ReasonCode::risk_refused_value));
@@ -113,7 +112,7 @@ void rfq_lifecycle_and_implied_straddle() {
   auto ack = ask("LAB:STRADDLE:PAIR", 0);
   assert(ack.activation_state == 2 && ack.wait_until == 250 * kMs &&
          ack.active_until == 5'250 * kMs);
-  only(buy(100 * kMs), 2); // still waiting
+  only(buy(100 * kMs), 2);                   // still waiting
   ack = ask("LAB:STRADDLE:PAIR", 100 * kMs); // no extension
   assert(ack.activation_state == 2 && ack.wait_until == 250 * kMs);
   // A leg RFQ and another strategy's RFQ activate nothing here.
@@ -161,9 +160,8 @@ void direct_pairs_and_gd() {
   login(*s, c);
   // Direct vertical: the first leg at its anchor (frozen reference 70), the last solved.
   rest(*s, "LAB:VERTICAL:PAIR", Side::Sell, 150, 1);
-  auto g = group(
-      only(s->gateway.on_frame(c.frame(order(1, "LAB:VERTICAL:PAIR", Side::Buy, 150, 1)), 0),
-           3)[1]);
+  auto g = group(only(
+      s->gateway.on_frame(c.frame(order(1, "LAB:VERTICAL:PAIR", Side::Buy, 150, 1)), 0), 3)[1]);
   assert(g.postings.value.size() == 2 && g.postings.value[0].position_change == 1 &&
          g.postings.value[1].position_change == -1);
   assert(atlas::subtract(g.postings.value[0].allocated_price, g.postings.value[1].allocated_price)
@@ -171,8 +169,8 @@ void direct_pairs_and_gd() {
 
   // Direct GD at 2.50: the sold group at its fair reference 2, the bought group solved to 4.50.
   rest(*s, "LAB:GD:OPTIONS", Side::Buy, 250, 1);
-  g = group(only(s->gateway.on_frame(c.frame(order(2, "LAB:GD:OPTIONS", Side::Sell, 250, 1)), 0),
-                 3)[1]);
+  g = group(
+      only(s->gateway.on_frame(c.frame(order(2, "LAB:GD:OPTIONS", Side::Sell, 250, 1)), 0), 3)[1]);
   assert(g.postings.value.size() == 6);
   for (std::size_t k = 0; k < 6; ++k) {
     assert(g.postings.value[k].position_change == (k < 3 ? -1 : 1));
@@ -189,8 +187,8 @@ void direct_pairs_and_gd() {
   assert(s->engine.cancel(gd.displayed_orders(Side::Buy, -300).front().handle));
 
   // Implied GD: three bought calls and three sold ones, quoted as the difference of the averages.
-  for (const char *alias : {"LAB:CL_OPTION:CALL70:M1", "LAB:CL_OPTION:CALL70:M2",
-                            "LAB:CL_OPTION:CALL70:M3"})
+  for (const char *alias :
+       {"LAB:CL_OPTION:CALL70:M1", "LAB:CL_OPTION:CALL70:M2", "LAB:CL_OPTION:CALL70:M3"})
     rest(*s, alias, Side::Sell, 410, 1);
   rest(*s, "LAB:CL_OPTION:CALL75:M1", Side::Buy, 200, 1);
   rest(*s, "LAB:CL_OPTION:CALL75:M2", Side::Buy, 190, 1);
@@ -198,9 +196,9 @@ void direct_pairs_and_gd() {
   assert(body<wire::RFQAcknowledgement>(
              only(s->gateway.on_frame(c.frame(rfq(700, "LAB:GD:OPTIONS")), 0), 1)[0])
              .activation_state == 2);
-  g = group(only(s->gateway.on_frame(c.frame(order(3, "LAB:GD:OPTIONS", Side::Buy, 220, 1)),
-                                     250 * kMs),
-                 3)[1]);
+  g = group(
+      only(s->gateway.on_frame(c.frame(order(3, "LAB:GD:OPTIONS", Side::Buy, 220, 1)), 250 * kMs),
+           3)[1]);
   assert(g.target_price == points(220, 100) && g.postings.value.size() == 6); // 4.10 - 1.90
   assert(g.postings.value[0].allocated_price == points(410, 100) &&
          g.postings.value[5].allocated_price == points(180, 100));
@@ -236,9 +234,9 @@ void public_activation() {
   // A recovery snapshot carries it too, valid under the shared schema.
   wire::ChunkAssembly assembly(1'024, 32u << 20);
   wire::ChannelCut cut;
-  const auto ask = wire::encode(wire::RecoveryFrame{
-      shared().configuration.run.bytes(), kEnergy, 1, id(70),
-      wire::SnapshotRequest{{{straddle}}, {}}});
+  const auto ask =
+      wire::encode(wire::RecoveryFrame{shared().configuration.run.bytes(), kEnergy, 1, id(70),
+                                       wire::SnapshotRequest{{{straddle}}, {}}});
   for (const auto &bytes : md->recover(ask.value())) {
     const auto f = wire::decode_recovery(bytes);
     if (const auto *chunk = std::get_if<wire::SnapshotChunk>(&f.frame->payload)) {
@@ -335,19 +333,19 @@ void background_drifts_across_bands() {
   config.initial_levels = 1;
   config.max_ticks = 2;
   int below = 0, above = 0, traded = 0;
-  BackgroundGenerator generator(
-      config, {{call, 9, 10, 1, &s->engine, {}}}, [&](const GeneratorAction &a) {
-        if (a.kind == GeneratorAction::Kind::Cancel)
-          return;
-        assert(a.price < 10 || a.price % 5 == 0);
-        assert(a.handle != 0 || a.price < 0);
-        if (a.kind == GeneratorAction::Kind::Add) {
-          assert(a.filled == 0);
-          ++(a.price < 10 ? below : above);
-        } else {
-          traded += a.filled > 0;
-        }
-      });
+  BackgroundGenerator generator(config, {{call, 9, 10, 1, &s->engine, {}}},
+                                [&](const GeneratorAction &a) {
+                                  if (a.kind == GeneratorAction::Kind::Cancel)
+                                    return;
+                                  assert(a.price < 10 || a.price % 5 == 0);
+                                  assert(a.handle != 0 || a.price < 0);
+                                  if (a.kind == GeneratorAction::Kind::Add) {
+                                    assert(a.filled == 0);
+                                    ++(a.price < 10 ? below : above);
+                                  } else {
+                                    traded += a.filled > 0;
+                                  }
+                                });
   generator.initialize(0);
   for (SimTime step = 1; step <= 20'000; ++step)
     generator.step(step * kMs);
@@ -364,11 +362,12 @@ void create_uds() {
   };
   const auto create = [&](std::uint64_t n, wire::UDSShapeCode shape, std::vector<wire::UDSLeg> legs,
                           SimTime now = 0) {
-    return only(s->gateway.on_frame(c.frame(wire::CreateUDS{id(n), id(n + 50), 1,
-                                                            static_cast<std::uint16_t>(shape),
-                                                            {std::move(legs)}}),
-                                    now),
-                1)[0];
+    return only(
+        s->gateway.on_frame(
+            c.frame(wire::CreateUDS{
+                id(n), id(n + 50), 1, static_cast<std::uint16_t>(shape), {std::move(legs)}}),
+            now),
+        1)[0];
   };
   const auto vertical = wire::UDSShapeCode::vertical_value;
   auto ack = body<wire::UDSAcknowledgement>(
@@ -397,9 +396,9 @@ void create_uds() {
 
   // Outside OPEN the definition is acknowledged and nothing activates.
   s->engine.set_state(local("LAB:CL_OPTION:5"), TradingState::halted);
-  ack = body<wire::UDSAcknowledgement>(create(
-      8, wire::UDSShapeCode::straddle_value, {leg("LAB:CL_OPTION:0", 1), leg("LAB:CL_OPTION:1", 1)},
-      200 * kMs));
+  ack = body<wire::UDSAcknowledgement>(
+      create(8, wire::UDSShapeCode::straddle_value,
+             {leg("LAB:CL_OPTION:0", 1), leg("LAB:CL_OPTION:1", 1)}, 200 * kMs));
   assert(ack.instrument_id == instrument(*catalog(), "LAB:STRADDLE:PAIR").id.bytes() &&
          s->activation.status(local("LAB:STRADDLE:PAIR")).state ==
              OptionActivation::State::Inactive);

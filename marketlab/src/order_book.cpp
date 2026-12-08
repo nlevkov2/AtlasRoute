@@ -121,10 +121,9 @@ void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price p
     (side == Side::Buy ? top_bid_ : top_ask_) = handle; // betters the market
   Level &level = side == Side::Buy ? bids_[price] : asks_[price];
   index_.emplace(
-      handle, level.insert(level.end(),
-                           RestingOrder{handle, owner, side, price, qty, next_entry_++,
-                                        display ? std::min(display, qty) : qty, display, maker, 0,
-                                        stamp}));
+      handle, level.insert(level.end(), RestingOrder{handle, owner, side, price, qty, next_entry_++,
+                                                     display ? std::min(display, qty) : qty,
+                                                     display, maker, 0, stamp}));
   dirty_.emplace_back(side, price);
 }
 

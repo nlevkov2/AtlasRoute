@@ -32,8 +32,8 @@ Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uin
                              std::shared_ptr<FuturesAccount> account, const NativeOptions &native,
                              FundMarket *fund)
     : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account), native),
-      publisher(make_publisher(shared, id, segment.engine, definitions, fund,
-                               &segment.activation)) {}
+      publisher(
+          make_publisher(shared, id, segment.engine, definitions, fund, &segment.activation)) {}
 
 // Bind the fund market and its independent cash-settling broker gateway.
 Exchange::Broker::Broker(const atlas::SharedContractBundle &shared,
@@ -232,8 +232,8 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
     const std::uint32_t id = local_id(spec.id);
     // The tick of the band the reference is in: an option far from its first band quotes there.
     const Price anchor = reference_price(catalog, spec);
-    return GeneratorInstrument{
-        id, group, anchor, engine.book(id).rules().tick_at(anchor), &engine, {}};
+    return GeneratorInstrument{id,      group, anchor, engine.book(id).rules().tick_at(anchor),
+                               &engine, {}};
   };
   GeneratorInstrument spread = participant(cl12, 2);
   spread.legs = {{local_id(cl1.id), 1}, {local_id(cl2.id), -1}};

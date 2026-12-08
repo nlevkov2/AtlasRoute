@@ -198,8 +198,7 @@ FuturesAccount::FuturesAccount(wire::Id id, std::shared_ptr<const atlas::Catalog
 
 // Check conservative post-fill margin/gross/stress/fee capacity using actual cash.
 const char *FuturesAccount::financial_refusal(const atlas::InstrumentSpec &spec,
-                                              std::int64_t signed_lots,
-                                              std::int64_t order_fee,
+                                              std::int64_t signed_lots, std::int64_t order_fee,
                                               std::int64_t premium) const {
   auto after = positions_;
   std::vector<wire::Id> touched;

@@ -201,7 +201,7 @@ void SegmentEngine::compile_depth_two() {
     std::set<Shape> seen(known.begin(), known.end());
     for (const auto &r : base[t]) {
       if (r.gate != Recipe::kNoGate)
-        continue; // no recursive implied option inputs
+        continue;                                           // no recursive implied option inputs
       std::vector<std::size_t> choice(r.sources.size(), 0); // 0 = direct, else 1 + recipe index
       for (;;) {
         std::size_t digit = 0;
@@ -442,8 +442,8 @@ bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side 
     const auto worth = [&](std::size_t levels) { // of the first `levels` slices
       std::int64_t sum = 0;
       for (std::size_t n = 0; n < levels; ++n)
-        sum = exact(atlas::checked_add(
-            sum, exact(atlas::checked_mul(slices[n].first, slices[n].second))));
+        sum = exact(
+            atlas::checked_add(sum, exact(atlas::checked_mul(slices[n].first, slices[n].second))));
       return sum;
     };
     for (Qty need = fx.per_price ? best : fx.size;;) {
@@ -468,11 +468,10 @@ bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side 
       paid = exact(atlas::checked_add(
           paid, exact(atlas::checked_mul(slices[n].second, last - slices[n].first))));
     try {
-      out.exact = fx.invert
-                      ? exact(atlas::multiply(ratio(paid, last), ratio(fx.one, fx.size)))
-                      : exact(atlas::multiply(ratio(whole, paid), ratio(last)));
-      out.price = round_outward(out.exact.numerator(), out.exact.denominator(),
-                                target.book.rules(), aggressor);
+      out.exact = fx.invert ? exact(atlas::multiply(ratio(paid, last), ratio(fx.one, fx.size)))
+                            : exact(atlas::multiply(ratio(whole, paid), ratio(last)));
+      out.price = round_outward(out.exact.numerator(), out.exact.denominator(), target.book.rules(),
+                                aggressor);
     } catch (const std::overflow_error &) {
       // shortcut: this average has no 64-bit exact form; the route waits for a deeper best level.
       return false;
@@ -593,7 +592,7 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
       for (const auto &slice : best.slices[0])
         swept += slice.second;
       consumed[{s.slot, direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy}] +=
-          best.slices[0].size() > 1                ? swept
+          best.slices[0].size() > 1          ? swept
           : units && !recipe.fx->spot_target ? fx_units(*recipe.fx, best.repeat, p)
                                              : best.repeat;
       out.back().second +=
@@ -762,10 +761,9 @@ Qty SegmentEngine::fx_contracts(const Recipe::Fx &fx, Qty units, Price p) {
   if (!fx.per_price)
     return units / fx.size;
   // ceil(k * x) <= units exactly when k * x <= units
-  return fx.source_quotes_spot ? exact(atlas::checked_mul(units, p)) /
-                                     exact(atlas::checked_mul(fx.size, fx.one))
-                               : exact(atlas::checked_mul(units, fx.one)) /
-                                     exact(atlas::checked_mul(fx.size, p));
+  return fx.source_quotes_spot
+             ? exact(atlas::checked_mul(units, p)) / exact(atlas::checked_mul(fx.size, fx.one))
+             : exact(atlas::checked_mul(units, fx.one)) / exact(atlas::checked_mul(fx.size, p));
 }
 
 // Convert whole contracts of one FX route at the source's best level.

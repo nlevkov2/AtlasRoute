@@ -209,8 +209,8 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
     if (!grouped || grouped->groups.empty())
       throw std::logic_error("grouped allocation needs a grouped quote");
     const auto share = [&](const atlas::DefinitionGroup &g) { // of the group price in the quote
-      return must(atlas::divide(must(atlas::Rational::make(g.sign * static_cast<std::int64_t>(
-                                                                        g.leg_ordinals.size())),
+      return must(atlas::divide(must(atlas::Rational::make(
+                                         g.sign * static_cast<std::int64_t>(g.leg_ordinals.size())),
                                      "group"),
                                 g.divisor),
                   "group");
@@ -224,12 +224,12 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
         value = must(atlas::divide(rest, share(group)), "group price");
       } else {
         for (const auto ordinal : group.leg_ordinals)
-          value = must(atlas::add(value, anchor_price(*catalog_->find(
-                                             spec.legs.at(ordinal).instrument))),
-                       "group reference");
+          value = must(
+              atlas::add(value, anchor_price(*catalog_->find(spec.legs.at(ordinal).instrument))),
+              "group reference");
         value = must(atlas::divide(value, must(atlas::Rational::make(static_cast<std::int64_t>(
-                                               group.leg_ordinals.size())),
-                                           "group")),
+                                                   group.leg_ordinals.size())),
+                                               "group")),
                      "group reference");
         rest = must(atlas::subtract(rest, must(atlas::multiply(value, share(group)), "group")),
                     "group");
@@ -433,19 +433,18 @@ wire::EconomicGroup SegmentGateway::execution_group(const ClientOrder &o,
       const auto *leg = catalog_->find(
           must(atlas::InstrumentId::parse(atlas::id_hex(p.instrument_id)), "posting"));
       if (leg->kind == atlas::InstrumentKind::option)
-        paid = must(atlas::subtract(
-                        paid, must(atlas::multiply(
-                                       must(atlas::multiply(p.allocated_price, leg->multiplier),
-                                            "premium"),
-                                       must(atlas::Rational::make(p.position_change), "premium")),
-                                   "premium")),
-                    "premium");
+        paid = must(
+            atlas::subtract(
+                paid, must(atlas::multiply(
+                               must(atlas::multiply(p.allocated_price, leg->multiplier), "premium"),
+                               must(atlas::Rational::make(p.position_change), "premium")),
+                           "premium")),
+            "premium");
     }
     if (paid != atlas::Rational{}) {
-      const auto cents =
-          must(atlas::round_to_step(paid, must(atlas::from_scaled(1, 2), "cent"),
-                                    atlas::Rounding::nearest_ties_even),
-               "cents");
+      const auto cents = must(atlas::round_to_step(paid, must(atlas::from_scaled(1, 2), "cent"),
+                                                   atlas::Rounding::nearest_ties_even),
+                              "cents");
       const std::uint32_t currency = spec.currency.value();
       g.settlements.value.push_back({currency,
                                      paid,
@@ -680,10 +679,10 @@ Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
       const auto shares =
           fx ? must(atlas::subtract(atlas::Rational{}, next.settlements.value.front().exact),
                     "base")
-             : must(atlas::multiply(must(atlas::Rational::make(
-                                             -prior.postings.value[0].position_change),
-                                         "steps"),
-                                    spec->quantity.step),
+             : must(atlas::multiply(
+                        must(atlas::Rational::make(-prior.postings.value[0].position_change),
+                             "steps"),
+                        spec->quantity.step),
                     "shares");
       s.exact = must(atlas::multiply(shares, *price), "consideration");
       const auto cents = must(atlas::round_to_step(s.exact, must(atlas::from_scaled(1, 2), "cent"),
@@ -939,30 +938,30 @@ void SegmentGateway::handle(std::uint64_t seq, const wire::NewOrder &m, Frames &
   std::int64_t premium = 0;
   const auto *unit = spec->legs.empty() ? spec : catalog_->find(spec->legs.front().instrument);
   if (unit->kind == atlas::InstrumentKind::option) {
-    const auto paid = must(
-        atlas::multiply(
-            must(atlas::multiply(must(atlas::from_scaled(side == Side::Buy ? m.limit_price
-                                                                           : -m.limit_price,
-                                                         spec->pricing.scale),
-                                      "premium"),
-                                 unit->multiplier),
-                 "premium"),
-            must(atlas::Rational::make(
-                     must(atlas::checked_mul(request.qty, engine_.divisor(local_id(spec->id))),
-                          "premium")),
-                 "premium")),
-        "premium");
+    const auto paid =
+        must(atlas::multiply(
+                 must(atlas::multiply(must(atlas::from_scaled(side == Side::Buy ? m.limit_price
+                                                                                : -m.limit_price,
+                                                              spec->pricing.scale),
+                                           "premium"),
+                                      unit->multiplier),
+                      "premium"),
+                 must(atlas::Rational::make(
+                          must(atlas::checked_mul(request.qty, engine_.divisor(local_id(spec->id))),
+                               "premium")),
+                      "premium")),
+             "premium");
     if (paid > atlas::Rational{})
-      premium = must(atlas::to_scaled_exact(must(atlas::round_to_step(
-                                                     paid, must(atlas::from_scaled(1, 8), "unit"),
-                                                     atlas::Rounding::ceil),
-                                                 "premium"),
-                                            8),
+      premium = must(atlas::to_scaled_exact(
+                         must(atlas::round_to_step(paid, must(atlas::from_scaled(1, 8), "unit"),
+                                                   atlas::Rounding::ceil),
+                              "premium"),
+                         8),
                      "premium");
   }
-  if (const char *why = futures_->financial_refusal(
-          *spec, side == Side::Buy ? request.qty : -request.qty, cumulative_fee(*spec, m.quantity),
-          premium))
+  if (const char *why =
+          futures_->financial_refusal(*spec, side == Side::Buy ? request.qty : -request.qty,
+                                      cumulative_fee(*spec, m.quantity), premium))
     return refuse(ReasonCode::risk_refused_value, why);
 
   std::unique_ptr<SegmentEngine> staged;

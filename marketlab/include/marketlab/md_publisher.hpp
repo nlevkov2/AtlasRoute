@@ -85,7 +85,7 @@ private:
     std::uint64_t sequence = 0;
     atlas::TradingState published = atlas::TradingState::open;
     std::optional<std::uint8_t> activation = {}; // as published
-    std::uint64_t capability_version = 1; // of the published state
+    std::uint64_t capability_version = 1;        // of the published state
   };
 
   Packets emit(std::vector<atlas::wire::MarketPayload> records);

@@ -68,7 +68,7 @@ struct Fill {
   std::uint32_t resting_owner;
   Price price; // trade at the resting order's price
   Qty qty;
-  Qty resting_left; // resting order's remaining quantity after this fill
+  Qty resting_left;   // resting order's remaining quantity after this fill
   unsigned maker = 0; // LMM number of the resting order, 0 for none
 };
 
@@ -209,11 +209,11 @@ public:
     Side side;
     Price price;
     Qty remaining;
-    std::uint64_t entry; // priority ordinal; new liquidity always gets a new one
-    Qty displayed = 0;   // of `remaining`; the rest is reserve
-    Qty display = 0;     // slice size, 0 for a fully displayed order
-    unsigned maker = 0;  // LMM number
-    Qty top_used = 0;    // quantity received from the TOP stage
+    std::uint64_t entry;     // priority ordinal; new liquidity always gets a new one
+    Qty displayed = 0;       // of `remaining`; the rest is reserve
+    Qty display = 0;         // slice size, 0 for a fully displayed order
+    unsigned maker = 0;      // LMM number
+    Qty top_used = 0;        // quantity received from the TOP stage
     std::uint64_t stamp = 0; // arrival ordinal across the owner's books
     static constexpr std::uint64_t kRefreshed = ~0ULL; // awaiting renew()
   };

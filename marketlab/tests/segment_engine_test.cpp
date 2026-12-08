@@ -522,8 +522,8 @@ void option_activation_ticks_and_cabinet() {
     };
     quote(1, 10, 5, 1);
     const auto other = quote(2, 20, 5, 0); // nobody's protected quote
-    const auto far = quote(2, 90, 5, 1); // the same maker, away from the market
-    p.submit(1, sell(10, 5));            // not a maker quote
+    const auto far = quote(2, 90, 5, 1);   // the same maker, away from the market
+    p.submit(1, sell(10, 5));              // not a maker quote
     assert(p.submit(3, buy(30, 1, Tif::Ioc)).protected_makers.empty());
     assert(p.submit(1, buy(10, 1, Tif::Ioc)).filled == 1); // a direct trade does not count
     const auto hit = p.submit(3, buy(30, 1, Tif::Ioc));

@@ -129,9 +129,9 @@ struct EngineResult {
   Qty filled = 0;
   Qty rested = 0;
   Qty cancelled = 0;
-  std::vector<Execution> executions;      // aggressor side, in execution order
-  std::vector<RestingFill> resting_fills; // every resting order consumed, any book
-  std::vector<unsigned> protected_makers; // LMMs whose quotes this event's protection removed
+  std::vector<Execution> executions;         // aggressor side, in execution order
+  std::vector<RestingFill> resting_fills;    // every resting order consumed, any book
+  std::vector<unsigned> protected_makers;    // LMMs whose quotes this event's protection removed
   std::vector<OrderHandle> residual_cancels; // resting remainders under their book's threshold
   // Report structural matching admission without implying a complete economic fill.
   bool accepted() const { return reject == RejectReason::None; }
@@ -284,7 +284,7 @@ private:
     std::vector<Slices> slices; // by source, for one bundle
     Price price;                // rounded outward
     atlas::Rational exact;
-    Qty repeat; // bundles available at exactly these prices
+    Qty repeat;  // bundles available at exactly these prices
     Qty quantum; // target lots of one bundle
   };
 

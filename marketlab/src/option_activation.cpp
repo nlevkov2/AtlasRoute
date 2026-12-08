@@ -36,9 +36,8 @@ OptionActivation::OptionActivation(const atlas::Catalog &catalog, SegmentEngine 
 }
 
 bool OptionActivation::open(const Entry &entry) const {
-  return std::all_of(entry.group.begin(), entry.group.end(), [&](std::uint32_t id) {
-    return engine_.state(id) == TradingState::open;
-  });
+  return std::all_of(entry.group.begin(), entry.group.end(),
+                     [&](std::uint32_t id) { return engine_.state(id) == TradingState::open; });
 }
 
 void OptionActivation::advance(SimTime now) {

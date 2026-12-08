@@ -70,13 +70,9 @@ const char *state_name(atlas::TradingState state) {
 
 wire::SecurityStatus status(const PublishedInstrument &i, atlas::TradingState state,
                             std::uint64_t version, std::optional<std::uint8_t> activation) {
-  return {i.id.bytes(),
-          {},
-          code(state_code(state)),
-          code(state_code(state)),
-          permissions(i, state),
-          activation,
-          version};
+  return {
+      i.id.bytes(), {},     code(state_code(state)), code(state_code(state)), permissions(i, state),
+      activation,   version};
 }
 std::optional<std::uint8_t> activation(const PublishedInstrument &i) {
   return i.activation ? std::optional(i.activation()) : std::nullopt;
