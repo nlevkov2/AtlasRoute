@@ -326,6 +326,34 @@ void background_across_bands() {
   assert(below > 0 && above > 0);
 }
 
+// Over a long run the price itself drifts across the boundary: every order stays on its band's
+// grid, additions stay passive, and nothing is refused except below the price guard.
+void background_drifts_across_bands() {
+  auto s = options_segment();
+  const std::uint32_t call = local("LAB:CL_OPTION:0");
+  GeneratorConfig config;
+  config.initial_levels = 1;
+  config.max_ticks = 2;
+  int below = 0, above = 0, traded = 0;
+  BackgroundGenerator generator(
+      config, {{call, 9, 10, 1, &s->engine, {}}}, [&](const GeneratorAction &a) {
+        if (a.kind == GeneratorAction::Kind::Cancel)
+          return;
+        assert(a.price < 10 || a.price % 5 == 0);
+        assert(a.handle != 0 || a.price < 0);
+        if (a.kind == GeneratorAction::Kind::Add) {
+          assert(a.filled == 0);
+          ++(a.price < 10 ? below : above);
+        } else {
+          traded += a.filled > 0;
+        }
+      });
+  generator.initialize(0);
+  for (SimTime step = 1; step <= 20'000; ++step)
+    generator.step(step * kMs);
+  assert(below > 100 && above > 100 && traded > 0);
+}
+
 // CreateUDS: a recognized shape over existing options resolves to its listed definition.
 void create_uds() {
   auto s = options_segment();
@@ -436,6 +464,7 @@ int main() {
   refreshed_slice_renews_the_aggregate();
   bust_returns_premium();
   background_across_bands();
+  background_drifts_across_bands();
   create_uds();
   public_activation();
   scripted_rfq_run();
