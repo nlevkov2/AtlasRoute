@@ -16,7 +16,15 @@ using Json = nlohmann::json;
 
 namespace {
 constexpr SimTime kStep = 1'000'000; // 1 ms
+
+// The manifest epoch of one market-data channel.
+std::uint64_t channel_epoch(const atlas::SharedContractBundle &shared, std::uint32_t channel) {
+  for (const auto &c : shared.configuration.channels)
+    if (c.id.value() == channel)
+      return c.epoch.value();
+  throw std::invalid_argument("CHANNEL_SELECTION: native channel not in the run manifest");
 }
+} // namespace
 
 // Bind one endpoint matcher, gateway and source LAB publisher to the same catalog.
 Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
@@ -109,6 +117,13 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       if (spec->endpoint.value() != broker)
         selected_endpoints.insert(spec->endpoint.value());
     }
+    // shortcut: the broker always runs and publishes and values its fund on this endpoint, so a
+    // selection without it is refused at startup; skip the broker instead if such runs are needed.
+    if (!selected_endpoints.contains(broker_->channel))
+      throw std::invalid_argument("CHANNEL_SELECTION: the fund publishes and values its holdings "
+                                  "on endpoint " +
+                                  std::to_string(broker_->channel) +
+                                  ", which the instrument selection omits");
   }
   for (const auto id : selected_endpoints)
     endpoints_.try_emplace(id, shared, id, definitions, account,
@@ -150,7 +165,8 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       endpoint.native = std::make_unique<CmePublisher>(
           catalog, binding.source.value(),
           CmePublisher::Options{binding.incremental.value(), binding.instruments,
-                                native_options_.matching_policies, native_options_.depth});
+                                native_options_.matching_policies, native_options_.depth,
+                                channel_epoch(shared, binding.incremental.value())});
       endpoint.utc_origin = *v.native_utc_origin;
       endpoint.native_feed = [this, channel = binding.incremental.value()](const Packets &packets) {
         native_packets(channel, packets);

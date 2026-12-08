@@ -192,7 +192,7 @@ CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel)
 CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel, Options options)
     : channel_(channel), options_(std::move(options)) {
   cut_.channel_id = options_.incremental_channel ? options_.incremental_channel : channel;
-  cut_.channel_epoch = 1;
+  cut_.channel_epoch = options_.epoch;
   const auto &data = catalog.definitions();
   for (const auto &s : data.instruments) {
     const bool strategy =
@@ -218,8 +218,8 @@ CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel,
     for (const auto &profile : data.profiles)
       if (std::find(s.profiles.begin(), s.profiles.end(), profile.id) != s.profiles.end())
         i.implied_levels = std::max(i.implied_levels, static_cast<int>(profile.implied_levels));
-    if (options_.incremental_channel)
-      i.implied_levels = std::min(i.implied_levels, static_cast<int>(options_.implied_depth));
+    // GBI advertises the implied price levels the LAB source publishes (the profile's), not the
+    // route depth `native_depth`: profile 8 composes at depth 1 yet publishes two levels.
     instruments_.emplace(s.id.bytes(), std::move(i));
   }
   if (options_.incremental_channel && instruments_.size() != options_.allowlist.size())
@@ -586,6 +586,7 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
           {"instrument outside native allowlist"}})};
   scope.after_cut.reset();
   query.channel_id = channel_;
+  query.channel_epoch = source.cut().channel_epoch; // the LAB source keeps its own epoch
   const auto encoded = wire::encode(query);
   if (!encoded)
     return {};
@@ -603,6 +604,12 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
                   chunk->content.value.size());
     }
   }
+  // The source answers nothing to a request it does not own (another run): refuse it here
+  // instead of letting a client end the live run with an unparsable reply.
+  if (json.empty())
+    return {output(
+        wire::RecoveryReject{static_cast<std::uint16_t>(wire::ReasonCode::config_mismatch_value),
+                             {"request outside this run"}})};
   auto document = nlohmann::json::parse(json);
   document["cut"] = {{"channel_id", cut_.channel_id},
                      {"channel_epoch", std::to_string(cut_.channel_epoch)},

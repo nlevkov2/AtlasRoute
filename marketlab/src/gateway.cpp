@@ -197,6 +197,10 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
   if (policy == data.allocations.end() || quote == data.quotes.end())
     throw std::logic_error("catalog quote or allocation policy missing");
   const std::size_t n = spec.legs.size();
+  // SA direct keeps its tag rule (every leg at the strategy price) in v2 too: its v2 policies
+  // say EXISTING_TAG_RULE, and solving the last leg would move it off the quote.
+  if (policy->tag == atlas::AllocationTag::sa_direct)
+    return std::vector(n, price);
   if (catalog_->definitions().contract_version == 2 && n) {
     const atlas::AffineQuote *affine = std::get_if<atlas::AffineQuote>(&quote->parameters);
     const auto *relative = std::get_if<atlas::SettlementRelativeQuote>(&quote->parameters);
@@ -246,8 +250,6 @@ std::vector<atlas::Rational> SegmentGateway::direct_leg_prices(const atlas::Inst
     }
   }
 
-  if (policy->tag == atlas::AllocationTag::sa_direct)
-    return std::vector(n, price);
   const auto add = [](const atlas::Rational &a, const atlas::Rational &b) {
     return must(atlas::add(a, b), "leg price");
   };

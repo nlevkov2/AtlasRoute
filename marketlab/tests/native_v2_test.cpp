@@ -229,16 +229,37 @@ int main(int argc, char **argv) {
     // unchanged wire framing and the same complete-event native snapshot owner.
     io.restart();
     const auto &rates = shared.configuration.v2->native.back();
+    // A request naming another run is refused, not answered with an empty source snapshot that
+    // used to end the live run.
+    {
+      const auto foreign =
+          atlas::wire::encode(
+              atlas::wire::RecoveryFrame{atlas::CommandId::generated(1, 777).value().bytes(), 103,
+                                         1, atlas::CommandId::generated(1, 998).value().bytes(),
+                                         atlas::wire::SnapshotRequest{}})
+              .value();
+      const auto replies =
+          publishers.at(rates.incremental.value())
+              ->recover(foreign, *exchange.endpoints().at(rates.source.value()).publisher);
+      require(replies.size() == 1, "foreign-run recovery reply count");
+      const auto decoded = atlas::wire::decode_recovery(replies[0]);
+      require(bool(decoded) &&
+                  std::holds_alternative<atlas::wire::RecoveryReject>(decoded.frame->payload),
+              "foreign-run recovery must be refused");
+    }
     RecoveryServer recovery(
         io, {asio::ip::make_address("127.0.0.1"), 0}, [&](std::span<const std::uint8_t> bytes) {
           return publishers.at(rates.incremental.value())
               ->recover(bytes, *exchange.endpoints().at(rates.source.value()).publisher);
         });
     recovery.start();
-    std::jthread owner([&](std::stop_token stop) {
-      std::stop_callback cancel(stop, [&] { io.stop(); });
-      io.run();
-    });
+    std::jthread owner([&] { io.run(); });
+    // Destroyed before owner, so an early exit stops io before the join (Apple libc++ lacks
+    // std::stop_callback).
+    const struct StopIo {
+      boost::asio::io_context &io;
+      ~StopIo() { io.stop(); }
+    } stop_io{io};
     asio::io_context client_io;
     asio::ip::tcp::socket client(client_io);
     client.connect({asio::ip::make_address("127.0.0.1"), recovery.port()});

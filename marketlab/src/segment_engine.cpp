@@ -72,7 +72,8 @@ Shape shape(const Recipe &r) {
 } // namespace
 
 SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth,
-                             bool reverse_ties) {
+                             bool reverse_ties)
+    : reverse_ties_(reverse_ties) {
   if (instruments.size() >= (1u << 16) - 1 || depth > 2)
     throw std::invalid_argument("SegmentEngine: too many instruments or unsupported depth");
   std::unordered_set<std::uint32_t> ids;
@@ -759,7 +760,12 @@ void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t firs
       spec.legs[2].ratio != 1)
     throw std::invalid_argument("BF_FROM_CALENDARS requires [1,-2,1] leaves");
   Recipe recipe;
-  recipe.sources = {{a, 1, 1, slots_[a].spec.unit}, {b, -1, 1, -slots_[b].spec.unit}};
+  // Sources in slot order, as check_and_order leaves them, so the price terms below keep
+  // pointing at the right calendar.
+  const std::size_t at_a = a < b ? 0 : 1, at_b = 1 - at_a;
+  recipe.sources.resize(2);
+  recipe.sources[at_a] = {a, 1, 1, slots_[a].spec.unit};
+  recipe.sources[at_b] = {b, -1, 1, -slots_[b].spec.unit};
   recipe.denominator = spec.unit;
   recipe.allocation_policy = allocation_policy;
   const auto front = slot_of(spec.legs.front().instrument);
@@ -769,16 +775,24 @@ void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t firs
     part.constant = exact(atlas::multiply(ratio(frozen_front),
                                           ratio(slots_[front].spec.unit, slots_[leaf].spec.unit)));
     if (n >= 1)
-      part.price.push_back({0, ratio(-slots_[a].spec.unit, slots_[leaf].spec.unit)});
+      part.price.push_back({at_a, ratio(-slots_[a].spec.unit, slots_[leaf].spec.unit)});
     if (n >= 2)
-      part.price.push_back({1, ratio(-slots_[b].spec.unit, slots_[leaf].spec.unit)});
+      part.price.push_back({at_b, ratio(-slots_[b].spec.unit, slots_[leaf].spec.unit)});
     recipe.parts.push_back(std::move(part));
   }
+  std::size_t total = 1;
+  for (const auto &slot : slots_)
+    total += slot.recipes.size();
+  if (total > kMaxRecipes)
+    throw EngineCapacityError("SIMULATOR_CAPACITY_EXCEEDED: " + std::to_string(total) +
+                              " native recipes");
   slots_[t].recipes.push_back(std::move(recipe));
   std::vector<std::size_t> outrights;
   for (std::size_t n = 0; n < slots_.size(); ++n)
     if (slots_[n].spec.legs.empty())
       outrights.push_back(n);
   check_and_order(t, outrights);
+  if (reverse_ties_) // check_and_order restored the standard order
+    std::reverse(slots_[t].recipes.begin(), slots_[t].recipes.end());
 }
 } // namespace marketlab

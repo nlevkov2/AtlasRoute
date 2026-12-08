@@ -32,6 +32,7 @@ public:
     std::vector<atlas::InstrumentId> allowlist;
     std::map<std::uint32_t, atlas::MatchingPolicyId> matching_policies;
     unsigned implied_depth = 1;
+    std::uint64_t epoch = 1; // the incremental channel's epoch from the run manifest
   };
   // Bind explicit v2 stream identity and allowlisted effective policies.
   CmePublisher(const atlas::Catalog &catalog, std::uint32_t source_channel, Options options);

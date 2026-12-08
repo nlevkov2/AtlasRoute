@@ -214,7 +214,8 @@ public:
 private:
   struct CloneTag {};
   // Clone compiled routes without reinterpreting configuration or sharing resting nodes.
-  SegmentEngine(CloneTag, const SegmentEngine &other) : slots_(other.slots_) {}
+  SegmentEngine(CloneTag, const SegmentEngine &other)
+      : slots_(other.slots_), reverse_ties_(other.reverse_ties_) {}
   struct Slot {
     EngineInstrument spec;
     std::vector<std::int64_t> exposure;
@@ -269,6 +270,7 @@ private:
   Qty execute_pool(std::size_t target, Side aggressor, Price price, Qty left, Transaction &tx);
 
   std::vector<Slot> slots_;
+  bool reverse_ties_ = false; // recipes added after construction keep the same order
 };
 
 } // namespace marketlab

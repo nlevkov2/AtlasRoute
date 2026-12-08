@@ -132,10 +132,13 @@ int main(int argc, char **argv) {
     LiveExchange live(io, shared, exchange, clock, &journal, nullptr, &truth, {0, true});
     origin = std::chrono::steady_clock::now();
     live.start();
-    std::jthread owner([&](std::stop_token stop) {
-      std::stop_callback cancel(stop, [&] { io.stop(); });
-      io.run();
-    });
+    std::jthread owner([&] { io.run(); });
+    // Destroyed before owner, so an early exit stops io before the join (Apple libc++ lacks
+    // std::stop_callback).
+    const struct StopIo {
+      boost::asio::io_context &io;
+      ~StopIo() { io.stop(); }
+    } stop_io{io};
     asio::ip::tcp::socket client(client_io);
     client.connect({asio::ip::make_address("127.0.0.1"), live.server(1).port()});
     const auto id = [](std::uint64_t counter) {
