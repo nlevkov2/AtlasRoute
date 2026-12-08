@@ -84,16 +84,19 @@ struct Recipe {
   std::vector<Part> parts;
   std::uint32_t allocation_policy = 0;
   std::size_t gate = kNoGate; // slot of the gated strategy this route goes through
-  // FX triangle (spec §9.4): one resting level of one other book of the pair, converted. LAB
-  // reading: spot and link quote the spot convention (quote currency per base unit), spot trades
-  // base units and the future and the link trade contracts. One hop only, never chained.
+  // FX triangle (spec §9.4), LAB reading: spot quotes the pair's OTC convention (quote currency
+  // per base unit) and trades base units. The link quotes the futures-spot basis in that same
+  // convention, future minus spot, and trades contracts like the future. An inverted pair's future
+  // quotes the inverse rate, so buying it sells the OTC rate. Each book is implied from the other
+  // two, one whole contract at a time: future = spot + link, spot = future - link, link = future -
+  // spot. Sources: the future (link when the future is the target) first, then the third book.
+  // One hop only, never chained.
   struct Fx {
-    bool invert;      // target price = 1 / source price, and the source trades the other side
-    Qty size;         // contract size where exactly one side trades base units, else 0
-    bool spot_target; // the target trades base units and the source contracts, else the reverse
-    bool per_price;   // the contract is sized in the quote currency: its base notional is size/spot
-    bool source_quotes_spot; // the source price is in the spot convention
-    Price one;               // 1.0 in scaled price units
+    enum class Role : std::uint8_t { future, spot, link };
+    Role target;
+    bool inverted; // the future quotes 1 / the OTC rate
+    Qty size;      // contract size, in the future's currency
+    Price one;     // 1.0 in scaled price units
   };
   std::optional<Fx> fx = {};
   static constexpr std::size_t kNoGate = static_cast<std::size_t>(-1);
@@ -114,7 +117,7 @@ struct Execution { // one aggressor execution
   atlas::Rational exact{};   // target quote the sources actually give, in scaled price units
   std::vector<LegFill> legs; // implied strategies, and outrights split over adjacent ticks
   std::uint32_t allocation_policy = 0;
-  Qty fx_contracts = 0; // FX conversion: whole contracts behind `qty`, which is rounded up
+  Qty fx_contracts = 0; // FX triangle: whole contracts behind `qty`, which is rounded up
 };
 
 struct RestingFill {
@@ -218,14 +221,18 @@ public:
   // Compile the explicit depth-one BF from two directly resting calendar books.
   void add_calendar_recipe(std::uint32_t target, std::uint32_t first, std::uint32_t second,
                            Price frozen_front, std::uint32_t allocation_policy = 0);
-  // Add one FX conversion route: `target` from the best resting level of `source`. Routes of a
-  // target keep the order they are added in (futures first). The target must be direct-first.
-  void add_fx_route(std::uint32_t target, std::uint32_t source, const Recipe::Fx &fx,
-                    std::uint32_t allocation_policy = 0);
-  // Base units behind `contracts` at source price `p`, rounded up to a whole unit.
-  static Qty fx_units(const Recipe::Fx &fx, Qty contracts, Price p);
-  // Whole contracts whose base units fit in `units` at source price `p`.
-  static Qty fx_contracts(const Recipe::Fx &fx, Qty units, Price p);
+  // Add the FX triangle route of `target` from the pair's other two books (see Recipe::Fx). It
+  // follows every route compiled before it, so a calendar-derived futures alternative comes first
+  // at an equal price. The target must be direct-first.
+  // Link-spread improvement: when the future or spot target rounds to its tick and the link at the
+  // rounded price is an exact link tick, the aggressor pays the rounded price and the link source
+  // fills at that improved price. Otherwise the aggressor pays the exact price.
+  void add_fx_route(std::uint32_t target, std::uint32_t future, std::uint32_t spot,
+                    std::uint32_t link, const Recipe::Fx &fx, std::uint32_t allocation_policy = 0);
+  // Base units of `contracts` whole contracts at OTC rate `rate` (scaled), rounded up.
+  static Qty fx_units(const Recipe::Fx &fx, Qty contracts, const atlas::Rational &rate);
+  // The most whole contracts whose base units fit in `units` at OTC rate `rate`.
+  static Qty fx_contracts(const Recipe::Fx &fx, Qty units, const atlas::Rational &rate);
   // Remove a live resting remainder; filled/terminal lost races remain no-ops.
   std::optional<Qty> cancel(OrderHandle handle); // any book on the segment
 
@@ -286,6 +293,7 @@ private:
     atlas::Rational exact;
     Qty repeat;  // bundles available at exactly these prices
     Qty quantum; // target lots of one bundle
+    std::optional<Price> fx_link; // FX: the link source's improved price
   };
 
   // Resolve one selected book owner or reject an unsupported instrument.
@@ -308,6 +316,10 @@ private:
   template <class Take>
   bool price_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
                     Bundle &out) const;
+  // The FX triangle part of price_bundle.
+  template <class Take>
+  bool fx_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
+                 Bundle &out) const;
   // Prove a complete legal source bundle exists before any source depletion.
   bool book_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Bundle &out) const;
 

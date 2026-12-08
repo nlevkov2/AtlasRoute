@@ -455,11 +455,10 @@ const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &
   throw std::invalid_argument("run manifest has no market-data channel for the segment");
 }
 
-// LAB reading of the triangle (the catalog lists no recipe for it): the three books of a pair are
-// one rate. Spot and link quote the spot convention, the future its contract's; an inverted pair's
-// future is 1 / spot and trades the other side. Each book converts from one other book, the
-// future first, then spot, then link.
-// shortcut: no calendar-derived alternatives, the v1 FX segment lists no FX calendar.
+// LAB reading of the triangle (the catalog lists no recipe for it): spot quotes the OTC rate, the
+// link the futures-spot basis in that convention, and each book is implied from the other two (see
+// Recipe::Fx). The FX routes follow every compiled route of their target, so a futures target
+// takes its calendar-derived alternatives first, then spot and link.
 void add_fx_routes(const atlas::Catalog &catalog, SegmentEngine &engine) {
   for (const auto &triangle : catalog.definitions().instruments) {
     const auto &quotes = catalog.definitions().quotes;
@@ -476,18 +475,10 @@ void add_fx_routes(const atlas::Catalog &catalog, SegmentEngine &engine) {
     const Qty size = scaled(fx->contract_size, 0, "FX contract size");
     const Price one = scaled(atlas::Rational::make(1).value(), fx->price_scale, "FX price unit");
     const std::uint32_t policy = triangle.implied_allocation.value();
-    const auto route = [&](std::uint32_t target, std::uint32_t source, bool invert, bool units) {
-      engine.add_fx_route(
-          target, source,
-          {invert, units ? size : 0, target == spot, inverted, source != future || !inverted, one},
-          policy);
-    };
-    route(spot, future, inverted, true);
-    route(spot, link, false, true);
-    route(future, spot, inverted, true);
-    route(future, link, inverted, false);
-    route(link, future, inverted, false);
-    route(link, spot, false, true);
+    using Role = Recipe::Fx::Role;
+    for (const auto &[target, role] : {std::pair{future, Role::future}, {spot, Role::spot},
+                                       {link, Role::link}})
+      engine.add_fx_route(target, future, spot, link, {role, inverted, size, one}, policy);
   }
 }
 
