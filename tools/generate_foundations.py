@@ -114,7 +114,7 @@ def main():
              'option_group_open': False, 'option_activation': 'INACTIVE', 'order_types': ['LIMIT'], 'time_in_force': ['DAY' if kind == 'FUND' else 'IOC'],
              'serialization': support('definition-json', True), 'matcher': support('native-matching'), 'decoder': support('native-decoder'),
              'evidence': [1 if segment != 2 else 2], 'layout_channel': 1 if segment == 5 else segment, 'format': 'LAB_EXTENSION',
-             'admission': {'fee_policy': 2 if kind == 'FUND' else 1, 'margin': {'amount': str(margin), 'currency': 1},
+             'admission': {'fee_policy': 2 if kind == 'FUND' else 3 if kind == 'FX_SPOT' else 1, 'margin': {'amount': str(margin), 'currency': 1},
                            'stress_rows': [{'factor': factor, 'coefficient': rat(1), 'limit': rat(1000000)} for factor in (list(exposure) or [1, 2])],
                            'gross_cap': str(maximum), 'buy_guard': rat(guard), 'sell_guard': rat(0 if kind in ('FUND','OPTION') else Fraction(1,100) if segment == 4 else -guard), 'reference': number, 'settlement': number}}
         if option:
@@ -196,11 +196,22 @@ def main():
     gd = add('GD:OPTIONS', 1, kind='STRATEGY', family='GD', legs=[(x, 1 if i < 3 else -1) for i, x in enumerate(grouped_options)], tag='GROUPED_SIGNED_AVERAGES', params={'groups': groups}, profile=4)
     instruments[-1]['groups'] = groups
     add('UDS:FUTURES_DIRECT', 1, kind='FUTURES_UDS', family='SA', legs=[(x, 1) for x in cl[:3]], tag='AVERAGE_STRIP', profile=3)
+    def basis(v):
+        """Admit a signed spread quote around a zero reference."""
+        band = v['pricing']['bands'][0]
+        v['pricing'].update(lower=rat(-2), upper=rat(2))  # upper is exclusive
+        band.update(lower=rat(-2), upper=rat(2))
+        v['admission'].update(buy_guard=rat(1), sell_guard=rat(-1))
+        next(a for a in anchors if a['instrument'] == v['id'])['value'] = rat(0)
+
     for inverted, currency in [(False, 2), (True, 3)]:
         label = 'USD_CAD' if inverted else 'EUR_USD'
         future = add(label + ':FUTURE', 4, profile=5, multiplier=100000 if inverted else 125000, margin=5000, tick=Fraction(1, 10000), scale=8)
         spot = add(label + ':SPOT', 4, kind='FX_SPOT', profile=5, multiplier=1, margin=0, tick=Fraction(1, 10000), scale=8, domain='SPOT_BASE_STEP', step=Fraction(1), maximum=1000000)
-        link = add(label + ':LINK', 4, kind='FX_LINK', profile=5, multiplier=100000 if inverted else 125000, margin=5000, tick=Fraction(1, 10000), scale=8)
+        # The link quotes the futures-spot basis, both prices in the pair's OTC convention, so it
+        # can be negative and moves in finer steps than either outright.
+        link = add(label + ':LINK', 4, kind='FX_LINK', profile=5, multiplier=100000 if inverted else 125000, margin=5000, tick=Fraction(1, 100000), scale=8)
+        basis(instruments[-1])
         family = 'FX_INVERTED' if inverted else 'FX_NON_INVERTED'
         params = {'future': future, 'link': link, 'spot': spot, 'base': 1 if inverted else currency, 'quote': currency if inverted else 1, 'contract_currency':currency, 'report_currency':1 if inverted else currency, 'settlement_currency':1, 'contract_size': rat(100000 if inverted else 125000), 'report_step': rat(1), 'minimum_spot_quantity':'1000','residual_cancel_threshold':'1000','price_scale':8,'spot_report_rounding':'CEIL','futures_report_rounding':'FLOOR'}
         add(label + ':TRIANGLE', 4, kind='FX_LINK', family=family, profile=5, multiplier=100000 if inverted else 125000, margin=5000, tick=Fraction(1, 10000), scale=8, tag=family, params=params)
@@ -212,7 +223,8 @@ def main():
             v.update(base_currency=1 if inverted else currency,quote_currency=currency if inverted else 1)
             if inverted:
                 v['pricing']['quote_unit']='CAD_PER_USD'
-                next(a for a in anchors if a['instrument']==v['id'])['value']=rat(50,37)
+                if v['id'] != link:
+                    next(a for a in anchors if a['instrument']==v['id'])['value']=rat(50,37)
     fund = add('OIL_FUND', 5, kind='FUND', family='FUND', profile=3, multiplier=1, margin=0, domain='SHARE_STEP', step=Fraction(1, 1000), maximum=1000000000)
     factors.append({'id': 201, 'instrument': es, 'date': '2026-12-31', 'unit': 'NANO_EXPOSURE'})
     bases.extend([{'id': 200, 'label': 'LAB:OIL_BASKET', 'factors': [1, 2], 'direction': [rat(2, 3), rat(1, 3)], 'progress_functional': [rat(1), rat(1)]},
@@ -268,7 +280,9 @@ def main():
     evidence = [{'id': i, 'state': state, 'claim': claim, 'product': product, 'shape': shape, 'direction': 'SCOPED_BY_SOURCE', 'source_url': url, 'retrieval_utc': '2026-11-29T00:00:00Z', 'effective_from': 'UNKNOWN', 'effective_until': 'UNKNOWN', 'limitations': 'Evidence supplied by master dated 2026-11-29; not independently re-certified as current exchange operation.', 'provenance': 'MASTER_SHA256:fcdbfe8b9b87aebc34851f90360bf1e6da6243cc2e881cb6d182679639db9ddd'} for i, (state, claim, product, shape, url) in enumerate(claims, 1)]
     write('evidence.json', envelope('EVIDENCE', evidence=evidence))
     write('calendars.json', envelope('CALENDARS', calendars=[{'id': i, 'timezone': 'UTC', 'date': '2026-11-30', 'open_utc': '2026-11-30T14:00:00Z', 'close_utc': '2026-11-30T21:00:00Z'} for i in range(1, 6)]))
-    write('fees-margin.json', envelope('FEES_MARGIN', fees=[{'id': 1, 'currency': 1, 'minimum': rat(0), 'per_unit': rat(1), 'minimum_notional': rat(0), 'posting_scale': 2, 'rounding': 'NEAREST_TIES_EVEN', 'cumulative': True}, {'id': 2, 'currency': 1, 'minimum': rat(1, 100), 'per_unit': rat(5, 1000), 'minimum_notional': rat(1), 'posting_scale': 2, 'rounding': 'NEAREST_TIES_EVEN', 'cumulative': True}], margin_cap={'amount': '250000', 'currency': 1}))
+    write('fees-margin.json', envelope('FEES_MARGIN', fees=[{'id': 1, 'currency': 1, 'minimum': rat(0), 'per_unit': rat(1), 'minimum_notional': rat(0), 'posting_scale': 2, 'rounding': 'NEAREST_TIES_EVEN', 'cumulative': True}, {'id': 2, 'currency': 1, 'minimum': rat(1, 100), 'per_unit': rat(5, 1000), 'minimum_notional': rat(1), 'posting_scale': 2, 'rounding': 'NEAREST_TIES_EVEN', 'cumulative': True},
+                                                    # LAB spot FX: USD 1 per 100,000 base units, charged in proportion; cumulative cent rounding.
+                                                    {'id': 3, 'currency': 1, 'minimum': rat(0), 'per_unit': rat(1, 100000), 'minimum_notional': rat(0), 'posting_scale': 2, 'rounding': 'NEAREST_TIES_EVEN', 'cumulative': True}], margin_cap={'amount': '250000', 'currency': 1}))
     substitution = {'id': 'LAB:OIL_FUND_SUBSTITUTION', 'basis': 200, 'instruments': [cl[0], cl[1]], 'exact_exposures': [[rat(2), rat(1)], [rat(2, 3), rat(1, 3)]], 'progress': [rat(3), rat(1)],
                     'proxy': fund, 'nominal': [rat(1, 5000), rat(1, 10000)], 'scenarios': [[rat(1, 5000), rat(1, 10000)], [rat(21, 100000), rat(9, 100000)], [rat(19, 100000), rat(11, 100000)]],
                     'nominal_progress': rat(3, 10000), 'share_step': rat(1, 1000), 'cumulative_tolerance': [rat(1, 100), rat(1, 100)], 'transient_tolerance': [rat(10), rat(10)]}
