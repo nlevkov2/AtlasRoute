@@ -69,8 +69,23 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
 | T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo`; owns `planner/`, `tests/planner/` | `679253b` | running |
 | T6 | Real-component acceptance smoke + scenarios + evidence | engine-verification (not started) | after T3 phase A | pending |
-| T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | pending |
+| T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | T7a (d61d8f2) done — findings below; routed |
 | T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) | ledger-fix worker; branch `engine/ledger-lifetime-debit`; owns ledger.hpp/.cpp + ledger tests/oracle | `679253b` | running |
+
+## Review T7a findings (baseline d61d8f2) and routing
+
+Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT ready (no host; no CoreRuntime+LedgerFinancialPort test).
+| ID | Finding | Owner |
+|---|---|---|
+| F1 | Publication fence carries LAB source + native channel cuts (marketlab exchange.cpp:431-437); core requires all watermarks (oms.cpp:1421-1429) but receives only native cuts → filled waves never reconcile, parent never FILLED, stop drain timeout. Fix: require only subscribed public channels. **Blocks first-trade completion.** | runtime (execution/) |
+| F2 | Core candidates keyed by target only (oms.cpp:1291); side/identity collisions; invalidations applied after inserts. | runtime (min: one row per target/side; preferred rekey) |
+| F3 | Adapter conflates pending-replacement with integrity quarantine (account_fence); core ignores account_fence in group/correction/native/transport paths. | ledger worker (adapter) + runtime (core) |
+| F4 | Adapter never fills FinancialDelta.fenced_parents. | ledger worker |
+| F5 | Stale views inflate shared capacity (max over views); host must emit withdrawals. | runtime + implied |
+| F6 | Gate sums delivered_progress without basis check; ticker labels lots as parent basis. | runtime (gate), implied (NANO progress), planner (check) |
+| F7 | Zero-fill IOC wave re-releases full authority without backoff. | runtime |
+| Host | ack_applied after every commit; adapter clock == core txn clock domain. | runtime |
+| Docs | Stale claims in execution/INTEGRATION.md and execution/README.md after merge. | runtime |
 
 ## Build environment
 
