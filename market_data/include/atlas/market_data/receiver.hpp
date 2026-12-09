@@ -414,7 +414,9 @@ public:
     std::uint64_t event_timeout_ns = 100000000;
     // Multiplier applied to each auxiliary stream's manifest loop interval.
     std::uint32_t loop_freshness_multiplier = 3;
-    // Bounded successor store kept while the owner awaits recovery.
+    // Bounded successor store: recovery successors while the owner awaits recovery, and
+    // the incrementals a FROM_PACKET_ONE owner holds while its startup definitions are
+    // unresolved (§5). Both uses share this one packet and byte budget.
     std::uint32_t successor_packets = 256;
     std::uint64_t successor_bytes = 1048576;
   };
@@ -723,7 +725,9 @@ private:
                                     ReducerOutput &output);
   // Apply the packets held for startup definitions, in sequence order, once every required
   // definition is verified. Stops early if an applied event enters recovery: the rest stay
-  // retained as recovery successors.
+  // retained as recovery successors. The held packets are admitted to the core now, so
+  // their events are stamped with `stamp` (the completed loop's or the triggering packet's
+  // admission): commit stamps and event deadlines start there, not at arrival.
   void drain_startup_buffer(const contracts::ClockStamp &stamp, ReducerOutput &output);
   // Enter the owner's recovery episode; `floor` is the triggering failed or known-lost
   // incremental packet, defaulting to the packet currently being applied.
