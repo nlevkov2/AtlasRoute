@@ -407,7 +407,7 @@ BOOST_AUTO_TEST_CASE(digest_layout4_hashes_view_hash_effect_outcome) {
 // then the venue's separate type-14 fence after terminal and a covering public cut.
 // Wave 2 of the same parent: its fence never arrives, so lifetime expiry BLOCKS it
 // (FENCE_MISSING); the late fence and a covering cut reconcile it and the parent
-// fills. Replay of the whole journal reproduces every decision digest (layout 3).
+// fills. Replay of the whole journal reproduces every decision digest (state digest layout 4).
 BOOST_AUTO_TEST_CASE(demo_mirrored_journal_replays_deterministically) {
   Harness h;
   h.start();
