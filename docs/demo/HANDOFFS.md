@@ -55,13 +55,17 @@ revision: pending (see status file).
 3. **New since the last note:** `gateway.event.child` now carries the child the core
    resolved the frame to (raw gateway id kept as `gateway_child`); `planner.decision`
    exports the DenominationPlanner's choice, alternatives and exact friction;
-   `run.start.planner` names the planner actually running.
+   `run.start.planner` names the planner actually running; `job.dispatched.action_rows`
+   gives each action's target, side, kind, recipe, depth, limit, quantum, capacity,
+   progress and predicted friction (so `planner.decision` ordinals resolve from the export
+   alone); `parent.references` exports each parent's frozen admission reference prices
+   once (projection keeps them as `parent_references`, terminal parents included).
 4. **Known gaps:** two late frames in first-trade (report types 9 and 14) resolve to no
    child and export an empty `child`; `market.commit` reports `availability` but not the
    receiver's unrecovered-gap reason (the standalone `atlas-md-receiver` summary has it as
-   `books[].unrecovered_gaps`); denomination `friction` is measured against reference
-   prices frozen at admission (fees-only when those equal the visible asks), which differs
-   from the hand expectations' 7000.00 reference — convention under review.
+   `books[].unrecovered_gaps`). Friction is now measured against the catalog admission
+   reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
+   reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
 5. **Sample runs to capture from:** `evidence/engine-demo/release-f85a6c6/<scenario>/`
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.
