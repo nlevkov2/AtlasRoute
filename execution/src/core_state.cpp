@@ -174,115 +174,153 @@ Rational unspent_grant(const CoreState &state, const ParentRow &parent) {
   return grant_remainder(grant);
 }
 
-// Canonical digest over all decision-relevant committed state.
+// Canonical digest over all decision-relevant committed state. Every table is hashed
+// with a count prefix so adjacent tables can never alias one another's encodings.
 ContentHash digest(const CoreState &state) {
   archive::Writer w;
   using archive::io;
-  // Digest layout tag: bumped with every change of the hashed fields so digests of
-  // different layouts never compare equal by accident (2 = T10b: candidate install
-  // generations, source withdrawals, per-child fence coverage and terminal-report flag).
-  std::uint16_t layout = kStateDigestLayout;
-  io(w, layout);
-  auto lifecycle = state.lifecycle;
-  io(w, lifecycle);
-  auto seq = state.last_core_seq;
-  io(w, seq);
-  auto effective = state.effective_ns;
-  io(w, effective);
-  auto events = state.api_event_seq;
-  io(w, events);
-  for (auto counter :
-       {state.ids.parent, state.ids.child, state.ids.grant, state.ids.job, state.ids.wave,
-        state.ids.reservation, state.ids.command, state.ids.activation, state.ids.effect})
-    io(w, counter);
-  auto finance = state.finance ? state.finance->digest() : ContentHash{};
-  io(w, finance);
+  // Writes one value through its canonical archive encoding (takes a copy: io is
+  // symmetric and needs a mutable reference).
+  const auto put = [&w](auto value) { io(w, value); };
+  const auto count = [&put](std::size_t n) { put(static_cast<std::uint64_t>(n)); };
+  // Digest layout tag, bumped with every change of the hashed fields so digests of
+  // different layouts never compare equal by accident. 2 = T10b (install generations,
+  // source withdrawals, per-child fences); 3 = T10c (count prefixes on every table,
+  // market generation, public cuts, fragments, quarantine, fence generation,
+  // instructions, safety keys, timer counter, restart/drain state, session recovery
+  // fields and blocked-wave reasons).
+  put(kStateDigestLayout);
+  put(state.lifecycle);
+  put(state.last_core_seq);
+  put(state.effective_ns);
+  put(state.api_event_seq);
+  for (auto counter : {state.ids.parent, state.ids.child, state.ids.grant, state.ids.job,
+                       state.ids.wave, state.ids.reservation, state.ids.command,
+                       state.ids.activation, state.ids.effect, state.ids.timer})
+    put(counter);
+  put(state.finance ? state.finance->digest() : ContentHash{});
   // Rows are hashed through their field lists in key order.
+  count(state.parents.size());
   for (const auto &[id, row] : state.parents)
     archive::put(w, *row);
+  count(state.children.size());
   for (const auto &[id, row] : state.children)
     archive::put(w, *row);
+  count(state.waves.size());
   for (const auto &[id, row] : state.waves)
     archive::put(w, *row);
+  count(state.grants.size());
   for (const auto &[id, row] : state.grants)
     archive::put(w, *row);
+  count(state.jobs.size());
   for (const auto &[id, row] : state.jobs)
     archive::put(w, *row);
+  count(state.sessions.size());
   for (const auto &[key, row] : state.sessions) {
-    auto k = key;
-    io(w, k);
-    auto applied = row->applied;
-    io(w, applied);
-    std::uint8_t flags = static_cast<std::uint8_t>(row->ready | (row->frozen << 1) |
-                                                   (row->gap << 2) | (row->resume_owed << 3));
-    io(w, flags);
-    auto resume_through = row->resume_through;
-    io(w, resume_through);
-    auto window = static_cast<std::uint64_t>(row->window.size());
-    io(w, window);
+    put(key);
+    put(row->incarnation);
+    put(row->applied);
+    put(static_cast<std::uint8_t>(row->ready | (row->frozen << 1) | (row->gap << 2) |
+                                  (row->resume_owed << 3)));
+    put(row->resume_through);
+    // Buffered positions and the proof each may follow (frames are hashed by content).
+    count(row->window.size());
+    for (const auto &[seq, pending] : row->window) {
+      put(seq);
+      put(pending.hash);
+      put(pending.previous);
+    }
+    put(row->window_bytes);
+    put(row->gap_first);
+    put(row->gap_last);
+    put(row->replay_attempts);
+    put(row->replay_request);
+    put(row->failed_report);
   }
+  count(state.activations.size());
   for (const auto &[id, row] : state.activations)
     archive::put(w, row);
+  put(state.fence_generation);
+  count(state.fences.size());
   for (const auto &[generation, fence] : state.fences) {
     archive::put(w, fence.request);
-    auto fs = fence.state;
-    io(w, fs);
+    put(fence.state);
   }
+  count(state.component_locks.size());
   for (const auto &[conflict, wave] : state.component_locks) {
     archive::put(w, conflict);
     archive::put(w, wave);
   }
-  auto keys = static_cast<std::uint64_t>(state.idempotency.size());
-  io(w, keys);
+  count(state.idempotency.size());
   for (const auto &[key, entry] : state.idempotency) {
     archive::put(w, key.key);
     archive::put(w, entry.semantics);
-    auto status = entry.outcome.http_status;
-    io(w, status);
+    put(entry.outcome.http_status);
+    put(entry.safety);
   }
+  put(state.safety_keys_used);
+  count(state.instructions.size());
+  for (const auto &[key, parent] : state.instructions) {
+    archive::put(w, key.first);
+    archive::put(w, key.second);
+    archive::put(w, parent);
+  }
+  count(state.timers.entries().size());
   for (const auto &[key, armed] : state.timers.entries()) {
-    auto kind = key.kind;
-    io(w, kind);
-    auto entity = key.entity;
-    io(w, entity);
-    auto generation = armed.generation;
-    io(w, generation);
-    auto deadline = armed.deadline_ns;
-    io(w, deadline);
+    put(key.kind);
+    put(key.entity);
+    put(armed.generation);
+    put(armed.deadline_ns);
   }
-  auto outbox = static_cast<std::uint64_t>(state.outbox.size());
-  io(w, outbox);
-  for (const auto &effect : state.outbox) {
-    auto id = effect.id;
-    io(w, id);
-  }
-  std::uint8_t flags =
-      static_cast<std::uint8_t>(state.stop_latched | (state.writer_failed << 1) |
-                                (state.account_fenced << 2) | (state.new_run_barrier << 3));
-  io(w, flags);
+  count(state.outbox.size());
+  for (const auto &effect : state.outbox)
+    put(effect.id);
+  put(static_cast<std::uint8_t>(state.stop_latched | (state.writer_failed << 1) |
+                                (state.account_fenced << 2) | (state.new_run_barrier << 3)));
+  count(state.account_fence_reasons.size());
   for (const auto &reason : state.account_fence_reasons)
     archive::put(w, reason);
-  auto lease = state.worker_lease;
-  io(w, lease);
-  auto lease_generation = state.worker_lease_generation;
-  io(w, lease_generation);
-  auto correction = state.correction_generation;
-  io(w, correction);
-  // Source invalidation and view install generations decide later gate outcomes, so
-  // replay compares them (the install map also pins the set of current view keys).
-  auto withdrawals = static_cast<std::uint64_t>(state.source_withdrawals.size());
-  io(w, withdrawals);
+  count(state.prior_run_unresolved.size());
+  for (const auto &child : state.prior_run_unresolved)
+    archive::put(w, child);
+  put(state.worker_lease);
+  put(state.worker_lease_generation);
+  put(state.drain_deadline_ns);
+  put(state.correction_generation);
+  // Public market state: generation, committed cuts (reconciliation proofs) and the
+  // gate's source-invalidation and view-install generations.
+  put(state.market_generation);
+  count(state.public_cuts.size());
+  for (const auto &[key, cut] : state.public_cuts) {
+    put(key.first);
+    put(key.second);
+    archive::put(w, cut);
+  }
+  count(state.source_withdrawals.size());
   for (const auto &[instrument, generation] : state.source_withdrawals) {
     archive::put(w, instrument);
-    auto value = generation;
-    io(w, value);
+    put(generation);
   }
-  auto installs = static_cast<std::uint64_t>(state.candidate_generations.size());
-  io(w, installs);
+  count(state.candidate_generations.size());
   for (const auto &[key, generation] : state.candidate_generations) {
     archive::put(w, key);
-    auto value = generation;
-    io(w, value);
+    put(generation);
+  }
+  // Pending economic-group fragments (assembly state decides later postings).
+  count(state.fragments.size());
+  for (const auto &[execution, fragment] : state.fragments) {
+    archive::put(w, execution);
+    archive::put(w, fragment.child);
+    put(fragment.version);
+    put(fragment.whole);
+    put(fragment.parts);
+    put(fragment.bytes);
+  }
+  count(state.quarantine.size());
+  for (const auto &record : state.quarantine) {
+    put(record.core_seq);
+    archive::put(w, record.code);
+    put(record.frame_hash);
   }
   return sha256({reinterpret_cast<const char *>(w.out.data()), w.out.size()});
 }

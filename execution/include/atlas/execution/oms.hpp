@@ -66,6 +66,11 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update);
 void refresh_child(CoreTransaction &txn, const ChildId &id);
 // Advance a wave's private/public reconciliation and release holds/locks when proven.
 void refresh_wave(CoreTransaction &txn, const WaveId &id);
+// True once every wave child is privately resolved and no fragment is pending.
+bool wave_private_resolved(const CoreTransaction &txn, const WaveRow &wave);
+// Wave lifetime expiry: re-arm while children are unresolved, else mark an unreconciled
+// wave BLOCKED with its reason, keeping holds and locks (spec §5.3 reconcile timeout).
+void expire_wave(CoreTransaction &txn, const WaveId &id);
 // Recompute a parent's terminal/paused transitions, outcome and operational blockers.
 void refresh_parent(CoreTransaction &txn, const ParentId &id);
 // True when every §4.2 terminal guard holds for the parent.

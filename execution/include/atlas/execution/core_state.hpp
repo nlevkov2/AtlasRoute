@@ -137,6 +137,9 @@ struct WaveRow {
   std::vector<c::ChannelCut> required_fence;
   bool any_execution = false, opaque = false;
   std::int64_t authorized_ns{};
+  // Why the wave is BLOCKED (empty otherwise): FENCE_MISSING or FENCE_NOT_COVERED at
+  // lifetime expiry after private resolution.
+  std::string blocked_reason;
 };
 
 struct GrantRow {
@@ -290,7 +293,7 @@ struct CoreState {
 };
 
 // Layout version of `digest` (see its first hashed field).
-inline constexpr std::uint16_t kStateDigestLayout = 2;
+inline constexpr std::uint16_t kStateDigestLayout = 3;
 // Canonical decision digest of a committed root (finance contributes its own digest).
 ContentHash digest(const CoreState &state);
 // Every current candidate view of `target` (all constructions), in key order.

@@ -173,7 +173,8 @@ BOOST_AUTO_TEST_CASE(journal_fragments_large_records) {
 // CandidateKey.composed inside MarketUpdate.withdrawn), and a run that uses them plus
 // per-child fence coverage (fenced_through, terminal_reported) replays to identical
 // digests. A journal with the previous file version 3 is refused explicitly.
-BOOST_AUTO_TEST_CASE(journal_v4_carries_chain_and_refuses_v3) {
+// Composed chain round-trips; v3 (pre-chain) and v4 (digest layout 2) journals are refused.
+BOOST_AUTO_TEST_CASE(journal_v5_carries_chain_and_refuses_older) {
   Harness h;
   auto composed = h.candidate(10, 98);
   composed.kind = c::OpportunityKind::local_derived;
@@ -218,14 +219,120 @@ BOOST_AUTO_TEST_CASE(journal_v4_carries_chain_and_refuses_v3) {
   BOOST_TEST(report.deterministic());
   BOOST_TEST(report.final_digest == digest(h.state()));
 
-  // The previous file version is refused, never decoded with the new layout.
-  auto journal = h.journal->bytes();
-  BOOST_REQUIRE(journal[4] == kCoreJournalVersion && kCoreJournalVersion == 4);
-  journal[4] = 3;
-  auto refused = read_journal(journal);
-  BOOST_TEST(static_cast<int>(refused.status) == static_cast<int>(JournalStatus::unsupported));
-  BOOST_TEST(refused.reason == "UNSUPPORTED_VERSION");
-  BOOST_TEST(refused.entries.empty());
+  // Previous file versions are refused, never decoded with the new layout or compared
+  // against digests of another layout.
+  BOOST_REQUIRE(h.journal->bytes()[4] == kCoreJournalVersion && kCoreJournalVersion == 5);
+  for (std::uint8_t old : {std::uint8_t{3}, std::uint8_t{4}}) {
+    auto journal = h.journal->bytes();
+    journal[4] = old;
+    auto refused = read_journal(journal);
+    BOOST_TEST(static_cast<int>(refused.status) == static_cast<int>(JournalStatus::unsupported));
+    BOOST_TEST(refused.reason == "UNSUPPORTED_VERSION");
+    BOOST_TEST(refused.entries.empty());
+  }
+}
+
+// T10c item 3: state digest layout 3 covers every decision-relevant table. Each listed
+// field was previously absent from the digest, so a replay diverging only there was
+// reported deterministic; each mutation of a copy of a live state now changes it.
+BOOST_AUTO_TEST_CASE(digest_layout3_covers_every_decision_table) {
+  Harness h;
+  scenario(h);
+  BOOST_REQUIRE(kStateDigestLayout == 3);
+  const CoreState base = h.state();
+  const auto reference = digest(base);
+  BOOST_TEST(digest(CoreState(base)) == reference); // copies hash identically
+  const auto changes = [&](const char *what, auto mutate) {
+    CoreState copy = base;
+    mutate(copy);
+    BOOST_TEST(digest(copy) != reference, what);
+  };
+  changes("market_generation", [](CoreState &s) { ++s.market_generation; });
+  changes("public_cuts", [](CoreState &s) { s.public_cuts[{9, 1}] = cut_at(3); });
+  changes("public_cut value", [](CoreState &s) {
+    BOOST_REQUIRE(!s.public_cuts.empty());
+    s.public_cuts.begin()->second = cut_at(99);
+  });
+  changes("fragments", [](CoreState &s) {
+    FragmentState f;
+    f.child = s.children.begin()->first;
+    f.version = 1;
+    f.parts.resize(2);
+    s.fragments.emplace(make_id<ExecutionId>(0x88, 77), f);
+  });
+  changes("quarantine", [](CoreState &s) { s.quarantine.push_back({1, "X", {}}); });
+  changes("fence_generation", [](CoreState &s) { ++s.fence_generation; });
+  changes("instructions",
+          [&](CoreState &s) { s.instructions[{h.client, "extra"}] = s.parents.begin()->first; });
+  changes("safety_keys_used", [](CoreState &s) { ++s.safety_keys_used; });
+  changes("timer counter", [](CoreState &s) { ++s.ids.timer; });
+  changes("prior_run_unresolved",
+          [](CoreState &s) { s.prior_run_unresolved.insert(s.children.begin()->first); });
+  changes("drain_deadline", [](CoreState &s) { s.drain_deadline_ns = 42; });
+  changes("session window", [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->window[99] = PendingReport{sha256("frame"), {}, 98};
+    s.sessions[h.session] = row;
+  });
+  changes("session failed report", [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->failed_report = 7;
+    s.sessions[h.session] = row;
+  });
+  changes("wave blocked reason", [](CoreState &s) {
+    auto row = std::make_shared<WaveRow>(*s.waves.begin()->second);
+    row->blocked_reason = "FENCE_MISSING";
+    s.waves[row->id] = row;
+  });
+}
+
+// T10c item 5 (demo-mirrored replay): the Release demo's per-wave sequence on the
+// harness. Wave 1: acknowledgement, a fill group with no fence, the terminal report,
+// then the venue's separate type-14 fence after terminal and a covering public cut.
+// Wave 2 of the same parent: its fence never arrives, so lifetime expiry BLOCKS it
+// (FENCE_MISSING); the late fence and a covering cut reconcile it and the parent
+// fills. Replay of the whole journal reproduces every decision digest (layout 3).
+BOOST_AUTO_TEST_CASE(demo_mirrored_journal_replays_deterministically) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto first = h.authorize(id, 2);
+  h.report(h.order_report(first, 2, 0, 1));
+  h.report(h.fill(first, 1, 2, 2, 0));
+  h.report(h.order_report(first, 2, 2, 3));
+  wire::PublicationFence fence;
+  fence.child_id = first.bytes();
+  fence.terminal_report_seq = 3;
+  fence.fence = fence_at(10);
+  h.report(fence);
+  h.market({h.candidate()}, {cut_at(10)});
+  BOOST_REQUIRE(!h.parent(id).open_wave.has_value());
+  auto second = h.authorize(id, 3);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(second, 3, 0, 1));
+  h.report(h.fill(second, 2, 3, 3, 0));
+  h.report(h.order_report(second, 3, 3, 3));
+  h.now += h.policy.wave_lifetime_ns;
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, Producer::timer);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().waves.at(wave)->blocked_reason == "FENCE_MISSING");
+  fence.child_id = second.bytes();
+  fence.fence = fence_at(12);
+  h.report(fence);
+  h.market({h.candidate()}, {cut_at(12)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.applied == h.runtime->decisions().size());
+  BOOST_TEST(report.final_digest == digest(h.state()));
 }
 
 // A gap buffers later reports, fences the session and requests replay; the missing

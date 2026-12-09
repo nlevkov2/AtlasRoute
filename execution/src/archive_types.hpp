@@ -108,7 +108,7 @@ ATLAS_FIELDS(ChildRow, v.id, v.parent, v.wave, v.instrument, v.side, v.tif, v.li
              v.financial_released, v.status_attempts, v.authorized_ns, v.last_private_ns,
              v.transport_revision, v.fenced_through, v.terminal_reported)
 ATLAS_FIELDS(WaveRow, v.id, v.parent, v.reservation, v.children, v.holds, v.components, v.state,
-             v.required_fence, v.any_execution, v.opaque, v.authorized_ns)
+             v.required_fence, v.any_execution, v.opaque, v.authorized_ns, v.blocked_reason)
 ATLAS_FIELDS(GrantRow, v.grant, v.revision, v.job, v.last_reason, v.attempts, v.next_retry_ns)
 ATLAS_FIELDS(JobRow, v.id, v.parent, v.grant, v.state, v.context, v.context_digest, v.stale_cause,
              v.physically_released, v.result_seen, v.result_digest)
