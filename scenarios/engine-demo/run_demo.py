@@ -309,6 +309,43 @@ def grant_amounts(events, parent):
     return amounts
 
 
+def decision_checks(events, want, checks):
+    """The planner.decision of the scenario's first job: chosen selection and runner-up
+    resolved to instruments through job.dispatched action rows; frictions compared
+    exactly (money coefficients) with expectations.py."""
+    decisions = [e for e in events if e['kind'] == 'planner.decision']
+    checks.append((f'planner.decision exported ({len(decisions)} found)', bool(decisions)))
+    if not decisions:
+        return
+    decision = decisions[0]
+    rows = next((e.get('action_rows', []) for e in events
+                 if e['kind'] == 'job.dispatched' and e['job'] == decision['job']), [])
+    by_ordinal = {row['ordinal']: row['target'] for row in rows}
+
+    def resolve(selected):
+        """{instrument: bundles} of a selection, or None if an ordinal is unknown."""
+        chosen = {}
+        for item in selected:
+            if item['ordinal'] not in by_ordinal:
+                return None
+            target = by_ordinal[item['ordinal']]
+            chosen[target] = chosen.get(target, 0) + item['bundles']
+        return chosen
+
+    chosen = resolve(decision['selected'])
+    checks.append((f"planner chose {want['choice']} (got {chosen})", chosen == want['choice']))
+    friction = decision['friction']['coefficient']
+    checks.append((f"planner friction of the choice == {want['friction']} USD (coefficient "
+                   f"{X.money(want['friction'])}; got {friction})",
+                   friction == X.money(want['friction'])))
+    runner, runner_friction = want['runner_up']
+    found = [a for a in decision.get('alternatives', []) if resolve(a['selected']) == runner]
+    got = found[0]['friction']['coefficient'] if found else None
+    checks.append((f"planner alternative {runner} friction == {runner_friction} USD "
+                   f"(coefficient {X.money(runner_friction)}; got {got})",
+                   got == X.money(runner_friction)))
+
+
 def reconcile(name, projection, events, checks):
     """Append the scenario's hand-computed economic checks to `checks`."""
     expected = X.SCENARIOS[name]
@@ -372,6 +409,8 @@ def reconcile(name, projection, events, checks):
         checks.append((f"schedule releases {expected['releases']} "
                        f"(got {[str(a) for a in amounts]})",
                        amounts == [Fraction(r) for r in expected['releases']]))
+    if 'decision' in expected:
+        decision_checks(events, expected['decision'], checks)
     wallet_checks(projection, expected['account'], checks)
 
 

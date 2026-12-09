@@ -27,6 +27,8 @@ constexpr std::size_t kTimersPerTurn = 64;
 constexpr std::size_t kWorkerOutputsPerTurn = 16;
 // Planner decisions retained for the projection (the export keeps every one).
 constexpr std::size_t kRetainedPlannerDecisions = 64;
+// Parents whose frozen Pref the projection keeps after they go terminal.
+constexpr std::size_t kRetainedParentReferences = 256;
 constexpr std::uint32_t kRefreshSlicesPerTurn = 64;
 // The plant's lifecycle clock advances at most this often.
 constexpr std::int64_t kLifecycleIntervalNs = 100'000'000;
@@ -428,7 +430,17 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
       return Failure::failure(service.error());
     self.tickers_.push_back(std::move(service.value()));
   }
-  self.publisher_ = std::make_unique<CandidatePublisher>(config.command_id_prefix + 1);
+  // Pref: the catalog admission reference anchor of every instrument the plants compile;
+  // an instrument without one refuses startup (no candidate could be priced for it).
+  std::vector<TickerService *> plants;
+  for (auto &ticker : self.tickers_)
+    plants.push_back(ticker.get());
+  auto references =
+      admission_references(self.catalog_->definitions(), compiled_instruments(plants));
+  if (!references)
+    return Failure::failure(references.error());
+  self.publisher_ = std::make_unique<CandidatePublisher>(config.command_id_prefix + 1,
+                                                         std::move(references.value()));
   // An injected factory (tests) wins; otherwise the configured planner.
   PlannerFactory factory = self.options_.planner;
   if (!factory && config.planner == "denomination") {
@@ -532,6 +544,7 @@ void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision
                    {"grant", job.job.grant.id.hex()},
                    {"grant_amount", exact(job.job.grant.amount.amount)},
                    {"actions", job.job.actions.size()},
+                   {"action_rows", dispatched_actions(job.job)},
                    {"lease", job.context.lease_generation}});
     pending_jobs_.push_back(std::move(job));
   }
@@ -756,6 +769,22 @@ void EngineHost::publish_candidates() {
     plants.push_back(ticker.get());
   for (auto &update : publisher_->update(plants, state()))
     apply(std::move(update), ex::Producer::market);
+  // Pref of every newly projected parent: exported once and kept in the projection after
+  // the parent goes terminal (bounded, oldest dropped).
+  for (const auto &parent : publisher_->take_frozen()) {
+    const auto *prices = publisher_->references(parent);
+    if (!prices)
+      continue;
+    json rows = json::array();
+    for (const auto &price : *prices)
+      rows.push_back({{"instrument", price.instrument.hex()}, {"quote", exact(price.quote_units)}});
+    json body = {
+        {"parent", parent.hex()}, {"source", "CATALOG_ADMISSION_REFERENCE"}, {"references", rows}};
+    parent_references_.push_back(body);
+    if (parent_references_.size() > kRetainedParentReferences)
+      parent_references_.pop_front();
+    export_->emit("parent.references", monotonic_ns(), std::move(body));
+  }
 }
 
 // Committed source holds of every unreconciled wave, installed when they change.
@@ -871,6 +900,26 @@ void EngineHost::check_readiness() {
   export_->emit("readiness.running", monotonic_ns(), {{"running", running_}});
 }
 
+// Each job action by ordinal, so planner.decision ordinals resolve from the export.
+json EngineHost::dispatched_actions(const c::PlanningJob &job) const {
+  json rows = json::array();
+  for (std::size_t ordinal = 0; ordinal < job.actions.size(); ++ordinal) {
+    const auto &action = job.actions[ordinal];
+    rows.push_back({{"ordinal", ordinal},
+                    {"target", action.target.hex()},
+                    {"side", side_name(action.side)},
+                    {"kind", static_cast<int>(action.kind)},
+                    {"recipe", action.recipe ? action.recipe->value() : 0u},
+                    {"composition_depth", action.composition_depth},
+                    {"limit", action.limit.coefficient},
+                    {"quantum", c::native_steps(action.target_quantum)},
+                    {"maximum_bundles", action.maximum_bundles.value()},
+                    {"progress", exact(action.delivered_progress.amount)},
+                    {"friction", money(action.predicted_friction)}});
+  }
+  return rows;
+}
+
 // The child a gateway event belongs to: the gateway's own child id when it carries one,
 // otherwise the single child named by the core events its frame produced (sequence above
 // `events_before`, i.e. the order report or fill the core resolved by order identity).
@@ -919,6 +968,13 @@ bool EngineHost::turn() {
       candidates_dirty_ = true;
   }
   plants_dirty_ = false;
+  // Market-driven withdrawals reach the core before any gateway event or planner result
+  // of this turn is applied: a row whose source went GAP (quarantine) or vanished from the
+  // plant is withdrawn first, so no plan over it can pass the gate in this turn.
+  if (candidates_dirty_) {
+    candidates_dirty_ = false;
+    publish_candidates();
+  }
   // Gateway events into the core (reports, transport outcomes, session facts).
   for (std::size_t n = 0; n < kGatewayEventsPerTurn; ++n) {
     gw::ClientEvent event;
@@ -1234,7 +1290,11 @@ json EngineHost::projection() const {
   json decisions = json::array();
   for (const auto &decision : planner_decisions_)
     decisions.push_back(decision);
+  json references = json::array();
+  for (const auto &row : parent_references_)
+    references.push_back(row);
   return {{"planner_decisions", decisions},
+          {"parent_references", references},
           {"core_lifecycle", run_lifecycle_name(root.lifecycle)},
           {"core_seq", root.last_core_seq},
           {"finance_revision", root.finance ? root.finance->revision() : 0},

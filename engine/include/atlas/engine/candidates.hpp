@@ -9,12 +9,17 @@
 //   * CandidatePublisher turns the plant's current immutable snapshot into the core's
 //     trusted `MarketUpdate.candidates`. For every live core parent and every allowed
 //     instrument the plant supports, it builds the parent context the plant requires
-//     (run, parent and decision version, named target, side, basis, remaining whole target
-//     lots, frozen admission reference prices) and calls `implied::project_for_parent`.
-//     The best projected action per target is published; a target whose action disappeared
-//     is published as `invalidated`, so the core supersedes dependent jobs. Nothing here
-//     authorizes, reserves or sizes an order: the core's acceptance gate and the ledger
-//     remain the only authorities, and they revalidate against current candidate views.
+//     (run, parent and decision version, named target or exposure basis, side, remaining
+//     lots or progress, frozen admission reference prices) and calls
+//     `implied::project_for_parent`. The best executable row of each construction is
+//     published. A row is withdrawn by construction key (so the core supersedes jobs that
+//     captured it) when it disappears, when any instrument it depends on (target, consumed
+//     resource or source book) is quarantined, or when a decision-relevant field changes
+//     (`decision_signature`: consumption keys, limit, quantum, conflict, actionability,
+//     progress). A change of capacity, friction or source cuts only is installed in place:
+//     the core's gate revalidates the newer view exactly (same resources, limit not worse,
+//     enough capacity) when the plan comes back. Nothing here authorizes, reserves or sizes
+//     an order: the core's acceptance gate and the ledger remain the only authorities.
 //
 // Generic plumbing
 //   Targets come from the parents' allowed instruments and the plant's compiled universe,
@@ -23,13 +28,17 @@
 //   the publisher asks each plant that compiles a target.
 //
 // Admission reference prices (Pref)
-//   The plant needs a frozen per-parent reference vector to compute exact friction. The
-//   publisher freezes it once per parent, at the first projection after admission, from
-//   the plant's own published direct rows (best row per instrument, parent side first). It
-//   is engine-observed public data only, and is exported with the parent's first decision.
+//   The plant needs a frozen per-parent reference vector to compute exact friction
+//   (signed lots x multiplier x (price - Pref)). Per master spec, Pref is the catalog's
+//   admission reference: each instrument's `FinancialAdmission.reference` anchor value
+//   (LAB:ES/MES/NES 7000, LAB:CL 70), never a live quote, so it cannot be biased by the
+//   side or the timing of the first projection and every compiled instrument has one (the
+//   host refuses startup otherwise). The table covers every instrument the plants compile;
+//   it is frozen per parent at its first projection and exported as `parent.references`.
 //
-// Ownership and threads: core thread only. Bounds: one candidate per target; the parent
-// table is bounded by the core's live-parent limit.
+// Ownership and threads: core thread only. Bounds: one candidate per construction of
+// each (target, side), projected for the oldest live parent of that (target, side); the
+// parent table is bounded by the core's live-parent limit.
 #pragma once
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/market_feed.hpp>
@@ -124,55 +133,96 @@ struct PublishedCandidate {
   ContentHash projection_digest;
 };
 
+// Admission reference prices (Pref) of `instruments`: each instrument's catalog
+// `FinancialAdmission.reference` anchor value (exact quote units), sorted by instrument.
+// Refused when an instrument is not in the catalog, its reference names no anchor, or the
+// anchor belongs to another instrument.
+Result<std::vector<AllocatedPrice>, std::string>
+admission_references(const CatalogData &catalog, std::span<const InstrumentId> instruments);
+
+// Every instrument any of `plants` compiles, sorted and unique (the Pref table's scope).
+std::vector<InstrumentId> compiled_instruments(std::span<TickerService *const> plants);
+
+// Whether a parent is a basis target, projected as TARGET_EXPOSURE: several allowed
+// instruments, or a single one whose own catalog exposure basis (as compiled by the first
+// plant that compiles it) is not the parent's basis, e.g. a single-member substitution
+// profile. A named target in its own basis is not.
+bool is_basis_target(std::span<TickerService *const> plants, const contracts::ParentSpec &spec);
+
 class CandidatePublisher {
 public:
-  explicit CandidatePublisher(std::uint64_t job_prefix) : job_prefix_(job_prefix) {}
-  // Project every live parent through the plants and return the change against what was
-  // last published, as core inputs in order: first one input withdrawing (by construction
-  // key) every row that disappeared, changed or was retracted by its plant, then one input
-  // installing the fresh rows. Empty when nothing changed. The oldest live parent of each
-  // (target, side) is projected and the ticker's best executable row of each construction
-  // is published. A named parent is projected as TARGET_INSTRUMENT; a parent over several
-  // allowed instruments (basis target) as one TARGET_EXPOSURE mandate per plant.
+  // `references` is the run's Pref table (admission_references over every compiled
+  // instrument). Without one no parent is projected (fail closed).
+  explicit CandidatePublisher(std::uint64_t job_prefix,
+                              std::vector<AllocatedPrice> references = {});
+  // Project every live parent through the plants and publish the change (see publish()).
+  // The oldest live parent of each (target, side) is projected and the ticker's best
+  // executable row of each construction is offered. A named parent in its target's own
+  // basis is projected as TARGET_INSTRUMENT; a parent over several allowed instruments,
+  // or in a basis other than its single target's (a basis target, including a
+  // single-member substitution profile), as one TARGET_EXPOSURE mandate per plant.
   std::vector<execution::MarketUpdate> update(std::vector<TickerService *> plants,
                                               const execution::CoreState &state);
-  // Forget targets the core already dropped (a receiver withdrawal applied through the
-  // bridge), so their next fresh row is published again.
-  void forget(std::span<const InstrumentId> targets);
+  // Diff a freshly projected candidate set against the last publication and return the
+  // core inputs in order: one input withdrawing (by construction key) every row that is
+  // gone, blocked by a quarantined instrument, or changed in a decision-relevant field,
+  // then one input installing new rows and in-place refreshes (same decision fields,
+  // newer capacity/friction/source cuts). Empty when nothing changed.
+  std::vector<execution::MarketUpdate>
+  publish(std::map<execution::CandidateKey, PublishedCandidate> next);
+  // Forget rows the core already dropped because `instruments` were withdrawn by the
+  // receiver (rows whose target, consumed resource or source book is one of them), so
+  // their next fresh row is published again.
+  void forget(std::span<const InstrumentId> instruments);
   // Fail-closed guard over a receiver gap: an instrument the receiver withdrew by
   // instrument scope (a book or trade row it could not apply) has lost book state that
   // only a recovery installation restores, even if a later commit shows it VALID/LIVE
-  // again. It gets no candidate until `release_owner` for its owner.
-  void quarantine(ChannelId owner, std::span<const InstrumentId> targets);
+  // again. No row that depends on it (as target, consumed resource or source book) is
+  // offered until `release_owner` for its owner.
+  void quarantine(ChannelId owner, std::span<const InstrumentId> instruments);
   // A successful recovery installation of `owner` rebuilt its books from a baseline.
   void release_owner(ChannelId owner);
-  // Quarantined targets with the owner that withdrew them.
+  // Quarantined instruments with the owner that withdrew them.
   const std::map<InstrumentId, ChannelId> &quarantined() const noexcept { return quarantined_; }
+  // Whether `view` depends on a quarantined instrument (target, consumption or source).
+  bool blocked(const contracts::CandidateView &view) const;
   // Candidates as last published, by construction key.
   const std::map<execution::CandidateKey, PublishedCandidate> &published() const noexcept {
     return published_;
   }
-  // Frozen admission reference prices of one parent, if frozen yet.
+  // Frozen admission reference prices of one live parent, if frozen yet.
   const std::vector<AllocatedPrice> *references(const ParentId &parent) const noexcept;
+  // Parents whose Pref was frozen since the last call, in freeze order (for export).
+  std::vector<ParentId> take_frozen();
 
 private:
-  // TARGET_EXPOSURE projection of one multi-instrument parent (see update()).
+  // TARGET_EXPOSURE projection of one basis-target parent (see update()).
   void project_exposure(std::span<TickerService *const> plants, const ParentId &id,
                         const execution::ParentRow &parent, const Rational &open,
                         std::set<std::pair<InstrumentId, Side>> &owned,
                         std::map<execution::CandidateKey, PublishedCandidate> &next);
-  // Freeze Pref for `parent` from the plant's current direct rows.
-  void freeze(const ParentId &parent, Side side, const implied::PlantSnapshot &snapshot);
+  // Freeze the run's Pref table for `parent` once (no-op without a table).
+  void freeze(const ParentId &parent);
+  // Last published decision-relevant and full signatures of one row.
+  struct Signatures {
+    std::string decision, full;
+  };
   std::uint64_t job_prefix_ = 0, job_counter_ = 0;
-  std::map<ParentId, std::vector<AllocatedPrice>> references_;
+  std::shared_ptr<const std::vector<AllocatedPrice>> table_;
+  std::map<ParentId, std::shared_ptr<const std::vector<AllocatedPrice>>> references_;
+  std::vector<ParentId> frozen_;
   std::map<execution::CandidateKey, PublishedCandidate> published_;
-  std::map<execution::CandidateKey, std::string> signatures_;
+  std::map<execution::CandidateKey, Signatures> signatures_;
   std::map<InstrumentId, ChannelId> quarantined_;
-  // Each plant's last seen publication (owned copy) for `withdrawn_actions`.
-  std::map<const TickerService *, implied::PlantSnapshot> previous_;
 };
 
-// Stable signature of a candidate's decision-relevant fields (change detection).
+// Every published field of a candidate, including capacity, friction and source book
+// versions/cuts (detects in-place refreshes).
 std::string candidate_signature(const contracts::CandidateView &view);
+// The fields whose change invalidates a plan made over the old view: identity (target,
+// side, kind, recipe, depth), limit, quantum, conflict, actionability, opacity, delivered
+// progress, consumed resource keys with lots per bundle, and source book instruments and
+// lineages. Mirrors what the core gate requires to be unchanged.
+std::string decision_signature(const contracts::CandidateView &view);
 
 } // namespace atlas::engine

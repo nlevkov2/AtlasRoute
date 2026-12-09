@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <atlas/engine/commands.hpp>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <numeric>
+#include <sstream>
 
 namespace atlas::engine {
 namespace c = atlas::contracts;
@@ -93,6 +96,62 @@ Result<ResolvedTarget, std::string> resolve_target(const CatalogData &catalog,
     return target;
   }
   return R::failure("UNKNOWN_INSTRUMENT");
+}
+
+std::vector<std::string> command_words(const std::string &line) {
+  std::istringstream in(line);
+  std::vector<std::string> words;
+  for (std::string word; in >> word;)
+    words.push_back(std::move(word));
+  return words;
+}
+
+// Whole token must be a number (strtod end pointer at the end), finite and in range.
+std::optional<double> parse_seconds(const std::string &text) {
+  if (text.empty())
+    return std::nullopt;
+  char *end = nullptr;
+  const double value = std::strtod(text.c_str(), &end);
+  if (end != text.c_str() + text.size() || !std::isfinite(value) || value < 0 || value > 86400)
+    return std::nullopt;
+  return value;
+}
+
+// Every token is checked; nothing falls back to a default once it was given.
+Result<SubmitCommand, std::string> parse_submit(const std::vector<std::string> &arguments) {
+  using R = Result<SubmitCommand, std::string>;
+  if (arguments.size() < 4 || arguments.size() > 7)
+    return R::failure("ARGUMENTS");
+  SubmitCommand command;
+  command.instruction = arguments[0];
+  if (arguments[1] != "BUY" && arguments[1] != "SELL")
+    return R::failure("INVALID_SIDE");
+  command.side = arguments[1] == "SELL" ? Side::sell : Side::buy;
+  command.instrument = arguments[2];
+  command.quantity = arguments[3];
+  if (arguments.size() > 4) {
+    const auto &word = arguments[4];
+    if (word == "immediate")
+      command.algorithm = c::ScheduleAlgorithm::immediate;
+    else if (word == "twap")
+      command.algorithm = c::ScheduleAlgorithm::twap;
+    else if (word == "vwap")
+      command.algorithm = c::ScheduleAlgorithm::static_vwap;
+    else
+      return R::failure("INVALID_ALGORITHM");
+  }
+  double duration = 4;
+  if (arguments.size() > 5) {
+    const auto parsed = parse_seconds(arguments[5]);
+    if (!parsed || *parsed <= 0)
+      return R::failure("INVALID_DURATION");
+    duration = *parsed;
+  }
+  if (arguments.size() > 6)
+    command.price_guard = arguments[6];
+  command.duration_ns = static_cast<std::int64_t>(duration * 1e9);
+  command.deadline_ns = std::max<std::int64_t>(command.duration_ns * 2, 60'000'000'000);
+  return command;
 }
 
 // Configured settings replace the core defaults; profiles are added by name.

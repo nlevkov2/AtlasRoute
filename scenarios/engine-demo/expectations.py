@@ -166,8 +166,11 @@ SCENARIOS = {
         'children': [(CL_M03, 'BUY', 1, 1, '70'), (ES, 'BUY', 2, 1, '7000.25')],
         'account': account([(CL_M03, 1, '70'), (ES, 1, '7000.25')]),
     },
+    # The planner's own explanation must state these exact frictions (catalog Pref 7000):
+    # the chosen selection 26.75 USD and the runner-up 1 ES + 1 MES + 17 NES 37.00 USD.
     'denomination': {
         'parent': {'nano-127': {'outcome': 'FILLED', 'confirmed': 127}},
+        'decision': DENOMINATION[127],
         'children': [(ES, 'BUY', 2, 1, '7000.25'), (MES, 'BUY', 2, 2, '7000.25'),
                      (NES, 'BUY', 2, 7, '7000.50')],
         'account': account([(ES, 1, '7000.25'), (MES, 2, '7000.25'), (NES, 7, '7000.50')]),

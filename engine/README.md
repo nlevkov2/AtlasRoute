@@ -42,7 +42,31 @@ with the allowed denominations of the catalog's single substitution profile over
 publisher projects such a parent as one TARGET_EXPOSURE mandate per plant, and with
 `"planner": "denomination"` the planner chooses the mix (`submit nano-127 BUY
 LAB:SP500:NANO 127 immediate 4`). A price guard needs a named instrument. Resolution is
-`resolve_target` (engine/include/atlas/engine/commands.hpp).
+`resolve_target` (engine/include/atlas/engine/commands.hpp). A single-member substitution
+profile, or any single target in a basis other than its own, is also projected as an
+exposure mandate (never as `floor(basis units)` lots).
+
+Every line is parsed fail closed (`parse_submit`, `parse_seconds`): a wrong argument
+count or trailing token (`ARGUMENTS`), an unparseable or out-of-range number of seconds
+(`INVALID_SECONDS`, for `wait-ready`, `wait-terminal`, `sleep`, `stop`), a side other than
+`BUY`/`SELL` (`INVALID_SIDE`), an algorithm word other than `immediate`/`twap`/`vwap`
+(`INVALID_ALGORITHM`) and a malformed or non-positive duration (`INVALID_DURATION`) are
+refused with `ok: false`; an unparseable guard is refused `INVALID_PRICE_GUARD` by the
+spec builder. Nothing falls back to a default once an argument was given.
+
+## Admission reference prices (Pref)
+
+Predicted friction is `signed lots x multiplier x (price - Pref)` per bundle, plus the
+catalog fee in the planner. Pref is the catalog admission reference of each instrument
+(`FinancialAdmission.reference` -> its anchor value: LAB:ES/MES/NES 7000, LAB:CL 70), per
+the master spec, never a live quote: the first projection's side or timing cannot bias
+it, and an instrument with no rows at admission is still priced. At startup the host
+builds the table for every instrument the plants compile (`admission_references`) and
+refuses to start if one has no anchor. Each parent freezes the table at its first
+projection; it is exported once as `parent.references` and kept in the projection
+(`parent_references`, last 256 parents) after the parent goes terminal. For the demo
+denomination parent (BUY 127 LAB:SP500:NANO at ES/MES 7000.25, NES 7000.50) the planner
+states 26.75 USD for 1 ES + 2 MES + 7 NES against 37.00 USD for 1 + 1 + 17.
 
 ## Schedules (TWAP / static VWAP)
 
@@ -95,10 +119,23 @@ the original catalog. A configured `layout_channel` only cross-checks the bundle
 The matcher depth passed to the selection is the bound scenario's `native_depth`, read
 through the same contracts loader the simulator uses; an explicit `matching_depth` must
 equal it or the engine refuses to start. Below depth two the composed rows stay
-ANALYTICAL_ONLY and are never published. The publisher takes the ticker's own best row of
-each construction (`best_per_construction`), and every construction the plant offered as
-executable in its previous publication but no longer does (`withdrawn_actions`) is
-withdrawn by key (`MarketUpdate.withdrawn`) before any installation.
+ANALYTICAL_ONLY and are never published; a scenario `native_depth` 0 (a matcher that
+implies nothing) refuses startup for every selection with recipes (`basic_cl`,
+`deep_cl`, `demo`). The publisher takes the ticker's own best row of each construction
+(`best_per_construction`) and diffs it against what it last published:
+
+* withdrawn by key (`MarketUpdate.withdrawn`, before any installation, so the core
+  supersedes jobs that captured it) when the row is gone, when any instrument it depends
+  on (target, consumed resource or source book) is quarantined, or when a
+  decision-relevant field changed (`decision_signature`: identity, limit, quantum,
+  conflict, actionability, opacity, delivered progress, consumed resource keys and lots,
+  source book instruments and lineages);
+* installed in place (no withdrawal, no supersession) when only capacity, friction or
+  source book versions/cuts changed: the core gate revalidates the newer view exactly
+  (same resources, limit not worse, enough capacity) when the plan returns.
+
+Market-driven changes are published in the same turn, right after the receiver input and
+plant refresh and before any gateway event or planner result of that turn is applied.
 
 ## Readiness (fail closed)
 
@@ -148,10 +185,11 @@ are integer coefficients at the instrument's catalog scale; money is
 | `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth), invalidated targets and withdrawn construction keys |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
 | `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
-| `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, actions, lease generation; result status, selected bundles |
+| `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, action count, `action_rows` (per job ordinal: target, side, kind, recipe, composition depth, limit, quantum, maximum bundles, exact progress, predicted friction Money) so `planner.decision` ordinals resolve, lease generation; result status, selected bundles |
+| `parent.references` | parent, `source` = `CATALOG_ADMISSION_REFERENCE`, the frozen Pref table (`instrument`, exact `quote`); once per parent at its first projection |
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the frame belongs to (the gateway's own child id when it carries one, else the single child named by the core events the frame produced, i.e. the order report or fill the core resolved; empty when none or several), `gateway_child` = the raw gateway child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
-| `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld from candidates until a recovery of that owner installs |
+| `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
 | `readiness.gates` / `readiness.running` | every gate's state (receiver owners, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
 | `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
@@ -171,9 +209,10 @@ own published row, and the quarantined instruments.
 
 An instrument-scoped receiver withdrawal (a book or trade row the receiver could not
 apply, for example `DEFINITION_MISSING`) loses book state that only a recovery
-installation restores. The host quarantines those instruments: no candidate is published
-for them until a successful recovery result of the same owner, even if a later receiver
-commit shows them VALID/LIVE again. Since receiver `9009290` the receiver itself holds
+installation restores. The host quarantines those instruments: no candidate that
+depends on them (as target, consumed resource or source book, so recipe and composed rows
+over a quarantined source too) is published until a successful recovery result of the
+same owner, even if a later receiver commit shows them VALID/LIVE again. Since receiver `9009290` the receiver itself holds
 such owners unavailable (an unrecovered gap) until a covering recovery, so the host
 quarantine is defence in depth.
 

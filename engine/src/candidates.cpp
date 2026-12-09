@@ -13,10 +13,16 @@ namespace im = atlas::implied;
 namespace ex = atlas::execution;
 
 // The named selection. Depth-two composed rows are executable only at matcher depth two;
-// below that the ticker marks them ANALYTICAL_ONLY itself.
+// below that the ticker marks them ANALYTICAL_ONLY itself. Matcher depth 0 is refused for
+// every selection with recipes.
 Result<im::SupportSelection, std::string>
 support_selection(const std::string &name, const Catalog &catalog, unsigned matching_depth) {
   using R = Result<im::SupportSelection, std::string>;
+  // A matcher that implies nothing (scenario native_depth 0) cannot execute recipe rows;
+  // only the recipe-free equity selection may run against it.
+  if (matching_depth == 0 && name != "equity_direct")
+    return R::failure("TICKER_CONFIG: scenario native_depth 0 implies nothing; selection " + name +
+                      " compiles executable recipe rows");
   if (name == "basic_cl")
     return im::basic_cl_selection();
   if (name == "deep_cl")
@@ -127,56 +133,115 @@ im::PlantEffects TickerService::on_lifecycle_time(CoreSeq applied_at, std::int64
   return plant_->on_lifecycle_time(applied_at, utc_ns);
 }
 
-// Decision-relevant fields joined into one comparable string.
+// Every published field, so any change (including capacity or source cuts) is visible.
 std::string candidate_signature(const c::CandidateView &view) {
   std::ostringstream out;
-  out << view.target.hex() << '|' << static_cast<int>(view.side) << '|' << view.limit.coefficient
-      << '|' << c::native_steps(view.target_quantum) << '|' << view.maximum_bundles.value() << '|'
-      << static_cast<int>(view.kind) << '|' << static_cast<int>(view.actionability) << '|'
-      << (view.recipe ? view.recipe->value() : 0u) << '|' << view.conflict.hex() << '|'
+  out << decision_signature(view) << "|m" << view.maximum_bundles.value() << "|f"
       << view.predicted_friction.coefficient;
-  for (const auto &use : view.consumption)
-    out << "|u" << use.key.instrument.hex() << ':' << static_cast<int>(use.key.side) << ':'
-        << use.key.price.coefficient << ':' << use.key.lineage_epoch << ':'
-        << c::native_steps(use.lots_per_bundle);
   for (const auto &source : view.sources)
-    out << "|s" << source.instrument.hex() << ':' << source.version << ':' << source.lineage_epoch
-        << ':' << source.cut.packet.value() << ':' << source.cut.event_ordinal;
+    out << "|s" << source.instrument.hex() << ':' << source.version << ':'
+        << source.cut.packet.value() << ':' << source.cut.event_ordinal;
   return out.str();
+}
+
+// Fields the core gate requires to be unchanged for a plan made over this view.
+std::string decision_signature(const c::CandidateView &view) {
+  std::ostringstream out;
+  out << view.target.hex() << '|' << static_cast<int>(view.side) << '|'
+      << static_cast<int>(view.kind) << '|' << (view.recipe ? view.recipe->value() : 0u) << '|'
+      << view.composition_depth << '|' << view.limit.coefficient << '|'
+      << c::native_steps(view.target_quantum) << '|' << view.conflict.hex() << '|'
+      << static_cast<int>(view.actionability) << '|' << view.opaque_origins << '|'
+      << view.delivered_progress.amount.numerator() << '/'
+      << view.delivered_progress.amount.denominator() << '@'
+      << view.delivered_progress.unit.value();
+  for (const auto &use : view.consumption)
+    out << "|u" << use.key.instrument.hex() << ':' << use.key.known_source_domain << ':'
+        << static_cast<int>(use.key.side) << ':' << use.key.price.coefficient << ':'
+        << use.key.lineage_epoch << ':' << c::native_steps(use.lots_per_bundle);
+  for (const auto &source : view.sources)
+    out << "|b" << source.instrument.hex() << ':' << source.lineage_epoch;
+  return out.str();
+}
+
+// Catalog admission reference anchors of the given instruments.
+Result<std::vector<AllocatedPrice>, std::string>
+admission_references(const CatalogData &catalog, std::span<const InstrumentId> instruments) {
+  using R = Result<std::vector<AllocatedPrice>, std::string>;
+  std::vector<AllocatedPrice> prices;
+  for (const auto &id : instruments) {
+    const auto spec = std::find_if(catalog.instruments.begin(), catalog.instruments.end(),
+                                   [&](const auto &row) { return row.id == id; });
+    if (spec == catalog.instruments.end())
+      return R::failure("PREF: instrument " + id.hex() + " is not in the catalog");
+    const auto anchor =
+        std::find_if(catalog.anchors.begin(), catalog.anchors.end(),
+                     [&](const auto &row) { return row.id == spec->admission.reference; });
+    if (anchor == catalog.anchors.end())
+      return R::failure("PREF: instrument " + id.hex() + " names no reference anchor");
+    if (anchor->instrument != id)
+      return R::failure("PREF: reference anchor of " + id.hex() + " belongs to " +
+                        anchor->instrument.hex());
+    prices.push_back({anchor->value, id, AllocationPolicyId{}});
+  }
+  std::sort(prices.begin(), prices.end(),
+            [](const auto &x, const auto &y) { return x.instrument < y.instrument; });
+  return prices;
+}
+
+// Union of the plants' compiled target universes.
+std::vector<InstrumentId> compiled_instruments(std::span<TickerService *const> plants) {
+  std::set<InstrumentId> ids;
+  for (const auto *service : plants)
+    for (const auto &instrument : service->plant().universe().instruments)
+      ids.insert(instrument.id);
+  return {ids.begin(), ids.end()};
+}
+
+CandidatePublisher::CandidatePublisher(std::uint64_t job_prefix,
+                                       std::vector<AllocatedPrice> references)
+    : job_prefix_(job_prefix) {
+  if (!references.empty())
+    table_ = std::make_shared<const std::vector<AllocatedPrice>>(std::move(references));
 }
 
 const std::vector<AllocatedPrice> *
 CandidatePublisher::references(const ParentId &parent) const noexcept {
   auto found = references_.find(parent);
-  return found == references_.end() ? nullptr : &found->second;
+  return found == references_.end() ? nullptr : found->second.get();
 }
 
-// Freeze one parent's admission reference vector from current published direct rows: the
-// best row per instrument on the parent's side, else on the other side.
-void CandidatePublisher::freeze(const ParentId &parent, Side side,
-                                const im::PlantSnapshot &snapshot) {
-  std::map<InstrumentId, Rational> same, other;
-  for (const auto &row : snapshot.direct) {
-    auto &table = row.side == side ? same : other;
-    // Rows are published in the plant's deterministic order (side-adjusted quote first),
-    // so the first row seen per instrument and side is its best.
-    table.emplace(row.target, row.theoretical);
-  }
-  std::vector<AllocatedPrice> prices;
-  for (const auto &[instrument, quote] : other)
-    if (!same.contains(instrument))
-      same.emplace(instrument, quote);
-  for (const auto &[instrument, quote] : same)
-    prices.push_back({quote, instrument, AllocationPolicyId{}});
-  if (!prices.empty())
-    references_[parent] = std::move(prices);
+// The run's catalog Pref table, frozen for `parent` at its first projection.
+void CandidatePublisher::freeze(const ParentId &parent) {
+  if (!table_ || references_.contains(parent))
+    return;
+  references_.emplace(parent, table_);
+  frozen_.push_back(parent);
 }
 
-// Forget published targets the core already erased.
-// Record targets withdrawn by an instrument-scoped receiver invalidation.
-void CandidatePublisher::quarantine(ChannelId owner, std::span<const InstrumentId> targets) {
-  for (const auto &target : targets)
-    quarantined_.insert_or_assign(target, owner);
+std::vector<ParentId> CandidatePublisher::take_frozen() {
+  std::vector<ParentId> taken;
+  taken.swap(frozen_);
+  return taken;
+}
+
+// Target, consumed resource or source book of `view` on a quarantined instrument.
+bool CandidatePublisher::blocked(const c::CandidateView &view) const {
+  if (quarantined_.contains(view.target))
+    return true;
+  for (const auto &use : view.consumption)
+    if (quarantined_.contains(use.key.instrument))
+      return true;
+  for (const auto &source : view.sources)
+    if (quarantined_.contains(source.instrument))
+      return true;
+  return false;
+}
+
+// Record instruments withdrawn by an instrument-scoped receiver invalidation.
+void CandidatePublisher::quarantine(ChannelId owner, std::span<const InstrumentId> instruments) {
+  for (const auto &instrument : instruments)
+    quarantined_.insert_or_assign(instrument, owner);
 }
 
 // Lift the quarantine of every target `owner` withdrew, after its recovery installed.
@@ -184,15 +249,24 @@ void CandidatePublisher::release_owner(ChannelId owner) {
   std::erase_if(quarantined_, [owner](const auto &entry) { return entry.second == owner; });
 }
 
-void CandidatePublisher::forget(std::span<const InstrumentId> targets) {
-  for (const auto &target : targets)
-    std::erase_if(signatures_, [&](const auto &entry) { return entry.first.target == target; });
-}
-
-// The core key of a ticker construction (same fields as `candidate_key` of its view).
-ex::CandidateKey key_of(const im::ConstructionKey &construction) {
-  return {construction.target, construction.side, construction.kind,
-          construction.recipe ? construction.recipe->value() : 0u, construction.composition_depth};
+// Drop the signatures of every published row that depends on a withdrawn instrument.
+void CandidatePublisher::forget(std::span<const InstrumentId> instruments) {
+  const std::set<InstrumentId> gone(instruments.begin(), instruments.end());
+  const auto depends = [&](const c::CandidateView &view) {
+    if (gone.contains(view.target))
+      return true;
+    for (const auto &use : view.consumption)
+      if (gone.contains(use.key.instrument))
+        return true;
+    for (const auto &source : view.sources)
+      if (gone.contains(source.instrument))
+        return true;
+    return false;
+  };
+  for (const auto &[key, candidate] : published_)
+    if (depends(candidate.view))
+      signatures_.erase(key);
+  std::erase_if(signatures_, [&](const auto &entry) { return gone.contains(entry.first.target); });
 }
 
 // One TARGET_EXPOSURE projection per plant over the parent's allowed instruments that
@@ -214,8 +288,7 @@ void CandidatePublisher::project_exposure(std::span<TickerService *const> plants
     if (served.empty())
       continue;
     const auto &snapshot = plant.current();
-    if (!references_.contains(id))
-      freeze(id, side, snapshot);
+    freeze(id);
     const auto *prices = references(id);
     if (!prices)
       continue;
@@ -246,7 +319,59 @@ void CandidatePublisher::project_exposure(std::span<TickerService *const> plants
   }
 }
 
-// Project every live parent and diff against the last publication.
+// Several allowed instruments, or a single target whose own exposure basis is not the
+// parent's basis.
+bool is_basis_target(std::span<TickerService *const> plants, const c::ParentSpec &spec) {
+  if (spec.allowed_instruments.size() != 1)
+    return spec.allowed_instruments.size() > 1;
+  const auto &target = spec.allowed_instruments.front();
+  for (const auto *service : plants) {
+    const auto &universe = service->plant().universe();
+    if (const auto slot = universe.slot(target))
+      return universe.instruments[*slot].spec->exposure_basis != spec.exposure_basis;
+  }
+  return false;
+}
+
+// Quarantine filter, then the decision/in-place diff against the last publication.
+std::vector<ex::MarketUpdate>
+CandidatePublisher::publish(std::map<ex::CandidateKey, PublishedCandidate> next) {
+  // A row is offered only while every instrument it depends on is free of a receiver gap.
+  std::erase_if(next, [&](const auto &entry) { return blocked(entry.second.view); });
+  ex::MarketUpdate withdraw, install;
+  // Gone or decision-changed rows are withdrawn first (separate input, by construction
+  // key), so the core supersedes jobs that captured the old view and never keeps a
+  // stale capacity; a changed row is then installed again below.
+  for (const auto &[key, signatures] : signatures_) {
+    auto fresh = next.find(key);
+    if (fresh == next.end() || decision_signature(fresh->second.view) != signatures.decision)
+      withdraw.withdrawn.push_back(key);
+  }
+  for (const auto &key : withdraw.withdrawn)
+    signatures_.erase(key);
+  for (const auto &[key, candidate] : next) {
+    auto full = candidate_signature(candidate.view);
+    auto known = signatures_.find(key);
+    if (known == signatures_.end()) {
+      install.candidates.push_back(candidate.view);
+      signatures_[key] = {decision_signature(candidate.view), std::move(full)};
+    } else if (known->second.full != full) {
+      // Same decision fields, newer capacity/friction/cuts: replaced in place; a job that
+      // captured the old view is revalidated exactly by the core gate, not superseded.
+      install.candidates.push_back(candidate.view);
+      known->second.full = std::move(full);
+    }
+  }
+  published_ = std::move(next);
+  std::vector<ex::MarketUpdate> updates;
+  if (!withdraw.withdrawn.empty())
+    updates.push_back(std::move(withdraw));
+  if (!install.candidates.empty())
+    updates.push_back(std::move(install));
+  return updates;
+}
+
+// Project every live parent, then publish the change against the last publication.
 std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerService *> plants,
                                                          const ex::CoreState &state) {
   std::map<ex::CandidateKey, PublishedCandidate> next;
@@ -264,11 +389,11 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
     auto open = subtract(remaining.value(), ex::unresolved_progress(state, parent));
     if (!open || open.value() <= Rational{})
       continue;
-    // A parent over several allowed instruments (a basis target such as LAB:SP500:NANO
-    // with ES/MES/NES) is projected as one TARGET_EXPOSURE mandate per plant: every
-    // denomination delivers the catalog progress per contract in the parent basis and
-    // whole bundles never exceed the remaining progress.
-    if (parent.spec.allowed_instruments.size() > 1) {
+    // A basis target (LAB:SP500:NANO with ES/MES/NES, or a single-member substitution
+    // profile) is projected as one TARGET_EXPOSURE mandate per plant: every denomination
+    // delivers the catalog progress per contract in the parent basis and whole bundles
+    // never exceed the remaining progress (never lots = floor(basis units)).
+    if (is_basis_target(plants, parent.spec)) {
       project_exposure(plants, id, parent, open.value(), owned, next);
       continue;
     }
@@ -289,8 +414,7 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
         if (!slot)
           continue;
         const auto &snapshot = plant.current();
-        if (!references_.contains(id))
-          freeze(id, parent.spec.direction, snapshot);
+        freeze(id);
         const auto *prices = references(id);
         if (!prices)
           continue;
@@ -323,40 +447,7 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
       }
     }
   }
-  ex::MarketUpdate withdraw, install;
-  // Rows the plant offered as executable in its previous publication and no longer does
-  // (F5): every published construction they name is withdrawn, so no capacity outlives
-  // the view that advertised it. The previous snapshot is an owned copy per plant.
-  std::set<ex::CandidateKey> retracted;
-  for (auto *service : plants) {
-    const auto &current = service->plant().current();
-    auto previous = previous_.find(service);
-    if (previous != previous_.end() &&
-        previous->second.publication_revision != current.publication_revision)
-      for (const auto &gone : im::withdrawn_actions(previous->second, current))
-        if (signatures_.contains(key_of(gone.construction)))
-          retracted.insert(key_of(gone.construction));
-    if (previous == previous_.end() ||
-        previous->second.publication_revision != current.publication_revision)
-      previous_.insert_or_assign(service, current);
-  }
-  for (const auto &[key, signature] : signatures_) {
-    auto fresh = next.find(key);
-    // A changed row is withdrawn first (separate input, by construction key), then
-    // installed again, so the core supersedes jobs that captured the old view and never
-    // keeps a stale capacity.
-    if (fresh == next.end() || candidate_signature(fresh->second.view) != signature ||
-        retracted.contains(key))
-      withdraw.withdrawn.push_back(key);
-  }
-  for (const auto &key : withdraw.withdrawn)
-    signatures_.erase(key);
-  for (const auto &[key, candidate] : next)
-    if (!signatures_.contains(key)) {
-      install.candidates.push_back(candidate.view);
-      signatures_[key] = candidate_signature(candidate.view);
-    }
-  published_ = std::move(next);
+  auto updates = publish(std::move(next));
   // Drop frozen references of parents that are no longer live (bounded table).
   for (auto it = references_.begin(); it != references_.end();) {
     auto parent = state.parents.find(it->first);
@@ -365,11 +456,6 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
     else
       ++it;
   }
-  std::vector<ex::MarketUpdate> updates;
-  if (!withdraw.withdrawn.empty())
-    updates.push_back(std::move(withdraw));
-  if (!install.candidates.empty())
-    updates.push_back(std::move(install));
   return updates;
 }
 
