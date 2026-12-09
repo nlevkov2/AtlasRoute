@@ -182,6 +182,13 @@ The push-triggered duplicate run 48292463389 on 9c6e611 was NOT started by GitHu
 account payments have failed or your spending limit needs to be increased" — Actions
 allowance exhausted; no minutes consumed. From here hosted validation is BLOCKED/PENDING
 for every new revision (never reported as passed); billing is not to be changed.
+User instruction (2026-12-09, after exhaustion): cancel running/queued hosted runs and launch
+no further hosted runs; keep implementing, testing and committing locally; checkpoint pushes
+continue because paid usage is confirmed blocked (GitHub refuses to start jobs); hosted
+validation recorded as pending; no check bypass. Lead verified 0 running/queued runs.
+Earlier worker-branch runs 48235903321, 48237262931, 48240249936, 48242007150 (old single-job
+workflow, before the no-push rule) all show Debug and Release 76/76 then ASan "No space left
+on device" — infrastructure, superseded by the passing parallel run on 9c6e611.
 T7e final review (cac9fa9, 752b516, 85fc1ad, e60307c; 9c6e611 source == e60307c): NO
 unresolved demo-path blockers. W1 closed (gate oms.cpp:1564-1575; units match; marketlab
 sends one type-14 per traded order after its terminal report; scripted check over all 12
