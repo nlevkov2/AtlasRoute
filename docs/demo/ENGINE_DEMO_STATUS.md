@@ -120,6 +120,16 @@ Decision: fix F1–F10 locally before the one hosted checkpoint (budget: one run
 revision). T3c runtime worker (branch engine/runtime-fixes from 6cb958e): engine-side F1,
 F2–F6, F8, F10, README. T10 core worker (branch engine/core-source-invalidation from
 6cb958e): core F1, F9, F7 adapter child identity + STALE_REPORT check.
+T3c DONE `34d79d8` (merged locally): F1 engine (rows withheld/forgotten when target, any
+consumed instrument or source is quarantined/withdrawn; market-driven publication before
+gateway/worker inputs in the same turn), F2 Pref from catalog admission references
+(planner now 26.75 vs 37.00; counterexample test picks 10 NES 12.50 over 1 MES 51.00), F3
+`parent.references` event + projection, F4 withdraw only on decision-relevant change
+(TWAP/VWAP withdrawals 7→1 per run), F5 job.dispatched action_rows, F6 strict CLI, F8
+native_depth 0 refused, F10 single-member profile via basis path. engine-host 24/24 Debug/
+Release/ASan; format PASS; clean Release acceptance 12/12, 367/367 (denomination +4
+exact friction checks). Observation: first planning job sometimes misses the ~10 ms
+deadline under emulation and is re-dispatched once (all scenarios pass).
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
