@@ -27,7 +27,8 @@ ParentContext parent(const Harness &h, InstrumentId target, Side side, std::int6
   p.job = JobId::generated(6, 2).value();
   p.target = target;
   p.side = side;
-  p.basis = BasisId(1);
+  // The target's own catalog exposure basis: one contract delivers exactly 1 progress.
+  p.basis = h.universe->instruments[*h.universe->slot(p.target)].spec->exposure_basis;
   p.remaining_target_lots = remaining;
   p.admission_prices = std::move(refs);
   return p;

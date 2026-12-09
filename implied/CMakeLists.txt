@@ -52,6 +52,8 @@ if(BUILD_TESTING)
   # The replay test reads the shared vector JSON with the pinned header-only parser.
   target_include_directories(ticker-replay-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
   atlas_implied_test(ticker-consumer contracts/ticker_consumer.cpp)
+  # DEEP_CL_DEPTH2_V1 and LAB_EQUITY_DIRECT_V1 (two receiver channels, one plant).
+  atlas_implied_test(ticker-deep-equity implied/deep_equity.cpp)
   # Independent exact-rational oracle over the shared vectors.
   add_test(NAME ticker-python-reference COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/reference/test_ticker_plant.py"

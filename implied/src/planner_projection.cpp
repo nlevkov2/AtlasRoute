@@ -31,6 +31,15 @@ ContentHash canonical_key(const OpportunityRecord &record) {
   std::string buffer;
   CanonicalWriter w(buffer);
   w.begin_object();
+  // A composed row names its component chain and depth; depth-one keys are unchanged.
+  const bool composed = record.composition_depth > 1;
+  if (composed) {
+    w.key("composed");
+    w.begin_array();
+    for (const auto id : record.composed.values())
+      w.unsigned_integer(id.value());
+    w.end_array();
+  }
   w.key("consumption");
   w.begin_array();
   for (const auto &use : record.consumption.values()) {
@@ -48,6 +57,10 @@ ContentHash canonical_key(const OpportunityRecord &record) {
     w.end_object();
   }
   w.end_array();
+  if (composed) {
+    w.key("depth");
+    w.unsigned_integer(record.composition_depth);
+  }
   w.key("kind");
   w.unsigned_integer(static_cast<std::uint64_t>(record.kind));
   w.key("limit");
@@ -140,7 +153,9 @@ std::optional<ExactSettlement> price_friction(const CompiledUniverse &universe,
   return ExactSettlement{total, record.economics.currency};
 }
 
-// Build the owned planner inputs for one exact named-target parent.
+// Build the owned planner inputs for one parent: an exact named target
+// (TARGET_INSTRUMENT, the original behavior) or every admitted denomination of an exposure
+// basis with an exact compiled conversion (TARGET_EXPOSURE).
 Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
                                                         const PlantSnapshot &snapshot,
                                                         const ParentContext &context) {
@@ -150,36 +165,115 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
     plant.note(PlantStage::parent_projection, Reason::wrong_run);
     return Failure::failure(Reason::wrong_run);
   }
-  const auto slot = universe.slot(context.target);
-  if (!slot || !universe.instruments[*slot].direct_supported || !context.basis.value()) {
-    plant.note(PlantStage::parent_projection, Reason::unsupported_target);
-    return Failure::failure(Reason::unsupported_target);
+  const bool exposure = context.mandate == ParentMandate::target_exposure;
+  const CompiledConversion *conversion = nullptr;
+  // Named target: exact progress and exposure of one target contract in the parent's
+  // basis. Either the target's own catalog basis or an exact conversion containing it
+  // (ES in LAB:SP500:NANO delivers 100 per contract); any other basis is refused rather
+  // than labelling lots with a basis they do not measure.
+  Rational named_progress, named_exposure;
+  if (exposure) {
+    // Only a basis with an admitted exact conversion, and only its own members.
+    conversion = universe.conversion(context.basis);
+    bool allowed_ok = conversion != nullptr;
+    for (const auto &id : context.allowed_instruments)
+      allowed_ok = allowed_ok && conversion->member(id) != nullptr;
+    if (!allowed_ok) {
+      plant.note(PlantStage::parent_projection, Reason::unsupported_target);
+      return Failure::failure(Reason::unsupported_target);
+    }
+    if (context.remaining_progress <= Rational{} || context.choice_limit == 0) {
+      plant.note(PlantStage::parent_projection, Reason::illegal_quantum);
+      return Failure::failure(Reason::illegal_quantum);
+    }
+  } else {
+    const auto slot = universe.slot(context.target);
+    if (!slot || !universe.instruments[*slot].direct_supported || !context.basis.value()) {
+      plant.note(PlantStage::parent_projection, Reason::unsupported_target);
+      return Failure::failure(Reason::unsupported_target);
+    }
+    const auto &target = universe.instruments[*slot];
+    const auto *converted = universe.conversion(context.basis);
+    const auto *member = converted ? converted->member(context.target) : nullptr;
+    if (context.basis == target.spec->exposure_basis && target.own_basis_progress) {
+      named_progress = *target.own_basis_progress;
+      named_exposure = *target.own_basis_progress;
+    } else if (member) {
+      named_progress = member->progress;
+      named_exposure = member->exposure;
+    } else {
+      plant.note(PlantStage::parent_projection, Reason::unit_mismatch);
+      return Failure::failure(Reason::unit_mismatch);
+    }
+    if (context.remaining_target_lots <= 0 || context.choice_limit == 0) {
+      plant.note(PlantStage::parent_projection, Reason::illegal_quantum);
+      return Failure::failure(Reason::illegal_quantum);
+    }
   }
-  if (context.remaining_target_lots <= 0 || context.choice_limit == 0) {
-    plant.note(PlantStage::parent_projection, Reason::illegal_quantum);
-    return Failure::failure(Reason::illegal_quantum);
-  }
-  const auto &target = universe.instruments[*slot];
   // The admission ledger prices job copies at the admitted native-choice bound, so a
   // context asking for more is served at most that many (the rest are omitted and named).
   const std::size_t choice_limit =
       std::min<std::size_t>(context.choice_limit, universe.bounds.admitted.native_choices);
 
-  // Candidate rows: eligible, executable class, exact named target and side.
+  // Candidate rows: eligible, executable class, the parent's target(s) and side.
   struct Choice {
     const OpportunityRecord *record;
     ExactSettlement friction;
     std::int64_t maximum;
+    // Exact basis progress per bundle, and (TARGET_EXPOSURE) the side-adjusted cash
+    // value per unit of progress used to compare denominations in one economic unit.
+    Rational progress;
+    Rational unit_value;
   };
   std::vector<Choice> choices;
   for (const auto *rows : {&snapshot.direct, &snapshot.disseminated, &snapshot.local})
     for (const auto &row : *rows) {
       if (!row.eligible || row.actionability == contracts::Actionability::analytical_only ||
-          !(row.target == context.target) || row.side != context.side || !row.limit)
+          row.side != context.side || !row.limit)
         continue;
-      // Exact mandate progress: whole bundles advancing q target lots, never above the
-      // remaining admitted lots (a two-lot bundle cannot fill a one-lot residual).
-      const auto progress_cap = context.remaining_target_lots / row.target_quantum;
+      Rational progress;
+      std::int64_t progress_cap = 0;
+      Rational unit_value;
+      if (exposure) {
+        const auto *member = conversion->member(row.target);
+        if (!member ||
+            (!context.allowed_instruments.empty() &&
+             std::find(context.allowed_instruments.begin(), context.allowed_instruments.end(),
+                       row.target) == context.allowed_instruments.end()))
+          continue;
+        // Delivered progress per bundle: catalog progress per contract times q.
+        auto per_bundle = multiply(member->progress, Rational::make(row.target_quantum).value());
+        auto ratio = per_bundle ? divide(context.remaining_progress, per_bundle.value())
+                                : Result<Rational>::failure(per_bundle.error());
+        auto cap = ratio ? floor_div(ratio.value().numerator(), ratio.value().denominator())
+                         : Result<std::int64_t>::failure(ratio.error());
+        // Cash value of one unit of progress at this quote: Q * K / progress-per-contract
+        // (USD per nano atom for LAB:SP500:NANO), negated for SELL so lower is better.
+        auto value = multiply(row.theoretical, universe.instruments[member->slot].value_per_quote);
+        auto per_unit = value ? divide(value.value(), member->progress)
+                              : Result<Rational>::failure(value.error());
+        if (!cap || !per_unit) {
+          plant.note(PlantStage::parent_projection, Reason::overflow);
+          return Failure::failure(Reason::overflow);
+        }
+        progress = per_bundle.value();
+        progress_cap = cap.value();
+        unit_value = context.side == Side::buy ? per_unit.value()
+                                               : subtract(Rational{}, per_unit.value()).value();
+      } else {
+        if (!(row.target == context.target))
+          continue;
+        // Exact mandate progress: q target contracts times the per-contract basis
+        // progress; whole bundles never exceed the remaining admitted lots (a two-lot
+        // bundle cannot fill a one-lot residual).
+        auto per_bundle = multiply(named_progress, Rational::make(row.target_quantum).value());
+        if (!per_bundle) {
+          plant.note(PlantStage::parent_projection, Reason::overflow);
+          return Failure::failure(Reason::overflow);
+        }
+        progress = per_bundle.value();
+        progress_cap = context.remaining_target_lots / row.target_quantum;
+      }
       const auto maximum = std::min(row.maximum_bundles, progress_cap);
       if (maximum < row.minimum_bundles || maximum <= 0)
         continue;
@@ -188,31 +282,48 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
         plant.note(PlantStage::parent_projection, Reason::not_found);
         return Failure::failure(Reason::not_found);
       }
-      choices.push_back({&row, *friction, maximum});
+      choices.push_back({&row, *friction, maximum, progress, unit_value});
     }
-  // Deterministic full ordering: side-adjusted quote, exact friction, then the plant's
-  // publication order (resources, recipe, tuple) which the snapshot already encodes.
+  // Deterministic full ordering. Named target: side-adjusted quote, exact friction, then
+  // the plant's publication order (resources, recipe, tuple) which the snapshot encodes.
+  // Exposure basis: quotes and per-bundle friction of different denominations are not
+  // comparable, so order only by side-adjusted cash value per unit of progress; equal
+  // values keep the plant's publication order (stable sort).
   std::stable_sort(choices.begin(), choices.end(), [&](const Choice &a, const Choice &b) {
+    if (exposure)
+      return a.unit_value < b.unit_value;
     if (a.record->theoretical != b.record->theoretical)
       return context.side == Side::buy ? a.record->theoretical < b.record->theoretical
                                        : a.record->theoretical > b.record->theoretical;
     return a.friction.amount < b.friction.amount;
   });
-  // Choice bound: keep the best known-origin and the best opaque row first, then fill in
-  // order. This preserves one best-price row per mode; it does not maximize diversity.
+  // Choice bound: keep the best known-origin and the best opaque row first (per
+  // denomination for an exposure basis, so every admitted denomination stays comparable),
+  // then fill in order. This preserves one best row per mode; it does not maximize
+  // diversity.
   std::vector<std::size_t> chosen;
-  const auto first_of = [&](bool opaque) -> std::optional<std::size_t> {
+  const auto first_of = [&](bool opaque,
+                            std::optional<InstrumentId> target) -> std::optional<std::size_t> {
     for (std::size_t i = 0; i < choices.size(); ++i)
-      if ((choices[i].record->kind == contracts::OpportunityKind::disseminated_implied) == opaque)
+      if ((choices[i].record->kind == contracts::OpportunityKind::disseminated_implied) == opaque &&
+          (!target || choices[i].record->target == *target))
         return i;
     return std::nullopt;
   };
-  for (const bool opaque : {false, true})
-    if (const auto i = first_of(opaque); i && chosen.size() < choice_limit)
+  const auto keep = [&](std::optional<std::size_t> i) {
+    if (i && chosen.size() < choice_limit &&
+        std::find(chosen.begin(), chosen.end(), *i) == chosen.end())
       chosen.push_back(*i);
+  };
+  if (exposure) {
+    for (const auto &member : conversion->members)
+      for (const bool opaque : {false, true})
+        keep(first_of(opaque, member.instrument));
+  } else
+    for (const bool opaque : {false, true})
+      keep(first_of(opaque, std::nullopt));
   for (std::size_t i = 0; i < choices.size() && chosen.size() < choice_limit; ++i)
-    if (std::find(chosen.begin(), chosen.end(), i) == chosen.end())
-      chosen.push_back(i);
+    keep(i);
   std::sort(chosen.begin(), chosen.end());
 
   PlanningMarketInputs out;
@@ -227,10 +338,18 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
   out.owners = snapshot.owners;
   out.omitted_eligible = choices.size() - chosen.size();
   out.coverage.universe = snapshot.universe_digest;
-  out.coverage.scope = "BASIC_CL_DEPTH1_V1 named target; 13 recipes depth one; first " +
-                       std::to_string(universe.selection.searched_levels) + " explicit levels";
+  // The original BASIC_CL_DEPTH1_V1 named-target scope text is kept verbatim.
+  if (!exposure && universe.manifest.label == kBasicSupportLabel)
+    out.coverage.scope = "BASIC_CL_DEPTH1_V1 named target; 13 recipes depth one; first " +
+                         std::to_string(universe.selection.searched_levels) + " explicit levels";
+  else
+    out.coverage.scope =
+        universe.manifest.label +
+        (exposure ? " exposure basis " + std::to_string(context.basis.value()) : " named target") +
+        "; composition depth " + std::to_string(universe.selection.composition_depth) + "; first " +
+        std::to_string(universe.selection.searched_levels) + " explicit levels";
   out.coverage.searched_levels = universe.selection.searched_levels;
-  out.coverage.composition_depth = 1;
+  out.coverage.composition_depth = universe.selection.composition_depth;
   out.coverage.examined = choices.size();
   out.coverage.status = snapshot.aggregate;
   if (out.omitted_eligible != 0) {
@@ -239,11 +358,14 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
   }
   if (snapshot.aggregate != contracts::Coverage::complete)
     out.coverage.truncation_reasons.push_back("DISCOVERY_NOT_COMPLETE");
-  const auto &fee_policy = target.spec->admission.fee_policy;
   std::uint32_t ordinal = 0;
   for (const auto index : chosen) {
     const auto &choice = choices[index];
     const auto &row = *choice.record;
+    // Per-action target definition: one instrument for a named target, the row's own
+    // denomination for an exposure basis (fees, endpoint and order bounds follow it).
+    const auto &target = universe.instruments[*universe.slot(row.target)];
+    const auto &fee_policy = target.spec->admission.fee_policy;
     contracts::CandidateView view;
     view.target = row.target;
     view.side = row.side;
@@ -253,8 +375,18 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
     view.target_quantum = ContractQty::make(row.target_quantum).value();
     view.maximum_bundles = BundleCount::make(choice.maximum).value();
     const auto signed_q = (row.side == Side::buy ? 1 : -1) * row.target_quantum;
-    view.delivered_exposure.push_back(Exposure{Rational::make(signed_q).value(), context.basis});
-    view.delivered_progress = Progress{Rational::make(row.target_quantum).value(), context.basis};
+    {
+      // Signed exact exposure per bundle in the parent basis: q * per-contract exposure.
+      const auto per_contract =
+          exposure ? conversion->member(row.target)->exposure : named_exposure;
+      auto amount = multiply(per_contract, Rational::make(signed_q).value());
+      if (!amount) {
+        plant.note(PlantStage::parent_projection, Reason::overflow);
+        return Failure::failure(Reason::overflow);
+      }
+      view.delivered_exposure.push_back(Exposure{amount.value(), context.basis});
+    }
+    view.delivered_progress = Progress{choice.progress, context.basis};
     view.fee_policy = fee_policy;
     view.friction_policy = kFrictionPolicy;
     auto money = to_money(choice.friction);
@@ -316,6 +448,10 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
     constraints.tuple_ordinal = row.tuple_ordinal;
     constraints.level_rank = row.level_rank;
     constraints.canonical_key = canonical_key(row);
+    constraints.composition_depth = row.composition_depth;
+    constraints.composed_recipes = row.composed;
+    constraints.target = row.target;
+    constraints.progress_per_bundle = choice.progress;
     // Resources: residual after known holds at the stamped hold revision (never
     // subtracted again by the planner).
     for (const auto &use : row.consumption.values()) {
@@ -459,6 +595,84 @@ RevalidationOutcome revalidate(TickerPlant &plant, const PlanningMarketInputs &s
   out.reason = Reason::none;
   out.fast_path = fast;
   plant.note(PlantStage::portfolio_revalidation, Reason::none, fast);
+  return out;
+}
+
+// Field-wise equality (the component chain compares element by element).
+bool ConstructionKey::operator==(const ConstructionKey &other) const noexcept {
+  if (!(target == other.target) || side != other.side || kind != other.kind ||
+      recipe != other.recipe || composition_depth != other.composition_depth ||
+      composed.size() != other.composed.size())
+    return false;
+  for (std::size_t i = 0; i < composed.size(); ++i)
+    if (!(composed[i] == other.composed[i]))
+      return false;
+  return true;
+}
+
+// Copy the construction-identifying fields of one record.
+ConstructionKey construction_key(const OpportunityRecord &record) {
+  ConstructionKey key;
+  key.target = record.target;
+  key.side = record.side;
+  key.kind = record.kind;
+  key.recipe = record.recipe;
+  key.composition_depth = record.composition_depth;
+  key.composed = record.composed;
+  return key;
+}
+
+// First action per (target, side); `records` is index-aligned with `actions`.
+std::vector<std::uint32_t> best_per_target(const PlanningMarketInputs &inputs) {
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t i = 0; i < inputs.records.size(); ++i) {
+    const auto &row = inputs.records[i];
+    const bool seen = std::any_of(out.begin(), out.end(), [&](std::uint32_t j) {
+      return inputs.records[j].target == row.target && inputs.records[j].side == row.side;
+    });
+    if (!seen)
+      out.push_back(i);
+  }
+  return out;
+}
+
+// First action per construction key (bounded by the admitted choice count, so the
+// quadratic scan is at most a few hundred comparisons).
+std::vector<std::uint32_t> best_per_construction(const PlanningMarketInputs &inputs) {
+  std::vector<std::uint32_t> out;
+  std::vector<ConstructionKey> keys;
+  for (std::uint32_t i = 0; i < inputs.records.size(); ++i) {
+    auto key = construction_key(inputs.records[i]);
+    if (std::find(keys.begin(), keys.end(), key) != keys.end())
+      continue;
+    keys.push_back(std::move(key));
+    out.push_back(i);
+  }
+  return out;
+}
+
+// Set difference of executable canonical identities, previous minus current.
+std::vector<WithdrawnAction> withdrawn_actions(const PlantSnapshot &previous,
+                                               const PlantSnapshot &current) {
+  const auto offered = [](const OpportunityRecord &row) {
+    return row.eligible && row.limit &&
+           row.actionability != contracts::Actionability::analytical_only;
+  };
+  std::vector<ContentHash> now;
+  for (const auto *rows : {&current.direct, &current.disseminated, &current.local})
+    for (const auto &row : *rows)
+      if (offered(row))
+        now.push_back(canonical_key(row));
+  std::sort(now.begin(), now.end());
+  std::vector<WithdrawnAction> out;
+  for (const auto *rows : {&previous.direct, &previous.disseminated, &previous.local})
+    for (const auto &row : *rows) {
+      if (!offered(row))
+        continue;
+      auto key = canonical_key(row);
+      if (!std::binary_search(now.begin(), now.end(), key))
+        out.push_back({key, construction_key(row)});
+    }
   return out;
 }
 

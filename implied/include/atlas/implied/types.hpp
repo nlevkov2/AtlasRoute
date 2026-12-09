@@ -59,6 +59,18 @@ inline constexpr std::size_t kMaxProvenanceAlternatives = 16;
 inline constexpr std::size_t kMaxNativeLevels = 10;
 // Internal support label; a descriptive capability name, not a registered ProfileId.
 inline constexpr const char *kBasicSupportLabel = "BASIC_CL_DEPTH1_V1";
+// Direct-only equity denominations (LAB:ES/MES/NES:DEC26 on their own segment): no
+// recipe, native explicit levels only, exact exposure conversion through the catalog's
+// exact substitution profile. A descriptive capability name, not a ProfileId.
+inline constexpr const char *kEquityDirectLabel = "LAB_EQUITY_DIRECT_V1";
+// The one supported composition-depth-two construction (recipe 7 with its LAB:CL:M02
+// source replaced by recipe 47), executable only when the run's matcher composes at
+// depth two, and never disseminated (published construction depth stays one).
+inline constexpr const char *kDeepSupportLabel = "DEEP_CL_DEPTH2_V1";
+// Component recipes of one composed construction: outer recipe first, then the inner
+// recipe that supplies one of the outer recipe's sources.
+inline constexpr std::size_t kMaxComposition = 2;
+using ComposedRecipes = BoundedVector<RecipeId, kMaxComposition>;
 // Internal versioned name for the exact price-friction calculation (§6.5).
 inline constexpr const char *kFrictionPolicy = "ATLAS_TICKER_PRICE_FRICTION_V1";
 
@@ -285,6 +297,9 @@ struct OpportunityRecord {
   std::optional<RecipeId> recipe;
   std::uint64_t recipe_version = 0;
   std::uint32_t composition_depth = 0;
+  // Component chain of a composed (depth-two) local row, outer recipe first; empty for
+  // direct, disseminated and depth-one rows. `recipe` then names the outer recipe.
+  ComposedRecipes composed;
   FactorDelta per_bundle;
   AllocationWitness witness;
   TargetEconomics economics;
@@ -324,6 +339,9 @@ const char *recipe_state_name(RecipeState state) noexcept;
 // Per-recipe coverage with the exact work charged (§8.4).
 struct RecipeCoverage {
   RecipeId recipe;
+  // Composition depth of the compiled construction. A composed recipe shares its outer
+  // recipe's ID, so (recipe, composition_depth) identifies one coverage row.
+  std::uint32_t composition_depth = 1;
   RecipeState state = RecipeState::unavailable_input;
   contracts::Coverage status = contracts::Coverage::unavailable;
   std::uint64_t examined_tuples = 0, labels = 0, retained = 0, rejected = 0;
@@ -368,6 +386,11 @@ struct HoldOverlay {
   std::vector<LineageBridge> bridges;
 };
 
+// Parent mandate kind (§4.4). TARGET_INSTRUMENT is the initial exact named target;
+// TARGET_EXPOSURE asks for every admitted denomination of an exposure basis that has an
+// exact catalog conversion (LAB_EQUITY_DIRECT_V1: basis LAB:SP500:NANO).
+enum class ParentMandate : std::uint8_t { target_instrument, target_exposure };
+
 // Immutable parent context supplied by core for one projection (§10.1). The plant does
 // not manufacture parent/grant/risk/account/dispatch fields.
 struct ParentContext {
@@ -378,12 +401,24 @@ struct ParentContext {
   // Initial mandates are exact named targets (§4.4).
   InstrumentId target;
   Side side = Side::buy;
+  // Parent basis. For a named target it must be the target's own catalog exposure basis
+  // or an exact compiled conversion containing the target; any other basis is refused
+  // UNIT_MISMATCH rather than labelling lots with a basis they do not measure.
   BasisId basis;
   // Remaining admitted named-target progress, in native target lots.
   std::int64_t remaining_target_lots = 0;
   // Frozen admission reference vector Pref (exact whole quote units).
   std::vector<AllocatedPrice> admission_prices;
   std::uint32_t choice_limit = 12;
+  // TARGET_EXPOSURE only (ignored for TARGET_INSTRUMENT, where `target` and
+  // `remaining_target_lots` apply): `basis` names the exposure basis, `target` is
+  // ignored, `allowed_instruments` restricts the denominations (empty = every member of
+  // the basis conversion) and `remaining_progress` is the remaining admitted progress in
+  // basis units. A bundle delivers the catalog progress per contract times q, and whole
+  // bundles never exceed `remaining_progress`.
+  ParentMandate mandate = ParentMandate::target_instrument;
+  std::vector<InstrumentId> allowed_instruments;
+  Rational remaining_progress;
 };
 
 // Companion constraints for one projected action (§4.3 ActionConstraints).
@@ -410,6 +445,17 @@ struct ActionConstraints {
   std::uint16_t level_rank = 0;
   // Identity of the exact current record this action was projected from.
   ContentHash canonical_key;
+  // Construction depth (zero for direct/opaque rows) and, for a composed row, its
+  // component recipes (outer first). `recipe` alone cannot tell recipe 7 at depth one
+  // from the 7-with-47 composition, so a consumer keying on recipes must use both.
+  std::uint32_t composition_depth = 0;
+  ComposedRecipes composed_recipes;
+  // Target instrument of this action: the parent target for TARGET_INSTRUMENT, one
+  // denomination per action for TARGET_EXPOSURE.
+  InstrumentId target;
+  // Exact delivered progress per bundle in the parent basis: per-contract progress
+  // (the target's own-basis progress, or the conversion member's) times q.
+  Rational progress_per_bundle;
 };
 
 // Owned planner-facing market inputs (§4.3 PlanningMarketInputs).
