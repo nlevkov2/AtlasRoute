@@ -298,20 +298,33 @@ struct WorkerNotice {
 // depth-one recipe and depth-two composed rows for the same target and side coexist; a
 // composed row shares its outer recipe id with the depth-one row and differs in depth.
 // `kind` separates a direct row from a disseminated (opaque) row, both recipe-free.
+// `composed` is the composition chain (CandidateView::composed_recipes as raw recipe
+// values, outer first): two depth-two compositions with the same outer recipe and
+// different inner recipes are different constructions and never replace each other.
+// Producers building a key without a view (the engine publisher's ticker
+// ConstructionKey) must fill `composed` from the same chain, or keys diverge.
 struct CandidateKey {
   InstrumentId target;
   Side side{};
   c::OpportunityKind kind{};
   std::uint32_t recipe = 0; // 0 = no recipe
   std::uint32_t composition_depth = 0;
+  std::vector<std::uint32_t> composed{}; // empty = no stated chain
   auto operator<=>(const CandidateKey &) const = default;
 };
 // The key of a view, from its own fields.
 CandidateKey candidate_key(const c::CandidateView &view);
+// Hash consistent with CandidateKey equality (every field, the chain in order), for
+// unordered containers keyed by construction.
+struct CandidateKeyHash {
+  std::size_t operator()(const CandidateKey &key) const noexcept;
+};
 
 // Trusted candidate update from the ticker/implied port plus complete channel cuts.
-// Applied in order: `invalidated` (every view of each target, e.g. a receiver
-// withdrawal), then `withdrawn` (exactly these constructions), then `candidates` (each
+// Applied in order: `invalidated` (every view depending on each instrument as its
+// target, a consumed resource or a source book, e.g. a receiver withdrawal; jobs that
+// captured such a view are superseded and older snapshots/views are refused by the
+// gate), then `withdrawn` (exactly these constructions), then `candidates` (each
 // replaces the view with its key), so a combined update keeps its fresh views.
 struct MarketUpdate {
   std::vector<c::CandidateView> candidates;

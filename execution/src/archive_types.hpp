@@ -47,8 +47,8 @@ ATLAS_FIELDS(c::BookViewRef, v.instrument, v.domain, v.catalog, v.lineage_epoch,
 ATLAS_FIELDS(c::CandidateView, v.target, v.side, v.theoretical_quote, v.displayed, v.limit,
              v.target_quantum, v.maximum_bundles, v.delivered_exposure, v.delivered_progress,
              v.fee_policy, v.friction_policy, v.predicted_friction, v.consumption, v.sources,
-             v.recipe, v.recipe_version, v.policy_version, v.composition_depth, v.conflict,
-             v.evidence, v.kind, v.actionability, v.opaque_origins, v.coverage)
+             v.recipe, v.recipe_version, v.policy_version, v.composition_depth, v.composed_recipes,
+             v.conflict, v.evidence, v.kind, v.actionability, v.opaque_origins, v.coverage)
 ATLAS_FIELDS(RiskRow, v.factor, v.coefficient, v.limit)
 ATLAS_FIELDS(c::SelectedAction, v.action_ordinal, v.bundles)
 ATLAS_FIELDS(c::ProxySelection, v.mode_id, v.share_steps)
@@ -73,7 +73,7 @@ ATLAS_FIELDS(TransportObserved, v.activation, v.attempt, v.outcome, v.outcome_re
 ATLAS_FIELDS(ApiCommandInput, v.command)
 ATLAS_FIELDS(TimerFired, v.timer, v.kind, v.entity, v.generation, v.deadline_ns, v.fired_ns)
 ATLAS_FIELDS(WorkerNotice, v.kind, v.job, v.lease_generation)
-ATLAS_FIELDS(CandidateKey, v.target, v.side, v.kind, v.recipe, v.composition_depth)
+ATLAS_FIELDS(CandidateKey, v.target, v.side, v.kind, v.recipe, v.composition_depth, v.composed)
 ATLAS_FIELDS(MarketUpdate, v.candidates, v.committed_cuts, v.invalidated, v.withdrawn)
 ATLAS_FIELDS(AdminInput, v.kind, v.entities, v.deadline_ns, v.reason)
 ATLAS_FIELDS(DeliveredEffect, v.effect, v.result, v.permit_slot, v.permit_generation, v.revocations)

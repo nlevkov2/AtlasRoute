@@ -227,6 +227,55 @@ BOOST_AUTO_TEST_CASE(terminal_before_groups_holds_commitment) {
   BOOST_TEST(h.parent(id).confirmed == q(5, 1));
 }
 
+// Review T7c F7: the ordinary terminal OrderReport that follows a complete fill is a new
+// compatible fact, not a stale one. Before the fix the core classified it STALE_REPORT
+// (a duplicate) and dropped its publication fence, so a wave whose fill group carried no
+// fence stayed PRIVATE_RESOLVED_PUBLIC_PENDING forever with its source holds and locks.
+// An older working report after terminal proof is still a verified no-op.
+BOOST_AUTO_TEST_CASE(terminal_report_after_fill_is_applied_not_stale) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 5, 5, 0)); // complete fill, no fence on the group
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  auto wave = *h.parent(id).open_wave;
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  // A late working report is old: duplicate, nothing changes.
+  auto old = h.report(h.order_report(child, 5, 0, 2));
+  BOOST_TEST(static_cast<int>(old.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(old.code == "STALE_REPORT");
+  // The definitive terminal report with the publication fence.
+  auto terminal = h.order_report(child, 5, 5, 3);
+  wire::Fence fence;
+  fence.fence_id = make_id<c::FenceId>(0xF0, 3).bytes();
+  fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  terminal.publication_fence = fence;
+  auto applied = h.report(terminal);
+  BOOST_TEST(static_cast<int>(applied.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(applied.code == "TERMINAL_REPORT_CONFIRMED");
+  BOOST_TEST(h.state().waves.at(wave)->required_fence.size() == 1u);
+  // Lifecycle and quantities are unchanged by the confirmation.
+  BOOST_TEST(h.child(child).historical == 5);
+  BOOST_TEST(h.child(child).unresolved == 0);
+  BOOST_TEST(h.parent(id).confirmed == q(5, 1));
+  // The fence it carried now reconciles the wave once the public cut covers it.
+  h.market({h.candidate()}, {c::ChannelCut{ChannelId(5), must(ChannelEpoch::make(1)),
+                                           must(PacketSeq::make(10)), 0, 1}});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().component_locks.empty());
+  // A terminal report stating less than the accounted history is not a confirmation:
+  // it stays a verified no-op.
+  auto lower = h.report(h.order_report(child, 5, 4, 3));
+  BOOST_TEST(static_cast<int>(lower.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(lower.code == "STALE_REPORT");
+}
+
 // A new-order reject before any fill terminalizes the child and releases its hold.
 BOOST_AUTO_TEST_CASE(new_order_reject_releases_child) {
   Harness h;

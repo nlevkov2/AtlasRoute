@@ -583,12 +583,35 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   auto known = existing->native_cumulative.value_or(0);
   if (existing->lifecycle == c::ChildLifecycle::terminal) {
     // Terminal children never regress; incompatible new history is quarantined.
-    if (filled > std::max(known, existing->historical))
+    if (filled > std::max(known, existing->historical)) {
       freeze_session(txn, key, "TERMINAL_HISTORY_CONFLICT", {});
-    else {
-      txn.kind = DecisionKind::duplicate;
-      txn.code = "STALE_REPORT";
+      return;
     }
+    // A child proven terminal by a complete fill (its economic group reached leaves 0)
+    // still receives its definitive terminal OrderReport. That report is a new,
+    // compatible fact, not an old one: it carries the native terminal reason and, when
+    // the venue attaches it, the publication fence the wave's source holds wait for.
+    // Merge the fence and re-evaluate the wave; never change lifecycle or quantities.
+    if (st.lifecycle == static_cast<std::uint8_t>(wire::GatewayLifecycleCode::terminal_value) &&
+        filled == std::max(known, existing->historical)) {
+      // Copy ids first: reconciling the wave may replace the child's row.
+      const auto parent = existing->parent;
+      const auto wave_id = existing->wave;
+      if (report.publication_fence) {
+        const auto *wave = txn.find_wave(wave_id);
+        if (wave && wave->state != c::WaveReconciliation::reconciled) {
+          merge_fence(txn.wave(wave_id), cuts_of(*report.publication_fence));
+          refresh_wave(txn, wave_id);
+        }
+      }
+      txn.code = "TERMINAL_REPORT_CONFIRMED";
+      txn.event("child.report", parent, id, "TERMINAL_CONFIRMED");
+      return;
+    }
+    // An older acknowledgement/working report (or a lower cumulative) after terminal
+    // proof: verified no-op (core-oms §5.1 TERMINAL / old ack row).
+    txn.kind = DecisionKind::duplicate;
+    txn.code = "STALE_REPORT";
     return;
   }
   auto &child = txn.child(id);
@@ -1289,24 +1312,36 @@ void apply_receipt(CoreTransaction &txn, const OutboxReceipt &receipt) {
 }
 
 // Install trusted candidate views and public cuts; reconcile waves whose fences are
-// now covered and wake parked grants on material improvement.
+// now covered and wake parked grants on material improvement. An invalidated instrument
+// removes every view that depends on it (target, consumed resource or source book), not
+// only views targeting it: a recipe or composed row of M01 consuming M02 is stale the
+// moment M02's book is withdrawn.
 void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   auto &state = txn.next();
   ++state.market_generation;
   std::set<InstrumentId> changed;
+  // Canonical (sorted, unique) invalidation set; the bridge already emits it so, but the
+  // input is not trusted to.
+  std::vector<InstrumentId> invalidated(update.invalidated.begin(), update.invalidated.end());
+  std::sort(invalidated.begin(), invalidated.end());
+  invalidated.erase(std::unique(invalidated.begin(), invalidated.end()), invalidated.end());
   // Withdrawals first: a combined update replaces stale views with the fresh candidates
   // it carries instead of deleting them.
-  for (const auto &instrument : update.invalidated) {
-    erase_target_views(state, instrument);
+  for (const auto &instrument : invalidated) {
+    state.source_withdrawals.insert_or_assign(instrument, state.market_generation);
     changed.insert(instrument);
   }
+  (void)erase_dependent_views(state, invalidated);
   for (const auto &key : update.withdrawn) {
     state.candidates.erase(key);
+    state.candidate_generations.erase(key);
     changed.insert(key.target);
   }
   for (const auto &candidate : update.candidates) {
-    state.candidates[candidate_key(candidate)] =
-        std::make_shared<const c::CandidateView>(candidate);
+    auto key = candidate_key(candidate);
+    state.candidates[key] = std::make_shared<const c::CandidateView>(candidate);
+    // Installed after this update's invalidations, so `source_refusal` treats it fresh.
+    state.candidate_generations[key] = state.market_generation;
     changed.insert(candidate.target);
   }
   for (const auto &cut : update.committed_cuts) {
@@ -1315,13 +1350,14 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
     if (existing == state.public_cuts.end() || c::covers(cut, existing->second))
       state.public_cuts[key] = cut;
   }
-  // Invalidation supersedes dependent queued/running jobs before any plan can run.
+  // Invalidation supersedes dependent queued/running jobs before any plan can run: a job
+  // is stale when any captured action depends on an invalidated instrument (target,
+  // consumed resource or source book) or is a withdrawn construction.
   std::vector<JobId> stale;
   for (const auto &[id, job] : state.jobs)
     if ((job->state == c::JobState::queued || job->state == c::JobState::running) && job->actions)
       for (const auto &action : *job->actions)
-        if (std::find(update.invalidated.begin(), update.invalidated.end(), action.target) !=
-                update.invalidated.end() ||
+        if (view_references_any(action, invalidated) ||
             std::find(update.withdrawn.begin(), update.withdrawn.end(), candidate_key(action)) !=
                 update.withdrawn.end()) {
           stale.push_back(id);

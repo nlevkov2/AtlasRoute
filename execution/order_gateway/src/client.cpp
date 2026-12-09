@@ -426,6 +426,9 @@ void Client::drain_reducer(std::uint8_t slot, std::int64_t now) {
       e.payload = std::move(out.payload);
       e.body = std::move(out.body);
       e.frame = std::move(out.frame);
+      // The child/request the original names, whatever the core later classifies it as.
+      e.child_id = out.child_id;
+      e.request_id = out.request_id;
       break;
     case OutputKind::propose_control:
       route_control(slot, out, now);
@@ -458,6 +461,8 @@ void Client::drain_reducer(std::uint8_t slot, std::int64_t now) {
       e.original_sequence = out.original_sequence;
       e.type = out.type;
       e.via_replay = out.via_replay;
+      e.child_id = out.child_id;
+      e.request_id = out.request_id;
       break;
     }
     ready_.push_back(std::move(e));
