@@ -83,3 +83,69 @@ timing on every run; the local copies were restored to their committed bytes.
 Native GitHub Actions results for this workflow revision do not exist until the owner
 pushes it; the evidence file records that as pending rather than inferring it from the
 earlier runs.
+
+## Hosted run of `4deb60c` and collector ownership
+
+The log-retention workflow above (SHA-256 `995bfbf1…`) then ran on hosted runners for
+`4deb60c`: run 48219176717 (PR #4, `pull_request`) and run 48219144641 (`push`). Both
+failed only in the always-run collection step. From run 48219176717's job and step logs:
+
+| Step | Result |
+|---|---|
+| Provisioning (caches and image) | Passed in 8 minutes; 7.9 G free after the image build |
+| Debug, Release, ASan/UBSan | 31/31 CTest each; `format-check` and both `check_contracts` subsets passed; no sanitizer report |
+| Native TSan | 31/31 CTest; no ThreadSanitizer report |
+| Fuzz smoke | decimal, config and wire fixed-seed smokes passed |
+| Free space after each suite | 6.5 G, 6.7 G, 5.1 G, 6.2 G and 4.5 G (fuzz tree kept); the per-step cleanup worked |
+| Collection | **Failed**: `mkdir: cannot create directory 'ci-logs/linux-fuzz': Permission denied`, then the same for `ci-logs/evidence-outputs`; exit 1 |
+| Upload | Uploaded the 60,562-byte artifact `foundations-logs-48219176717-1`, which lacks the fuzz tree's logs and the rewritten evidence files |
+
+The job took 48 minutes. The cause is ownership: each suite runs in
+`docker run -v "$PWD:/workspace"` as root, so `tools/ci-retain-logs.sh` created
+`ci-logs/` (and the builds created `build/` and rewrote `evidence/` files) as root, and the
+host-side collector, running as the unprivileged runner user, could not create new
+directories in them.
+
+The fix, on `ci/collector-ownership` from base `4deb60c`:
+
+- a new always-run step before collection runs the pinned image with `--network=none`
+  and `chown -R "$(id -u):$(id -g)" /workspace`. It changes ownership only, never file
+  contents, and cannot change an earlier step's result, so a failed suite still fails
+  the job. If the image is unavailable no suite container can have run, and the step
+  only says so. Running the suites with `--user` instead was not adopted: the build,
+  tests and Python tooling have not been verified without root (`HOME`, caches);
+- the collection commands moved unchanged into `tools/ci-collect-logs.sh`. It keeps
+  collecting after an error, as before treats an individual copy error as a warning,
+  but exits 1 with an `::error::` annotation naming the owner if a `ci-logs/`
+  destination is unwritable. Losing every log silently is therefore still a visible
+  failure, and the script can add a failure but never clear one.
+
+No suite, preset, test argument, timeout, fuzz duration or storage step changed; the
+per-step cleanup and the 120-minute limit are kept.
+
+Local validation of the fix (no builds): the workflow parsed as YAML; every `run` block
+passed `bash -n`; the scripts passed `sh -n` and `dash -n`. A disposable ownership
+regression used the pinned image (`atlasroute-task1a:local`), `--network=none` and a named
+Docker volume as the workspace. On the macOS bind mount Docker Desktop maps
+container-root files to the host user, so the original host `mkdir` succeeds there and
+cannot reproduce the failure; the volume keeps Linux ownership. With the workspace owned
+by a simulated runner (1001:1001), root-created `ci-logs/linux-debug/`, `build/linux-fuzz/`
+(a log, `CMakeCache.txt`, a `crash-*` reproducer) and rewritten/new `evidence/` files, and
+the step scripts extracted from the workflow and run as 1001 under `bash -e`:
+
+| Case | Result |
+|---|---|
+| `4deb60c` collector, no ownership step | Exit 1 with the same two `Permission denied` lines as the hosted run |
+| New collector, no ownership step | Exit 1 with an `::error::` per unwritable destination; it does not pass |
+| Ownership step, then new collector | Exit 0; six files retained (both trees' logs, the reproducer, both evidence outputs), all owned by 1001, nothing left root-owned |
+| Ownership step, then `4deb60c` collector | Exit 0 |
+| Both steps again on the same workspace | Exit 0 |
+
+The image has no `git`, so in the regression a stub returned the two listing results
+that `git diff` and `git ls-files` give for this fixture; those listing commands are
+unchanged from `4deb60c`. The ownership step was also run on the macOS host: without an
+`atlasroute-task1a:ci` image it printed the unavailable message and exited 0; with the
+local tag substituted it exited 0.
+
+Hosted results for this workflow revision are pending until it runs on GitHub; the
+evidence file records them as pending.

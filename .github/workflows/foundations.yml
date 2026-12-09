@@ -68,7 +68,7 @@ jobs:
             rm -rf build/linux-tsan
           '
       - name: Offline fixed-seed parser fuzz smoke
-        # The last tree is kept; the always-run collection step below retains its logs.
+        # The last tree is kept; the always-run collection steps below retain its logs.
         run: |
           docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
             cmake --preset linux-fuzz
@@ -76,21 +76,26 @@ jobs:
             python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
             sh tools/ci-disk-usage.sh after-linux-fuzz
           '
-      - name: Collect remaining validation logs (including failures)
+      - name: Return container outputs to the runner user (including failures)
+        # The suite containers run as root, so ci-logs/, build/ and rewritten evidence/
+        # files are root-owned and the host collector could not create ci-logs/linux-fuzz
+        # (run 48219176717). Only ownership changes, never contents or earlier step results,
+        # so a failed suite still fails the job. The image is the only container source;
+        # if it is unavailable no suite container ran and there is nothing to return.
         if: always()
         run: |
-          # Any tree still present belongs to the failing/cancelled step or is the final fuzz
-          # tree.
-          for tree in build/*/; do
-            test -d "$tree" || continue
-            sh tools/ci-retain-logs.sh "$(basename "$tree")"
-          done
-          # Tests and fuzz_smoke.py write their outputs (libFuzzer transcripts, live socket
-          # observations) over the committed copies under evidence/. Keep every file the run
-          # created or changed; each holds the last suite that wrote it.
-          mkdir -p ci-logs/evidence-outputs
-          { git diff --name-only -z -- evidence; git ls-files -z --others --exclude-standard -- evidence; } |
-            xargs -0 -r cp --parents -t ci-logs/evidence-outputs || echo 'Some evidence outputs could not be copied.'
+          if docker image inspect atlasroute-task1a:ci >/dev/null 2>&1; then
+            docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci \
+              chown -R "$(id -u):$(id -g)" /workspace
+          else
+            echo 'atlasroute-task1a:ci is unavailable, so no suite container ran.'
+          fi
+      - name: Collect remaining validation logs (including failures)
+        # Retains any tree still present (the failing/cancelled step's tree or the final
+        # fuzz tree) and every evidence/ file the run rewrote; fails only if ci-logs/ is
+        # unwritable, after collecting what it can.
+        if: always()
+        run: sh tools/ci-collect-logs.sh
       - name: Upload validation logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
