@@ -225,6 +225,17 @@ does not refresh first (defensive); stale host.cpp:980 ReplayBatch comment; buff
 drained frames never export their own child. No end-to-end evidence of BLOCKED/late groups.
 MERGED locally: engine/integration `c2d0368` (merge of 74f9f12). Hosted CI PENDING (budget);
 checkpoint pushed to origin engine/demo-baseline only; origin engine/integration unchanged.
+Checkpoint push: origin engine/demo-baseline c220420 → 3370144 (status + evidence on c2d0368);
+no hosted run created (push trigger limited to main/engine/integration).
+Running from 3370144 (local only, no pushes; containers atlas-t10d / atlas-t3f / atlas-t6b):
+- T10d core (`engine/core-t10d`, owns execution/, tests/execution/): T7f findings 1-3 —
+  digest coverage of candidates/applied_hashes/effects, no re-cancel of rejected cancels on
+  wave re-arm, refresh before expire_wave.
+- T3f runtime (`engine/runtime-t3f`, owns engine/, tests/engine/): market.commit exports the
+  receiver's unrecovered-gap reason (T7b); stale host.cpp:980 comment; 12/12 acceptance.
+- T6b verification (`engine/verify-t6b`, owns scenarios/engine-demo/, tests/acceptance/):
+  real Release journal replay check; end-to-end wave.blocked / late-group scenarios with
+  real marketlab, or exact owner-routed gap if marketlab cannot produce them.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
