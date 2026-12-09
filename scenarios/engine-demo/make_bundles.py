@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Generate the engine-demo fixture bundles: publisher-bundle copies binding new scenarios.
+
+Purpose
+    The committed v2 publisher bundle (`scenarios/catalog-contract-v2/publisher`) binds
+    `scenarios/empty.json`, which rests its liquidity at scenario time zero. The live
+    simulator (`marketlab/src/live_exchange.cpp`, `LiveExchange::start`) admits time-zero
+    events before it posts the first native definition loop, so a receiver that anchors
+    at packet one drops those incrementals (`DEFINITION_MISSING`) and the engine never
+    sees the book. Each bundle written here is a byte-for-byte copy of that publisher
+    bundle whose SCENARIO artifact is replaced by a demo scenario whose events start at
+    `OFFSET_NS` (1.5 s) after the market-open commit, i.e. after the first definition
+    loop (posted immediately after open) and after the second (1 s
+    `definition_interval_ns` later), so every book is built from packet one.
+
+Responsibilities
+    * Write `scenarios/engine-demo/bundles/<name>/` for every bundle in `BUNDLES`.
+    * Re-bind every identity the scenario bytes reach, exactly as
+      `tools/generate_catalog_contract_v2.py` and `tools/shared/generate_receiver_fixture.py`
+      do for the publisher bundle: the normalized effective-configuration hash in
+      `configuration.json` and `run-manifest.json` (the shared loader's HASH_MISMATCH at
+      `/scenario_binding/effective_configuration_sha256`), the SCENARIO and CONFIGURATION
+      artifact references and the index root in `bundle.json`, the SCENARIO reference in
+      `run-manifest.json`, and the scenario/configuration/bundle/run-manifest identities in
+      `receiver-binding.json`.
+    * `--check` regenerates into a temporary directory and fails if any committed byte
+      differs, so the committed bundles stay reproducible from this file.
+
+Ownership and assumptions
+    * Fixture generation only. Nothing in the publisher bundle, the catalog, the run
+      configuration's economics, limits, channels or identities changes; only the bound
+      scenario and the identities derived from its bytes/normalized settings do. The run
+      id is deliberately kept (every demo run gets its own run directory).
+    * The receiver binding keeps the publisher fixture's receiver binary/build identity
+      and MIDSTREAM_SNAPSHOT policy; `run_demo.py` rebinds a private copy to the measured
+      engine binary and FROM_PACKET_ONE at run time, as it already did for the publisher.
+    * Scenario contents are constructed LAB inputs, not market observations. Expected
+      economics for each bundle live in `scenarios/engine-demo/expectations.py`, written
+      from these prices/quantities and the catalog fee policy, never from engine output.
+    * The deep-demo bundles bind the migrated `scenarios/ticker-plant/deep-demo/v2`
+      scenarios with every event time shifted by `OFFSET_NS`; event order, prices,
+      quantities and `native_depth` are preserved, so the README's hand computation holds.
+"""
+import argparse
+import copy
+import filecmp
+import hashlib
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PUBLISHER = ROOT / 'scenarios/catalog-contract-v2/publisher'
+OUT = Path(__file__).resolve().parent / 'bundles'
+DEEP = ROOT / 'scenarios/ticker-plant/deep-demo/v2'
+sys.path.insert(0, str(ROOT / 'tools'))
+from shared.migrate_scenario import effective_settings  # noqa: E402  (shared loader mirror)
+
+# 1.5 s after the market-open commit: after the first definition loop (posted right after
+# open) and the second (definition_interval_ns = 1 s), on every native channel.
+OFFSET_NS = 1_500_000_000
+
+
+def iid(counter):
+    """Catalog instrument id: prefix 1 and the counter, both 8-byte little endian."""
+    return ((1).to_bytes(8, 'little') + counter.to_bytes(8, 'little')).hex()
+
+
+M01, M02, M03 = iid(1), iid(2), iid(3)
+ES, MES, NES = iid(27), iid(28), iid(29)
+
+
+def place(ref, instrument, side, price, quantity, at_ns=0):
+    """One resting DAY limit order at OFFSET_NS + at_ns (scenario-relative ns)."""
+    return {'type': 'PLACE', 'ref': ref, 'instrument': instrument, 'side': side,
+            'price': price, 'quantity': str(quantity), 'tif': 'DAY',
+            'time_ns': str(OFFSET_NS + at_ns)}
+
+
+def state(instrument, value, at_ns):
+    """Instrument trading-state change at OFFSET_NS + at_ns."""
+    return {'type': 'STATE', 'instrument': instrument, 'state': value,
+            'time_ns': str(OFFSET_NS + at_ns)}
+
+
+# The segment-2 books of the denomination demo (also the deep demo's equity rows):
+# ES 7000.25 x2 / 7000.50 x3, MES 7000.25 x5, NES 7000.50 x20.
+EQUITY_BOOKS = [place('es1', ES, 'SELL', '7000.25', 2), place('es2', ES, 'SELL', '7000.50', 3),
+                place('mes', MES, 'SELL', '7000.25', 5), place('nes', NES, 'SELL', '7000.50', 20)]
+
+
+def shifted(path):
+    """A migrated deep-demo scenario with every event time moved later by OFFSET_NS."""
+    scenario = json.loads(path.read_bytes())
+    for event in scenario['events']:
+        event['time_ns'] = str(int(event['time_ns']) + OFFSET_NS)
+    scenario['description'] = (scenario['description'] + ' Engine-demo copy: every event '
+                               'time shifted by +1.5 s so liquidity follows the first '
+                               'native definition loop.')
+    return scenario
+
+
+def scenario(description, events, native_depth=None):
+    """An atlas-scenario/1 document (no background, no matching overrides)."""
+    document = {'schema_version': 'atlas-scenario/1', 'description': description,
+                'events': events}
+    if native_depth is not None:
+        document['native_depth'] = str(native_depth)
+    return document
+
+
+# name -> scenario. Every price/quantity here is what expectations.py computes from.
+BUNDLES = {
+    'first-trade': scenario(
+        'Engine demo first trade: LAB:CL:M03 SELL 5 @ 70.00 rests from t=1.5 s (after the '
+        'first native definition loop). One immediate BUY 1 must fill 1 @ 70.00.',
+        [place('m03-ask', M03, 'SELL', '70', 5)]),
+    'refusal': scenario(
+        'Engine demo bounded refusal: M03 SELL 5 @ 70.00 visible from t=1.5 s (a price '
+        'guard below it must create no order); M02 SELL 5 @ 70.00 at t=1.5 s and HALTED '
+        'at t=2.0 s (no order may be created on the halted market).',
+        [place('m03-ask', M03, 'SELL', '70', 5), place('m02-ask', M02, 'SELL', '70', 5),
+         state(M02, 'HALTED', 500_000_000)]),
+    'two-segment': scenario(
+        'Engine demo two segments: M03 SELL 5 @ 70.00 on segment 1 (endpoint 1) and the '
+        'ES/MES/NES denomination books on segment 2 (endpoint 2), all from t=1.5 s.',
+        [place('m03-ask', M03, 'SELL', '70', 5)] + copy.deepcopy(EQUITY_BOOKS)),
+    'denomination': scenario(
+        'Engine demo denomination choice in basis 201 LAB:SP500:NANO: ES SELL 7000.25 x2 '
+        '/ 7000.50 x3, MES SELL 7000.25 x5, NES SELL 7000.50 x20 from t=1.5 s.',
+        copy.deepcopy(EQUITY_BOOKS)),
+    'schedule-cl': scenario(
+        'Engine demo TWAP/static-VWAP on LAB:CL:M03: SELL 12 @ 70.00 from t=1.5 s, enough '
+        'for one 10-lot parent (gross cap 1,000,000 USD admits at most 14 CL lots).',
+        [place('m03-ask', M03, 'SELL', '70', 12)]),
+    'schedule-nes': scenario(
+        'Engine demo TWAP/static-VWAP E=27 on LAB:NES:DEC26 (segment 2): SELL 60 @ '
+        '7000.50 from t=1.5 s, enough for a 27-lot TWAP and a 27-lot VWAP parent.',
+        [place('nes-ask', NES, 'SELL', '7000.50', 60)]),
+    'deep-depth2': shifted(DEEP / 'depth2.scenario.json'),
+    'deep-depth1': shifted(DEEP / 'depth1.scenario.json'),
+}
+
+
+def encoded(value):
+    """The project's compact sorted UTF-8 JSON with a terminal newline (fixture bytes)."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'),
+                      ensure_ascii=False).encode() + b'\n'
+
+
+def reference(base, role, path):
+    """Exact artifact reference of the bytes now on disk under `base`."""
+    data = (base / path).read_bytes()
+    return {'role': role, 'path': path, 'length': str(len(data)),
+            'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def index_root(artifacts):
+    """The shared bundle root: SHA-256 of the path-sorted path/length/sha256 index."""
+    index = [{k: a[k] for k in ('path', 'length', 'sha256')}
+             for a in sorted(artifacts, key=lambda a: a['path'].encode())]
+    return hashlib.sha256(json.dumps(index, sort_keys=True,
+                                     separators=(',', ':')).encode()).hexdigest()
+
+
+def replace_ref(artifacts, role, new):
+    """Swap the single artifact of `role` for `new`, keeping list order."""
+    hits = [i for i, a in enumerate(artifacts) if a['role'] == role]
+    if len(hits) != 1:
+        raise SystemExit(f'expected exactly one {role} artifact, found {len(hits)}')
+    artifacts[hits[0]] = new
+
+
+def build(name, document, out):
+    """Write one bundle directory `out/name` binding `document` as its SCENARIO."""
+    dest = out / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(PUBLISHER, dest)
+    (dest / 'scenarios/empty.json').unlink()
+    scenario_path = f'scenarios/{name}.json'
+    (dest / scenario_path).write_bytes(encoded(document))
+
+    # Normalized settings (native depth, matching, background, feeds, policies) are a
+    # separate identity from the scenario bytes; the loader recomputes and compares it.
+    catalog = json.loads((dest / 'foundation/catalog.json').read_bytes())
+    configuration = json.loads((dest / 'configuration.json').read_bytes())
+    effective = effective_settings(document, catalog, configuration)
+    configuration['scenario_binding']['effective_configuration_sha256'] = effective
+    (dest / 'configuration.json').write_bytes(encoded(configuration))
+
+    manifest = json.loads((dest / 'run-manifest.json').read_bytes())
+    manifest['scenario_binding']['effective_configuration_sha256'] = effective
+    replace_ref(manifest['artifacts'], 'SCENARIO', reference(dest, 'SCENARIO', scenario_path))
+    (dest / 'run-manifest.json').write_bytes(encoded(manifest))
+
+    bundle = json.loads((dest / 'bundle.json').read_bytes())
+    replace_ref(bundle['artifacts'], 'SCENARIO', reference(dest, 'SCENARIO', scenario_path))
+    replace_ref(bundle['artifacts'], 'CONFIGURATION',
+                reference(dest, 'CONFIGURATION', 'configuration.json'))
+    bundle['root'] = index_root(bundle['artifacts'])
+    (dest / 'bundle.json').write_bytes(encoded(bundle))
+
+    binding = json.loads((dest / 'receiver-binding.json').read_bytes())
+    binding['source_run_manifest'] = reference(dest, 'SOURCE_RUN_MANIFEST', 'run-manifest.json')
+    binding['shared_bundle'] = reference(dest, 'SOURCE_SHARED_BUNDLE', 'bundle.json')
+    binding['shared_bundle_root'] = bundle['root']
+    binding['market_configuration_sha256'] = reference(dest, 'CONFIGURATION',
+                                                       'configuration.json')['sha256']
+    binding['scenario_sha256'] = reference(dest, 'SCENARIO', scenario_path)['sha256']
+    (dest / 'receiver-binding.json').write_bytes(encoded(binding))
+    return {'bundle': name, 'root': bundle['root'],
+            'scenario_sha256': binding['scenario_sha256'],
+            'effective_configuration_sha256': effective,
+            'native_depth': int(document.get('native_depth', '1')),
+            'first_event_ns': min(int(e['time_ns']) for e in document['events'])}
+
+
+def generate(out):
+    """Write every bundle under `out` and return their identities."""
+    out.mkdir(parents=True, exist_ok=True)
+    return [build(name, document, out) for name, document in BUNDLES.items()]
+
+
+def differences(left, right, prefix):
+    """Paths (under `prefix`) whose presence or bytes differ between two directory trees."""
+    comparison = filecmp.dircmp(left, right)
+    _, mismatch, errors = filecmp.cmpfiles(left, right, comparison.common_files, shallow=False)
+    found = [f'{prefix}/{p}' for p in
+             comparison.left_only + comparison.right_only + mismatch + errors]
+    for sub in comparison.common_dirs:
+        found += differences(left / sub, right / sub, f'{prefix}/{sub}')
+    return found
+
+
+def main():
+    """Generate (default) or verify (--check) the committed demo bundles."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check', action='store_true',
+                        help='regenerate into a temporary directory and compare bytes')
+    args = parser.parse_args()
+    if not args.check:
+        for row in generate(OUT):
+            print(json.dumps(row, sort_keys=True))
+        return 0
+    with tempfile.TemporaryDirectory() as temporary:
+        fresh = Path(temporary) / 'bundles'
+        generate(fresh)
+        bad = []
+        for name in BUNDLES:
+            if not (OUT / name).is_dir():
+                bad.append(name + ' (missing)')
+                continue
+            bad += differences(OUT / name, fresh / name, name)
+    for path in bad:
+        print('DIFFERS ' + path)
+    print('bundles reproducible' if not bad else 'bundles differ from make_bundles.py')
+    return 0 if not bad else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

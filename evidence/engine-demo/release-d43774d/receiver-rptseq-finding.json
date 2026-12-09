@@ -1,0 +1,21 @@
+{
+  "purpose": "Raw channel-101 path-A native datagrams 3 and 4 from a first-trade receiver journal (build/demo-runs/first-trade/engine/receiver.atjr, NATIVE_DATAGRAM records; same sources and scenario as this evidence set), decoded by hand with the CME MDP3 v13 SBE layout.",
+  "packets": {
+    "3": {
+      "hex": "03000000c20e97a4bc46ed1840000b002e0001000d00c20e97a4bc46ed18840000200001007083d05d060000050000000300000001000000ffffff7f010031ffffff7f001800000000000000",
+      "decoded": [
+        {"template": 46, "name": "MDIncrementalRefreshBook", "match_event_indicator": "0x84 (event end)", "security_id": 3, "rpt_seq": 1, "entry_type": "1 (offer)", "update_action": 0, "price_level": 1, "size": 5}
+      ]
+    },
+    "4": {
+      "hex": "040000006fc802bfbc46ed1840000b00300001000d006fc802bfbc46ed18010000200001007083d05d060000010000000300000002000000000000000000ffffffff0000100000000000000040000b002e0001000d006fc802bfbc46ed18840000200001007083d05d060000040000000300000003000000ffffff7f010131ffffff7f001800000000000000",
+      "decoded": [
+        {"template": 48, "name": "MDIncrementalRefreshTradeSummary", "match_event_indicator": "0x01 (final trade, no event end)", "security_id": 3, "rpt_seq": 2, "size": 1},
+        {"template": 46, "name": "MDIncrementalRefreshBook", "match_event_indicator": "0x84 (event end)", "security_id": 3, "rpt_seq": 3, "entry_type": "1 (offer)", "update_action": 1, "price_level": 1, "size": 4}
+      ]
+    }
+  },
+  "finding": "Packet 4 is one complete event that consumes RptSeq 2 (trade row) and 3 (book row) for SecurityID 3 after baseline 1. market_data/src/book_store.cpp stage() checks r+1..r+n contiguity only over event.operations (book rows): it sees {3} against baseline 1 and fails REPORT_CONTINUITY. The trade rows' report numbers (staging_.trades in market_data/src/receiver.cpp) never enter that check. The publisher (marketlab/src/md_publisher.cpp publish() emits Trade before BookDelta; marketlab/src/cme_publisher.cpp next_report numbers both) follows MDP3 per-instrument RptSeq over every entry type. tests/market_data/native_state.cpp report_set_normalization only covers a trade carrying the highest number of its event.",
+  "effect": "Every fill's public trade event is refused: the instrument is invalidated (GAP), V1 recovery is exhausted, no public cut covers the simulator's PublicationFence frame (type 14), the wave never reconciles, the parent never becomes terminal and stop ends in SHUTDOWN_DRAIN_TIMEOUT (core FAILED). Seen in first-trade, first-trade-t0, two-segment, twap-cl, deep-depth2 and deep-depth1.",
+  "owner": "receiver worker (market_data/)"
+}

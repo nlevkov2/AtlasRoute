@@ -1,0 +1,26 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 1 @ 70.40 on 01000000000000000100000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS deep-1 accepted by the core (CREATED)
+PASS deep-1: parent exists
+PASS deep-1: confirmed 1 (got 1)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000000100000000000000: children filled 1 (got 1 in 1 children)
+PASS 01000000000000000100000000000000: every child BUY on endpoint 1
+PASS 01000000000000000100000000000000: every child limit 70.40 (coefficient 7040; got [7040])
+PASS 01000000000000000100000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10])
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000000100000000000000': 1} (got {'01000000000000000100000000000000': 1}): no other exposure
+PASS futures fees == 1 USD (coefficient 100000000; got 100000000)
+PASS futures cash == 999999 USD (coefficient 99999900000000; got 99999900000000)
+PASS futures held_margin == 5000 USD (coefficient 500000000000; got 500000000000)
+PASS futures reference_gross == 70000 USD (coefficient 7000000000000; got 7000000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+FAIL engine stop sealed the core

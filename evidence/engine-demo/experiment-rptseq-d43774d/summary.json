@@ -1,0 +1,117 @@
+{
+  "schema": "atlas-engine-demo-acceptance/1",
+  "revision": "d43774d6698643d530e7e38c5455921ec42bd8ee",
+  "dirty_tree": true,
+  "build": "build/linux-release",
+  "binaries": {
+    "atlas-engine": "3f24f36a9ae12d3855592ac62cde63cc8d823807e28f00e20eccd5a260556ba6",
+    "atlas-marketlab": "502fec03abd3bfdddf0b4ebb626e3d8dac43ee46777efd24a235e1984ed23f59"
+  },
+  "scenarios": [
+    {
+      "scenario": "first-trade",
+      "exit": 0,
+      "seconds": 9.7,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/exp/first-trade",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/first-trade --scenario first-trade"
+    },
+    {
+      "scenario": "first-trade-t0",
+      "exit": 0,
+      "seconds": 8.9,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/exp/first-trade-t0",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/first-trade-t0 --scenario first-trade-t0"
+    },
+    {
+      "scenario": "refusal",
+      "exit": 0,
+      "seconds": 14.9,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 30,
+      "run_dir": "build/demo-runs/exp/refusal",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/refusal --scenario refusal"
+    },
+    {
+      "scenario": "two-segment",
+      "exit": 1,
+      "seconds": 37.5,
+      "passed": false,
+      "failed_checks": [
+        "es-1: outcome FILLED (got None)",
+        "es-1: confirmed 1 (got 0)",
+        "01000000000000001b00000000000000: children filled 1 (got 0 in 0 children)",
+        "01000000000000001b00000000000000: every child BUY on endpoint 2",
+        "01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+        "01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "futures positions {'01000000000000000300000000000000': 1, '01000000000000001b00000000000000': 1} (got {'01000000000000000300000000000000': 1}): no other exposure",
+        "futures fees == 2 USD (coefficient 200000000; got 100000000)",
+        "futures cash == 999998 USD (coefficient 99999800000000; got 99999900000000)",
+        "futures held_margin == 15000 USD (coefficient 1500000000000; got 500000000000)",
+        "futures reference_gross == 420000 USD (coefficient 42000000000000; got 7000000000000)"
+      ],
+      "check_count": 36,
+      "run_dir": "build/demo-runs/exp/two-segment",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/two-segment --scenario two-segment"
+    },
+    {
+      "scenario": "twap-cl",
+      "exit": 1,
+      "seconds": 14.5,
+      "passed": false,
+      "failed_checks": [
+        "schedule releases [2, 3, 2, 3] (got ['1', '1', '1', '1', '1', '1', '1', '1', '1', '1'])"
+      ],
+      "check_count": 46,
+      "run_dir": "build/demo-runs/exp/twap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/twap-cl --scenario twap-cl"
+    },
+    {
+      "scenario": "deep-depth2",
+      "exit": 1,
+      "seconds": 38.3,
+      "passed": false,
+      "failed_checks": [
+        "deep-1: outcome FILLED (got None)",
+        "deep-1: confirmed 2 (got 1)",
+        "01000000000000000100000000000000: children filled 2 (got 1 in 1 children)",
+        "01000000000000000100000000000000: every child limit 70.00 (coefficient 7000; got [7040])",
+        "futures positions {'01000000000000000100000000000000': 2} (got {'01000000000000000100000000000000': 1}): no other exposure",
+        "futures fees == 2 USD (coefficient 200000000; got 100000000)",
+        "futures cash == 999998 USD (coefficient 99999800000000; got 99999900000000)",
+        "futures held_margin == 10000 USD (coefficient 1000000000000; got 500000000000)",
+        "futures reference_gross == 140000 USD (coefficient 14000000000000; got 7000000000000)"
+      ],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/exp/deep-depth2",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/deep-depth2 --scenario deep-depth2"
+    },
+    {
+      "scenario": "deep-depth1",
+      "exit": 0,
+      "seconds": 38.0,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 26,
+      "run_dir": "build/demo-runs/exp/deep-depth1",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/exp/deep-depth1 --scenario deep-depth1"
+    }
+  ],
+  "passed": [
+    "first-trade",
+    "first-trade-t0",
+    "refusal",
+    "deep-depth1"
+  ],
+  "failed": [
+    "two-segment",
+    "twap-cl",
+    "deep-depth2"
+  ]
+}

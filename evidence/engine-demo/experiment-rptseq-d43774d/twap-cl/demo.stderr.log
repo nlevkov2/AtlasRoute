@@ -1,0 +1,40 @@
+[demo     1.5s] starting engine
+[demo     3.2s] starting simulator
+[demo     3.5s] > connect
+[demo     3.5s] < {"command": "connect", "ok": true}
+[demo     3.5s] > wait-ready 90
+[demo     3.7s] < {"command": "wait-ready", "ok": true}
+[demo     3.7s] > status
+[demo     3.8s] < {"command": "status"}
+[demo     3.8s] > sleep 0.25
+[demo     4.0s] < {"command": "sleep", "ok": true}
+[demo     4.0s] > status
+[demo     4.0s] < {"command": "status"}
+[demo     4.0s] > sleep 0.25
+[demo     4.3s] < {"command": "sleep", "ok": true}
+[demo     4.3s] > status
+[demo     4.3s] < {"command": "status"}
+[demo     4.3s] > sleep 0.25
+[demo     4.5s] < {"command": "sleep", "ok": true}
+[demo     4.5s] > status
+[demo     4.5s] < {"command": "status"}
+[demo     4.5s] > sleep 0.25
+[demo     4.8s] < {"command": "sleep", "ok": true}
+[demo     4.8s] > status
+[demo     4.8s] < {"command": "status"}
+[demo     4.8s] > sleep 0.25
+[demo     5.0s] < {"command": "sleep", "ok": true}
+[demo     5.0s] > status
+[demo     5.0s] < {"command": "status"}
+[demo     5.0s] > sleep 0.25
+[demo     5.3s] < {"command": "sleep", "ok": true}
+[demo     5.3s] > status
+[demo     5.3s] < {"command": "status"}
+[demo     5.3s] > submit twap-1 BUY LAB:CL:M03 10 twap 8
+[demo     5.3s] < {"code": "CREATED", "command": "submit", "detail": {"decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     5.3s] > wait-terminal twap-1 40
+[demo    13.2s] < {"command": "wait-terminal", "instruction": "twap-1", "ok": true, "outcome": "FILLED"}
+[demo    13.2s] > status
+[demo    13.2s] < {"command": "status"}
+[demo    13.2s] > stop 10
+[demo    13.9s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 444}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 416, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdo

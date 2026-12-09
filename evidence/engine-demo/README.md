@@ -1,0 +1,111 @@
+# Engine demo acceptance evidence
+
+Source-bound results of `scenarios/engine-demo/run_acceptance.py`. Each run used the
+actual `atlas-engine` against the actual `atlas-marketlab` on container loopback
+sockets. The engine side is the receiver, ticker plant, core, real
+`LedgerFinancialPort`, gateway client and planner worker. Nothing was mocked.
+
+Expected economics come from `scenarios/engine-demo/expectations.py`. They are
+hand-computed from the bundle prices and quantities and the catalog terms, and
+`tests/acceptance/test_demo_bundles.py` cross-checks those terms against the catalog
+files. Commands and the artifact layout are in `docs/demo/RUNBOOK.md`.
+
+## Environment
+
+- Image: `atlasroute-task1a:local`, run with `--platform linux/amd64 --network=none`
+  (Rosetta on an arm64 Mac host shared with other builds). Container:
+  `atlas-verify-t6`.
+- Branch: `engine/demo-acceptance`. It is based on `32078de` and merges receiver fix
+  `311ac10` (FROM_PACKET_ONE startup buffering) as `22e1f0c`.
+- Build: `cmake --preset linux-release && ninja -C build/linux-release -j2
+  atlas-engine atlas-marketlab`.
+- Binaries: `atlas-engine` sha256 `2f3775d1…1265f` and `atlas-marketlab` `502fec03…3f59`,
+  recorded in each `summary.json`. Rebuilding after the experiment below was reverted
+  reproduced the same engine hash.
+- Linux-debug under the same emulated, loaded host starved the core thread. One planner
+  job result arrived 41 s after dispatch, which gave `DEADLINE_REACHED`, so a debug
+  first-trade could not fill. Acceptance therefore uses Release builds. Native x86-64
+  is preferred.
+
+## `release-d43774d/`: revision `d43774d` (C++ identical to `22e1f0c`)
+
+Command:
+
+```sh
+python3.12 scenarios/engine-demo/run_acceptance.py --build build/linux-release \
+  --runs build/demo-runs/acc1 --evidence evidence/engine-demo/release-d43774d \
+  --revision d43774d6698643d530e7e38c5455921ec42bd8ee --scenario ... (12 scenarios)
+```
+
+| Scenario | Result | What the run shows |
+|---|---|---|
+| `first-trade` (delayed bundle) | 25/27 | Real order, acknowledgement (OrderReport, type 9) and fill (ExecutionFragment, type 10) on endpoint 1. Ledger matches the hand values exactly: position +1 M03, fees 1.00 USD (coefficient 100000000), cash 999,999.00, held margin 5,000, reference gross 70,000; broker wallet untouched; no live reservation. **Fails:** the parent never becomes FILLED, and stop ends with the core FAILED (`SHUTDOWN_DRAIN_TIMEOUT`). Cause: receiver blocker B1 below |
+| `first-trade-t0` (publisher bundle, offer at t=0) | 25/27 | Same as above. With `311ac10` the t=0 book is built from packet one, so the original bound scenario now trades. It fails on B1 in the same way |
+| `refusal` | **30/30 PASS** | Pre-ready submit refused `RUN_NOT_RUNNING`. Guard 69.99 against a published M03 BUY candidate at 70.00 gives no planning job. Halted M02 publishes no candidate and gets no job. Overall: no order, execution, position, fee or margin, cash 1,000,000, and both parents end terminal |
+| `equity-route` | **11/11 PASS** | Both sessions READY_NEW and core-ready. The ES parent is admitted on the endpoint-2 route; with no liquidity it creates no order and ends terminal |
+| `two-segment` | 23/36 | The CL leg trades as in first-trade (and hits B1). The ES leg gets no candidate (pending P1) and is cancelled with residual |
+| `denomination` | 14/33 | `submit ... LAB:SP500:NANO 127` is refused `UNKNOWN_INSTRUMENT` (pending P2). No order |
+| `twap-cl` | 18/28 | The first 1-lot TWAP release fills, then B1 quarantines M03 |
+| `vwap-cl`, `vwap-nes` | 12/24 each | Submission refused `VOLUME_PROFILE`: the host names profile `static4` but loads none (pending P3) |
+| `twap-nes` | 14/26 | No NES candidate (pending P1) |
+| `deep-depth2` | 17/27 | Basic depth-1 selection only (pending P4): the engine takes the direct M01 1 @ 70.40, not the depth-2 2 @ 70.00. Then B1 |
+| `deep-depth1` | 25/26 | The control's economics match exactly (M01 +1 @ 70.40, fees 1.00). Only the stop seal fails (B1) |
+
+`receiver-rptseq-finding.json` holds the decoded packets behind blocker B1.
+
+## `experiment-rptseq-d43774d/`: same revision plus an UNCOMMITTED receiver experiment
+
+This set is diagnostic only and is not acceptance of committed code. The tree carried
+`receiver-experiment.diff`, which adds trade-row report numbers to the book store's
+continuity set. That edit belongs to the receiver owner and has been reverted here.
+Engine hash `3f24f36a…6ba6`.
+
+| Scenario | Result | Notes |
+|---|---|---|
+| `first-trade` | **27/27 PASS** | FILLED; stop seals the core; all economics as above |
+| `first-trade-t0` | **27/27 PASS** | The original t=0 publisher scenario, end to end |
+| `refusal` | **30/30 PASS** | |
+| `deep-depth1` | **26/26 PASS** | Depth-1 control, M01 +1 @ 70.40 |
+| `twap-cl` | 45/46 | The parent filled 10 through ten real 1-lot children: fees 10.00, margin 50,000, gross 700,000, all exact. Grants came 0.80 s apart, which is 6 of the host's 60 TWAP bins over 8 s. That equals the nonzero entries of `twap_releases(10, 60)`. Only the 4-bin expectation [2,3,2,3] fails (pending P3) |
+| `two-segment` | 25/36 | CL leg passes; ES pending P1 |
+| `deep-depth2` | 18/27 | Pending P4 |
+
+## Blockers and pending wiring (owners)
+
+- **B1, receiver (market_data/ owner).** `BookStore::stage` (`market_data/src/book_store.cpp`)
+  checks r+1..r+n report contiguity over book operations only. A trade event's
+  TradeSummary row consumes the instrument's next RptSeq before its book row (packet 4:
+  trade RptSeq 2, book RptSeq 3 after baseline 1), so every public trade event is refused
+  with `REPORT_CONTINUITY`. Then: instrument GAP, V1 recovery exhausted, no public cut
+  covering the PublicationFence, wave never reconciled, parent never terminal, stop
+  `SHUTDOWN_DRAIN_TIMEOUT`.
+  - Proposed fix: carry each trade row's `(instrument, RptSeq)` from
+    `ReceiverReducer::close_event` in `StagedEvent` and include it in the contiguity set.
+  - Proposed test: in one event, trade r+1 followed by book r+2 commits with baseline r+2.
+    The existing `report_set_normalization` case only has the trade carrying the highest
+    number. Trade-only events and recovery installations need the same treatment.
+  - The experiment above shows this unblocks the full first-trade chain.
+- **P1, runtime/implied (engine/ host).** Equity (owner 102) ticker plant and candidates,
+  using the merged `LAB_EQUITY_DIRECT_V1`. Needed by `two-segment`, `twap-nes`,
+  `vwap-nes` and `denomination`.
+- **P2, runtime (engine/ CLI).** A basis-target submission, for example
+  `submit ID BUY LAB:SP500:NANO 127 ...`. It should resolve basis 201 and the allowed set
+  {ES, MES, NES} from the catalog substitution `LAB:SP500_DENOMINATIONS`, with planner
+  `denomination`. Expected choice: 1 ES + 2 MES + 7 NES at 26.75 USD friction including
+  fees, against 37.00 for 1 + 1 + 17.
+- **P3, runtime (engine/ host policy).** `RuntimePolicyV1.volume_profiles` is empty while
+  the host names `static4`, and `twap_bins` stays at the default 60.
+  - Load the foundation `VOLUME_PROFILES` artifact (`LAB:STATIC_VWAP`, bins 0.1/0.2/0.4/0.3,
+    integer weights 1:2:4:3) under the name the host requests.
+  - Make the TWAP bin count configurable; the demo uses 4.
+  - Expected releases: CL E=10 TWAP [2,3,2,3] and VWAP [1,2,4,3]; NES E=27 [6,7,7,7] and
+    [2,6,10,9].
+- **P4, runtime/implied (engine/ host).** Compile `demo_selection(catalog, depth)` with
+  the run's matcher depth, instead of `basic_cl_selection()`. That gives the `deep-depth2`
+  expectation: one child BUY 2 M01 limit 70.00 filled 2 @ 70.00, fees 2.00, margin 10,000,
+  gross 140,000, and the direct 70.40 untouched. `deep-depth1` must keep passing as the
+  control.
+- **Export note (runtime, for Miguel's capture).** `gateway.event` report frames carry a
+  zero `child` id. Child attribution is only recoverable through the core's
+  `child.report` / `child.fill` events. Exporting the resolved child id would make the
+  causal chain direct.

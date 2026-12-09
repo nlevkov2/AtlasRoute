@@ -1,0 +1,1 @@
+{"description":"Engine demo TWAP/static-VWAP on LAB:CL:M03: SELL 12 @ 70.00 from t=1.5 s, enough for one 10-lot parent (gross cap 1,000,000 USD admits at most 14 CL lots).","events":[{"instrument":"01000000000000000300000000000000","price":"70","quantity":"12","ref":"m03-ask","side":"SELL","tif":"DAY","time_ns":"1500000000","type":"PLACE"}],"schema_version":"atlas-scenario/1"}
