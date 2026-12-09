@@ -14,11 +14,13 @@ Acceptance evidence: `evidence/engine-demo/release-e60307c/` (identical source; 
 scenarios, 367/367 checks, Release, pinned `atlasroute-task1a:local`, live
 `atlas-marketlab`). Hosted CI run 48285054155 on `9c6e611`: Debug, Release, ASan/UBSan and
 TSan 76/76 each, format, contracts and fuzz smoke PASS.
-Newer local checkpoint: `engine/integration` @ `c2d0368` (pushed as `origin/engine/demo-baseline`;
-source identical to `74f9f12`): gateway.event `child` from the core decision, wave-lifetime
-`wave.blocked` backstop, journal ATJR v5. Validated locally only (Debug and Release 76/76,
-acceptance 12/12 in `evidence/engine-demo/release-74f9f12/`, review T7f); hosted CI is
-pending because the Actions allowance is exhausted.
+Newer local checkpoint: `engine/integration` @ `a9d0ab8`+status (pushed as
+`origin/engine/demo-baseline`): gateway.event `child` from the core decision, wave-lifetime
+`wave.blocked` backstop, journal ATJR v6 with state digest layout 4, receiver gap reasons in
+the export, `atlas-engine --replay`, and a 13th scenario `fence-uncovered`. Validated
+locally only (Debug and Release full 77/77, acceptance 13/13 with every core journal replay
+VERIFIED in `evidence/engine-demo/release-a9d0ab8/`, reviews T7f–T7j); hosted CI is pending
+because the Actions allowance is exhausted.
 
 ## For Richard (simulator / publisher)
 
@@ -47,7 +49,7 @@ pending because the Actions allowance is exhausted.
    admitted); spec 02 §5 sign-off for the buffering reading above; the stale pin in
    `ownership.md`.
 5. **Request: two marketlab faults for fail-closed engine evidence** (from verification
-   T6b, branch `engine/verify-t6b`; not yet integrated). The engine's wave-lifetime
+   T6b, integrated in the local checkpoint above). The engine's wave-lifetime
    backstop and late-group quarantine are unit-tested only, because no existing fault can
    drive them end to end. `FEED` loss already gives a real FENCE_NOT_COVERED run
    (scenario `fence-uncovered`), but:
@@ -88,22 +90,27 @@ pending because the Actions allowance is exhausted.
    FENCE_UNKNOWN_CHILD. A wave now reconciles only when every executed child's fence has
    arrived; with the simulator that is normally the last child's type-14 PublicationFence
    frame (its core decision carries `wave.reconciled`), not a later `market.commit`.
-   In checkpoint `c2d0368`: `gateway.event.child` follows the core decision for that frame
+   In the local checkpoint: `gateway.event.child` follows the core decision for that frame
    (refused, quarantined, buffered and no-op frames export none; the wave-closing fence
    frame exports the fenced child) and a new `decisions` array gives each input's core
    decision (`kind`, `code`); a wave whose lifetime expires after private resolution
    without a covering fence emits `wave.blocked` (FENCE_MISSING or FENCE_NOT_COVERED,
    holds kept, parent WAVE_BLOCKED:<reason>) and can still reconcile later; an execution
    group after a terminal report emits `wave.late_execution` and quarantines
-   (LATE_GROUP_AFTER_TERMINAL). Core journals are ATJR v5; v3 and v4 are refused.
+   (LATE_GROUP_AFTER_TERMINAL). Core journals are ATJR v6 (state digest layout 4); v3–v5
+   are refused. `market.commit` and `readiness.gates` carry `unrecovered_gaps` (always
+   present; `[]` when healthy; `[{instrument|null, packet, reason}]`), and gapped book rows
+   carry `unrecovered_gap`. `atlas-engine --replay --config RUN/engine.json --journal
+   RUN/engine/core.atjr` replays a run's core journal through the real reducers and prints
+   one `atlas-engine-replay/1` JSON line (exit 0 only when VERIFIED). Each scenario's
+   `checks.json` keeps that report as `journal.replay`.
 4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
    payload carries no request id for them); a frame first buffered and applied later never
-   gets a gateway.event under its own child; no saved run exercises `wave.blocked` or a
-   late group end to end (unit tests only); `market.commit` reports `availability` but not the
-   receiver's unrecovered-gap reason (the standalone `atlas-md-receiver` summary has it as
-   `books[].unrecovered_gaps`). Friction is now measured against the catalog admission
+   gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
+   FENCE_NOT_COVERED (`fence-uncovered`), FENCE_MISSING and late groups only in unit tests
+   (they need simulator faults); no saved run shows a non-empty `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
-5. **Sample runs to capture from:** `evidence/engine-demo/release-74f9f12/<scenario>/`
+5. **Sample runs to capture from:** `evidence/engine-demo/release-a9d0ab8/<scenario>/`
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.

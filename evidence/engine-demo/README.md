@@ -147,3 +147,20 @@ any scenario; waves reconcile 0.6–10.2 ms after private resolution (5 s wave l
 Every report frame (types 9, 10, 14) now carries `child`; `request` stays empty on type-10/14
 frames (no request id in the gateway payload). Supersedes `release-e60307c`, whose core
 journals are ATJR v4 and are refused by the v5 replayer.
+
+## release-a9d0ab8 (lead, 2026-12-09)
+
+Clean-tree Release acceptance on `engine/int-stage` @ `a9d0ab8` (= local engine/integration
+checkpoint): core T10d (state digest layout 4, journal ATJR v6, no re-cancel of rejected
+cancels, refresh before wave expiry), runtime T3f (receiver unrecovered-gap reasons on
+market.commit/gates/books) and T3g (`atlas-engine --replay`, with the T7i strictness fix),
+verification T6b (independent journal reader, new `fence-uncovered` scenario), and
+`run_demo.py` now replaying every scenario's core journal through the real reducers with the
+recording binary. Copied unchanged from the lead's `build/final2-acc/` (container
+atlas-stage). 13/13 scenarios, 521/521 checks. atlas-engine `8d0d5860…41bb`, atlas-marketlab
+`502fec03…3f59`. Every scenario's `journal.replay` is VERIFIED (exit 0, ATJR v6, 0
+mismatches, digest_match true), including `fence-uncovered`, whose core stop ends FAILED
+(SHUTDOWN_DRAIN_TIMEOUT) after exactly one `wave.blocked` FENCE_NOT_COVERED with holds kept.
+Binary journals (`core.atjr`, `receiver.atjr`) stay in the run directories and are not
+committed; each row records the journal SHA-256 and final state digest. Supersedes
+`release-74f9f12`, whose ATJR v5 journals are refused by the v6 reader.

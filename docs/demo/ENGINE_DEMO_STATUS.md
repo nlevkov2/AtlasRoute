@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-09 (lead session, engine-integration worktree; checkpoint c2d0368).
+Last updated: 2026-12-09 (lead session; local checkpoint a9d0ab8 + status).
 
 ## Demo scope (agreed, engine side)
 
@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `c2d0368` = 9c6e611 + status/evidence docs + merge of `engine/runtime-followups` @ `74f9f12` (T3e + T10c). Source (excluding docs/demo, evidence/engine-demo) identical to 74f9f12 |
+| Local integration tip | `engine/integration` = staging `a9d0ab8` + status/evidence commit: c2d0368 (T3e+T10c) + T10d `b01722a` + T6b `aa69680` + T3f `0a03974` + T3g `1243ed8` + lead integration commits (ATJR v6 follow-through, owner filter, run_demo replay wiring, T7i/T7j replay strictness and recheck fixes) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -250,6 +250,35 @@ stale host.cpp comment fixed (closes T7b gap-reason item and T7f nit 4). Debug f
 engine-host Release/ASan pass, format + contracts PASS, acceptance 12/12 367/367.
 T3g running (`engine/runtime-t3g` from 0a03974; owns engine/): `atlas-engine --replay` over
 real run journals through the real reducers, fail closed. T7g review of T3f + T6b running.
+T10d DONE `b01722a`: digest layout 4 (candidate views, applied report hashes, full effect
+bodies, full idempotency outcomes and keys, armed timers), ATJR v6 (v3/v4/v5 refused);
+lifetime timer no longer re-cancels a child whose cancel was rejected; expire_wave refreshes
+first. Worker: Debug full 76/76, ASan/Release targeted 10/10, format + contracts PASS.
+T3g DONE `5d8a863`,`e089b40`,`1243ed8`: `assemble_core` shared by live host and replay (run
+dir and journals opened only after admission); `atlas-engine --replay --config --journal`
+(exit 0 VERIFIED / 1 replay failed / 2 refused); ctest engine-replay. Worker: replayed all 12
+real Release journals VERIFIED with run dirs unchanged.
+Reviews: T7g (T3f, T6b) NO demo-path blocker — follow-ups: no live non-empty gap export
+path; mutation test manual only; fragment path unexercised. T7h (T10d) NO demo-path blocker
+— follow-ups: lifetime timer never re-cancels any rejected-cancel child (spec allows retry;
+DAY children only, demo children are IOC); stuck rejected child surfaces only via generic
+blocker; digest is O(state) per decision. T7i (T3g + lead commits) NO demo-path blocker —
+should-fix applied: VERIFIED now requires every recorded input decided (`d3c157d`). T7j
+(d3c157d) NO demo-path blocker — recheck fixes applied (`64c1bd9`).
+Lead integration: staging branch `engine/int-stage` (worktree worktrees/int-stage), merges
+plus ATJR v6 follow-through (journal_check, tests, RUNBOOK, engine docs), fence-uncovered
+owner filter (T7g nit), run_demo replays every scenario with the recording binary.
+Validation (container atlas-stage, pinned image, Rosetta):
+- @98bd48e (all merges + replay wiring): Debug full ctest 77/77, Release full ctest 77/77,
+  ASan/UBSan targeted (core-, ledger-, engine-, order-gateway-core-integration,
+  md-native-state) 14/14, format-check + check_contracts PASS.
+- @a9d0ab8 (98bd48e + engine replay/test/comment and run_demo recheck changes only):
+  fresh Debug/Release/ASan builds, engine-host + engine-replay 2/2 in each, format +
+  contracts PASS; Release acceptance 13/13, 521/521 checks, clean tree, every scenario's
+  core journal replay VERIFIED (ATJR v6, 0 mismatches) — evidence/engine-demo/release-a9d0ab8.
+  (A first acceptance at d3c157d is discarded: a test compile error stopped the build, so
+  binaries were stale.) Recheck exercised: intact PASS, altered journal FAIL, timed-out
+  prior FAIL. TSan not run locally (emulation). Hosted: PENDING (not run — budget).
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
@@ -341,9 +370,10 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (local only; no hosted runs): T7f follow-ups (digest coverage of candidates and
-applied report hashes or narrowed claim; no re-cancel of rejected cancels on wave re-arm;
-refresh before expire_wave; stale host.cpp:980 comment); receiver T7b test gaps and host
-export of the gap reason; end-to-end evidence of a BLOCKED wave and a late group via marketlab;
-replay of a real Release demo journal (ATJR v5). Promote origin `engine/integration` only
-after hosted CI on the exact revision becomes possible again.
+Next work (local only; no hosted runs): receiver T7b test gaps (drain fails midway, holes
+while held, multi-instrument mixed trade/book, discard reasons); live non-empty
+`unrecovered_gaps` evidence (a scenario that produces a receiver gap); wire
+tests/acceptance/test_journal_check.py into run_acceptance; T7h follow-ups (bounded
+lifetime re-cancel, explicit CANCEL_REJECTED blocker); simulator faults for FENCE_MISSING
+and late groups (Richard). Promote origin `engine/integration` only after hosted CI on the
+exact revision becomes possible again.
