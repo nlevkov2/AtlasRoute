@@ -89,6 +89,16 @@ json hex_list(const std::vector<InstrumentId> &ids) {
   return out;
 }
 
+// Composition chain of a construction for the export, outer recipe first: empty at
+// composition depth one or less, one recipe per level from depth two.
+json composed_json(const std::vector<std::uint32_t> &chain) { return json(chain); }
+json composed_json(const std::vector<RecipeId> &chain) {
+  json out = json::array();
+  for (const auto &recipe : chain)
+    out.push_back(recipe.value());
+  return out;
+}
+
 // Host CLOCK_REALTIME reading in UTC nanoseconds (the plant's lifecycle clock source).
 std::int64_t realtime_ns() {
   timespec ts{};
@@ -609,7 +619,8 @@ void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision
                               {"conflict", view.conflict.hex()},
                               {"kind", static_cast<int>(view.kind)},
                               {"recipe", view.recipe ? view.recipe->value() : 0u},
-                              {"composition_depth", view.composition_depth}});
+                              {"composition_depth", view.composition_depth},
+                              {"composed", composed_json(view.composed_recipes)}});
       for (const auto &target : update->invalidated)
         invalidated.push_back(target.hex());
       json withdrawn = json::array();
@@ -618,7 +629,8 @@ void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision
                              {"side", side_name(key.side)},
                              {"kind", static_cast<int>(key.kind)},
                              {"recipe", key.recipe},
-                             {"composition_depth", key.composition_depth}});
+                             {"composition_depth", key.composition_depth},
+                             {"composed", composed_json(key.composed)}});
       body["market"] = {{"cuts", cuts},
                         {"candidates", candidates},
                         {"invalidated", invalidated},
@@ -911,6 +923,7 @@ json EngineHost::dispatched_actions(const c::PlanningJob &job) const {
                     {"kind", static_cast<int>(action.kind)},
                     {"recipe", action.recipe ? action.recipe->value() : 0u},
                     {"composition_depth", action.composition_depth},
+                    {"composed", composed_json(action.composed_recipes)},
                     {"limit", action.limit.coefficient},
                     {"quantum", c::native_steps(action.target_quantum)},
                     {"maximum_bundles", action.maximum_bundles.value()},
@@ -920,20 +933,31 @@ json EngineHost::dispatched_actions(const c::PlanningJob &job) const {
   return rows;
 }
 
-// The child a gateway event belongs to: the gateway's own child id when it carries one,
-// otherwise the single child named by the core events its frame produced (sequence above
-// `events_before`, i.e. the order report or fill the core resolved by order identity).
-// Empty when the frame resolved to no child or to several.
-std::string EngineHost::resolved_child(const gw::ClientEvent &event,
-                                       std::uint64_t events_before) const {
-  if (const auto own = id_hex(event.child_id); own.find_first_not_of('0') != std::string::npos)
-    return own;
+// The child a gateway frame belongs to, as the core resolved it: the single child named
+// by the core events the frame produced (the order report or fill the core matched by
+// order identity). The payload child id is used only when the frame produced no core
+// event at all, so a frame the core refused (UNKNOWN_CHILD, wrong session) is never
+// exported under a foreign payload id. Empty when the core events name no child or several.
+std::string core_resolved_child(const std::deque<ex::PublicEvent> &events,
+                                std::uint64_t events_before, const std::string &payload_child) {
   std::set<std::string> children;
-  const auto &events = state().events;
-  for (auto it = events.rbegin(); it != events.rend() && it->sequence > events_before; ++it)
+  bool produced = false;
+  for (auto it = events.rbegin(); it != events.rend() && it->sequence > events_before; ++it) {
+    produced = true;
     if (it->child)
       children.insert(it->child->hex());
+  }
+  if (!produced)
+    return payload_child.find_first_not_of('0') != std::string::npos ? payload_child
+                                                                     : std::string();
   return children.size() == 1 ? *children.begin() : std::string();
+}
+
+// Export child of one gateway event against the core events appended since
+// `events_before` (see core_resolved_child).
+std::string EngineHost::resolved_child(const gw::ClientEvent &event,
+                                       std::uint64_t events_before) const {
+  return core_resolved_child(state().events, events_before, id_hex(event.child_id));
 }
 
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
@@ -1284,6 +1308,7 @@ json EngineHost::projection() const {
                           {"kind", static_cast<int>(key.kind)},
                           {"recipe", key.recipe},
                           {"composition_depth", key.composition_depth},
+                          {"composed", composed_json(key.composed)},
                           {"limit", candidate.view.limit.coefficient},
                           {"maximum_bundles", candidate.view.maximum_bundles.value()},
                           {"publication_revision", candidate.publication_revision}});
