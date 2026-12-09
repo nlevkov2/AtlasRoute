@@ -662,7 +662,8 @@ c::BookViewRef live_source(const InstrumentId &instrument) {
 }
 
 // A BUY view of `target` consuming one lot per bundle at `price` on each instrument of
-// `uses`, with a source book per consumed instrument (version 1, packet 10).
+// `uses`, with a source book per consumed instrument (version 1, packet 10). A composed
+// view (depth two or more) states its chain: the outer recipe, then inner recipe 47.
 c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, std::int64_t price,
                            std::uint32_t recipe, std::uint32_t depth) {
   c::CandidateView v;
@@ -673,9 +674,16 @@ c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, 
   v.maximum_bundles = BundleCount::make(5).value();
   v.delivered_progress = {Rational::make(1).value(), BasisId(1)};
   v.kind = recipe ? c::OpportunityKind::local_derived : c::OpportunityKind::direct;
-  if (recipe)
+  if (recipe) {
     v.recipe = RecipeId(recipe);
+    v.recipe_version = 1;
+  }
   v.composition_depth = depth;
+  if (recipe && depth >= 2) {
+    v.composed_recipes.push_back(RecipeId(recipe));
+    while (v.composed_recipes.size() < depth)
+      v.composed_recipes.push_back(RecipeId(47));
+  }
   v.conflict = c::ConflictId::generated(0x4d, 2).value();
   v.actionability = c::Actionability::lab_native;
   for (const auto &instrument : uses) {
