@@ -1,0 +1,119 @@
+# AtlasRoute engine demo — durable status
+
+Purpose: the lead integrator's single durable record for the small real trading-engine
+demo. It lists scope, the exact integration revision, task ownership, worker branches,
+source-bound validation results, decisions, blockers and the next executable commands.
+Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
+authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
+
+Last updated: 2026-12-08 (lead session, engine-integration worktree).
+
+## Demo scope (agreed, engine side)
+
+1. Runnable host wiring real receiver, ticker, planner, ledger financial port, gateway,
+   OMS/core; config, start, commands/timers/events, evidence, clean stop; CLI.
+2. Real orders through two independent simulated market-segment gateways (second-segment
+   direct-instrument coverage in the ticker).
+3. One legal deeper local implied construction finding executable liquidity absent from
+   the displayed implied book, from public received data and catalog recipes.
+4. Existing TWAP and static-VWAP grants drive real child submissions/fills/remaining/reservations.
+5. Small enumeration of legal contract-denomination alternatives in consistent economic units.
+6. Engine observability export (exact events, causal IDs, timing, clock scope) for Miguel.
+7. Minimal projections (books, decisions, orders, fills, positions, fees), repeatable
+   startup/scenario commands and saved run artifacts.
+
+Excluded this delivery: fractional ETF/broker, adaptive VWAP, broad options/FX, multi-currency,
+dynamic UDS, production certification, exhaustive products, comprehensive reconnect/
+account-snapshot recovery. Unsupported operations must be refused safely.
+
+## Integration revision
+
+| Item | Value |
+|---|---|
+| Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
+| Published tip (origin) | `28851d7` (receiver baseline only) |
+| Local composed tip | `bf2f9ac` + lead commit (specs, format gate, this file) — not pushed until validated |
+| Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
+
+## Preflight (2026-12-08, lead)
+
+- Prior worker sessions (Claude, in worktrees core-oms, gateway, ticker, ledger-risk and the
+  main checkout) had all delivered final reports and were idle at their prompts; none were
+  editing. Their uncommitted work was adopted and committed on the owning branches below.
+  Codex daemons exist on the host but none had a cwd in a component worktree except the
+  old draft checkout `/Users/natelevkov/Documents/ChatGPT/AtlasRoute` (never used as source).
+- Containers `atlas-boundary-build` and `atlas-gateway-build` (sleeping, owned by the
+  earlier gateway worker) were left untouched. `firerisk-mysql` and other unrelated
+  containers untouched.
+- No branch protection API (private repo, free plan): merges are governed by this policy.
+
+### Commits made from adopted work
+
+| Branch | Commit | Content | Recorded validation (source-matched by the worker) |
+|---|---|---|---|
+| integration/receiver-simulator | `82442c5` | Finished staged merge of options-fx `99c7469` + receiver fixes (epoch-stamped loss, shutdown ALRC bytes, per-connection recovery buffers, unclamped GBI) | 45/45 Debug/Release/ASan, format, contracts, fuzz smoke (Rosetta); TSan not run |
+| integration/receiver-simulator | `1d462ca` | Merge of `7f624aa` (marketlab watch viewer + demo scenario), clean | not yet built — covered by integrated build |
+| engine/ticker | `59f0c6b` | implied/ ticker plant BASIC_CL_DEPTH1_V1 + review fixes | Debug/Release/ASan 8/8; manifest digest `dd910cf9…77b4` re-verified equal at commit time |
+| engine/gateway | `c17bf4a` | engine_io host, order_gateway client, core boundary suite | Debug 52/52 (with real core + FakeFinance), order_gateway label 9/9 Release/ASan |
+| engine/core-oms | `1ca0f58` | Boundary: previous_report_seq coverage proof, outcome revisions, resume control (on top of PR #5 `33bf486`) | Core Debug 50/50, isolated 7/7 Release/ASan |
+| engine/ledger-risk | `0086224` | (already committed, PR #6) ledger + LedgerFinancialPort adapter | focused Debug/Release/ASan |
+
+## Tasks
+
+| ID | Task | Owner | Base | Status |
+|---|---|---|---|---|
+| T0 | Preflight, adopt/commit worker output, compose baseline | lead | — | done (local) |
+| T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker, worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | running |
+| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | local tip | running (Debug build) |
+| T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, evidence | TBD (engine-runtime) | validated T2 tip | pending |
+| T4 | Second segment direct coverage + one deeper implied construction | TBD (engine-implied) | validated T2 tip | pending |
+| T5 | Denomination alternatives + planner/TWAP/static-VWAP child flow | TBD (engine-planning) | validated T2 tip | pending |
+| T6 | Real-component acceptance smoke + scenarios + evidence | TBD (engine-verification) | after T3 | pending |
+| T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | pending |
+| T8 | Ledger correction lifetime-debit edge (100→200→110→180 must count 270) | lead or planning worker | — | pending |
+
+## Build environment
+
+- Host: macOS arm64, 8 CPU; Docker Desktop 8 CPU / 8 GB. Pinned image `atlasroute-task1a:local`
+  (linux/amd64 under Rosetta). Archives mounted read-only from the main checkout.
+- Integration container: `atlas-int-build` (worktree at /workspace). Build dirs `build/linux-*`.
+- Logs: `/private/tmp/claude-501/s/809309123841/scratchpad/logs/` (session scratch; results are
+  copied into this file).
+- TSan cannot run under emulation: unverified locally, CI-native only.
+
+## Results (source-bound)
+
+_(pending T2)_
+
+## Decisions
+
+- GBI depth follows the publisher's unclamped profile implied levels (user decision 2026-12-08).
+- Root CMake order: execution → implied → engine_io → execution/order_gateway (gateway's
+  real-core boundary suite requires `atlas::core_runtime` to exist first).
+- Format gate extended to `execution/` and `engine_io/` (lead).
+
+## Open PRs
+
+| PR | Head → base | State |
+|---|---|---|
+| #1 | catalog-simulator-integration → main | draft |
+| #2 | marketlab/review-fixes → catalog-simulator-integration | draft |
+| #3 | marketlab/options-fx → marketlab/review-fixes | draft (7f624aa) |
+| #4 | integration/catalog-ci → marketlab/review-fixes | collector ownership failure; T1 |
+| #5 | engine/core-oms → engine/integration | head now `1ca0f58` locally (not pushed yet) |
+| #6 | engine/ledger-risk → engine/integration | `0086224` |
+
+## External handoffs
+
+- Richard (simulator): V2 recovery needs the admitted run-manifest hash passed to the
+  simulator (receiver refuses V2 with RECOVERY_CONTRACT_UNAVAILABLE; no config-hash
+  substitute). Spec 02 §5 GBI change needs receiver-spec sign-off. Stale `ownership.md`
+  pin in task1a/task1b release evidence needs its owner.
+- Miguel (GCP/analytics): engine export contract — pending T3/T6.
+
+## Next commands
+
+```
+docker exec atlas-int-build sh -c 'ninja -C build/linux-debug -j2'
+docker exec atlas-int-build python3.12 tools/ctest_emulated.py --preset linux-debug --timeout 900
+```
