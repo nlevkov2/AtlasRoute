@@ -64,7 +64,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|---|---|---|
 | T0 | Preflight, adopt/commit worker output, compose baseline | lead | — | done (local) |
 | T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker; worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | done: `f124eb8` (chown step + `tools/ci-collect-logs.sh`; local ownership regression passes). integration/catalog-ci fast-forwarded and pushed (PR #4); merged into engine/integration as `d61d8f2`. Hosted run pending |
-| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` | running (Debug build) |
+| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` (sources; d61d8f2 adds only CI/evidence/docs) | Debug: build 705/705, ctest 72/72, format-check + check_contracts PASS. Release/ASan running |
 | T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, two segments, export/projections | engine-runtime worker; branch `engine/runtime-host`; owns `engine/`, `tests/engine/`, `scenarios/engine-demo/`, narrow `execution/` edits | `679253b` | running |
 | T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
 | T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo`; owns `planner/`, `tests/planner/` | `679253b` | running |
@@ -83,6 +83,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 
 ## Results (source-bound)
 
+- Integrated Debug (local pinned image, Rosetta, sources = 679253b): build clean 705/705 (12 min, -j2); `tools/ctest_emulated.py --preset linux-debug` 72/72 passed; format-check (now incl. execution/, engine_io/) and `check_contracts` PASS. Evidence files rewritten by live tests restored.
 - Run 48219176717 (PR #4 @ 4deb60c, hosted native): Debug/Release/ASan 31/31 each, native TSan 31/31, fuzz smoke pass; only the log collector failed (root-owned ci-logs). Fixed by f124eb8.
 - Known stale pin (pre-existing, not from this work): `README.md` hash in `evidence/task1a-ci-storage.json` (`aa2ac896…`) differs from engine/integration README.
 - Budget risk: CI disk/time figures were measured on the 31-test catalog tree; engine/integration is ~85k lines larger — check the first hosted run of `engine/demo-baseline` against the 120-min limit.
