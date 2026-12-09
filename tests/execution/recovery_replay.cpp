@@ -172,9 +172,9 @@ BOOST_AUTO_TEST_CASE(journal_fragments_large_records) {
 // journal codec (CandidateView.composed_recipes inside MarketUpdate.candidates and
 // CandidateKey.composed inside MarketUpdate.withdrawn), and a run that uses them plus
 // per-child fence coverage (fenced_through, terminal_reported) replays to identical
-// digests. A journal with the previous file version 3 is refused explicitly.
-// Composed chain round-trips; v3 (pre-chain) and v4 (digest layout 2) journals are refused.
-BOOST_AUTO_TEST_CASE(journal_v5_carries_chain_and_refuses_older) {
+// digests. Journals of every previous file version are refused explicitly: v3
+// (pre-chain), v4 (digest layout 2) and v5 (digest layout 3).
+BOOST_AUTO_TEST_CASE(journal_v6_carries_chain_and_refuses_older) {
   Harness h;
   auto composed = h.candidate(10, 98);
   composed.kind = c::OpportunityKind::local_derived;
@@ -221,8 +221,8 @@ BOOST_AUTO_TEST_CASE(journal_v5_carries_chain_and_refuses_older) {
 
   // Previous file versions are refused, never decoded with the new layout or compared
   // against digests of another layout.
-  BOOST_REQUIRE(h.journal->bytes()[4] == kCoreJournalVersion && kCoreJournalVersion == 5);
-  for (std::uint8_t old : {std::uint8_t{3}, std::uint8_t{4}}) {
+  BOOST_REQUIRE(h.journal->bytes()[4] == kCoreJournalVersion && kCoreJournalVersion == 6);
+  for (std::uint8_t old : {std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{5}}) {
     auto journal = h.journal->bytes();
     journal[4] = old;
     auto refused = read_journal(journal);
@@ -232,13 +232,14 @@ BOOST_AUTO_TEST_CASE(journal_v5_carries_chain_and_refuses_older) {
   }
 }
 
-// T10c item 3: state digest layout 3 covers every decision-relevant table. Each listed
-// field was previously absent from the digest, so a replay diverging only there was
-// reported deterministic; each mutation of a copy of a live state now changes it.
-BOOST_AUTO_TEST_CASE(digest_layout3_covers_every_decision_table) {
+// T10c item 3: each listed field, absent from the digest before layout 3, changes the
+// digest when a copy of a live state is mutated there (so a replay diverging only in it
+// is no longer reported deterministic). The test proves exactly the listed fields; the
+// layout-4 content fields are covered by digest_layout4_hashes_view_hash_effect_outcome.
+BOOST_AUTO_TEST_CASE(digest_changes_with_each_layout3_field) {
   Harness h;
   scenario(h);
-  BOOST_REQUIRE(kStateDigestLayout == 3);
+  BOOST_REQUIRE(kStateDigestLayout == 4);
   const CoreState base = h.state();
   const auto reference = digest(base);
   BOOST_TEST(digest(CoreState(base)) == reference); // copies hash identically
@@ -284,6 +285,121 @@ BOOST_AUTO_TEST_CASE(digest_layout3_covers_every_decision_table) {
     row->blocked_reason = "FENCE_MISSING";
     s.waves[row->id] = row;
   });
+}
+
+// T10d item 1: state digest layout 4 hashes by content what layout 3 hashed only by key,
+// id or status, or not at all: current candidate views (prices, quantities, capacity;
+// they decide gate outcomes and planning snapshots), each session's applied report
+// hashes (they decide DUPLICATE_REPORT versus a conflicting report), committed outbox
+// effect bodies of every kind, and the full recorded idempotent outcome. Each mutation
+// keeps every key, id and HTTP status unchanged, so only content can move the digest;
+// the same mutation applied to two fresh copies hashes identically (determinism).
+BOOST_AUTO_TEST_CASE(digest_layout4_hashes_view_hash_effect_outcome) {
+  Harness h;
+  scenario(h);
+  BOOST_REQUIRE(kStateDigestLayout == 4);
+  const CoreState base = h.state();
+  BOOST_REQUIRE(!base.candidates.empty());
+  BOOST_REQUIRE(!base.idempotency.empty());
+  BOOST_REQUIRE(!base.sessions.at(h.session)->applied_hashes.empty());
+  const auto reference = digest(base);
+  // `mutate` on a copy of `from` must change its digest; the same mutation of a second
+  // copy must give the same digest.
+  const auto changes = [](const char *what, const CoreState &from, auto mutate) {
+    CoreState copy = from, again = from;
+    mutate(copy);
+    mutate(again);
+    BOOST_TEST(digest(copy) != digest(from), what);
+    BOOST_TEST(digest(copy) == digest(again), what);
+  };
+  // Replace the view of the first key with a modified copy under the same key.
+  const auto view_change = [&](const char *what, auto edit) {
+    changes(what, base, [&](CoreState &s) {
+      auto view = *s.candidates.begin()->second;
+      edit(view);
+      BOOST_REQUIRE(candidate_key(view) == s.candidates.begin()->first);
+      s.candidates.begin()->second = std::make_shared<const c::CandidateView>(view);
+    });
+  };
+  view_change("view limit price", [](c::CandidateView &v) { v.limit.coefficient += 1; });
+  view_change("view maximum bundles",
+              [](c::CandidateView &v) { v.maximum_bundles = must(BundleCount::make(11)); });
+  view_change("view consumed capacity", [](c::CandidateView &v) {
+    v.consumption.at(0).lots_per_bundle = must(ContractQty::make(2));
+  });
+  view_change("view consumed price level",
+              [](c::CandidateView &v) { v.consumption.at(0).key.price.coefficient += 1; });
+  view_change("view conflict",
+              [](c::CandidateView &v) { v.conflict = make_id<ConflictId>(0x66, 99); });
+  changes("view removed", base, [](CoreState &s) { s.candidates.erase(s.candidates.begin()); });
+  changes("applied report hash", base, [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->applied_hashes.begin()->second = sha256("other content");
+    s.sessions[h.session] = row;
+  });
+  changes("applied report position", base, [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->applied_hashes.emplace(row->applied_hashes.rbegin()->first + 1, sha256("next"));
+    s.sessions[h.session] = row;
+  });
+  changes("idempotent outcome code", base,
+          [](CoreState &s) { s.idempotency.begin()->second.outcome.code += "-DIFFERENT"; });
+  changes("idempotent outcome command", base, [](CoreState &s) {
+    s.idempotency.begin()->second.outcome.command = make_id<CommandId>(0xC2, 1);
+  });
+  // The last entry re-keyed under another (greater) client: same key string, outcome and
+  // table position, so only the key's client component differs.
+  changes("idempotency key client", base, [](CoreState &s) {
+    auto node = s.idempotency.extract(std::prev(s.idempotency.end()));
+    node.key().client = make_id<ClientId>(0x22, 99);
+    BOOST_REQUIRE(s.idempotency.empty() || s.idempotency.rbegin()->first < node.key());
+    s.idempotency.insert(std::move(node));
+  });
+  // One pending effect of each kind under a fixed id, commit and ordinal; only its body
+  // content differs between the two hashed states.
+  const auto effect_change = [&](const char *what, EffectBody body, auto edit) {
+    CoreState with = base;
+    with.outbox.push_back(Effect{999, 77, 0, body});
+    BOOST_TEST(digest(with) != reference, what);
+    changes(what, with, [&](CoreState &s) {
+      std::visit(
+          [&](auto &value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_invocable_v<decltype(edit) &, T &>)
+              edit(value);
+          },
+          s.outbox.back().body);
+    });
+  };
+  effect_change("control child",
+                ControlIntent{ControlKind::cancel, make_id<CommandId>(0xC1, 1), h.session,
+                              base.children.begin()->first, 0, 0},
+                [](ControlIntent &v) { v.child = make_id<ChildId>(0x7A, 4242); });
+  ActivationEnvelopeV1 activation;
+  activation.order.quantity = 1;
+  effect_change("activation order quantity", activation,
+                [](ActivationEnvelopeV1 &v) { v.order.quantity = 2; });
+  effect_change("activation order limit", activation,
+                [](ActivationEnvelopeV1 &v) { v.order.limit_price = 7; });
+  PlanningJobEffect job;
+  job.job.actions.push_back(h.candidate());
+  effect_change("planning job action", job,
+                [](PlanningJobEffect &v) { v.job.actions.at(0).limit.coefficient += 1; });
+  effect_change("supersede lease", SupersedeJobEffect{},
+                [](SupersedeJobEffect &v) { v.lease_generation = 5; });
+  ApiOutcomeEffect outcome;
+  outcome.outcome.http_status = 200;
+  effect_change("api outcome code", outcome, [](ApiOutcomeEffect &v) { v.outcome.code = "OTHER"; });
+  // Two fresh timers armed in opposite orders: same keys, generations and deadlines,
+  // so only their ids and arm ordinals (the firing order at an equal deadline) differ.
+  const TimerKey first{TimerKind::grant_retry, make_id<GrantId>(0xA1, 1).bytes()};
+  const TimerKey second{TimerKind::grant_retry, make_id<GrantId>(0xA1, 2).bytes()};
+  CoreState forward = base, backward = base;
+  BOOST_REQUIRE(forward.timers.arm(first, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(forward.timers.arm(second, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(backward.timers.arm(second, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(backward.timers.arm(first, h.now + 7, 0x7A, 1024));
+  BOOST_TEST(digest(forward) != digest(backward), "timer arm order");
 }
 
 // T10c item 5 (demo-mirrored replay): the Release demo's per-wave sequence on the
