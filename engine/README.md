@@ -161,7 +161,7 @@ lines whenever they change.
 | File | Content |
 |---|---|
 | `events.jsonl` | engine export (schema below) |
-| `core.atjr` | core journal, ATJR v4 kind 4 (`atlas-core-journal/1`; state digest layout tag 2), byte-identical to `MemoryJournal` |
+| `core.atjr` | core journal, ATJR v5 kind 4 (`atlas-core-journal/1`; state digest layout tag 3; v3/v4 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
 | `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books |
 | `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |

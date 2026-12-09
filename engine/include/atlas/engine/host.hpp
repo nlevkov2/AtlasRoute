@@ -17,7 +17,7 @@
 //     * planning: PlannerWorker on its own thread with bounded job/result lanes;
 //     * timers: core due timers, receiver timers (inside MarketFeed::turn) and the plant's
 //       lifecycle (UTC) clock;
-//     * observability: JSONL export, receiver journal (ATJR v2), core journal (ATJR v3
+//     * observability: JSONL export, receiver journal (ATJR v2), core journal (ATJR v5
 //       kind 4), and final projections written to the run directory.
 //
 // Readiness (fail closed)
