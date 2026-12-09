@@ -51,6 +51,14 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
     twap-nes / vwap-nes : BUY 27 NES over 4 bins -> releases [6,7,7,7] / [2,6,10,9].
     deep-depth2  : BUY 2 LAB:CL:M01 -> one bundle at 70.00 via depth-2 recipe 7 o 47.
     deep-depth1  : paired control at matcher depth 1 -> only the direct 70.40 x1 fills.
+    fence-uncovered: BUY 1 M03 fills privately while the CL native channels are silent
+                   (bundle FEED faults) -> wave.blocked FENCE_NOT_COVERED, holds kept, parent
+                   never terminal, core stop times out to FAILED (never a false seal).
+
+Every scenario additionally verifies the run's ATJR v5 core journal with the independent
+reader `journal_check.py` (record integrity, input/decision pairing, record count, and
+agreement of every exported core.decision with the journal). That is not a reducer
+replay: no built binary exposes `replay_journal` for a run directory (see journal_check).
 
 Exit status: 0 when every check passed, 1 otherwise.
 """
@@ -71,6 +79,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import expectations as X  # noqa: E402  (hand-computed economics beside this script)
+import journal_check as J  # noqa: E402  (independent ATJR v5 reader beside this script)
 
 PUBLISHER = ROOT / 'scenarios/catalog-contract-v2/publisher'
 BUNDLES = HERE / 'bundles'
@@ -255,6 +264,17 @@ def scenarios():
             bundle='deep-depth1', before=[],
             after=[await_(offer_visible(X.CL_M01, '70.40', 1)),
                    'submit deep-1 BUY LAB:CL:M01 2 immediate 4', 'wait-terminal deep-1 30']),
+        # Fail-closed wave reconciliation. The CL native channels go silent 1 ms after the
+        # marker M01 offer is published, so submitting only once the engine's own
+        # receiver shows the marker guarantees the fill's public depletion is lost. The
+        # core wave lifetime is 5 s (RuntimePolicyV1::wave_lifetime_ns); 'sleep 9' covers
+        # it. The parent can never become terminal, so the stop drain cannot complete:
+        # the core must time out to FAILED instead of claiming a sealed run.
+        'fence-uncovered': dict(
+            bundle='fence-uncovered', before=[], drain=3, core_lifecycle='FAILED',
+            after=[await_(m03_offer), await_(offer_visible(X.CL_M01, '80', 1)),
+                   'submit fence-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 9',
+                   'wait-terminal fence-1 1']),
     }
 
 
@@ -456,6 +476,75 @@ def refusal_checks(projection, events, results, checks):
     wallet_checks(projection, X.account([]), checks)
 
 
+# Gateway report frame types (LAB v1 wire, exported as gateway.event event 2 `type`).
+PUBLICATION_FENCE = 14
+# The bundle's CL native incremental channel (make_bundles.CL_INCREMENTAL), owner 101.
+CL_NATIVE = 101
+# RuntimePolicyV1::wave_lifetime_ns default used by the engine host.
+WAVE_LIFETIME_NS = 5_000_000_000
+
+
+def fence_checks(projection, events, results, checks):
+    """Fail-closed reconciliation of a wave whose PublicationFence is never covered.
+
+    Expected (independently of engine output): the child fills privately and its venue
+    fence arrives, but no later public cut on the CL native channel is ever committed, so
+    after one wave lifetime the core emits exactly one `wave.blocked` FENCE_NOT_COVERED
+    for the parent, never reconciles the wave or terminates the parent, keeps the source
+    holds published to the ticker plant, and sends no further order.
+    """
+    parent = parents_by_instruction(projection).get('fence-1', {})
+    pid = parent.get('parent')
+    mine = [e for e in events if e['kind'] == 'core.event' and e.get('parent') == pid]
+    blocked = [e for e in mine if e['event'] == 'wave.blocked']
+    checks.append((f"fence-1: exactly one wave.blocked FENCE_NOT_COVERED "
+                   f"(got {[e['detail'] for e in blocked]})",
+                   pid is not None and [e['detail'] for e in blocked] == ['FENCE_NOT_COVERED']))
+    names = [e['event'] for e in mine]
+    checks.append((f'fence-1: no wave.reconciled, parent.terminal or wave.late_execution '
+                   f'({names})',
+                   not {'wave.reconciled', 'parent.terminal',
+                        'wave.late_execution'} & set(names)))
+    checks.append((f"fence-1: parent not terminal in the final projection "
+                   f"(lifecycle {parent.get('lifecycle')})",
+                   pid is not None and parent.get('lifecycle') != 'TERMINAL'))
+    checks.append(('fence-1: wait-terminal did not see a terminal parent',
+                   results.get('wait-terminal fence-1 1', {}).get('ok') is False))
+    authorized = [e['t_ns'] for e in mine if e['event'] == 'wave.authorized']
+    resolved = [e['t_ns'] for e in mine if e['event'] == 'wave.private_resolved']
+    # Blocking is the lifetime backstop: no earlier than one lifetime after authorization
+    # (same engine LOCAL_MONOTONIC clock), and only after the private resolution.
+    checks.append((f'fence-1: blocked only after private resolution and >= one wave '
+                   f'lifetime ({WAVE_LIFETIME_NS} ns) after authorization',
+                   len(authorized) == 1 and len(resolved) == 1 and len(blocked) == 1
+                   and blocked[0]['t_ns'] >= resolved[0]
+                   and blocked[0]['t_ns'] - authorized[0] >= WAVE_LIFETIME_NS))
+    # The venue's fence did arrive (so the reason is NOT_COVERED, not MISSING): a type-14
+    # report frame on endpoint 1 after the child's authorization.
+    frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
+              and e['type'] == PUBLICATION_FENCE and e['endpoint'] == 1
+              and authorized and e['t_ns'] >= authorized[0]]
+    checks.append((f'fence-1: PublicationFence frame received on endpoint 1 ({len(frames)})',
+                   bool(frames)))
+    # The receiver committed nothing more on the CL native channel once fence-1 existed.
+    submitted = [e['t_ns'] for e in events
+                 if e['kind'] == 'command.submit' and e['instruction'] == 'fence-1']
+    later = [e for e in events if e['kind'] == 'market.commit' and e['channel'] == CL_NATIVE
+             and e['commits'] and submitted and e['t_ns'] >= submitted[0]]
+    checks.append((f'fence-1: no receiver commit on native channel {CL_NATIVE} after the '
+                   f'submit ({len(later)} found)', bool(submitted) and not later))
+    # Source holds stay published: after the first nonzero hold overlay, none drops to 0.
+    holds = [e['holds'] for e in events if e['kind'] == 'ticker.holds']
+    first = next((i for i, h in enumerate(holds) if h), None)
+    checks.append((f'fence-1: ticker source holds kept to the end ({holds})',
+                   first is not None and all(h >= 1 for h in holds[first:])))
+    checks.append((f"fence-1: exactly one child order ({len(projection['orders'])})",
+                   len(projection['orders']) == 1))
+    failed = [e for e in events if e['kind'] == 'core.event' and e['event'] == 'run.failed']
+    checks.append((f"core stop timed out its drain (run.failed {[e['detail'] for e in failed]})",
+                   [e['detail'] for e in failed] == ['SHUTDOWN_DRAIN_TIMEOUT']))
+
+
 def simulator_checks(name, run_dir, checks):
     """Compare the simulator's own run result (read after the run) with expectations."""
     path = run_dir / 'marketlab.result.json'
@@ -567,7 +656,7 @@ def main():
             results[step] = send(step, timeout=120)
         status = send('status')['status']
         (run_dir / 'status.json').write_text(json.dumps(status, indent=2))
-        summary = send('stop 10', timeout=120)['summary']
+        summary = send(f"stop {spec.get('drain', 10)}", timeout=120)['summary']
     finally:
         proc.stdin.close()
         try:
@@ -619,8 +708,16 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
                        not projection['orders']))
         checks.append(('ES parent ended terminal after cancel',
                        results['wait-terminal eq-1 20']['ok']))
+    if name == 'fence-uncovered':
+        fence_checks(projection, events, results, checks)
     simulator_checks(name, run_dir, checks)
-    checks.append(('engine stop sealed the core', summary.get('core_lifecycle') == 'SEALED'))
+    lifecycle = spec.get('core_lifecycle', 'SEALED')
+    checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
+                   summary.get('core_lifecycle') == lifecycle))
+    # Core journal (ATJR v5) integrity and agreement with the export. Not a replay; the
+    # reason is recorded beside the checks (journal_check.replay_entry_point).
+    journal, journal_facts = J.check_run(run_dir)
+    checks.extend(journal)
     # What the engine itself could see: receiver book rows, the plant's copies/gates and
     # any receiver-gap quarantine, recorded either way for diagnosis.
     diagnostics = {
@@ -634,7 +731,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     report = {'scenario': name, 'bundle': str(bundle_dir), 'planner': planner,
               'checks': [{'check': c, 'ok': bool(ok)} for c, ok in checks],
               'passed': all(ok for _, ok in checks), 'summary': summary,
-              'diagnostics': diagnostics}
+              'journal': journal_facts, 'diagnostics': diagnostics}
     (run_dir / 'checks.json').write_text(json.dumps(report, indent=2))
     for check, ok in checks:
         print(('PASS ' if ok else 'FAIL ') + check)

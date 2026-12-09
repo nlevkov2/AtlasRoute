@@ -85,6 +85,28 @@ def state(instrument, value, at_ns):
             'time_ns': str(OFFSET_NS + at_ns)}
 
 
+def feed_loss(channel, feed, at_ns):
+    """Total loss on both A/B paths of one native public channel from OFFSET_NS + at_ns.
+
+    A shared atlas-scenario/1 FEED fault (contracts/scenario-v1.schema.json): the live
+    simulator draws every later packet of that channel as dropped (`ABFeed::send_on`,
+    loss_bp 10000), so nothing published after the fault reaches any receiver. Modeled
+    drops are not publication failures; the simulator still seals its run.
+    """
+    return {'type': 'FAULT', 'fault': 'FEED', 'channel': str(channel), 'feed': feed,
+            'path': 'BOTH', 'loss_bp': '10000', 'delay_ns': '0', 'jitter_ns': '0',
+            'time_ns': str(OFFSET_NS + at_ns)}
+
+
+# Native segment-1 channels of the publisher configuration: CL incrementals on 101, its
+# snapshot loop on 301 (the definition loop 201 keeps running).
+CL_INCREMENTAL, CL_SNAPSHOT = 101, 301
+# fence-uncovered: the marker offer is published 1 s after the M03 offer; both native
+# channels then go silent 1 ms later, before any engine order can reach the matcher (the
+# engine only submits after its own receiver shows the marker).
+MARKER_NS, SILENCE_NS = 1_000_000_000, 1_001_000_000
+
+
 # The segment-2 books of the denomination demo (also the deep demo's equity rows):
 # ES 7000.25 x2 / 7000.50 x3, MES 7000.25 x5, NES 7000.50 x20.
 EQUITY_BOOKS = [place('es1', ES, 'SELL', '7000.25', 2), place('es2', ES, 'SELL', '7000.50', 3),
@@ -139,6 +161,17 @@ BUNDLES = {
         'Engine demo TWAP/static-VWAP E=27 on LAB:NES:DEC26 (segment 2): SELL 60 @ '
         '7000.50 from t=1.5 s, enough for a 27-lot TWAP and a 27-lot VWAP parent.',
         [place('nes-ask', NES, 'SELL', '7000.50', 60)]),
+    'fence-uncovered': scenario(
+        'Engine demo fail-closed wave reconciliation: M03 SELL 5 @ 70.00 from t=1.5 s and '
+        'a marker M01 SELL 1 @ 80.00 at t=2.5 s; from t=2.501 s every packet of the CL '
+        'native incremental (101) and snapshot (301) channels is lost on both paths. An '
+        'immediate BUY 1 M03 submitted after the marker is visible fills privately, but '
+        'the public depletion its PublicationFence names never reaches the receiver, so '
+        'the wave must become BLOCKED (FENCE_NOT_COVERED) with its holds kept.',
+        [place('m03-ask', M03, 'SELL', '70', 5),
+         place('marker', M01, 'SELL', '80', 1, MARKER_NS),
+         feed_loss(CL_INCREMENTAL, 'INCREMENTAL', SILENCE_NS),
+         feed_loss(CL_SNAPSHOT, 'SNAPSHOT', SILENCE_NS)]),
     'deep-depth2': shifted(DEEP / 'depth2.scenario.json'),
     'deep-depth1': shifted(DEEP / 'depth1.scenario.json'),
 }

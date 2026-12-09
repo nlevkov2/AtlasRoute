@@ -17,6 +17,10 @@ Inputs and assumptions
       had uncommitted changes when the run started.
     * Binary journals (`*.atjr`, `marketlab.journal`) and bound bundle copies stay in the
       run directory only; evidence keeps text artifacts that can be reviewed in a diff.
+      Each summary row carries the core journal's SHA-256, size, final decision digest
+      and the independent journal verifier's facts (`journal_check.py`, which checks
+      integrity and journal/export agreement; it is not a reducer replay, and the row's
+      `journal.replay` says why no replay ran).
     * A failing scenario is recorded as failed with its checks; nothing is retried or
       relabelled here.
 
@@ -36,9 +40,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-DEFAULT = ['first-trade', 'first-trade-t0', 'refusal', 'two-segment', 'denomination',
-           'twap-cl', 'vwap-cl',
-           'twap-nes', 'vwap-nes', 'deep-depth2', 'deep-depth1']
+DEFAULT = ['first-trade', 'first-trade-t0', 'refusal', 'equity-route', 'two-segment',
+           'denomination', 'twap-cl', 'vwap-cl', 'twap-nes', 'vwap-nes', 'deep-depth2',
+           'deep-depth1', 'fence-uncovered']
 # Text artifacts copied into evidence (relative to the run directory).
 KEEP = ['checks.json', 'replies.json', 'scenario.json', 'engine.json', 'status.json',
         'engine.stdout.jsonl',
@@ -70,7 +74,8 @@ def run_one(scenario, args):
             code = 'TIMEOUT'
     elapsed = round(time.monotonic() - began, 1)
     checks_path = run_dir / 'checks.json'
-    checks = json.loads(checks_path.read_text())['checks'] if checks_path.exists() else []
+    report = json.loads(checks_path.read_text()) if checks_path.exists() else {}
+    checks = report.get('checks', [])
     destination = (ROOT / args.evidence / scenario)
     if destination.exists():
         shutil.rmtree(destination)
@@ -83,7 +88,11 @@ def run_one(scenario, args):
     return {'scenario': scenario, 'exit': code, 'seconds': elapsed,
             'passed': code == 0 and bool(checks) and all(c['ok'] for c in checks),
             'failed_checks': [c['check'] for c in checks if not c['ok']],
-            'check_count': len(checks), 'run_dir': str(run_dir.relative_to(ROOT))
+            'check_count': len(checks),
+            # Core journal identity and verifier facts (journal_check.py); the binary
+            # journal itself stays in the run directory.
+            'journal': report.get('journal'),
+            'run_dir': str(run_dir.relative_to(ROOT))
             if run_dir.is_relative_to(ROOT) else str(run_dir),
             'command': ' '.join(['python3.12', 'scenarios/engine-demo/run_demo.py'] +
                                 command[3:])}
