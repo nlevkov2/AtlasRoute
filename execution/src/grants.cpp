@@ -33,7 +33,7 @@ void release_grants(CoreTransaction &txn, const SchedulerPort &scheduler) {
   std::vector<ParentId> eligible;
   for (const auto &[id, row] : state.parents)
     if (row->lifecycle == c::ParentLifecycle::active && !row->live_grant && !row->open_wave &&
-        !row->deadline_passed && !row->deficit &&
+        !row->deadline_passed && !row->deficit && !row->awaiting_fresh_view &&
         row->correction_state == c::CorrectionState::none && txn.now() < row->deadline_ns &&
         txn.now() >= row->start_ns)
       eligible.push_back(id);

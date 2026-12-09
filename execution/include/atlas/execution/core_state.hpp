@@ -68,6 +68,10 @@ struct ParentRow {
   std::uint64_t fence_generation{};
   std::uint32_t retry_attempts{};
   bool parked = false;
+  // A wave of this parent reconciled with no execution (for example an unfilled IOC):
+  // no new grant is released until a market update changes the candidate view of one of
+  // its allowed instruments, so a zero-fill wave cannot be retried against the same view.
+  bool awaiting_fresh_view = false;
   std::set<Blocker> blockers;
   std::vector<std::uint64_t> bins; // schedule bins resolved at admission
 };

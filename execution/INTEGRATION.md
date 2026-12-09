@@ -1,20 +1,19 @@
 # Core integration contracts and adapter obligations
 
-This file covers the finance, gateway and receiver seams of the core runtime and
-compares each one with the sibling implementations as they exist today:
+This file covers the finance, gateway and receiver seams of the core runtime. The
+ledger adapter (`core/src/execution/ledger_financial_port.cpp`), the gateway client and
+adapter (`execution/order_gateway/`), the ticker plant (`implied/`) and the receiver
+(`market_data/`) are all merged in this tree.
 
-- ledger-risk: `worktrees/ledger-risk/core/include/atlas/execution/`
-- gateway: `worktrees/gateway/execution/order_gateway/`
-- ticker plant: `worktrees/ticker/implied/`
-
-None of those trees is compiled, linked or copied into this module. Every test labelled
-`isolated` runs against `FakeFinance` and `RecordingGateway`, which are test doubles, not
-adapters.
-
-The one exception is the gateway seam. The gateway worktree's
-`order-gateway-core-integration` suite compiles this runtime from a core-oms checkout and
-drives it through the real gateway Client and adapter (§2.7, §2.8). Finance in that suite
-is still `FakeFinance`. No integrated finance or receiver behaviour is claimed.
+* Every core suite labelled `isolated` still runs against `FakeFinance` and
+  `RecordingGateway`, which are test doubles, not adapters.
+* `order-gateway-core-integration` drives this runtime through the real gateway Client
+  and adapter over loopback to a scripted peer, with `FakeFinance` (§2.7, §2.8).
+* The engine host (`engine/`, `atlas-engine`) composes this runtime with the REAL
+  `LedgerFinancialPort`, the real gateway Client, the embedded receiver, the receiver
+  bridge and the ticker plant (§4, §5). Its live evidence is produced by
+  `scenarios/engine-demo/run_demo.py` against `atlas-marketlab`; the suites here prove
+  only the reducer rules.
 
 ## 1. Financial seam
 
@@ -36,10 +35,10 @@ During this review the ledger workstream changed course:
   `LedgerFinanceState` that derives from **this** header and already consumes the
   corrections in §1.2.
 
-That tree was still changing while it was inspected. It is not built, linked or
-tested here, so integrated finance behaviour remains **unverified**. The core-owned
-contract below is the version the adapter must compile against. The remaining rows of
-§1.3 are what it must still satisfy.
+That adapter is now merged (`atlas_ledger_financial_port`, tested by
+`ledger-financial-port`) and composed with `CoreRuntime` by the engine host. The table
+in §1.3 records the obligations as first inspected; the "Ledger at first inspection"
+column is historical and the merged adapter wraps those differences.
 
 ### 1.2 Core-owned corrections made in this review
 
@@ -59,7 +58,7 @@ contract below is the version the adapter must compile against. The remaining ro
 
 These obligations fall on the finance adapter or ledger after the collision is removed:
 
-| Core seam | Ledger today | Obligation |
+| Core seam | Ledger at first inspection | Obligation |
 |---|---|---|
 | `prepare(base, key, expected, ops, ctx)`: virtual, ops as a span | Static, ops as a vector | Wrap it. Unwrap the core handle to the ledger handle and re-wrap `next`. |
 | `FinancialTxnKey.input` is a 16-byte `CommandId`; `kind` is an enum | `input_id` is `u64`; `operation` is a string | Widen the ledger key, or bind the full id into `semantic_digest`. Never truncate the id silently. |
@@ -81,8 +80,8 @@ These obligations fall on the finance adapter or ledger after the collision is r
 The core keeps the per-activation permits that core-oms §9.2 selects. The gateway
 client implements a cell-wide `DispatchGate` (view revision plus claim bit, with
 parent slots carrying `parent_version` / `reservation` / `dispatch_fence_generation`).
-The two compose safely only as follows. The adapter is the reactor-side owner and does
-not exist yet.
+The two compose safely only as follows. The adapter (`core_port` and
+`integration/core_gateway_port.hpp`) is the reactor-side owner.
 
 ### 2.1 Start claim: both CASes must succeed
 
@@ -233,10 +232,12 @@ Transport outcome mapping (§2.4):
 - `transport_outcome` maps to `TransportObserved{outcome_revision, provisional = !final}`.
 - `unsent` maps to a final `REJECTED_BEFORE_SEND`.
 
-The boundary is exercised end to end by `order-gateway-core-integration` in the gateway
-worktree. It runs this runtime and these reducers with the real Client, the real adapter
-and `integration/core_gateway_port.hpp`, over loopback to a scripted peer, with
-`FakeFinance` as the finance port.
+The boundary is exercised end to end by `order-gateway-core-integration`. It runs this
+runtime and these reducers with the real Client, the real adapter and
+`integration/core_gateway_port.hpp`, over loopback to a scripted peer, with
+`FakeFinance` as the finance port. The engine host performs the same wiring with the
+real ledger adapter and calls `ack_applied` after every commit; the adapter clock and the
+core's admission clock are the same steady clock, as `not_after_ns` requires.
 
 ### 2.9 Descriptor limits
 
@@ -254,24 +255,44 @@ isolation. It translates a committed `market_data::OwnerRuntime` output into a c
 - withdrawals invalidate named instruments, or the whole channel scope;
 - receiver-local `core_sequence` is ignored.
 
+Candidate views come from the ticker plant: the engine host projects every live parent
+through `implied::project_for_parent` and publishes the result as separate `MarketUpdate`
+inputs (withdrawals first, then installations; see §5 F2).
+
 Still missing:
 
-- **Candidate views.** These come from valuation, e.g. the ticker plant's `implied/`.
-  The receiver does not produce `CandidateView`s, so the bridge carries none.
 - **Unified CoreSeq.** The `PublicationSequencer` receiver API change (core-oms §3.2)
   belongs to the receiver owner.
 - **Cross-vector ordering.** An ordered publication list across `ReducerOutput`'s
   vectors is also a receiver change. Without it, one receiver output is applied as one
   core input, with invalidation winning inside it.
-- **Embedding.** Running `OwnerRuntime` on the core thread needs a host (§4).
+- **Embedding.** Done by the engine host (`engine/src/market_feed.cpp`).
 
 ## 4. Absent runtime components (not complete)
 
 | Component | State |
 |---|---|
-| Runnable engine host / `atlas-engine` executable (core thread, SPSC lanes, reactor wiring, timer polling, journal writer thread) | **Absent.** `CoreRuntime` is driven only by tests. |
+| Runnable engine host / `atlas-engine` executable (core thread, SPSC lanes, reactor wiring, timer polling, journal writer thread) | **Implemented** in `engine/` (engine/runtime-host). |
 | Account-recovery reducer | **Absent.** The core emits `account_recovery` control intents and fences the account. Nothing consumes a `RecoveryCandidate`, and `FinancialPort::recover` is never called. The ledger has no `recover` either. |
 | Journal registration | **Absent.** atlas-core-journal/1 (ATJR v3, kind 4, tags 14/15/16, schemas 10/11) is proposed, not registered. `TransportObserved` and `ChildRow` gained fields, so any journal written before this review is not compatible. |
-| Production finance adapter | **In progress in the ledger worktree** (`LedgerFinancialPort`). Not built or verified here. Its `recover()` is documented as fail-closed. |
-| Production gateway adapter | **Implemented in the gateway worktree** (`core_port` + `integration/core_gateway_port.hpp`). It is exercised against this runtime by the gateway's `order-gateway-core-integration` suite, with FakeFinance as the finance port. The engine host that wires it to a real ledger adapter is still absent. |
-| Candidate producer, HTTP/SSE API adapter, adaptive VWAP | **Absent.** These belong to other workstreams. |
+| Production finance adapter | **Merged** (`LedgerFinancialPort`), composed by the engine host. Its `recover()` is fail-closed. |
+| Production gateway adapter | **Merged** (`core_port` + `integration/core_gateway_port.hpp`), composed by the engine host with the real ledger adapter. |
+| Candidate producer | **Ticker plant**, composed by the engine host (`engine/src/candidates.cpp`). |
+| HTTP/SSE API adapter, adaptive VWAP | **Absent.** These belong to other workstreams. |
+
+## 5. Core changes made for the engine host (engine/runtime-host)
+
+Each change is minimal and covered by a core-harness case with an independently stated
+expectation.
+
+| Id | Change | Test |
+|---|---|---|
+| F1 | `RuntimePolicyV1.public_channels`: a wave's publication fence requires only the watermarks on subscribed public channels. The simulator's fence names both the LAB source channel and the native channel (independent epochs) while the receiver publishes native cuts only, so a filled wave previously stayed `PRIVATE_RESOLVED_PUBLIC_PENDING` forever (parent never FILLED, locks held, no next wave, drain timeout). A fence naming none of the subscribed channels never reconciles (fail closed). Empty keeps the strict rule (every watermark). The host sets the receiver's selected native owners. | `core-oms-transitions`: `fence_requires_only_subscribed_channels`, `fence_without_subscribed_channel_stays_pending`, `fence_without_policy_requires_every_watermark` |
+| F2 | `apply_market_update` applies `invalidated` before `candidates`, so one update that withdraws and re-installs a target keeps the fresh view. Candidates are still keyed by target only: the host publishes exactly one DIRECT row per target (one parent per target) and sends withdrawals as a separate input. Keying by (target, side, candidate identity) remains open (needed for deeper implied rows next to direct ones). | `core-oms-transitions`: `combined_update_keeps_fresh_candidate` |
+| F3 | `delta.account_fence` is honored on the quarantine path of `apply_group`, in `apply_correction`, on the `ApplyTransport` latch and on the terminal `ApplyNativeState` release (it was honored only on the ordinary group path). The adapter-side split of quarantine kinds belongs to the ledger workstream. | `core-dispatch-fences`: `finance_account_fence_honored_on_transport_and_native_state` (new `FakeFinance::account_fence_next` knob) |
+| F6 | The acceptance gate refuses a selected view whose `delivered_progress` basis differs from the parent's exposure basis (`PROGRESS_BASIS_MISMATCH`) before summing progress. | `core-oms-transitions`: `progress_basis_mismatch_refused` |
+| F7 | A wave that reconciles with no execution (an unfilled IOC) sets `ParentRow.awaiting_fresh_view`; `release_grants` issues no new grant until a market update changes a present candidate of one of the parent's allowed instruments. A cut-only update does not release it. | `core-oms-transitions`: `zero_fill_wave_waits_for_fresh_view` |
+
+F5 (capacity as the maximum over current views) is addressed host-side: every ticker
+row that disappears or changes is published as an invalidation before any fresh row.
+

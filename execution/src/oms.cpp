@@ -695,6 +695,9 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   if (delta.quarantined) {
     for (const auto &status : delta.corrections)
       correction_fence(txn, status.parent);
+    // Finance decides whether a quarantine also fences the account; honor it here too.
+    if (delta.account_fence)
+      fence_account(txn, "FINANCE_ACCOUNT_FENCE");
     txn.event("execution.quarantined", existing->parent, id);
     return;
   }
@@ -750,6 +753,8 @@ void apply_correction(CoreTransaction &txn, const SessionKey &key,
     correction_fence(txn, status.parent);
   for (const auto &deficit : delta.deficits)
     fence_account(txn, deficit);
+  if (delta.account_fence)
+    fence_account(txn, "FINANCE_ACCOUNT_FENCE");
   txn.event("execution.correction", existing->parent, id);
   refresh_child(txn, id);
   refresh_parent(txn, existing->parent);
@@ -1077,8 +1082,9 @@ void apply_transport(CoreTransaction &txn, const TransportObserved &observed) {
   // Final possibly-sent facts latch finance's send uncertainty in the same commit, so
   // finance can refuse a later never-sent withdrawal independently of the core.
   if (!observed.provisional && kind != K::rejected_before_send && kind != K::zero_bytes_sent &&
-      child.lifecycle != c::ChildLifecycle::terminal)
-    txn.finance({ApplyTransport{id, observed.attempt.id, kind}});
+      child.lifecycle != c::ChildLifecycle::terminal &&
+      txn.finance({ApplyTransport{id, observed.attempt.id, kind}}).account_fence)
+    fence_account(txn, "FINANCE_ACCOUNT_FENCE");
   switch (kind) {
   case K::rejected_before_send:
   case K::zero_bytes_sent:
@@ -1288,13 +1294,15 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   auto &state = txn.next();
   ++state.market_generation;
   std::set<InstrumentId> changed;
-  for (const auto &candidate : update.candidates) {
-    state.candidates[candidate.target] = std::make_shared<const c::CandidateView>(candidate);
-    changed.insert(candidate.target);
-  }
+  // Withdrawals first: a combined update replaces stale views with the fresh candidates
+  // it carries instead of deleting them.
   for (const auto &instrument : update.invalidated) {
     state.candidates.erase(instrument);
     changed.insert(instrument);
+  }
+  for (const auto &candidate : update.candidates) {
+    state.candidates[candidate.target] = std::make_shared<const c::CandidateView>(candidate);
+    changed.insert(candidate.target);
   }
   for (const auto &cut : update.committed_cuts) {
     auto key = std::pair{cut.channel.value(), cut.epoch.value()};
@@ -1312,6 +1320,17 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
           stale.push_back(id);
   for (const auto &id : stale)
     supersede_job(txn, id, "SOURCE_INVALIDATED");
+  // A changed, present view of an allowed instrument releases a zero-fill hold.
+  std::vector<ParentId> refreshed;
+  for (const auto &[id, parent] : state.parents)
+    if (parent->awaiting_fresh_view)
+      for (const auto &instrument : parent->spec.allowed_instruments)
+        if (changed.contains(instrument) && state.candidates.contains(instrument)) {
+          refreshed.push_back(id);
+          break;
+        }
+  for (const auto &id : refreshed)
+    txn.parent(id).awaiting_fresh_view = false;
   // Material improvement wakes parked AVAILABLE grants (debounced to this input).
   std::vector<ParentId> wake;
   for (const auto &[id, parent] : state.parents)
@@ -1365,7 +1384,9 @@ void refresh_child(CoreTransaction &txn, const ChildId &id) {
       return;
     }
     if (!child.financial_released) {
-      txn.finance({ApplyNativeState{id, child.historical, 0, true, true, child.wallet}});
+      if (txn.finance({ApplyNativeState{id, child.historical, 0, true, true, child.wallet}})
+              .account_fence)
+        fence_account(txn, "FINANCE_ACCOUNT_FENCE");
       child.financial_released = true;
     }
     child.lifecycle = c::ChildLifecycle::terminal;
@@ -1420,12 +1441,21 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
   auto &wave = txn.wave(id);
   bool covered = !wave.any_execution;
   if (!covered && !wave.required_fence.empty()) {
+    // Only watermarks on subscribed public channels are required (all of them when the
+    // policy names no channel); a fence with no relevant watermark stays pending.
+    const auto &subscribed = txn.policy().public_channels;
+    bool relevant = false;
     covered = true;
     for (const auto &required : wave.required_fence) {
+      if (!subscribed.empty() &&
+          std::find(subscribed.begin(), subscribed.end(), required.channel) == subscribed.end())
+        continue;
+      relevant = true;
       auto cut = txn.next().public_cuts.find({required.channel.value(), required.epoch.value()});
       if (cut == txn.next().public_cuts.end() || !c::covers(cut->second, required))
         covered = false;
     }
+    covered = covered && relevant;
   }
   if (!covered) {
     if (wave.state == c::WaveReconciliation::open)
@@ -1445,7 +1475,9 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
   if (parent.open_wave == id)
     parent.open_wave.reset();
   ++parent.decision_version;
-  txn.event("wave.reconciled", wave.parent, std::nullopt, "");
+  if (!wave.any_execution)
+    parent.awaiting_fresh_view = true;
+  txn.event("wave.reconciled", wave.parent, std::nullopt, wave.any_execution ? "" : "NO_EXECUTION");
 }
 
 // Every §4.2 terminal guard: no live/UNKNOWN child, no unprocessed group, no

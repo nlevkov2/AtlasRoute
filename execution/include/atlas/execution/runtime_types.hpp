@@ -74,6 +74,13 @@ struct RuntimePolicyV1 {
   ContentHash config_hash, catalog_hash, profile_hash;
   std::uint64_t id_prefix{};
   std::vector<InstrumentRoute> routes;
+  // Public market channels this engine actually receives (core-oms spec: a publication
+  // fence is covered by the RELEVANT channels' cuts). A wave's fence watermarks on other
+  // channels (for example the LAB source channel the simulator also names next to the
+  // native channel) are not waited for. A fence naming none of these channels never
+  // reconciles (fail closed). Empty keeps the strict legacy rule: every watermark of the
+  // fence must be covered.
+  std::vector<ChannelId> public_channels;
   // Table bounds (spec §13 additional retained bounds).
   std::uint32_t lifetime_parents = 10000, live_parents = 64, active_children = 256,
                 wave_children = 12, unresolved_waves = 64, live_grants = 64;

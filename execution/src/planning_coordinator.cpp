@@ -415,6 +415,10 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
       return "RESOURCE_ARITHMETIC";
     if (snap.actionability == c::Actionability::analytical_only)
       return "ANALYTICAL_ONLY";
+    // Progress is summed in the parent's exposure basis; a view priced in another basis
+    // cannot contribute (no implicit conversion between bases).
+    if (snap.delivered_progress.unit != parent->spec.exposure_basis)
+      return "PROGRESS_BASIS_MISMATCH";
     if (std::find(parent->spec.allowed_instruments.begin(), parent->spec.allowed_instruments.end(),
                   snap.target) == parent->spec.allowed_instruments.end())
       return "INSTRUMENT_NOT_ALLOWED";
