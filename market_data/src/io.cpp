@@ -42,6 +42,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -110,6 +111,29 @@ static_assert(std::is_trivially_copyable_v<ControlDescriptor>,
 
 } // namespace
 
+// Fold one dropped observation into the latch; see the header for the scope rule.
+void merge_ingress_loss(IngressLatch &latch, std::optional<ChannelId> channel,
+                        std::optional<ChannelEpoch> epoch, std::string reason,
+                        std::optional<std::uint32_t> header, std::uint64_t receive_ordinal,
+                        std::int64_t observed_at_ns) {
+  latch.observed_at_ns = observed_at_ns;
+  if (!channel || !epoch)
+    // An unknown stream or epoch cannot name a single owner group.
+    latch.all_selected = true;
+  else if (latch.channel && (*latch.channel != *channel || latch.epoch != epoch))
+    // Two different streams, or two epochs of one stream, have now lost observations,
+    // so the scope is no longer a single stream and the conservative outcome is to
+    // fence all selected groups.
+    latch.all_selected = true;
+  latch.channel = channel;
+  latch.epoch = channel ? epoch : std::nullopt;
+  ++latch.lost_observations;
+  latch.receive_ordinal = receive_ordinal;
+  if (header && (!latch.highest_header_observed || *header > *latch.highest_header_observed))
+    latch.highest_header_observed = header;
+  latch.reason = std::move(reason);
+}
+
 // Return the stable spelling used in journals, evidence and tests.
 const char *io_error_name(IoError error) noexcept {
   switch (error) {
@@ -167,17 +191,22 @@ struct NativeReceiverIo::State {
   // Set when the deadline closed the connection, so the aborted operation reports the
   // deadline rather than an ordinary cancellation.
   bool recovery_deadline_hit = false;
-  // The request bytes stay owned here until the asynchronous write completes.
-  std::vector<std::uint8_t> recovery_request_frame;
-  std::array<std::uint8_t, 8192> recovery_chunk{};
+  // Per-connection I/O buffers. Asio requires a buffer to stay valid until its
+  // operation's handler runs, and closing a socket only queues an aborted completion:
+  // it does not run it. A new attempt can therefore start while the previous
+  // connection's write or read is still pending. Each connection gets its own request
+  // and read buffers, and every handler holds a shared reference to the buffer its
+  // operation uses, so replacing them for a new attempt never frees or shares storage
+  // an older operation may still reference.
+  using RecoveryChunk = std::array<std::uint8_t, 8192>;
+  std::shared_ptr<const std::vector<std::uint8_t>> recovery_request_frame;
+  std::shared_ptr<RecoveryChunk> recovery_chunk;
   std::uint64_t incarnation = 0;
   std::vector<std::uint8_t> recovery_buffer;
   std::uint64_t recovery_stream_offset = 0;
   std::array<std::uint8_t, 16> recovery_attempt{}, recovery_request{};
   std::uint32_t recovery_channel = 0;
   std::uint64_t recovery_epoch = 0;
-  // The exact partial frame retained at close, so a truncated tail stays evidence.
-  std::vector<std::uint8_t> recovery_partial;
   // The current connection's endpoints, copied into every recovery descriptor.
   std::uint16_t recovery_local_port = 0, recovery_peer_port = 0;
   std::array<std::uint8_t, 4> recovery_local_ipv4{};
@@ -213,9 +242,11 @@ struct NativeReceiverIo::State {
   // Advance the monotone ingress-loss latch atomically with its counters.
   //
   // The latch is the core's authority: it sees the loss even when no fault descriptor
-  // could be enqueued. An unknown scope fences every selected native group.
-  void latch_loss(std::optional<ChannelId> channel, std::string reason,
-                  std::optional<std::uint32_t> header) {
+  // could be enqueued. An unknown scope fences every selected native group. `epoch` is
+  // the losing socket's own epoch, the same value its datagrams carry, so the core
+  // attributes the loss to exactly the domain the lost packet belonged to.
+  void latch_loss(std::optional<ChannelId> channel, std::optional<ChannelEpoch> epoch,
+                  std::string reason, std::optional<std::uint32_t> header) {
     std::lock_guard<std::mutex> lock(bookkeeping);
     ++dropped;
     // Counter exhaustion requests a stop rather than wrapping a loss generation.
@@ -228,19 +259,8 @@ struct NativeReceiverIo::State {
     ++latch.generation;
     // The loss is observed now, on the reactor's own clock, so the latch carries a real
     // observation time rather than a zero one.
-    latch.observed_at_ns = monotonic_now_ns();
-    if (!channel)
-      latch.all_selected = true;
-    else if (latch.channel && *latch.channel != *channel)
-      // Two different streams have now lost observations, so the scope is no longer a
-      // single stream and the conservative outcome is to fence all selected groups.
-      latch.all_selected = true;
-    latch.channel = channel;
-    ++latch.lost_observations;
-    latch.receive_ordinal = receive_ordinal;
-    if (header && (!latch.highest_header_observed || *header > *latch.highest_header_observed))
-      latch.highest_header_observed = header;
-    latch.reason = std::move(reason);
+    merge_ingress_loss(latch, channel, epoch, std::move(reason), header, receive_ordinal,
+                       monotonic_now_ns());
     faults.push_back({IoError::ingress_full, latch.reason, channel, latch.generation});
   }
 
@@ -323,7 +343,7 @@ struct NativeReceiverIo::State {
     auto observation = next_id();
     auto raw_span = next_id();
     if (!observation || !raw_span) {
-      latch_loss(socket.channel, "receive identity counter exhausted", header);
+      latch_loss(socket.channel, socket.epoch, "receive identity counter exhausted", header);
       return;
     }
     // Copy the admitted bytes into an owned pool slot before the buffer is rearmed, so
@@ -342,7 +362,7 @@ struct NativeReceiverIo::State {
         std::this_thread::yield();
     }
     if (!slot) {
-      latch_loss(socket.channel, "ingress pool full", header);
+      latch_loss(socket.channel, socket.epoch, "ingress pool full", header);
       return;
     }
     // Transfer ownership to the core before publishing; the reactor's handle is stale
@@ -350,7 +370,7 @@ struct NativeReceiverIo::State {
     auto transferred = ingress_pool.transfer(*slot, kCoreOwner);
     if (!transferred) {
       ingress_pool.release(*slot);
-      latch_loss(socket.channel, "ingress ownership transfer refused", header);
+      latch_loss(socket.channel, socket.epoch, "ingress ownership transfer refused", header);
       return;
     }
 
@@ -403,7 +423,7 @@ struct NativeReceiverIo::State {
         if (outstanding_handles != 0)
           --outstanding_handles;
       }
-      latch_loss(socket.channel, "ingress market lane full", header);
+      latch_loss(socket.channel, socket.epoch, "ingress market lane full", header);
       return;
     }
     std::lock_guard<std::mutex> lock(bookkeeping);
@@ -437,9 +457,10 @@ struct NativeReceiverIo::State {
     if (recovery.is_open())
       recovery.close(error);
     recovery_buffer.clear();
-    recovery_partial.clear();
     recovery_stream_offset = 0;
-    recovery_request_frame = std::move(frame);
+    // Fresh buffers for this incarnation; the old ones live on in any pending handler.
+    recovery_request_frame = std::make_shared<const std::vector<std::uint8_t>>(std::move(frame));
+    recovery_chunk = std::make_shared<RecoveryChunk>();
     recovery_attempt = control.attempt;
     recovery_request = control.request;
     recovery_channel = control.channel;
@@ -508,10 +529,14 @@ struct NativeReceiverIo::State {
   }
 
   // Write the whole request asynchronously, then start reading replies.
+  //
+  // The handler owns a reference to the request bytes, so they outlive the write even
+  // if a newer attempt replaces `recovery_request_frame` first.
   void send_request(std::uint64_t current) {
+    auto request = recovery_request_frame;
     boost::asio::async_write(
-        recovery, boost::asio::buffer(recovery_request_frame),
-        [this, current](const boost::system::error_code &error, std::size_t written) {
+        recovery, boost::asio::buffer(*request),
+        [this, current, request](const boost::system::error_code &error, std::size_t written) {
           if (current != incarnation || shutting_down())
             return;
           if (error) {
@@ -523,16 +548,15 @@ struct NativeReceiverIo::State {
                  "ALRC request send failed: " +
                      (recovery_deadline_hit ? std::string("transport deadline") : error.message()),
                  ChannelId(recovery_channel), 0});
-            publish_transport(kTransportSendFailed,
-                              recovery_deadline_hit ? kTransportReasonDeadline
-                                                    : kTransportReasonWriteFailed,
-                              std::span<const std::uint8_t>(recovery_request_frame.data(), written),
-                              0, written, written != 0);
+            publish_transport(
+                kTransportSendFailed,
+                recovery_deadline_hit ? kTransportReasonDeadline : kTransportReasonWriteFailed,
+                std::span<const std::uint8_t>(request->data(), written), 0, written, written != 0);
             close_recovery();
             return;
           }
-          publish_transport(kTransportSendComplete, kTransportReasonNone, recovery_request_frame, 0,
-                            recovery_request_frame.size(), true);
+          publish_transport(kTransportSendComplete, kTransportReasonNone, *request, 0,
+                            request->size(), true);
           read_recovery(current);
         });
   }
@@ -543,10 +567,13 @@ struct NativeReceiverIo::State {
   // and concatenated arrival is handled identically because the buffer is append only.
   // Reading continues for as long as the connection is open; the attempt's fixed
   // transport deadline, not a quiet budget, ends an idle connection.
+  // The handler owns a reference to this connection's read buffer, so a pending read
+  // of a superseded connection can never write into the buffer a newer one reads.
   void read_recovery(std::uint64_t current) {
+    auto chunk = recovery_chunk;
     recovery.async_read_some(
-        boost::asio::buffer(recovery_chunk),
-        [this, current](const boost::system::error_code &error, std::size_t read) {
+        boost::asio::buffer(*chunk),
+        [this, current, chunk](const boost::system::error_code &error, std::size_t read) {
           if (current != incarnation || shutting_down())
             return;
           if (error) {
@@ -571,12 +598,11 @@ struct NativeReceiverIo::State {
                               recovery_buffer, recovery_stream_offset,
                               recovery_stream_offset + recovery_buffer.size(),
                               !recovery_buffer.empty());
-            recovery_partial = recovery_buffer;
             close_recovery();
             return;
           }
-          recovery_buffer.insert(recovery_buffer.end(), recovery_chunk.begin(),
-                                 recovery_chunk.begin() + static_cast<long>(read));
+          recovery_buffer.insert(recovery_buffer.end(), chunk->begin(),
+                                 chunk->begin() + static_cast<long>(read));
           while (recovery_buffer.size() >= 12) {
             // Total length lives at byte four of the unchanged ALRC v1 carrier.
             std::uint32_t total = 0;
@@ -601,9 +627,9 @@ struct NativeReceiverIo::State {
             recovery_buffer.erase(recovery_buffer.begin(),
                                   recovery_buffer.begin() + static_cast<long>(total));
           }
-          // Whatever remains is an exact partial frame: retained as evidence and never
-          // completed by synthesis.
-          recovery_partial = recovery_buffer;
+          // Whatever remains is an exact partial frame. It stays in `recovery_buffer`, is
+          // never completed by synthesis, and is published with its RX range if the
+          // connection ends (EOF, error, deadline or shutdown) before it completes.
           read_recovery(current);
         });
   }
@@ -625,7 +651,7 @@ struct NativeReceiverIo::State {
   // Old sockets are closed and their generations invalidated so a delayed callback
   // cannot affect a new domain. Draining a socket alone is never proof that old network
   // packets are gone, which is why an epoch transition also needs disjoint tuples. The
-  // ALRC connection's exact partial frame is recorded before its close.
+  // ALRC connection's exact partial frame is recorded before its close (§3.3).
   void shutdown() {
     if (shut_down.load(std::memory_order_acquire))
       return;
@@ -637,7 +663,16 @@ struct NativeReceiverIo::State {
     }
     recovery_deadline.cancel();
     if (recovery.is_open()) {
-      recovery_partial = recovery_buffer;
+      // Publish the buffered partial frame, with its exact RX range, before the close.
+      // The aborted read handler that would otherwise report it sees `shut_down` and
+      // publishes nothing, so this is the only record of those bytes. Ordering: this
+      // runs before `shut_down` is set and therefore before `request_stop` returns,
+      // and the core keeps draining the recovery lane after that, so the descriptor
+      // reaches the journal and its pool handle is released before the seal.
+      if (!recovery_buffer.empty())
+        publish_transport(kTransportClosed, kTransportReasonShutdown, recovery_buffer,
+                          recovery_stream_offset, recovery_stream_offset + recovery_buffer.size(),
+                          true);
       recovery.cancel(error);
       recovery.close(error);
     }

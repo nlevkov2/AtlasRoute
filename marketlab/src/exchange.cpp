@@ -16,7 +16,15 @@ using Json = nlohmann::json;
 
 namespace {
 constexpr SimTime kStep = 1'000'000; // 1 ms
+
+// The manifest epoch of one market-data channel.
+std::uint64_t channel_epoch(const atlas::SharedContractBundle &shared, std::uint32_t channel) {
+  for (const auto &c : shared.configuration.channels)
+    if (c.id.value() == channel)
+      return c.epoch.value();
+  throw std::invalid_argument("CHANNEL_SELECTION: native channel not in the run manifest");
 }
+} // namespace
 
 // Bind one endpoint matcher, gateway and source LAB publisher to the same catalog.
 Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uint32_t id,
@@ -24,7 +32,8 @@ Exchange::Endpoint::Endpoint(const atlas::SharedContractBundle &shared, std::uin
                              std::shared_ptr<FuturesAccount> account, const NativeOptions &native,
                              FundMarket *fund)
     : segment(gateway_config(shared, id), shared.foundation->catalog, std::move(account), native),
-      publisher(make_publisher(shared, id, segment.engine, definitions, fund)) {}
+      publisher(
+          make_publisher(shared, id, segment.engine, definitions, fund, &segment.activation)) {}
 
 // Bind the fund market and its independent cash-settling broker gateway.
 Exchange::Broker::Broker(const atlas::SharedContractBundle &shared,
@@ -54,7 +63,6 @@ void Exchange::Endpoint::deliver(const Packets &packets, SimTime now) {
   }
 }
 
-// Construct selected owners and immutable scenario settings before market opening.
 namespace {
 // Return one admitted shared artifact's exact hash, refusing an absent role.
 //
@@ -71,19 +79,9 @@ atlas::ContentHash shared_artifact_hash(const atlas::SharedContractBundle &share
       return artifact.hash;
   throw std::invalid_argument("RECOVERY_CONTRACT_UNAVAILABLE: missing admitted artifact role");
 }
-// Return one registered channel's admitted epoch.
-//
-// The LAB source and the native owner have independent epoch domains, so each is read
-// from its own channel binding rather than assumed equal.
-std::uint64_t native_channel_epoch(const atlas::SharedContractBundle &shared,
-                                   atlas::ChannelId channel) {
-  for (const auto &binding : shared.configuration.channels)
-    if (binding.id == channel)
-      return binding.epoch.value();
-  throw std::invalid_argument("CHANNEL_SELECTION: unregistered native channel");
-}
 } // namespace
 
+// Construct selected owners and immutable scenario settings before market opening.
 Exchange::Exchange(const atlas::SharedContractBundle &shared,
                    const std::filesystem::path &bundle_file, std::uint64_t seed, bool background,
                    std::optional<Scenario> scenario, bool gross_cap,
@@ -94,6 +92,14 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   if (scenario)
     native_options_ = scenario->native;
   const auto &catalog = *shared.foundation->catalog;
+  if (version_two_) // a v2 run trades options when its manifest selects one
+    for (const auto &id : shared.configuration.v2->instruments)
+      if (const auto *spec = catalog.find(id))
+        native_options_.options |=
+            spec->kind == atlas::InstrumentKind::option ||
+            std::any_of(spec->legs.begin(), spec->legs.end(), [&](const auto &l) {
+              return catalog.find(l.instrument)->kind == atlas::InstrumentKind::option;
+            });
   auto definitions = load_definitions(bundle_file.parent_path() / "foundation" / "catalog.json",
                                       catalog_hash(shared));
   if (version_two_ && scenario)
@@ -131,6 +137,10 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   broker_ = std::make_unique<Broker>(shared, *fund, funds.front().rules, future_price);
   std::set<std::uint32_t> selected_endpoints{cl1.endpoint.value(), es.endpoint.value(),
                                              sr3.endpoint.value()};
+  if (native_options_.fx) // the FX segment runs only when a run asks for the triangle
+    for (const auto &spec : catalog.definitions().instruments)
+      if (spec.kind == atlas::InstrumentKind::fx_spot)
+        selected_endpoints.insert(spec.endpoint.value());
   if (version_two_) {
     selected_endpoints.clear();
     for (const auto &id : shared.configuration.v2->instruments) {
@@ -138,10 +148,16 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       if (spec->endpoint.value() != broker)
         selected_endpoints.insert(spec->endpoint.value());
     }
+    // shortcut: the broker always runs and publishes and values its fund on this endpoint, so a
+    // selection without it is refused at startup; skip the broker instead if such runs are needed.
+    if (!selected_endpoints.contains(broker_->channel))
+      throw std::invalid_argument("CHANNEL_SELECTION: the fund publishes and values its holdings "
+                                  "on endpoint " +
+                                  std::to_string(broker_->channel) +
+                                  ", which the instrument selection omits");
   }
   for (const auto id : selected_endpoints)
-    endpoints_.try_emplace(id, shared, id, definitions, account,
-                           scenario ? scenario->native : NativeOptions{}, &broker_->fund);
+    endpoints_.try_emplace(id, shared, id, definitions, account, native_options_, &broker_->fund);
   if (version_two_)
     for (auto &[id, endpoint] : endpoints_)
       for (const auto instrument_id : endpoint.segment.engine.instruments())
@@ -180,25 +196,38 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       // immutable facts of the owning run manifest, configuration and shared bundle;
       // the publisher copies them into a mode-V2 aggregate and never derives them from
       // observed bytes. Mode V1 leaves the context unused and its output byte
-      // identical.
+      // identical. The LAB source and the native owner have independent epoch domains,
+      // so each epoch is read from its own channel binding rather than assumed equal.
       CmePublisher::OwnerContext owner;
       owner.run_id = shared.configuration.run.bytes();
       owner.owner_channel_id = binding.incremental.value();
-      owner.channel_epoch = native_channel_epoch(shared, binding.incremental);
+      owner.channel_epoch = channel_epoch(shared, binding.incremental.value());
       owner.source_lab_channel_id = binding.source.value();
-      owner.source_lab_epoch = native_channel_epoch(shared, binding.source);
+      owner.source_lab_epoch = channel_epoch(shared, binding.source.value());
       owner.config_hash = shared_artifact_hash(shared, "CONFIGURATION").bytes;
       owner.catalog_hash = shared_artifact_hash(shared, "CATALOG").bytes;
       owner.native_layout_sha256 = shared_artifact_hash(shared, "NATIVE_LAYOUT").bytes;
       owner.shared_bundle_root = shared.root.bytes;
-      owner.run_manifest_sha256 = shared_artifact_hash(shared, "CONFIGURATION").bytes;
       if (binding.recovery_schema_hash)
         owner.recovery_schema_sha256 = binding.recovery_schema_hash->bytes;
-      CmePublisher::Options options{
-          binding.incremental.value(), binding.instruments,   native_options_.matching_policies,
-          native_options_.depth,       binding.recovery_mode, owner};
-      endpoint.native =
-          std::make_unique<CmePublisher>(catalog, binding.source.value(), std::move(options));
+      // `run_manifest_sha256` must be the hash of the admitted source run-manifest bytes,
+      // which the receiver binds through its SOURCE_RUN_MANIFEST reference. The shared
+      // bundle does not carry those bytes (its CONFIGURATION artifact is a different
+      // file), and the simulator is given only the bundle. Rather than stamp a stand-in
+      // hash that every receiver would reject, mode V2 is refused until an owner
+      // supplies the manifest hash as an admitted input.
+      if (binding.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2)
+        throw std::invalid_argument("RECOVERY_CONTRACT_UNAVAILABLE: mode V2 needs the admitted "
+                                    "source run-manifest hash, which the simulator is not given");
+      endpoint.native = std::make_unique<CmePublisher>(
+          catalog, binding.source.value(),
+          CmePublisher::Options{.incremental_channel = binding.incremental.value(),
+                                .allowlist = binding.instruments,
+                                .matching_policies = native_options_.matching_policies,
+                                .implied_depth = native_options_.depth,
+                                .epoch = owner.channel_epoch,
+                                .recovery_mode = binding.recovery_mode,
+                                .owner = owner});
       endpoint.utc_origin = *v.native_utc_origin;
       endpoint.native_feed = [this, channel = binding.incremental.value()](const Packets &packets) {
         native_packets(channel, packets);
@@ -250,8 +279,10 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
   const auto participant = [&](const atlas::InstrumentSpec &spec, std::uint32_t group) {
     SegmentEngine &engine = endpoints_.at(spec.endpoint.value()).segment.engine;
     const std::uint32_t id = local_id(spec.id);
-    return GeneratorInstrument{
-        id, group, reference_price(catalog, spec), engine.book(id).rules().tick, &engine, {}};
+    // The tick of the band the reference is in: an option far from its first band quotes there.
+    const Price anchor = reference_price(catalog, spec);
+    return GeneratorInstrument{id,      group, anchor, engine.book(id).rules().tick_at(anchor),
+                               &engine, {}};
   };
   GeneratorInstrument spread = participant(cl12, 2);
   spread.legs = {{local_id(cl1.id), 1}, {local_id(cl2.id), -1}};
@@ -264,6 +295,13 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
                                               participant(instrument(catalog, "LAB:SR3:M2"), 3),
                                               participant(instrument(catalog, "LAB:SR3:M3"), 3),
                                               participant(instrument(catalog, "LAB:SR3:M4"), 3)};
+  // Option outrights share a fourth shock around their reference premiums. Their strategies get
+  // no orders of their own: the legs imply them once an RFQ activates one.
+  if (native_options_.options)
+    for (const auto &spec : catalog.definitions().instruments)
+      if (spec.kind == atlas::InstrumentKind::option && spec.legs.empty() &&
+          endpoints_.contains(spec.endpoint.value()))
+        population.push_back(participant(spec, 4));
   if (version_two_) {
     population.clear();
     for (const auto &[id, group] : scenario->background_instruments) {
@@ -341,6 +379,8 @@ void Exchange::seal(SimTime now) {
 // Set the current logical owner time for every subsequent event publication.
 void Exchange::at(SimTime now) {
   logical_time_ = now;
+  for (auto &[id, e] : endpoints_)
+    e.segment.activation.advance(now);
   for (auto &[id, e] : endpoints_)
     e.publisher->time(now);
 }
@@ -454,8 +494,15 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
   case ScenarioEvent::Kind::State:
     if (fund)
       broker_->fund.state = s.state;
-    else
+    else {
       endpoints_.at(s.endpoint).segment.engine.set_state(s.instrument, s.state);
+      endpoints_.at(s.endpoint).segment.activation.advance(now); // leaving OPEN ends activation
+    }
+    break;
+  case ScenarioEvent::Kind::Rfq:
+    if (fund || !endpoints_.at(s.endpoint).segment.activation.rfq(s.instrument, now))
+      throw std::runtime_error("scenario event " + std::to_string(index) +
+                               " requests quotes while the option group is not open");
     break;
   }
   settle_broker(now);

@@ -76,7 +76,7 @@ void simultaneous_cancel_and_fill() {
 }
 
 Json snapshot(Gateway &g, Client &c, SimTime now) {
-  wire::ChunkAssembly assembly(32, 1'048'576);
+  wire::ChunkAssembly assembly(wire::kRecoverySnapshotChunks, wire::kRecoverySnapshotBytes);
   wire::RecoveryCut cut;
   for (const auto &f : g.on_frame(c.frame(wire::AccountSnapshotRequest{id(6), {}}), now)) {
     const auto part = body<wire::RecoverySnapshotChunk>(f);

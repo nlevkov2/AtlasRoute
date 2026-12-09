@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -41,6 +42,18 @@ struct EngineInstrument {
       false; // v2 SP OUT improves the source strategy when the target rounds
   bool enforce_makers = false;
   std::vector<std::uint16_t> lmm_ids = {};
+  // Option strategies: routes into and out of this strategy match only while it is active
+  // (set_active), and never feed a depth-2 route.
+  bool gated = false;
+  // A resting level at this price is no implied source (cabinet price).
+  std::optional<Price> cabinet = {};
+  // Quote protection of LMM orders resting here (spec §9.4), 0 for none: after this many implied
+  // executions of a maker's quotes, or this much net position from them, the maker's quotes on
+  // every protected book of the segment are cancelled at the end of the event and it starts over.
+  std::uint32_t protection_executions = 0;
+  Qty protection_position = 0;
+  // A resting remainder smaller than this is cancelled once a fill leaves it (FX spot), 0: never.
+  Qty residual_cancel = 0;
 };
 
 // One legal implied bundle delivering `quantum` target lots. sign +1: the aggressor buying the
@@ -70,6 +83,23 @@ struct Recipe {
   unsigned depth = 1;
   std::vector<Part> parts;
   std::uint32_t allocation_policy = 0;
+  std::size_t gate = kNoGate; // slot of the gated strategy this route goes through
+  // FX triangle (spec §9.4), LAB reading: spot quotes the pair's OTC convention (quote currency
+  // per base unit) and trades base units. The link quotes the futures-spot basis in that same
+  // convention, future minus spot, and trades contracts like the future. An inverted pair's future
+  // quotes the inverse rate, so buying it sells the OTC rate. Each book is implied from the other
+  // two, one whole contract at a time: future = spot + link, spot = future - link, link = future -
+  // spot. Sources: the future (link when the future is the target) first, then the third book.
+  // One hop only, never chained.
+  struct Fx {
+    enum class Role : std::uint8_t { future, spot, link };
+    Role target;
+    bool inverted; // the future quotes 1 / the OTC rate
+    Qty size;      // contract size, in the future's currency
+    Price one;     // 1.0 in scaled price units
+  };
+  std::optional<Fx> fx = {};
+  static constexpr std::size_t kNoGate = static_cast<std::size_t>(-1);
 };
 
 // What the aggressor received of one outright in an implied execution, at that source's economics.
@@ -87,6 +117,7 @@ struct Execution { // one aggressor execution
   atlas::Rational exact{};   // target quote the sources actually give, in scaled price units
   std::vector<LegFill> legs; // implied strategies, and outrights split over adjacent ticks
   std::uint32_t allocation_policy = 0;
+  Qty fx_contracts = 0; // FX triangle: whole contracts behind `qty`, which is rounded up
 };
 
 struct RestingFill {
@@ -101,8 +132,10 @@ struct EngineResult {
   Qty filled = 0;
   Qty rested = 0;
   Qty cancelled = 0;
-  std::vector<Execution> executions;      // aggressor side, in execution order
-  std::vector<RestingFill> resting_fills; // every resting order consumed, any book
+  std::vector<Execution> executions;         // aggressor side, in execution order
+  std::vector<RestingFill> resting_fills;    // every resting order consumed, any book
+  std::vector<unsigned> protected_makers;    // LMMs whose quotes this event's protection removed
+  std::vector<OrderHandle> residual_cancels; // resting remainders under their book's threshold
   // Report structural matching admission without implying a complete economic fill.
   bool accepted() const { return reject == RejectReason::None; }
 };
@@ -164,6 +197,10 @@ public:
   const OrderBook &book(std::uint32_t instrument) const;
   // Read the immutable ordered resource recipes compiled for this target.
   const std::vector<Recipe> &recipes(std::uint32_t instrument) const;
+  // Divisor of the instrument's quote: one quote unit is this many price units of cash per lot.
+  std::int32_t divisor(std::uint32_t instrument) const {
+    return slots_[slot_of(instrument)].spec.divisor;
+  }
   // Return the selected instrument IDs in deterministic owner order.
   std::vector<std::uint32_t> instruments() const;
 
@@ -184,6 +221,18 @@ public:
   // Compile the explicit depth-one BF from two directly resting calendar books.
   void add_calendar_recipe(std::uint32_t target, std::uint32_t first, std::uint32_t second,
                            Price frozen_front, std::uint32_t allocation_policy = 0);
+  // Add the FX triangle route of `target` from the pair's other two books (see Recipe::Fx). It
+  // follows every route compiled before it, so a calendar-derived futures alternative comes first
+  // at an equal price. The target must be direct-first.
+  // Link-spread improvement: when the future or spot target rounds to its tick and the link at the
+  // rounded price is an exact link tick, the aggressor pays the rounded price and the link source
+  // fills at that improved price. Otherwise the aggressor pays the exact price.
+  void add_fx_route(std::uint32_t target, std::uint32_t future, std::uint32_t spot,
+                    std::uint32_t link, const Recipe::Fx &fx, std::uint32_t allocation_policy = 0);
+  // Base units of `contracts` whole contracts at OTC rate `rate` (scaled), rounded up.
+  static Qty fx_units(const Recipe::Fx &fx, Qty contracts, const atlas::Rational &rate);
+  // The most whole contracts whose base units fit in `units` at OTC rate `rate`.
+  static Qty fx_contracts(const Recipe::Fx &fx, Qty units, const atlas::Rational &rate);
   // Remove a live resting remainder; filled/terminal lost races remain no-ops.
   std::optional<Qty> cancel(OrderHandle handle); // any book on the segment
 
@@ -197,6 +246,13 @@ public:
   TradingState state(std::uint32_t instrument) const;
   // Apply a normalized state transition and perform the declared reopen uncrossing.
   void set_state(std::uint32_t instrument, TradingState state);
+
+  // Implied matching through a gated strategy (spec §9.4 option activation). Gated strategies
+  // start inactive. Activating one trades the resting orders its implied liquidity now crosses,
+  // as reopening does.
+  bool gated(std::uint32_t instrument) const;
+  bool active(std::uint32_t instrument) const;
+  void set_active(std::uint32_t instrument, bool active);
 
   // Best price an aggressor on `aggressor` side could execute at right now, direct or implied.
   // `qty`: ignore routes whose indivisible bundle is larger.
@@ -214,13 +270,16 @@ public:
 private:
   struct CloneTag {};
   // Clone compiled routes without reinterpreting configuration or sharing resting nodes.
-  SegmentEngine(CloneTag, const SegmentEngine &other) : slots_(other.slots_) {}
+  SegmentEngine(CloneTag, const SegmentEngine &other)
+      : slots_(other.slots_), protection_(other.protection_), arrivals_(other.arrivals_),
+        reverse_ties_(other.reverse_ties_) {}
   struct Slot {
     EngineInstrument spec;
     std::vector<std::int64_t> exposure;
     OrderBook book;
     std::vector<Recipe> recipes;
     TradingState state = TradingState::open;
+    bool active = false; // gated strategies only
   };
   struct Quote {
     Price price;
@@ -232,7 +291,9 @@ private:
     std::vector<Slices> slices; // by source, for one bundle
     Price price;                // rounded outward
     atlas::Rational exact;
-    Qty repeat; // bundles available at exactly these prices
+    Qty repeat;                   // bundles available at exactly these prices
+    Qty quantum;                  // target lots of one bundle
+    std::optional<Price> fx_link; // FX: the link source's improved price
   };
 
   // Resolve one selected book owner or reject an unsupported instrument.
@@ -246,6 +307,8 @@ private:
   // Inspect the best available recipe price without consuming source resources.
   std::optional<Quote> best_quote(std::size_t target, Side aggressor, Qty qty,
                                   bool direct = true) const;
+  // Arrival stamp of the latest resting order one bundle would consume.
+  std::uint64_t older(const Recipe &recipe, const Bundle &bundle, Side aggressor) const;
   // Resolve crossed resting interest through the declared reopen policy.
   void uncross(std::size_t target);
   // `take(slot, resting side, need, slices)` fills the slices and returns the best level's whole
@@ -253,6 +316,10 @@ private:
   template <class Take>
   bool price_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
                     Bundle &out) const;
+  // The FX triangle part of price_bundle.
+  template <class Take>
+  bool fx_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
+                 Bundle &out) const;
   // Prove a complete legal source bundle exists before any source depletion.
   bool book_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Bundle &out) const;
 
@@ -268,7 +335,22 @@ private:
   // Allocate a same-price direct/implied pool without double-consuming shared origins.
   Qty execute_pool(std::size_t target, Side aggressor, Price price, Qty left, Transaction &tx);
 
+  // Convert whole contracts of one FX route at the source's best level.
+  Qty execute_fx(std::size_t target, std::size_t recipe, Side aggressor, Qty lots, Transaction &tx);
+  // Restamp refreshed display slices, and cancel resting remainders that this event's fills left
+  // under their book's threshold.
+  void cancel_residuals(Transaction &tx);
+  // Count the event's implied executions of protected quotes and remove a maker at its limit.
+  void protect(Transaction &tx);
+  struct Protection {
+    std::uint32_t executions = 0;
+    Qty net = 0;
+  };
+
   std::vector<Slot> slots_;
+  std::map<unsigned, Protection> protection_; // by LMM number
+  std::uint64_t arrivals_ = 0;                // stamp of the latest resting order, any book
+  bool reverse_ties_ = false; // recipes added after construction keep the same order
 };
 
 } // namespace marketlab

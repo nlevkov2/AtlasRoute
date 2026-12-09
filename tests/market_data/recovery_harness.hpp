@@ -122,7 +122,6 @@ struct RecoveryHarness {
     owner.segment = SegmentId(1);
     owner.allowlist = allowlist;
     owner.explicit_depth = 10;
-    owner.scenario_implied_depth = 1;
     auto created = NativeReferenceResolver::create(publisher_catalog(), CatalogRef{}, {owner}, {});
     if (!created)
       BOOST_FAIL(std::string("resolver refused: ") + reference_error_name(created.error().error));

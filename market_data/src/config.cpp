@@ -1016,9 +1016,6 @@ admit_receiver(const std::filesystem::path &companion, const ReceiverCapabilitie
       resolved.segment = stream->segment_id;
       resolved.allowlist = owner.instruments;
       resolved.explicit_depth = 10;
-      // The bound native scenario depth clamps the expected implied ceiling. The
-      // scenario's own declared depth is validated by the source loader.
-      resolved.scenario_implied_depth = 1;
       instruments += owner.instruments.size();
       owners.push_back(std::move(resolved));
     }

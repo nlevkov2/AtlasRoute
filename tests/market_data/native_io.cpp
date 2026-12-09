@@ -9,7 +9,10 @@
 //        the deadline is still read;
 //     2. `request_stop` from the core thread returns promptly and the reactor alone
 //        tears down: during UDP reception, during a pending connect, and during a
-//        partially received ALRC frame. Nothing is published after the stop.
+//        partially received ALRC frame. The only descriptor a stop may publish is the
+//        exact partial ALRC frame it records before closing (§3.3);
+//     3. a superseding attempt owns its own request and read buffers, and an ingress
+//        loss is latched with the losing socket's own epoch.
 //
 // Role in the architecture
 //   The fake core thread. It pops descriptors, releases their pool handles and submits
@@ -391,7 +394,100 @@ BOOST_AUTO_TEST_CASE(shutdown_during_partial_alrc_frame_is_bounded) {
   std::this_thread::sleep_for(std::chrono::milliseconds(150));
   const auto stopping = timed([&] { reactor.io->request_stop(); });
   BOOST_CHECK_LT(stopping.count(), 1000);
-  const auto sealing = timed([&] { reactor.io->seal(); });
-  BOOST_CHECK_LT(sealing.count(), 1500);
+  // §3.3: shutdown closes ALRC only after recording its exact partial frame. The
+  // reactor publishes it once, before acknowledging the stop, as CLOSED with reason
+  // LOCAL_SHUTDOWN, carrying the exact 30 buffered bytes and their RX range. Nothing
+  // else follows it.
+  RecoveryFrameDescriptor closed;
+  BOOST_REQUIRE_MESSAGE(reactor.io->try_pop(closed), "the partial ALRC frame was lost at shutdown");
+  BOOST_CHECK_EQUAL(closed.transport_event, kTransportClosed);
+  BOOST_CHECK_EQUAL(closed.transport_reason, kTransportReasonShutdown);
+  BOOST_CHECK_EQUAL(closed.has_span, 1);
+  BOOST_CHECK_EQUAL(closed.stream_begin, 0u);
+  BOOST_CHECK_EQUAL(closed.stream_end, 30u);
+  BOOST_REQUIRE_EQUAL(closed.length, 30u);
+  std::vector<std::uint8_t> retained;
+  BOOST_REQUIRE(reactor.io->read(closed.payload, retained));
+  BOOST_CHECK(retained == partial);
+  BOOST_REQUIRE(reactor.io->release(closed.payload));
   BOOST_CHECK(!reactor.recovery(std::chrono::milliseconds(50)));
+  // The published handle was released by this core, so the seal still drains cleanly.
+  SealResult sealed;
+  const auto sealing = timed([&] { sealed = reactor.io->seal(); });
+  BOOST_CHECK_LT(sealing.count(), 1500);
+  BOOST_CHECK(sealed.application_drained);
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 0u);
+}
+
+// A new attempt that supersedes one whose read is still pending. The old connection's
+// aborted read completes later, so each connection must own its request and read
+// buffers; the new attempt's reply arrives intact on a newer incarnation. Under the
+// sanitizer presets this also checks that no handler touches freed or shared storage.
+BOOST_AUTO_TEST_CASE(superseding_attempt_owns_its_buffers) {
+  ScriptedPeer peer({std::chrono::milliseconds(0), std::chrono::milliseconds(0)},
+                    {{}, alrc_frame(96)});
+  Reactor reactor(std::chrono::milliseconds(5000));
+  reactor.submit(peer.port, 1);
+  std::uint64_t first_incarnation = 0;
+  for (const auto expected : {kTransportConnected, kTransportSendComplete}) {
+    const auto next = reactor.recovery(std::chrono::milliseconds(2000));
+    BOOST_REQUIRE(next);
+    BOOST_CHECK_EQUAL(next->transport_event, expected);
+    first_incarnation = next->incarnation;
+  }
+  // The first peer stays silent, so attempt 1's read is pending when attempt 2 starts.
+  reactor.submit(peer.port, 2);
+  std::optional<RecoveryFrameDescriptor> frame;
+  for (int index = 0; index < 6 && !frame; ++index) {
+    auto next = reactor.recovery(std::chrono::milliseconds(2000));
+    BOOST_REQUIRE(next);
+    if (next->transport_event == 0)
+      frame = next;
+  }
+  BOOST_REQUIRE(frame);
+  BOOST_CHECK_EQUAL(frame->length, 96u);
+  BOOST_CHECK_GT(frame->incarnation, first_incarnation);
+  reactor.io->request_stop();
+  reactor.io->seal();
+}
+
+// Ingress-fault attribution: the latch keeps a STREAM scope with the losing socket's
+// own epoch, and widens to ALL_SELECTED as soon as one (channel, epoch) pair can no
+// longer name everything lost. The core previously assumed epoch 1, which made its
+// reducer ignore a real loss on any channel at another epoch.
+BOOST_AUTO_TEST_CASE(ingress_loss_carries_the_socket_epoch) {
+  const auto epoch = [](std::uint64_t value) { return ChannelEpoch::make(value).value(); };
+  // Repeated losses on one stream in one epoch keep a single STREAM scope at epoch 7.
+  IngressLatch latch;
+  merge_ingress_loss(latch, ChannelId(kChannel), epoch(7), "ingress pool full", 40, 3, 11);
+  merge_ingress_loss(latch, ChannelId(kChannel), epoch(7), "ingress pool full", 41, 4, 12);
+  BOOST_CHECK(!latch.all_selected);
+  BOOST_REQUIRE(latch.channel && latch.epoch);
+  BOOST_CHECK_EQUAL(latch.channel->value(), kChannel);
+  BOOST_CHECK_EQUAL(latch.epoch->value(), 7u);
+  BOOST_CHECK_EQUAL(latch.lost_observations, 2u);
+  BOOST_CHECK_EQUAL(*latch.highest_header_observed, 41u);
+  BOOST_CHECK_EQUAL(latch.receive_ordinal, 4u);
+  BOOST_CHECK_EQUAL(latch.observed_at_ns, 12);
+
+  // The same channel in another epoch is a different domain: the scope widens.
+  IngressLatch epochs;
+  merge_ingress_loss(epochs, ChannelId(kChannel), epoch(1), "lane full", {}, 1, 1);
+  merge_ingress_loss(epochs, ChannelId(kChannel), epoch(2), "lane full", {}, 2, 2);
+  BOOST_CHECK(epochs.all_selected);
+
+  // Another channel widens the scope, as before.
+  IngressLatch channels;
+  merge_ingress_loss(channels, ChannelId(kChannel), epoch(1), "lane full", {}, 1, 1);
+  merge_ingress_loss(channels, ChannelId(kChannel + 100), epoch(1), "lane full", {}, 2, 2);
+  BOOST_CHECK(channels.all_selected);
+
+  // An unknown stream, or a stream without its epoch, cannot name one owner group.
+  IngressLatch unknown;
+  merge_ingress_loss(unknown, std::nullopt, std::nullopt, "lane full", {}, 1, 1);
+  BOOST_CHECK(unknown.all_selected);
+  BOOST_CHECK(!unknown.epoch);
+  IngressLatch unepoched;
+  merge_ingress_loss(unepoched, ChannelId(kChannel), std::nullopt, "lane full", {}, 1, 1);
+  BOOST_CHECK(unepoched.all_selected);
 }

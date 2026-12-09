@@ -120,11 +120,10 @@ public:
     SegmentId segment;
     // Allowlisted instruments, exactly as the admitted source binding published them.
     std::vector<InstrumentId> allowlist;
-    // The publisher's retained explicit display depth, declared as GBX.
+    // The publisher's retained explicit display depth, declared as GBX. The GBI
+    // ceiling needs no binding: it is the maximum implied level count across the
+    // instrument's catalog profiles, as the publisher declares it.
     std::uint16_t explicit_depth = 10;
-    // Bound native scenario implied depth; the GBI ceiling is the maximum implied
-    // level count across the instrument's catalog profiles clamped by this value.
-    std::uint16_t scenario_implied_depth = 1;
   };
 
   // Validate all bindings and build the immutable wire map.

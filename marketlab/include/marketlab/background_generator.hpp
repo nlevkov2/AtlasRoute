@@ -103,6 +103,7 @@ private:
   Qty draw_qty(State &s);
   Price draw_ticks(State &s);
   void prune(State &s);
+  Price on_band_grid(const State &s, Price price, bool up) const;
   void add_passive(State &s, Side side, Price price, SimTime now);
   void place_passive(State &s, Side side, Price price, SimTime now); // never crossing
   void cancel_random(State &s, SimTime now);

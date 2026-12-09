@@ -1,0 +1,12 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "A straddle bid that trades against its legs once an RFQ has activated implied matching.",
+  "options": "TRUE",
+  "events": [
+    {"time_ns": "0", "type": "PLACE", "ref": "call", "instrument": "LAB:CL_OPTION:0", "side": "SELL", "price": "5.00", "quantity": "1", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "put", "instrument": "LAB:CL_OPTION:1", "side": "SELL", "price": "3.02", "quantity": "1", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "straddle", "instrument": "LAB:STRADDLE:PAIR", "side": "BUY", "price": "8.05", "quantity": "1", "tif": "DAY"},
+    {"time_ns": "1000000", "type": "RFQ", "instrument": "LAB:STRADDLE:PAIR"},
+    {"time_ns": "300000000", "type": "PLACE", "ref": "later", "instrument": "LAB:CL_OPTION:3", "side": "SELL", "price": "9.00", "quantity": "1", "tif": "DAY"}
+  ]
+}

@@ -385,7 +385,9 @@ struct SpreadDefinition {
   std::int64_t display_factor = 10'000'000;
   std::uint64_t event_time = 2'000;
   std::int8_t gbx_depth = 10;
-  std::optional<std::int8_t> gbi_depth = 1;
+  // The publisher declares GBI as the profile's implied level count, two for the
+  // committed calendar spread's profile, not clamped to the native route depth.
+  std::optional<std::int8_t> gbi_depth = 2;
   std::uint32_t attributes = 1U | (1U << 10) | (1U << 19);
   std::uint8_t lot_rules = 0;
   std::vector<SpreadLeg> legs{{1, 1, 1}, {2, 2, 1}};
