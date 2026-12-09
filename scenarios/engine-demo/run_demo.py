@@ -526,12 +526,14 @@ def fence_checks(projection, events, results, checks):
               and authorized and e['t_ns'] >= authorized[0]]
     checks.append((f'fence-1: PublicationFence frame received on endpoint 1 ({len(frames)})',
                    bool(frames)))
-    # The receiver committed nothing more on the CL native channel once fence-1 existed.
+    # The receiver committed nothing more for the CL owner once fence-1 existed. Filter by
+    # owner, not channel, so a commit for that owner arriving on its snapshot or recovery
+    # channel (e.g. a recovery install) also counts.
     submitted = [e['t_ns'] for e in events
                  if e['kind'] == 'command.submit' and e['instruction'] == 'fence-1']
-    later = [e for e in events if e['kind'] == 'market.commit' and e['channel'] == CL_NATIVE
+    later = [e for e in events if e['kind'] == 'market.commit' and e['owner'] == CL_NATIVE
              and e['commits'] and submitted and e['t_ns'] >= submitted[0]]
-    checks.append((f'fence-1: no receiver commit on native channel {CL_NATIVE} after the '
+    checks.append((f'fence-1: no receiver commit for owner {CL_NATIVE} after the '
                    f'submit ({len(later)} found)', bool(submitted) and not later))
     # Source holds stay published: after the first nonzero hold overlay, none drops to 0.
     holds = [e['holds'] for e in events if e['kind'] == 'ticker.holds']
