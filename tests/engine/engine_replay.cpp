@@ -283,8 +283,10 @@ BOOST_AUTO_TEST_CASE(truncated_or_corrupted_journal_fails_closed) {
     BOOST_REQUIRE(victim + 1 < offsets.size());
     const auto tag = std::uint16_t(bytes[offsets[victim] + 6] | bytes[offsets[victim] + 7] << 8);
     BOOST_REQUIRE(tag == 15); // core decision record
-    std::vector<std::uint8_t> gapped(bytes.begin(), bytes.begin() + offsets[victim]);
-    gapped.insert(gapped.end(), bytes.begin() + offsets[victim + 1], bytes.end());
+    const auto cut_from = static_cast<std::ptrdiff_t>(offsets[victim]);
+    const auto cut_to = static_cast<std::ptrdiff_t>(offsets[victim + 1]);
+    std::vector<std::uint8_t> gapped(bytes.begin(), bytes.begin() + cut_from);
+    gapped.insert(gapped.end(), bytes.begin() + cut_to, bytes.end());
     auto gap = verify_core_journal(gapped, assembly());
     BOOST_TEST_INFO(gap.report.dump());
     BOOST_TEST(!gap.verified);
