@@ -1,0 +1,290 @@
+{
+  "$id": "https://atlasroute.invalid/proposed/order-gateway-binding-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Proposal pending shared-contract review; not registered in contracts/. Enforced by execution/order_gateway/src/binding_loader.cpp, which additionally rejects duplicate keys, checks u64 ranges and cross-checks run/config/catalog/pool identities against the loaded bundle.",
+  "properties": {
+    "account_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "boot_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "catalog_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "client_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "config_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "credits": {
+      "additionalProperties": false,
+      "properties": {
+        "control_burst": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "control_rate": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new_burst": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new_rate": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "urgent_reserve": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "control_burst",
+        "control_rate",
+        "new_burst",
+        "new_rate",
+        "urgent_reserve"
+      ],
+      "type": "object"
+    },
+    "deadlines": {
+      "additionalProperties": false,
+      "properties": {
+        "backoff_first_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "backoff_second_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "connect_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "control_queue_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "fence_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "first_report_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "frame_write_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "handshake_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "heartbeat_interval_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "heartbeat_missed_intervals": {
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incomplete_frame_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "max_queue_residence_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "read_stall_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "reconnect_attempts": {
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "recovery_episode_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "shutdown_drain_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        },
+        "terminal_report_ns": {
+          "description": "canonical decimal u64 (range checked by the loader)",
+          "pattern": "^(0|[1-9][0-9]{0,19})$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "backoff_first_ns",
+        "backoff_second_ns",
+        "connect_ns",
+        "control_queue_ns",
+        "fence_ns",
+        "first_report_ns",
+        "frame_write_ns",
+        "handshake_ns",
+        "heartbeat_interval_ns",
+        "heartbeat_missed_intervals",
+        "incomplete_frame_ns",
+        "max_queue_residence_ns",
+        "read_stall_ns",
+        "reconnect_attempts",
+        "recovery_episode_ns",
+        "shutdown_drain_ns",
+        "terminal_report_ns"
+      ],
+      "type": "object"
+    },
+    "host_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "id_prefix": {
+      "description": "canonical decimal u64 (range checked by the loader)",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "type": "string"
+    },
+    "memory_limit_bytes": {
+      "description": "canonical decimal u64 (range checked by the loader)",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "type": "string"
+    },
+    "producer_id": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "remaining_pool_budget_bytes": {
+      "description": "canonical decimal u64 (range checked by the loader)",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "type": "string"
+    },
+    "run_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "rx_pool_id": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "const": "atlas-order-gateway-client/1"
+    },
+    "segments": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "capability_descriptor": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "capability_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "credential_reference": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "endpoint": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expected_account": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "expected_epoch": {
+            "description": "canonical decimal u64 (range checked by the loader)",
+            "pattern": "^(0|[1-9][0-9]{0,19})$",
+            "type": "string"
+          },
+          "segment": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session_id": {
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "capability_descriptor",
+          "capability_hash",
+          "credential_reference",
+          "endpoint",
+          "expected_account",
+          "expected_epoch",
+          "segment",
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "maxItems": 4,
+      "minItems": 1,
+      "type": "array"
+    }
+  },
+  "required": [
+    "account_id",
+    "boot_id",
+    "catalog_hash",
+    "client_id",
+    "config_hash",
+    "credits",
+    "deadlines",
+    "host_id",
+    "id_prefix",
+    "memory_limit_bytes",
+    "producer_id",
+    "remaining_pool_budget_bytes",
+    "run_id",
+    "rx_pool_id",
+    "schema",
+    "segments"
+  ],
+  "title": "PROPOSED companion order-gateway binding (atlas-order-gateway-client/1)",
+  "type": "object"
+}

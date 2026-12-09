@@ -328,3 +328,11 @@ add_subdirectory(execution)
 # The ticker plant consumes receiver publications and shared contracts only; it is
 # downstream of market_data and links no simulator, OMS, risk or gateway target.
 add_subdirectory(implied)
+
+# Order matters: execution/order_gateway builds its real-core boundary suite only when
+# the atlas::core_runtime target already exists, so it follows execution/.
+# Shared engine reactor host (one io_context thread for engine transport services) and
+# the engine-side order gateway client. Both are independent of marketlab: tests drive
+# an in-process scripted LAB peer, never the simulator's libraries.
+add_subdirectory(engine_io)
+add_subdirectory(execution/order_gateway)
