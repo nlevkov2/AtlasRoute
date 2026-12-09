@@ -170,8 +170,25 @@ frames (no request id in payload); `child` on the wave-closing fence frame (core
 the parent).
 Promotion plan: push to origin engine/demo-baseline (no push trigger) + ONE workflow_dispatch
 run; independent review T7e of cac9fa9/752b516/e60307c in parallel; on both green, push
-origin engine/integration and cancel the duplicate push run of the identical SHA. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
-acceptance + full ctest on the merged tip, then one hosted CI checkpoint.
+origin engine/integration and cancel the duplicate push run of the identical SHA.
+Hosted: run 48285054155 (workflow_dispatch, engine/demo-baseline @ 9c6e611) in progress.
+T7e final review (cac9fa9, 752b516, 85fc1ad, e60307c; 9c6e611 source == e60307c): NO
+unresolved demo-path blockers. W1 closed (gate oms.cpp:1564-1575; units match; marketlab
+sends one type-14 per traded order after its terminal report; scripted check over all 12
+scenarios: 25/25 filled children fenced before their wave reconciled, 0 late fences, 0
+quarantines). Follow-ups (should-fix, not demo path): core_resolved_child wrong for
+refused/no-op frames (T3e runtime); wave-lifetime BLOCKED backstop claimed but absent,
+report-fence credit max(through, historical), digest incomplete, doc nits, untested paths
+(T10c core). Both branch from 9c6e611 and go in the next checkpoint, not this promotion.
+T10c DONE `9e311f0` (engine/core-followups from 9c6e611): wave-lifetime expiry on an
+unfenced/uncovered privately resolved wave → `wave.blocked` FENCE_MISSING|FENCE_NOT_COVERED,
+holds kept, parent WAVE_BLOCKED:<reason>, later fence+cut reconciles (spec snapshot/rebase
+request not implemented — no receiver request path); exact report-fence credit; late group
+after terminal → wave.late_execution + quarantine LATE_GROUP_AFTER_TERMINAL; digest layout
+3; journal ATJR v5 (v3/v4 refused). Debug full 76/76, ASan targeted 10/10, format +
+contracts PASS. Not verified: replay of a real Release demo journal (mirrored harness used).
+Runtime T3e (engine/runtime-followups from 9c6e611) merges it before the next acceptance.
+(Earlier note, done: T3d extended with chain rule + core-resolved child; merged, accepted.)
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
