@@ -8,6 +8,11 @@
 //   proportional value proofs (K), reverse dependency adjacency, owner bindings and the
 //   conservative per-owner conflict components, a support manifest with exclusions, the
 //   memory envelope, and the universe digest.
+//   Additive named profiles: DEEP_CL_DEPTH2_V1 (the single composition recipe 7 with
+//   recipe 47, flattened and re-proved on explicit leaves, executable only at declared
+//   matcher depth two) and LAB_EQUITY_DIRECT_V1 (recipe-free LAB:ES/MES/NES:DEC26 direct
+//   targets plus exact single-factor exposure conversions read from the catalog's
+//   substitution profiles, e.g. LAB:SP500:NANO). A pure basic selection is unchanged.
 //
 // Architectural position and ownership
 //   Ticker/reference owner, run on the core thread at run admission only. The output is
@@ -34,10 +39,30 @@ struct OwnerBinding {
   std::vector<InstrumentId> allowlist;
 };
 
+// One explicitly selected depth-two composition: the source of `outer` whose instrument
+// is `inner`'s target (same transaction side) is supplied by whole bundles of `inner`.
+// Both recipes must also be admitted at depth one in the same selection.
+struct CompositionSelection {
+  RecipeId outer;
+  RecipeId inner;
+};
+
 // Explicit support selection (§3.1). `recipes` is the required selection; with
 // `analytic_partial` an unsupported selection is recorded as an exclusion instead of
 // refusing, and coverage is then PARTIAL. `require_full_profile` asks for every native
 // recipe of the profile and therefore refuses with UNSUPPORTED_CONSTRUCTION.
+//
+// Additive fields (all default to the BASIC_CL_DEPTH1_V1 meaning):
+//   * `direct_instruments`: LAB_EQUITY_DIRECT_V1 targets that have no recipe and are
+//     projected from their native explicit levels only. Only LAB:ES/MES/NES:DEC26 are
+//     supported; anything else refuses UNSUPPORTED_TARGET.
+//   * `exposure_bases`: bases whose exact catalog substitution profile becomes a
+//     compiled conversion for TARGET_EXPOSURE projection.
+//   * `compositions`, `composition_depth == 2`, `matching_depth`, `depth_profile`:
+//     DEEP_CL_DEPTH2_V1. `matching_depth` is the run's declared simulator matching depth
+//     (scenario `native_depth`); below two the composed rows are ANALYTICAL_ONLY, which
+//     is the paired depth-one run. `depth_profile` must name a catalog profile that
+//     declares recursive depth-two native construction with display depth one.
 struct SupportSelection {
   ProfileId profile{1};
   std::vector<RecipeId> recipes;
@@ -45,9 +70,22 @@ struct SupportSelection {
   bool require_full_profile = false;
   unsigned searched_levels = 5;
   unsigned composition_depth = 1;
+  std::vector<InstrumentId> direct_instruments;
+  std::vector<BasisId> exposure_bases;
+  std::vector<CompositionSelection> compositions;
+  unsigned matching_depth = 1;
+  ProfileId depth_profile{0};
 };
 // The exact 13 declared records of `BASIC_CL_DEPTH1_V1` against profile 1.
 SupportSelection basic_cl_selection();
+// LAB_EQUITY_DIRECT_V1 alone: ES/MES/NES direct targets plus the exact conversion of
+// basis 201 (LAB:SP500:NANO). Instruments are resolved by catalog alias.
+SupportSelection equity_direct_selection(const Catalog &catalog);
+// BASIC_CL_DEPTH1_V1 plus DEEP_CL_DEPTH2_V1 (7 with 47) under FUTURES_DEEP (profile 2)
+// recursion, for a run whose matcher composes at `matching_depth`.
+SupportSelection deep_cl_selection(unsigned matching_depth = 2);
+// The demo universe: BASIC_CL_DEPTH1_V1 + DEEP_CL_DEPTH2_V1 + LAB_EQUITY_DIRECT_V1.
+SupportSelection demo_selection(const Catalog &catalog, unsigned matching_depth = 2);
 
 // Frozen effective settings that qualify every compiled record.
 struct EffectiveSettings {
@@ -119,6 +157,34 @@ struct CompiledBasicRecipe {
   std::uint64_t max_labels = 0, max_tuples = 0;
   std::uint32_t owner_index = 0;
   ContentHash content;
+  // Depth-two composition (DEEP_CL_DEPTH2_V1). `id`/`version` stay the outer recipe's
+  // (it delivers the target and owns quote/allocation policy); `sources` are the
+  // flattened explicit leaves; `composed` lists outer then inner. The replaced
+  // intermediate instrument (the inner target) is never consumed, but its OPEN and
+  // implication gates are required conservatively, so it is also a dependency.
+  std::uint32_t composition_depth = 1;
+  ComposedRecipes composed;
+  std::optional<std::uint16_t> intermediate_slot;
+  InstrumentId intermediate;
+};
+
+// Exact denomination conversion of one single-factor exposure basis (§8.6), compiled
+// from the catalog's exact substitution profile (no proxy, no nominal scenarios). Each
+// member delivers `exposure` basis-factor units and `progress` basis progress per native
+// contract. Admission proves progress = progress_functional * exposure, one currency,
+// one maturity/settlement date equal to the basis factor date, and one constant value
+// per exposure unit (exposure / multiplier equal for every member).
+struct CompiledConversion {
+  BasisId basis;
+  std::string profile;
+  struct Member {
+    InstrumentId instrument;
+    std::uint16_t slot = 0;
+    Rational exposure, progress;
+  };
+  std::vector<Member> members;
+  // Find a member by instrument; nullptr when it is not a denomination of this basis.
+  const Member *member(InstrumentId id) const noexcept;
 };
 
 // One compiled instrument slot. Slots are process-local indices, never serialized IDs.
@@ -148,6 +214,11 @@ struct CompiledInstrument {
   BoundedVector<std::uint16_t, 32> dependents;
   // Frozen catalog reference anchor for predicted legs, if any (§6.3 fallback).
   std::optional<Rational> frozen_reference;
+  // Exact progress (and exposure amount) of one native lot in `spec->exposure_basis` (1
+  // for every committed CL outright/spread and equity basis); nullopt when the lot is not
+  // a multiple of the basis direction or the basis functional does not normalize its
+  // direction to 1, in which case a named-target parent in that basis is refused.
+  std::optional<Rational> own_basis_progress;
 };
 
 // Conservative per-owner liquidity component (§9.1, ORIGIN_SCOPE_OWNER_FALLBACK).
@@ -168,6 +239,9 @@ struct SupportManifest {
   };
   std::vector<Exclusion> exclusions;
   bool partial = false;
+  // Admission notes that qualify an included construction without excluding it (for
+  // example a catalog gap the admitted interpretation depends on).
+  std::vector<std::string> notes;
 };
 
 // Admitted byte/retention envelope (§11.1). One itemized ledger serves both admission
@@ -220,8 +294,12 @@ public:
   MemoryEnvelope envelope;
   ContentHash universe_digest;
   std::string universe_json;
+  // Exact exposure conversions selected by `selection.exposure_bases`.
+  std::vector<CompiledConversion> conversions;
   // Resolve an instrument slot by serialized identity; nullopt means not compiled.
   std::optional<std::uint16_t> slot(InstrumentId id) const noexcept;
+  // Resolve the compiled conversion of a basis; nullptr when none was admitted.
+  const CompiledConversion *conversion(BasisId basis) const noexcept;
 };
 
 // Compile the immutable basic universe (§4.3 `compile`). Cold, atomic, deterministic.

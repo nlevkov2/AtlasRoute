@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent exact-rational oracle for the ticker-plant basic vectors.
+"""Independent exact-rational oracle for the ticker-plant basic and depth-two vectors.
 
 Purpose (ticker-plant spec 12, 15.1): recompute every expectation in
 scenarios/ticker-plant/vectors/*.json from the book inputs with Python ``Fraction``
@@ -18,6 +18,10 @@ Rules reproduced here:
   exactly on the grid; otherwise an OUT recipe is OFF_GRID_OUT_ALLOCATION_UNSUPPORTED.
 * Friction per bundle = sum leaf signed_lots * 1000 * (price - Pref); IN leaves are
   the consumed sources with transaction signs, OUT leaves are sign*q target lots at Q.
+* Depth two (DEEP_CL_DEPTH2_V1, "depth": 2 in a vector): the flattened recipe in DEEP
+  is entered by hand from the price equations, not derived by the C++ compiler: recipe
+  7 is Q = (P_R + P_M02) / 2 and recipe 47 says one M02 lot costs P_CAL + P_M03, so
+  BUY 2 M01 = BUY R + BUY CAL + BUY M03 with Q = (P_R + P_CAL + P_M03) / 2.
 """
 import argparse
 import itertools
@@ -46,6 +50,10 @@ RECIPES = {
     49: ("C", "BUY", "OUT", 1, 1, [("B", "BUY", 1, 1), ("S23", "SELL", 1, -1)]),
     50: ("C", "SELL", "OUT", 1, 1, [("B", "SELL", 1, 1), ("S23", "BUY", 1, -1)]),
 }
+# Composed constructions by outer recipe ID (depth two), same tuple layout as RECIPES.
+DEEP = {
+    7: ("A", "BUY", "OUT", 2, 2, [("R", "BUY", 1, 1), ("S23", "BUY", 1, 1), ("C", "BUY", 1, 1)]),
+}
 OPPOSITE = {"BUY": "SELL", "SELL": "BUY"}
 SIGN = {"BUY": 1, "SELL": -1}
 
@@ -67,8 +75,8 @@ def labels(levels, n):
     return out
 
 
-def evaluate(recipe_id, books):
-    target, side, direction, q, divisor, sources = RECIPES[recipe_id]
+def evaluate(recipe_id, books, depth=1):
+    target, side, direction, q, divisor, sources = (RECIPES if depth == 1 else DEEP)[recipe_id]
     per_source = []
     for instrument, tx_side, n, weight in sources:
         resting = OPPOSITE[tx_side]
@@ -119,7 +127,8 @@ def check_file(path):
         for instrument, resting, price, lots in vector["books"]:
             books.setdefault((instrument, resting), []).append((Fraction(price), lots))
         for expected in vector["expect"]:
-            rows = evaluate(expected["recipe"], books)
+            depth = expected.get("depth", 1)
+            rows = evaluate(expected["recipe"], books, depth)
             match = [r for r in rows if r["quote"] == Fraction(expected["quote"])]
             problems = []
             if len(match) != 1:
@@ -147,7 +156,8 @@ def check_file(path):
                 if "fee_contracts_two_bundles" in expected and 2 * row["q"] != expected["fee_contracts_two_bundles"]:
                     problems.append("fee contracts")
             # Every evaluated row of this recipe must be one of the listed expectations.
-            listed = {Fraction(e["quote"]) for e in vector["expect"] if e["recipe"] == expected["recipe"]}
+            listed = {Fraction(e["quote"]) for e in vector["expect"]
+                      if e["recipe"] == expected["recipe"] and e.get("depth", 1) == depth}
             extra = [str(r["quote"]) for r in rows if r["quote"] not in listed]
             if extra:
                 problems.append(f"unlisted rows {extra}")

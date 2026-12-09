@@ -300,3 +300,35 @@ BOOST_AUTO_TEST_CASE(cancel_fill_race) {
   BOOST_TEST(h.parent(id).confirmed == q(2));
   BOOST_TEST(h.child(child).unresolved == 0);
 }
+
+// F3: an account fence reported by finance on a possibly-sent transport latch or on a
+// terminal native-state release fences the account, like it already does for groups.
+BOOST_AUTO_TEST_CASE(finance_account_fence_honored_on_transport_and_native_state) {
+  {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.finance.account_fence_next[FinanceOpKind::apply_transport] = 1;
+    h.apply(transport(h, child, c::TransportOutcomeKind::partial_possibly_sent),
+            Producer::io_safety);
+    BOOST_TEST(h.state().account_fenced);
+    BOOST_TEST(h.state().account_fence_reasons.contains("FINANCE_ACCOUNT_FENCE"));
+  }
+  {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.report(h.order_report(child, 5, 0, 1));
+    BOOST_TEST(!h.state().account_fenced);
+    h.finance.account_fence_next[FinanceOpKind::apply_native_state] = 1;
+    h.report(h.order_report(child, 5, 0, 3));
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(h.state().account_fenced);
+    BOOST_TEST(h.state().account_fence_reasons.contains("FINANCE_ACCOUNT_FENCE"));
+  }
+}

@@ -1,0 +1,155 @@
+# AtlasRoute engine host (`atlas-engine`)
+
+The engine host composes the real engine components into one runnable process and
+drives them from a single core thread. It links no simulator code: the LAB simulator
+(`atlas-marketlab`) is a separate process reached only through its published market feed
+and its order-gateway sockets.
+
+| Component | Source | Role in the host |
+|---|---|---|
+| Receiver | `market_data/` (`OwnerRuntime`, `NativeReceiverIo`) via `MarketFeed` | native feed -> validated book generations, receiver journal |
+| Ticker plant | `implied/` via `TickerService` | committed books -> direct/implied opportunity rows |
+| Candidates | `CandidatePublisher` + `implied::project_for_parent` | per-parent trusted `CandidateView`s into the core |
+| Core | `execution/` `CoreRuntime` | OMS, grants, waves, acceptance gate, fences |
+| Finance | `core/src/execution/ledger_financial_port.cpp` | the REAL `LedgerFinancialPort` (never `FakeFinance`) |
+| Gateway | `execution/order_gateway` `Client` + `CorePortAdapter` over `engine_io` | one session per configured endpoint |
+| Planner | `PlannerWorker` (thread) + `PlannerPort` factory | default `DirectActionPlanner`; pluggable |
+| Bridge | `execution/bridge` `market_update_from` | receiver public cuts and withdrawals into the core |
+
+## Running
+
+```
+atlas-engine --identity                      # binary/build hashes for the receiver binding
+atlas-engine --config engine.json --run-dir runs/x [--commands file]
+python3 scenarios/engine-demo/run_demo.py --build build/linux-debug --run-dir runs/demo-1 \
+    [--scenario first-trade|refusal|equity-route]
+```
+
+`run_demo.py` binds a private copy of the v2 publisher companion to the engine binary
+(the receiver refuses a binding naming another binary/build), selects the engine-side
+startup policy `FROM_PACKET_ONE`, starts the engine (market sockets bound) and only then
+the simulator, and drives the CLI commands below.
+
+Commands (one per line, one JSON reply line each): `connect`, `wait-ready S`,
+`submit INSTR BUY|SELL INSTRUMENT QTY [immediate|twap|vwap] [DURATION_S] [GUARD]`,
+`cancel INSTR`, `wait-terminal INSTR S`, `status`, `sleep S`, `stop [DRAIN_S]`.
+`INSTRUMENT` is a 32-hex id or a catalog alias such as `LAB:CL:M01`; `QTY` is exact
+(`n` or `n/d`) in the instrument's exposure basis.
+
+## Readiness (fail closed)
+
+The host moves the core to READY then RUNNING only when, simultaneously: every receiver
+owner publishes an available (VALID/LIVE) generation; every ticker plant has published;
+every configured gateway session is READY in the core (reconciled, no gap, not frozen)
+and READY_NEW in the gateway; and no durable writer has failed. Submissions before that
+are refused by the core (`RUN_NOT_RUNNING`). The gates are exported as `readiness.gates`
+lines whenever they change.
+
+## Run directory artifacts
+
+| File | Content |
+|---|---|
+| `events.jsonl` | engine export (schema below) |
+| `core.atjr` | core journal, ATJR v3 kind 4 (`atlas-core-journal/1`), byte-identical to `MemoryJournal` |
+| `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
+| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books |
+| `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
+
+`run_demo.py` adds `engine.json`, `publisher/` (bound companion), `status.json`,
+`checks.json`, engine stdout/stderr and the simulator's stdout/stderr, journal and result.
+
+## Export schema `atlas-engine-export/1`
+
+Every line is one JSON object with a common header:
+
+| Field | Meaning |
+|---|---|
+| `schema` | `atlas-engine-export/1` |
+| `seq` | export sequence, strictly increasing and gap-free from 1 |
+| `kind` | event family (table below) |
+| `clock` | `{id: 3, epoch: 1, domain: "LOCAL_MONOTONIC", host, boot}`: scope of `t_ns` |
+| `t_ns` | engine steady-clock time the event was applied/observed |
+
+All engine times (`t_ns`, `first_byte_ns`, `final_byte_ns`, core admission) share that
+one clock. Publisher `SendingTime` is exported only as
+`source_sending_time: {clock: "PUBLISHER_SENDING_TIME", value_ns}` and never mixed with
+engine time. Quantities are exact integers or rationals written `"n/d"`; prices and limits
+are integer coefficients at the instrument's catalog scale; money is
+`{coefficient, currency}`.
+
+| `kind` | Causal identities and fields |
+|---|---|
+| `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, public channels, sessions, tickers, lifecycle clock label |
+| `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
+| `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict) and invalidated targets |
+| `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
+| `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, actions, lease generation; result status, selected bundles |
+| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request and child ids, reason |
+| `ticker.holds` | owner, hold overlay revision, hold count, plant reason |
+| `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld from candidates until a recovery of that owner installs |
+| `readiness.gates` / `readiness.running` | every gate's state; whether RUNNING was reached |
+| `command.submit` | instruction, side, instrument, exact quantity, algorithm, outcome code, parent id |
+| `run.stop` | the stop summary also written to `run.json` |
+
+Causal chain of a trade: `command.submit` (parent) -> `core.event grant.created` ->
+`job.dispatched`/`job.result` (job) -> `core.decision` (worker input, AUTHORIZED, child) ->
+`gateway.event` reports (session, report sequence, request/child) -> `core.event
+child.fill` -> `market.commit` whose cut covers the wave's publication fence ->
+`core.event wave.reconciled` -> parent terminal.
+
+`status` additionally reports, for diagnosis only: the receiver's books, every basic
+ticker instrument's plant copy (presence, definition version, state, validity,
+synchronization, level counts by side, current direct-row gate) next to the receiver's
+own published row, and the quarantined instruments.
+
+## Receiver-gap quarantine (fail closed)
+
+An instrument-scoped receiver withdrawal (a book or trade row the receiver could not
+apply, for example `DEFINITION_MISSING`) loses book state that only a recovery
+installation restores. The host quarantines those instruments: no candidate is published
+for them until a successful recovery result of the same owner, even if a later receiver
+commit shows them VALID/LIVE again (which the current receiver does; see below).
+
+## Live findings (2026-12-08, pinned container, v2 publisher bundle)
+
+* `refusal` and `equity-route` pass every check against a live `atlas-marketlab`: two
+  gateway sessions (endpoints 1 and 2) reach READY_NEW and core READY, the run reaches
+  RUNNING through the gates, a pre-readiness submission is refused, a guarded parent and
+  an ES parent create no order and end terminal after cancel, the export is gap-free,
+  the gateway acknowledges shutdown and the core seals.
+* `first-trade` cannot fill against the bound scenario. `LiveExchange::start` admits the
+  scenario's time-zero PLACE (5 @ 70 on LAB:CL:M03) before it posts the first definition
+  loop, so the incremental row reaches the receiver before the definition is verified and
+  is dropped (`DEFINITION_MISSING`); fixture recovery mode V1 cannot restore it. The
+  receiver then republishes M03 VALID/LIVE with an empty book (no report baseline), which
+  is fail-open; the host quarantines M03 instead. The engine therefore never sees
+  liquidity, publishes no candidate and sends no order. Unblocking needs one of: the
+  simulator emitting definitions before time-zero events, a resealed scenario placing
+  liquidity after the first definition loop, recovery mode V2 so the snapshot installs
+  the book, or a receiver policy that applies rows from the admitted definition.
+
+## Known limitations (current revision)
+
+* **Owner-channel shim.** The ticker compiler groups instruments by catalog
+  `layout_channel` (1 for CL) but the receiver owns them on native channel 101 and the
+  plant's receiver adapter requires equality. Until `implied::OwnerBinding` gains a
+  layout-channel mapping, `owner_mapped_catalog` hands the plant a validated catalog copy
+  whose allowlisted instruments carry the receiver owner channel (no economic field
+  changes). The core, ledger and receiver keep the original catalog.
+* **Candidates keyed by target.** The core keeps one candidate per target, so the host
+  projects at most one live parent per target (oldest first) and publishes exactly one
+  DIRECT row per target; withdrawals are separate inputs before installations.
+* **Second segment.** The host admits any configured endpoints in one Client (sessions
+  are sequenced independently), but candidates exist only where the ticker compiles direct
+  coverage; the basic selection covers CL only.
+* **Planner.** `"planner": "direct"` (core DirectActionPlanner, default) or
+  `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics);
+  `run_demo.py --planner` selects it. Its retained alternatives are not exported yet.
+* **Ticker selection.** The host compiles `basic_cl_selection()` only. The merged ticker's
+  `demo_selection` (deep CL depth 2, equity direct), `best_per_target` and
+  `withdrawn_actions` are not wired yet; equity also needs an owner-102 plant and the
+  run's matcher depth passed into the selection.
+* **Lifecycle clock.** The plant's cutoff gates use host CLOCK_REALTIME (labelled in
+  `run.start`), not a journaled exchange calendar clock.
+* **Single run.** No restart/recovery of a prior run: a fresh run barrier is required and
+  finance recovery fails closed.

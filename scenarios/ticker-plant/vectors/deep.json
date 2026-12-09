@@ -1,0 +1,27 @@
+{
+  "kind": "ATLAS_TICKER_VECTORS_V1",
+  "note": "Constructed LAB test inputs for DEEP_CL_DEPTH2_V1 (recipe 7 whose BUY LAB:CL:M02 source is supplied by recipe 47), not market observations or test results. Prices are whole-quote decimals at scale 2; books name RESTING sides. An expectation with \"depth\": 2 is the composed construction (it shares recipe ID 7 with the depth-one row); absent \"depth\" means depth one. Checked by tests/reference/test_ticker_plant.py (exact Fraction oracle with a hand-entered flattened recipe) and by the C++ ticker-replay test through the real plant compiled with deep_cl_selection().",
+  "vectors": [
+    {"id": "D01", "books": [["R","SELL","70.10",3],["S23","SELL","0.20",4],["C","SELL","69.70",5],["A","SELL","70.40",1]],
+     "expect": [{"recipe": 7, "depth": 2, "quote": "70.00", "q": 2, "max_bundles": 3, "eligible": true, "limit": "70.00",
+                 "keys": [["R","SELL","70.10",1],["S23","SELL","0.20",1],["C","SELL","69.70",1]],
+                 "friction": {"refs": {"A": "69.50"}, "usd": "1000"}},
+                {"recipe": 47, "quote": "69.90", "q": 1, "max_bundles": 4, "eligible": true, "limit": "69.90",
+                 "keys": [["C","SELL","69.70",1],["S23","SELL","0.20",1]]}],
+     "absent_recipes": [7]},
+    {"id": "D02", "books": [["R","SELL","70.10",1],["R","SELL","70.11",2],["S23","SELL","0.20",4],["C","SELL","69.70",5]],
+     "expect": [{"recipe": 7, "depth": 2, "quote": "70.00", "q": 2, "max_bundles": 1, "eligible": true, "limit": "70.00",
+                 "keys": [["R","SELL","70.10",1],["S23","SELL","0.20",1],["C","SELL","69.70",1]]},
+                {"recipe": 7, "depth": 2, "quote": "70.005", "q": 2, "max_bundles": 2, "eligible": false, "limit": null,
+                 "display": "70.01", "reason": "OFF_GRID_OUT_ALLOCATION_UNSUPPORTED",
+                 "keys": [["R","SELL","70.11",1],["S23","SELL","0.20",1],["C","SELL","69.70",1]]}]},
+    {"id": "D03", "books": [["R","SELL","70.10",3],["S23","SELL","0.20",4],["C","SELL","69.70",5],["B","SELL","70.50",2],["A","SELL","70.40",1]],
+     "expect": [{"recipe": 7, "depth": 2, "quote": "70.00", "q": 2, "max_bundles": 3, "eligible": true, "limit": "70.00",
+                 "keys": [["R","SELL","70.10",1],["S23","SELL","0.20",1],["C","SELL","69.70",1]]},
+                {"recipe": 7, "quote": "70.30", "q": 2, "max_bundles": 2, "eligible": true, "limit": "70.30",
+                 "keys": [["B","SELL","70.50",1],["R","SELL","70.10",1]],
+                 "friction": {"refs": {"A": "69.50"}, "usd": "1600"}},
+                {"recipe": 47, "quote": "69.90", "q": 1, "max_bundles": 4, "eligible": true, "limit": "69.90",
+                 "keys": [["C","SELL","69.70",1],["S23","SELL","0.20",1]]}]}
+  ]
+}

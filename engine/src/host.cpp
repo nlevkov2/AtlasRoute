@@ -1,0 +1,1272 @@
+// AtlasRoute engine host. See host.hpp for the composition, readiness and clock rules.
+// Ownership: engine host workstream. Core thread for every method below.
+#include <algorithm>
+#include <atlas/engine/host.hpp>
+#include <atlas/execution/receiver_bridge.hpp>
+#include <atlas/implied/basic_valuation.hpp>
+#include <ctime>
+#include <fstream>
+
+namespace atlas::engine {
+namespace c = atlas::contracts;
+namespace ex = atlas::execution;
+namespace gw = atlas::order_gateway;
+namespace cp = atlas::order_gateway::core_port;
+namespace md = atlas::market_data;
+namespace im = atlas::implied;
+using nlohmann::json;
+
+namespace {
+// Bounds of the host's own buffers (bytes).
+constexpr std::size_t kJournalQueueBytes = 256u << 20;
+constexpr std::size_t kExportQueueBytes = 256u << 20;
+// Work per turn on each lane before the next lane is serviced.
+constexpr std::size_t kGatewayEventsPerTurn = 256;
+constexpr std::size_t kTimersPerTurn = 64;
+constexpr std::size_t kWorkerOutputsPerTurn = 16;
+constexpr std::uint32_t kRefreshSlicesPerTurn = 64;
+// The plant's lifecycle clock advances at most this often.
+constexpr std::int64_t kLifecycleIntervalNs = 100'000'000;
+// Receiver batches drained per turn and the readiness evaluation cadence.
+constexpr std::uint32_t kMarketRoundsPerTurn = 16;
+constexpr std::int64_t kGateIntervalNs = 20'000'000;
+// Event pumping around the gateway IO host's stop at shutdown.
+constexpr std::int64_t kGatewayGraceNs = 500'000'000;
+
+// Lowercase hex identities of a list of instruments, for the export.
+json hex_list(const std::vector<InstrumentId> &ids) {
+  json out = json::array();
+  for (const auto &id : ids)
+    out.push_back(id.hex());
+  return out;
+}
+
+// Host CLOCK_REALTIME reading in UTC nanoseconds (the plant's lifecycle clock source).
+std::int64_t realtime_ns() {
+  timespec ts{};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return static_cast<std::int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+const char *run_lifecycle_name(ex::RunLifecycle lifecycle) {
+  switch (lifecycle) {
+  case ex::RunLifecycle::configured:
+    return "CONFIGURED";
+  case ex::RunLifecycle::synchronizing:
+    return "SYNCHRONIZING";
+  case ex::RunLifecycle::ready:
+    return "READY";
+  case ex::RunLifecycle::running:
+    return "RUNNING";
+  case ex::RunLifecycle::stopping:
+    return "STOPPING";
+  case ex::RunLifecycle::draining:
+    return "DRAINING";
+  case ex::RunLifecycle::sealed:
+    return "SEALED";
+  case ex::RunLifecycle::failed:
+    return "FAILED";
+  }
+  return "UNKNOWN";
+}
+
+const char *parent_lifecycle_name(c::ParentLifecycle lifecycle) {
+  switch (lifecycle) {
+  case c::ParentLifecycle::active:
+    return "ACTIVE";
+  case c::ParentLifecycle::pause_requested:
+    return "PAUSE_REQUESTED";
+  case c::ParentLifecycle::paused:
+    return "PAUSED";
+  case c::ParentLifecycle::cancel_requested:
+    return "CANCEL_REQUESTED";
+  case c::ParentLifecycle::terminal:
+    return "TERMINAL";
+  }
+  return "UNKNOWN";
+}
+
+const char *outcome_name(c::TerminalOutcome outcome) {
+  switch (outcome) {
+  case c::TerminalOutcome::filled:
+    return "FILLED";
+  case c::TerminalOutcome::cancelled_with_residual:
+    return "CANCELLED_WITH_RESIDUAL";
+  case c::TerminalOutcome::failed_with_residual:
+    return "FAILED_WITH_RESIDUAL";
+  }
+  return "UNKNOWN";
+}
+
+const char *child_lifecycle_name(c::ChildLifecycle lifecycle) {
+  switch (lifecycle) {
+  case c::ChildLifecycle::authorized:
+    return "AUTHORIZED";
+  case c::ChildLifecycle::queued:
+    return "QUEUED";
+  case c::ChildLifecycle::submitted:
+    return "SUBMITTED";
+  case c::ChildLifecycle::working:
+    return "WORKING";
+  case c::ChildLifecycle::terminal:
+    return "TERMINAL";
+  }
+  return "UNKNOWN";
+}
+
+const char *side_name(Side side) { return side == Side::buy ? "BUY" : "SELL"; }
+
+std::string hex(const ContentHash &hash) { return hash_hex(hash); }
+
+// Money as its exact integer coefficient with the currency key (scale is per currency).
+json money(const Money &value) {
+  return {{"coefficient", value.coefficient}, {"currency", value.unit.value()}};
+}
+
+json cut_json(const c::ChannelCut &cut) {
+  return {{"channel", cut.channel.value()},
+          {"epoch", cut.epoch.value()},
+          {"packet", cut.packet.value()},
+          {"message", cut.message_ordinal},
+          {"event", cut.event_ordinal}};
+}
+
+// Exact rational from "n" or "n/d" text.
+std::optional<Rational> parse_exact(const std::string &text) {
+  try {
+    std::size_t used = 0;
+    const auto slash = text.find('/');
+    const auto n = std::stoll(text.substr(0, slash), &used);
+    if (used != text.substr(0, slash).size())
+      return std::nullopt;
+    std::int64_t d = 1;
+    if (slash != std::string::npos) {
+      d = std::stoll(text.substr(slash + 1), &used);
+      if (used != text.size() - slash - 1)
+        return std::nullopt;
+    }
+    auto value = Rational::make(n, d);
+    if (!value)
+      return std::nullopt;
+    return value.value();
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+// Engine clock stamp (steady clock, id 3, epoch 1) for schedule fields.
+c::ClockStamp stamp(const HostId &host, const BootId &boot, std::int64_t value_ns) {
+  c::ClockStamp s;
+  s.host = host;
+  s.boot = boot;
+  s.clock_id = 3;
+  s.epoch = ClockEpoch::make(1).value();
+  s.domain = c::ClockDomain::local_monotonic;
+  s.value_ns = value_ns;
+  return s;
+}
+
+std::optional<ContentHash> artifact(const std::vector<ArtifactReference> &rows,
+                                    std::string_view role) {
+  for (const auto &row : rows)
+    if (row.role == role)
+      return row.hash;
+  return std::nullopt;
+}
+
+// The executing binary's SHA-256 (as the receiver runner measures it).
+std::optional<ContentHash> measure_binary(const std::string &invoked) {
+  for (const auto &path : {std::string("/proc/self/exe"), invoked}) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+      continue;
+    std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    if (!file.bad() && !bytes.empty())
+      return sha256(bytes);
+  }
+  return std::nullopt;
+}
+} // namespace
+
+// The build identity of this engine binary (see engine/CMakeLists.txt).
+ContentHash measure_engine_build();
+
+EngineHost::EngineHost(Options options) : options_(std::move(options)) {}
+
+EngineHost::~EngineHost() {
+  // Stop components that own threads even after an aborted run; never seals anything.
+  if (worker_)
+    worker_->stop();
+  if (client_ && io_host_ && started_ && !stopped_) {
+    client_->request_shutdown(monotonic_ns());
+    io_host_->request_stop();
+    (void)io_host_->join(std::chrono::seconds(5));
+  }
+}
+
+const ex::CoreState &EngineHost::state() const {
+  held_root_ = core_->root();
+  return *held_root_;
+}
+
+// Assemble every component from configuration; any refusal is returned, nothing starts.
+Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options options) {
+  using Failure = Result<std::unique_ptr<EngineHost>, std::string>;
+  std::unique_ptr<EngineHost> host(new EngineHost(std::move(options)));
+  auto &self = *host;
+  const auto &config = self.options_.config;
+  std::error_code ec;
+  std::filesystem::create_directories(self.options_.run_dir, ec);
+  if (ec)
+    return Failure::failure("RUN_DIR: " + ec.message());
+
+  // Shared contract bundle (the simulator's own) and its catalog.
+  auto bundle = load_shared_bundle(config.shared_bundle);
+  if (!bundle)
+    return Failure::failure("SHARED_BUNDLE: " + bundle.error().code + " " + bundle.error().path +
+                            " " + bundle.error().detail);
+  self.bundle_ = bundle.value();
+  self.catalog_ = self.bundle_->foundation->catalog;
+  const auto &manifest = self.bundle_->configuration;
+
+  // Receiver: admission requires the binding to name this executing binary/build.
+  auto binary = measure_binary(self.options_.invoked);
+  if (!binary)
+    return Failure::failure("CAPABILITY_UNAVAILABLE: engine binary identity unmeasurable");
+  md::ReceiverCapabilities caps;
+  caps.engine_native_decoder_tested = false;
+  caps.supported_incremental = {ChannelId(101), ChannelId(102), ChannelId(103)};
+  caps.binary = *binary;
+  caps.build = measure_engine_build();
+  auto feed =
+      MarketFeed::create(config.receiver_binding, caps, self.options_.run_dir / "receiver.atjr");
+  if (!feed)
+    return Failure::failure("RECEIVER: " + feed.error());
+  self.feed_ = std::move(feed.value());
+  const auto &binding = self.feed_->admission().binding;
+  // The receiver and the gateway must describe the same run and catalog.
+  if (binding.run != manifest.run)
+    return Failure::failure("RUN_MISMATCH: receiver binding run differs from the shared bundle");
+  const auto catalog_hash = artifact(self.bundle_->foundation->artifacts, "CATALOG");
+  if (!catalog_hash || !(*catalog_hash == binding.catalog_sha256))
+    return Failure::failure("CATALOG_MISMATCH: receiver binding catalog differs from the bundle");
+
+  // Gateway admission: one session per configured segment, empty LAB credentials.
+  gw::BindingInput input;
+  auto id_of = [](const std::string &text) { return parse_id_bytes(text); };
+  auto client_id = id_of(config.gateway_client_id);
+  auto host_id = id_of(config.host_id);
+  auto boot_id = id_of(config.boot_id);
+  if (!client_id || !host_id || !boot_id)
+    return Failure::failure("CONFIG: invalid gateway/host/boot id");
+  input.client_id = client_id.value();
+  input.host_id = host_id.value();
+  input.boot_id = boot_id.value();
+  input.id_prefix = config.gateway_id_prefix;
+  for (const auto &segment : config.segments) {
+    gw::SegmentBindingInput row;
+    row.endpoint = segment.endpoint;
+    row.segment = segment.endpoint;
+    auto session = id_of(segment.session_id);
+    auto account = id_of(segment.expected_account);
+    if (!session || !account)
+      return Failure::failure("CONFIG: invalid session or account id");
+    row.session_id = session.value();
+    row.expected_account = account.value();
+    row.expected_epoch = 1;
+    row.capability_descriptor = std::string(gw::kBaselineCapabilityDescriptor);
+    row.expected_capability_hash = sha256(row.capability_descriptor).bytes;
+    row.credential_reference = segment.credential_reference;
+    input.segments.push_back(std::move(row));
+  }
+  auto admitted =
+      gw::admit(*self.bundle_, input, [](std::string_view) -> std::optional<wire::Bytes> {
+        return wire::Bytes{}; // the LAB simulator authenticates no credential
+      });
+  if (!admitted) {
+    const auto &first = admitted.error().front();
+    return Failure::failure("GATEWAY_ADMISSION: " + first.path + " " + first.detail);
+  }
+  self.settings_ = std::make_shared<gw::ClientSettings>(std::move(admitted.value()));
+
+  // Core policy: identities, hashes, routes of every admitted session instrument.
+  auto &policy = self.policy_;
+  policy.run = manifest.run;
+  policy.epoch = manifest.epoch;
+  policy.boot = BootId::parse(config.boot_id).value();
+  policy.host = HostId::parse(config.host_id).value();
+  policy.config_hash.bytes = self.settings_->sessions.front().config_hash;
+  policy.catalog_hash.bytes = self.settings_->sessions.front().catalog_hash;
+  const auto profile = artifact(self.bundle_->foundation->artifacts, "PROFILES");
+  if (!profile)
+    return Failure::failure("BUNDLE: foundation has no PROFILES artifact");
+  policy.profile_hash = *profile;
+  policy.id_prefix = config.core_id_prefix;
+  policy.decision_retention = config.decision_retention;
+  // Waves are reconciled against the native channels the receiver actually owns.
+  for (const auto owner : binding.selected_incremental_channels)
+    policy.public_channels.push_back(owner);
+  for (const auto &session : self.settings_->sessions)
+    for (const auto &raw : session.instruments) {
+      auto id = InstrumentId::parse(id_hex(raw));
+      if (!id)
+        continue;
+      const auto *spec = self.catalog_->find(id.value());
+      if (!spec)
+        continue;
+      policy.routes.push_back({id.value(), session.key, QuantityDomain::contract,
+                               c::AccountScope::futures, session.endpoint,
+                               spec->catalog_epoch.value(), spec->definition_version});
+    }
+
+  // Real financial authority: the canonical ledger adapter over the run configuration.
+  auto initial = ex::LedgerFinancialPort::initial(
+      manifest.run,
+      ex::LedgerPortBinding{policy.config_hash, policy.catalog_hash, policy.profile_hash},
+      self.catalog_, manifest.account_limits, manifest.authoritative.futures_cash,
+      manifest.authoritative.broker_cash, {}, {});
+  if (!initial)
+    return Failure::failure("LEDGER: " + initial.error().code + " " + initial.error().path + " " +
+                            initial.error().detail);
+
+  // Gateway client over the shared reactor, permits claimed from the core's table.
+  self.permits_ = std::make_unique<ex::PermitTable>();
+  self.claimer_ = std::make_unique<gw::integration::CorePermitClaimer>(*self.permits_);
+  self.io_host_ = std::make_unique<engine_io::EngineIoHost>();
+  auto client = gw::Client::create(self.settings_, *self.io_host_, config.gateway_id_prefix + 1,
+                                   self.claimer_.get());
+  if (!client)
+    return Failure::failure("GATEWAY_CLIENT: " + std::string(gw::reason_name(client.error())));
+  self.client_ = std::move(client.value());
+  // One clock domain: the adapter compares activation deadlines with the core's clock.
+  self.adapter_ = std::make_unique<cp::CorePortAdapter>(*self.client_, *self.settings_,
+                                                        [] { return monotonic_ns(); });
+  self.port_ = std::make_unique<gw::integration::CoreGatewayPort>(*self.adapter_);
+  self.acked_.assign(self.settings_->sessions.size(), 0);
+
+  self.journal_ = std::make_unique<FileCoreJournal>(self.options_.run_dir / "core.atjr", policy.run,
+                                                    policy.host, policy.boot, policy.config_hash,
+                                                    kJournalQueueBytes);
+  ex::RuntimeBinding runtime{policy, initial.value(), {}, true};
+  self.core_ = std::make_unique<ex::CoreRuntime>(std::move(runtime), self.finance_, *self.port_,
+                                                 self.permits_.get(), self.journal_.get(),
+                                                 ex::RuntimeMode::live);
+
+  // Ticker plants over the receiver owners' admitted allowlists.
+  TickerRunIdentity identity{manifest.run,
+                             policy.boot,
+                             manifest.config,
+                             policy.config_hash,
+                             binding.producers.back().producer,
+                             self.feed_->admission().resolver->catalog_ref()};
+  for (const auto &ticker : config.tickers) {
+    const auto scope = self.feed_->scope(ChannelId(ticker.owner_channel));
+    if (scope.empty())
+      return Failure::failure("TICKER_CONFIG: owner " + std::to_string(ticker.owner_channel) +
+                              " is not a selected receiver owner");
+    auto service = TickerService::create(self.catalog_, identity, ticker, scope);
+    if (!service)
+      return Failure::failure(service.error());
+    self.tickers_.push_back(std::move(service.value()));
+  }
+  self.publisher_ = std::make_unique<CandidatePublisher>(config.command_id_prefix + 1);
+  // An injected factory (tests) wins; otherwise the configured planner.
+  PlannerFactory factory = self.options_.planner;
+  if (!factory && config.planner == "denomination") {
+    auto made = denomination_planner_factory(self.catalog_->definitions());
+    if (!made)
+      return Failure::failure(made.error());
+    factory = std::move(made.value());
+  }
+  self.worker_ = std::make_unique<PlannerWorker>(factory ? factory : direct_planner_factory(),
+                                                 config.job_lane, config.result_lane);
+  self.export_ = std::make_unique<Exporter>(self.options_.run_dir / "events.jsonl",
+                                            kExportQueueBytes, config.host_id, config.boot_id);
+  return host;
+}
+
+// Start the worker, the receiver (sockets bound before the publisher starts) and reactor.
+Result<bool, std::string> EngineHost::start() {
+  using R = Result<bool, std::string>;
+  if (started_)
+    return true;
+  started_ns_ = monotonic_ns();
+  const auto &binding = feed_->admission().binding;
+  export_->emit("run.start", started_ns_,
+                {{"run", policy_.run.hex()},
+                 {"epoch", policy_.epoch.value()},
+                 {"config_hash", hex(policy_.config_hash)},
+                 {"catalog_hash", hex(policy_.catalog_hash)},
+                 {"receiver_effective_hash", hex(binding.effective_hash)},
+                 {"startup_policy", static_cast<int>(binding.startup_policy)},
+                 {"routes", policy_.routes.size()},
+                 {"public_channels",
+                  [&] {
+                    json rows = json::array();
+                    for (const auto &channel : policy_.public_channels)
+                      rows.push_back(channel.value());
+                    return rows;
+                  }()},
+                 {"sessions", settings_->sessions.size()},
+                 {"tickers", tickers_.size()},
+                 {"lifecycle_clock", "HOST_CLOCK_REALTIME_UTC"}});
+  worker_->start();
+  auto started = feed_->start([this](const OwnerApplication &a) { on_market(a); });
+  if (!started)
+    return R::failure("RECEIVER_START: " + started.error());
+  if (!io_host_->start())
+    return R::failure("ENGINE_IO_START");
+  started_ = true;
+  return true;
+}
+
+bool EngineHost::connect() {
+  if (connected_ || !started_)
+    return connected_;
+  connected_ = client_->start_sessions(monotonic_ns());
+  export_->emit("gateway.connect", monotonic_ns(), {{"accepted", connected_}});
+  return connected_;
+}
+
+// Apply one input at the shared monotonic clock, then the post-commit duties.
+ex::CoreDecision EngineHost::apply(ex::CoreInputBody body, ex::Producer producer,
+                                   std::int64_t first_byte_ns, std::int64_t final_byte_ns) {
+  ex::CoreInput input;
+  input.id = CommandId::generated(options_.config.command_id_prefix, ++input_counter_).value();
+  input.producer = producer;
+  input.owner_sequence = ++owner_sequences_[producer];
+  input.admitted_ns = monotonic_ns();
+  input.first_byte_ns = first_byte_ns ? first_byte_ns : input.admitted_ns;
+  input.final_byte_ns = final_byte_ns ? final_byte_ns : input.admitted_ns;
+  input.body = std::move(body);
+  auto decision = core_->apply(input);
+  after_commit(input, decision);
+  return decision;
+}
+
+// Gateway ack after every commit, jobs/supersessions to the worker, export.
+void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision &decision) {
+  const auto &root = state();
+  // Hand every session's applied cursor back to the gateway (reconciliation requires it).
+  for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
+    auto row = root.sessions.find(settings_->sessions[slot].key);
+    if (row == root.sessions.end())
+      continue;
+    const auto applied = row->second->applied;
+    if (applied > acked_[slot] && client_->ack_applied(static_cast<std::uint8_t>(slot), applied))
+      acked_[slot] = applied;
+  }
+  for (auto &supersession : core_->take_supersessions()) {
+    // A job still waiting in the host queue is dropped; the core already moved on.
+    std::erase_if(pending_jobs_,
+                  [&](const ex::PlanningJobEffect &job) { return job.job.id == supersession.job; });
+    (void)worker_->supersede(supersession);
+    export_->emit("job.superseded", input.admitted_ns, {{"job", supersession.job.hex()}});
+  }
+  for (auto &job : core_->take_jobs()) {
+    export_->emit("job.dispatched", input.admitted_ns,
+                  {{"job", job.job.id.hex()},
+                   {"parent", job.job.parent.hex()},
+                   {"grant", job.job.grant.id.hex()},
+                   {"grant_amount", exact(job.job.grant.amount.amount)},
+                   {"actions", job.job.actions.size()},
+                   {"lease", job.context.lease_generation}});
+    pending_jobs_.push_back(std::move(job));
+  }
+  while (!pending_jobs_.empty() && worker_->submit(pending_jobs_.front()))
+    pending_jobs_.pop_front();
+  for (auto &outcome : core_->take_outcomes())
+    outcomes_.push_back(std::move(outcome));
+  const char *producer = "";
+  switch (input.producer) {
+  case ex::Producer::api:
+    producer = "API";
+    break;
+  case ex::Producer::io_private:
+    producer = "IO_PRIVATE";
+    break;
+  case ex::Producer::io_safety:
+    producer = "IO_SAFETY";
+    break;
+  case ex::Producer::worker:
+    producer = "WORKER";
+    break;
+  case ex::Producer::core_internal:
+    producer = "CORE_INTERNAL";
+    break;
+  case ex::Producer::timer:
+    producer = "TIMER";
+    break;
+  case ex::Producer::market:
+    producer = "MARKET";
+    break;
+  case ex::Producer::admin:
+    producer = "ADMIN";
+    break;
+  }
+  // Market inputs that change nothing are frequent; only material decisions are exported.
+  if (input.producer != ex::Producer::market || decision.kind != ex::DecisionKind::committed ||
+      !decision.effects.empty() || std::holds_alternative<ex::MarketUpdate>(input.body)) {
+    json body = {{"input", input.id.hex()},
+                 {"producer", producer},
+                 {"owner_sequence", input.owner_sequence},
+                 {"first_byte_ns", input.first_byte_ns},
+                 {"final_byte_ns", input.final_byte_ns},
+                 {"admission", decision.admission},
+                 {"commit", decision.commit},
+                 {"decision", ex::decision_name(decision.kind)},
+                 {"code", decision.code},
+                 {"finance_revision", decision.finance_revision},
+                 {"state_digest", hex(decision.state_digest)},
+                 {"effects", decision.effects.size()}};
+    if (const auto *update = std::get_if<ex::MarketUpdate>(&input.body)) {
+      json cuts = json::array(), candidates = json::array(), invalidated = json::array();
+      for (const auto &cut : update->committed_cuts)
+        cuts.push_back(cut_json(cut));
+      for (const auto &view : update->candidates)
+        candidates.push_back({{"target", view.target.hex()},
+                              {"side", side_name(view.side)},
+                              {"limit", view.limit.coefficient},
+                              {"quantum", c::native_steps(view.target_quantum)},
+                              {"maximum_bundles", view.maximum_bundles.value()},
+                              {"progress", exact(view.delivered_progress.amount)},
+                              {"friction", money(view.predicted_friction)},
+                              {"conflict", view.conflict.hex()},
+                              {"kind", static_cast<int>(view.kind)}});
+      for (const auto &target : update->invalidated)
+        invalidated.push_back(target.hex());
+      body["market"] = {{"cuts", cuts}, {"candidates", candidates}, {"invalidated", invalidated}};
+      if (cuts.empty() && candidates.empty() && invalidated.empty())
+        body.erase("market");
+      // Pure cut updates are exported as part of the market event; skip the decision line.
+      if (candidates.empty() && invalidated.empty() && decision.effects.empty() &&
+          decision.kind == ex::DecisionKind::committed)
+        goto events;
+    }
+    export_->emit("core.decision", input.admitted_ns, std::move(body));
+  }
+events:
+  // Public core events (parent/child/wave/grant lifecycle) in core order.
+  // Only events newer than the last exported one, found from the back (bounded deque).
+  auto first = root.events.end();
+  while (first != root.events.begin() && std::prev(first)->sequence > exported_events_)
+    --first;
+  for (auto it = first; it != root.events.end(); ++it) {
+    const auto &event = *it;
+    exported_events_ = event.sequence;
+    json body = {{"sequence", event.sequence},
+                 {"cut", event.cut},
+                 {"event", event.kind},
+                 {"detail", event.detail},
+                 {"input", input.id.hex()}};
+    if (event.parent)
+      body["parent"] = event.parent->hex();
+    if (event.child)
+      body["child"] = event.child->hex();
+    export_->emit("core.event", input.admitted_ns, std::move(body));
+  }
+  candidates_dirty_ = true;
+  holds_dirty_ = true;
+  // A failed durable writer is a material evidence loss: the core fences dispatch.
+  if ((journal_->failed() || export_->failed()) && !state().writer_failed)
+    apply(ex::AdminInput{ex::AdminKind::writer_failure, {}, 0, "ENGINE_WRITER_FAILURE"},
+          ex::Producer::admin);
+}
+
+// One committed receiver application: plant first (withdrawal before publication), then
+// the core's public cut/withdrawal input, then the export line.
+void EngineHost::on_market(const OwnerApplication &application) {
+  const auto *runtime = feed_->runtime(application.owner);
+  for (auto &ticker : tickers_)
+    if (ticker->owner() == application.owner && runtime) {
+      (void)ticker->on_receiver(CoreSeq::make(++plant_sequence_).value(), application,
+                                runtime->store());
+      plants_dirty_ = true;
+    }
+  const auto &output = application.output;
+  // Instrument-scoped withdrawals lose book state that only a recovery restores; an
+  // owner-wide withdrawal is already handled by owner availability. A successful
+  // recovery result is applied first, since it may precede new withdrawals in one input.
+  for (const auto &result : output.results)
+    if (result.result == md::RecoveryResultKind::ok)
+      publisher_->release_owner(application.owner);
+  for (const auto &change : output.reducer.invalidations)
+    if (!change.instruments.empty()) {
+      publisher_->quarantine(application.owner, change.instruments);
+      export_->emit("candidate.quarantine", monotonic_ns(),
+                    {{"owner", application.owner.value()},
+                     {"reason", change.reason},
+                     {"instruments", hex_list(change.instruments)}});
+    }
+  if (auto update = ex::market_update_from(output, feed_->scope(application.owner))) {
+    publisher_->forget(update->invalidated);
+    apply(std::move(*update), ex::Producer::market, application.linkage.first_byte_ns,
+          application.linkage.final_byte_ns);
+  }
+  if (output.reducer.commits.empty() && output.reducer.invalidations.empty() &&
+      output.reducer.availability_generations.empty())
+    return;
+  const auto &linkage = application.linkage;
+  json body = {{"owner", application.owner.value()},
+               {"linkage_kind", static_cast<int>(linkage.kind)},
+               {"channel", linkage.channel},
+               {"channel_epoch", linkage.channel_epoch},
+               {"path", linkage.path},
+               {"receive_ordinal", linkage.receive_ordinal},
+               {"observation", linkage.observation},
+               {"receiver_input_ordinal", linkage.receiver_input_ordinal},
+               {"first_byte_ns", linkage.first_byte_ns},
+               {"final_byte_ns", linkage.final_byte_ns},
+               {"commits", output.reducer.commits.size()},
+               {"invalidations", output.reducer.invalidations.size()}};
+  if (linkage.packet_sequence)
+    body["packet_sequence"] = *linkage.packet_sequence;
+  // Publisher SendingTime: a source-clock label, never compared with engine time.
+  if (linkage.sending_time_ns)
+    body["source_sending_time"] = {{"clock", "PUBLISHER_SENDING_TIME"},
+                                   {"value_ns", *linkage.sending_time_ns}};
+  if (!output.reducer.commits.empty()) {
+    const auto &generation = *output.reducer.commits.back();
+    body["cut"] = cut_json(generation.cut);
+    body["lineage"] = generation.lineage_epoch;
+    body["available"] = generation.available;
+    body["changed_views"] = generation.changed_views.size();
+  }
+  for (const auto &change : output.reducer.invalidations)
+    body["withdrawal_reason"] = change.reason;
+  export_->emit("market.commit", linkage.applied_ns, std::move(body));
+}
+
+// Project parents through the plants; withdrawals and installations as separate inputs.
+void EngineHost::publish_candidates() {
+  std::vector<TickerService *> plants;
+  for (auto &ticker : tickers_)
+    plants.push_back(ticker.get());
+  for (auto &update : publisher_->update(plants, state()))
+    apply(std::move(update), ex::Producer::market);
+}
+
+// Committed source holds of every unreconciled wave, installed when they change.
+void EngineHost::publish_holds() {
+  const auto &root = state();
+  std::string signature;
+  implied::HoldOverlay overlay;
+  overlay.run = policy_.run;
+  overlay.catalog = catalog_->definitions().epoch;
+  for (const auto &[id, wave] : root.waves) {
+    if (wave->state == c::WaveReconciliation::reconciled)
+      continue;
+    signature += id.hex() + ":" + std::to_string(static_cast<int>(wave->state)) + ";";
+    overlay.holds.insert(overlay.holds.end(), wave->holds.begin(), wave->holds.end());
+  }
+  if (signature == hold_signature_)
+    return;
+  hold_signature_ = signature;
+  overlay.revision = ++hold_revision_;
+  for (auto &ticker : tickers_) {
+    const auto effects = ticker->on_holds(CoreSeq::make(++plant_sequence_).value(), overlay);
+    export_->emit("ticker.holds", monotonic_ns(),
+                  {{"owner", ticker->owner().value()},
+                   {"revision", overlay.revision},
+                   {"holds", overlay.holds.size()},
+                   {"reason", static_cast<int>(effects.reason)}});
+  }
+  candidates_dirty_ = true;
+}
+
+bool EngineHost::gates_hold() const {
+  const auto &root = state();
+  for (const auto owner : feed_->owners()) {
+    const auto *runtime = feed_->runtime(owner);
+    if (!runtime || !runtime->store().available())
+      return false;
+  }
+  for (const auto &ticker : tickers_)
+    if (ticker->plant().current().publication_revision == 0)
+      return false;
+  for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
+    auto row = root.sessions.find(settings_->sessions[slot].key);
+    if (row == root.sessions.end() || !row->second->ready || row->second->frozen ||
+        row->second->gap)
+      return false;
+    if (client_->session_state(static_cast<std::uint8_t>(slot)) != gw::SessionState::ready_new)
+      return false;
+  }
+  return !journal_->failed() && !export_->failed();
+}
+
+json EngineHost::gates() const {
+  const auto &root = state();
+  json markets = json::array(), plants = json::array(), sessions = json::array();
+  for (const auto owner : feed_->owners()) {
+    const auto *runtime = feed_->runtime(owner);
+    const auto generation = runtime ? runtime->store().current() : nullptr;
+    markets.push_back(
+        {{"owner", owner.value()},
+         {"available", runtime && runtime->store().available()},
+         {"validity", generation ? static_cast<int>(generation->validity) : 0},
+         {"synchronization", generation ? static_cast<int>(generation->synchronization) : 0},
+         {"cut", generation ? cut_json(generation->cut) : json()}});
+  }
+  for (const auto &ticker : tickers_)
+    plants.push_back({{"owner", ticker->owner().value()},
+                      {"publication_revision", ticker->plant().current().publication_revision},
+                      {"direct_rows", ticker->plant().current().direct.size()}});
+  for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
+    const auto &session = settings_->sessions[slot];
+    auto row = root.sessions.find(session.key);
+    sessions.push_back({{"slot", slot},
+                        {"endpoint", session.endpoint},
+                        {"gateway", gw::session_state_name(
+                                        client_->session_state(static_cast<std::uint8_t>(slot)))},
+                        {"core_ready", row != root.sessions.end() && row->second->ready},
+                        {"applied", row != root.sessions.end() ? row->second->applied : 0},
+                        {"acked", acked_[slot]}});
+  }
+  return {{"markets", markets},
+          {"tickers", plants},
+          {"sessions", sessions},
+          {"writers_ok", !journal_->failed() && !export_->failed()},
+          {"lifecycle", run_lifecycle_name(root.lifecycle)},
+          {"trading_ready", running_}};
+}
+
+// READY then RUNNING, only once every gate holds simultaneously (never forced).
+void EngineHost::check_readiness() {
+  if (running_ || stopped_)
+    return;
+  auto snapshot = gates();
+  // The plants republish on every lifecycle tick; only "has published" matters here.
+  auto stable = snapshot;
+  for (auto &ticker : stable["tickers"])
+    ticker["publication_revision"] = ticker["publication_revision"].get<std::uint64_t>() > 0;
+  auto signature = stable.dump();
+  if (signature != last_gate_signature_) {
+    last_gate_signature_ = signature;
+    export_->emit("readiness.gates", monotonic_ns(), snapshot);
+  }
+  if (!gates_hold())
+    return;
+  auto ready =
+      apply(ex::AdminInput{ex::AdminKind::ready, {}, 0, "ENGINE_GATES_HELD"}, ex::Producer::admin);
+  if (ready.kind != ex::DecisionKind::committed)
+    return;
+  auto running = apply(ex::AdminInput{ex::AdminKind::start_running, {}, 0, "ENGINE_GATES_HELD"},
+                       ex::Producer::admin);
+  running_ = running.kind == ex::DecisionKind::committed;
+  export_->emit("readiness.running", monotonic_ns(), {{"running", running_}});
+}
+
+// One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
+bool EngineHost::turn() {
+  if (!started_ || stopped_)
+    return false;
+  // The receiver is drained first and hardest: its descriptor pool is bounded, and a
+  // core thread that falls behind a definition/snapshot burst turns into ingress loss.
+  bool progressed = false;
+  for (std::uint32_t round = 0; round < kMarketRoundsPerTurn; ++round) {
+    if (!feed_->turn(options_.config.market_batch,
+                     [this](const OwnerApplication &a) { on_market(a); }))
+      break;
+    progressed = true;
+  }
+  const auto now = monotonic_ns();
+  // Lifecycle (UTC) clock for cutoff gates, bounded in frequency.
+  if (now - last_lifecycle_ns_ >= kLifecycleIntervalNs) {
+    last_lifecycle_ns_ = now;
+    const auto utc = realtime_ns();
+    for (auto &ticker : tickers_)
+      (void)ticker->on_lifecycle_time(CoreSeq::make(++plant_sequence_).value(), utc);
+    plants_dirty_ = true;
+  }
+  // Refresh only when the plant has new input or an unfinished slice.
+  for (auto &ticker : tickers_) {
+    if (!plants_dirty_ && !ticker->plant().continuation_pending())
+      continue;
+    const auto before = ticker->plant().current().publication_revision;
+    (void)ticker->refresh(CoreSeq::make(++plant_sequence_).value(), kRefreshSlicesPerTurn);
+    if (ticker->plant().current().publication_revision != before)
+      candidates_dirty_ = true;
+  }
+  plants_dirty_ = false;
+  // Gateway events into the core (reports, transport outcomes, session facts).
+  for (std::size_t n = 0; n < kGatewayEventsPerTurn; ++n) {
+    gw::ClientEvent event;
+    if (!client_->try_pop_event(event, monotonic_ns()))
+      break;
+    progressed = true;
+    ++gateway_events_;
+    if (event.kind != gw::ClientEventKind::frame_observed &&
+        event.kind != gw::ClientEventKind::progress)
+      export_->emit("gateway.event", monotonic_ns(),
+                    {{"event", static_cast<int>(event.kind)},
+                     {"slot", event.session_slot},
+                     {"endpoint", settings_->sessions.at(event.session_slot).endpoint},
+                     {"io_owner_sequence", event.io_owner_sequence},
+                     {"state", gw::session_state_name(event.state)},
+                     {"original_sequence", event.original_sequence},
+                     {"previous_sequence", event.previous_sequence},
+                     {"type", event.type},
+                     {"via_replay", event.via_replay},
+                     {"request", id_hex(event.request_id)},
+                     {"child", id_hex(event.child_id)},
+                     {"reason", gw::reason_name(event.reason)}});
+    std::vector<cp::CoreInput> translated;
+    adapter_->translate(event, translated);
+    for (auto &item : translated) {
+      auto body = gw::integration::to_core(item);
+      if (!body)
+        continue;
+      const auto producer = std::holds_alternative<ex::GatewayInputV1>(*body)
+                                ? ex::Producer::io_private
+                                : ex::Producer::io_safety;
+      apply(std::move(*body), producer);
+    }
+  }
+  // Planner worker outputs (notices and results).
+  for (std::size_t n = 0; n < kWorkerOutputsPerTurn; ++n) {
+    auto output = worker_->poll();
+    if (!output)
+      break;
+    progressed = true;
+    std::visit(
+        [&](auto &value) {
+          using T = std::decay_t<decltype(value)>;
+          if constexpr (std::is_same_v<T, ex::PlanningResultEnvelopeV1>)
+            export_->emit("job.result", monotonic_ns(),
+                          {{"job", value.job.hex()},
+                           {"status", static_cast<int>(value.result.status)},
+                           {"selected", value.result.selected.size()},
+                           {"bundles", value.result.selected.empty()
+                                           ? 0
+                                           : value.result.selected.front().bundles.value()}});
+          apply(std::move(value), ex::Producer::worker);
+        },
+        *output);
+  }
+  while (!pending_jobs_.empty() && worker_->submit(pending_jobs_.front()))
+    pending_jobs_.pop_front();
+  // Core timers due at the shared clock.
+  for (const auto &fired : core_->due_timers(monotonic_ns(), kTimersPerTurn)) {
+    progressed = true;
+    apply(fired, ex::Producer::timer);
+  }
+  if (holds_dirty_) {
+    holds_dirty_ = false;
+    publish_holds();
+  }
+  if (candidates_dirty_) {
+    candidates_dirty_ = false;
+    publish_candidates();
+  }
+  core_->retry_outbox(monotonic_ns());
+  // Gate evaluation walks every owner and session; a bounded cadence is enough.
+  if (!running_ && monotonic_ns() - last_gate_check_ns_ >= kGateIntervalNs) {
+    last_gate_check_ns_ = monotonic_ns();
+    check_readiness();
+  }
+  return progressed;
+}
+
+std::optional<InstrumentId> EngineHost::resolve(const std::string &text) const {
+  if (auto id = InstrumentId::parse(text); id && catalog_->find(id.value()))
+    return id.value();
+  for (const auto &instrument : catalog_->definitions().instruments) {
+    if (instrument.source_identifier == text)
+      return instrument.id;
+    for (const auto &alias : instrument.aliases)
+      if (alias == text)
+        return instrument.id;
+  }
+  return std::nullopt;
+}
+
+// Build and submit one parent; the core's acceptance and the ledger decide.
+CommandReply EngineHost::submit(const SubmitCommand &command) {
+  CommandReply reply;
+  const auto instrument = resolve(command.instrument);
+  if (!instrument) {
+    reply.code = "UNKNOWN_INSTRUMENT";
+    return reply;
+  }
+  const auto quantity = parse_exact(command.quantity);
+  if (!quantity) {
+    reply.code = "INVALID_QUANTITY";
+    return reply;
+  }
+  const auto *spec = catalog_->find(*instrument);
+  auto client = c::ClientId::parse(options_.config.api_client_id);
+  if (!client) {
+    reply.code = "INVALID_CLIENT";
+    return reply;
+  }
+  const auto now = monotonic_ns();
+  c::ParentSpec parent;
+  parent.run = policy_.run;
+  parent.client = client.value();
+  parent.client_instruction_id = command.instruction;
+  parent.mandate = c::Mandate::target_exposure;
+  parent.direction = command.side;
+  parent.exposure_basis = spec->exposure_basis;
+  parent.target = {*quantity, spec->exposure_basis};
+  parent.allowed_instruments = {*instrument};
+  parent.schedule.algorithm = command.algorithm;
+  parent.schedule.start = stamp(policy_.host, policy_.boot, now);
+  parent.schedule.end = stamp(policy_.host, policy_.boot, now + command.duration_ns);
+  parent.schedule.deadline = stamp(policy_.host, policy_.boot, now + command.deadline_ns);
+  parent.schedule.maximum_wave = {*quantity, spec->exposure_basis};
+  if (command.algorithm == c::ScheduleAlgorithm::static_vwap)
+    parent.schedule.volume_profile = "static4";
+  parent.limits.residual_tolerance = {Rational{}, spec->exposure_basis};
+  if (command.price_guard) {
+    try {
+      parent.limits.price_guards.push_back({std::stoll(*command.price_guard), *instrument});
+    } catch (...) {
+      reply.code = "INVALID_PRICE_GUARD";
+      return reply;
+    }
+  }
+  parent.completion = c::CompletionPolicy::cancel_remainder_at_end;
+  c::CoreCommand core;
+  core.operation = c::CoreOperation::submit_parent;
+  core.authenticated_client = parent.client;
+  core.run_epoch = policy_.epoch;
+  core.idempotency_key = "cli:" + command.instruction;
+  core.client_request_id = command.instruction;
+  core.semantic_digest = sha256("submit:" + command.instruction + ":" + exact(*quantity) + ":" +
+                                instrument->hex() + ":" + side_name(command.side));
+  core.body = parent;
+  outcomes_.clear();
+  auto decision = apply(ex::ApiCommandInput{core}, ex::Producer::api);
+  reply.code = decision.code;
+  reply.ok = decision.kind == ex::DecisionKind::committed;
+  if (!outcomes_.empty()) {
+    reply.code = outcomes_.back().code.empty() ? reply.code : outcomes_.back().code;
+    reply.detail["http_status"] = outcomes_.back().http_status;
+    reply.ok = reply.ok && outcomes_.back().http_status < 300;
+  }
+  const auto &root = state();
+  auto found = root.instructions.find({parent.client, command.instruction});
+  if (found != root.instructions.end())
+    reply.detail["parent"] = found->second.hex();
+  reply.detail["instrument"] = instrument->hex();
+  reply.detail["decision"] = ex::decision_name(decision.kind);
+  export_->emit("command.submit", monotonic_ns(),
+                {{"instruction", command.instruction},
+                 {"side", side_name(command.side)},
+                 {"instrument", instrument->hex()},
+                 {"quantity", exact(*quantity)},
+                 {"algorithm", static_cast<int>(command.algorithm)},
+                 {"code", reply.code},
+                 {"ok", reply.ok},
+                 {"detail", reply.detail}});
+  candidates_dirty_ = true;
+  return reply;
+}
+
+CommandReply EngineHost::cancel(const std::string &instruction) {
+  CommandReply reply;
+  auto client = c::ClientId::parse(options_.config.api_client_id);
+  const auto &root = state();
+  auto found = root.instructions.find({client.value(), instruction});
+  if (found == root.instructions.end()) {
+    reply.code = "UNKNOWN_INSTRUCTION";
+    return reply;
+  }
+  c::CoreCommand core;
+  core.operation = c::CoreOperation::cancel_parent;
+  core.authenticated_client = client.value();
+  core.run_epoch = policy_.epoch;
+  core.idempotency_key = "cli-cancel:" + instruction;
+  core.semantic_digest = sha256("cancel:" + found->second.hex());
+  core.resource = found->second;
+  core.body = std::monostate{};
+  outcomes_.clear();
+  auto decision = apply(ex::ApiCommandInput{core}, ex::Producer::api);
+  reply.code = outcomes_.empty() ? decision.code : outcomes_.back().code;
+  reply.ok = decision.kind == ex::DecisionKind::committed;
+  return reply;
+}
+
+std::optional<std::string> EngineHost::terminal_outcome(const std::string &instruction) const {
+  auto client = c::ClientId::parse(options_.config.api_client_id);
+  const auto &root = state();
+  auto found = root.instructions.find({client.value(), instruction});
+  if (found == root.instructions.end())
+    return std::nullopt;
+  const auto &parent = *root.parents.at(found->second);
+  if (parent.lifecycle != c::ParentLifecycle::terminal)
+    return std::nullopt;
+  return parent.outcome ? outcome_name(*parent.outcome) : "TERMINAL";
+}
+
+// Top of book per instrument of every owner, from the receiver's published generation.
+json EngineHost::books() const {
+  json rows = json::array();
+  for (const auto owner : feed_->owners()) {
+    const auto *runtime = feed_->runtime(owner);
+    const auto generation = runtime ? runtime->store().current() : nullptr;
+    if (!generation)
+      continue;
+    for (const auto &instrument : generation->instruments) {
+      json sides = json::array();
+      for (const auto &side : instrument.sides) {
+        json levels = json::array();
+        for (const auto &level : side.levels.values())
+          levels.push_back({{"price", level.price.coefficient}, {"quantity", level.quantity}});
+        if (levels.empty())
+          continue;
+        sides.push_back({{"domain", static_cast<int>(side.domain)},
+                         {"side", side_name(side.side)},
+                         {"levels", levels}});
+      }
+      if (sides.empty())
+        continue;
+      rows.push_back({{"owner", owner.value()},
+                      {"instrument", instrument.instrument.hex()},
+                      {"validity", static_cast<int>(instrument.validity)},
+                      {"cut", cut_json(generation->cut)},
+                      {"sides", sides}});
+    }
+  }
+  return rows;
+}
+
+// Orders, parents, positions, fees, reservations and published candidates (exact).
+json EngineHost::projection() const {
+  const auto &root = state();
+  json parents = json::array(), orders = json::array(), wallets = json::array(),
+       reservations = json::array(), candidates = json::array(), fills = json::array();
+  for (const auto &[id, row] : root.parents) {
+    json parent = {{"parent", id.hex()},
+                   {"instruction", row->instruction_id},
+                   {"side", side_name(row->spec.direction)},
+                   {"lifecycle", parent_lifecycle_name(row->lifecycle)},
+                   {"target", exact(row->target)},
+                   {"confirmed", exact(row->confirmed)},
+                   {"historical", exact(row->historical)},
+                   {"basis", row->spec.exposure_basis.value()},
+                   {"children", row->children.size()},
+                   {"terminal_reason", row->terminal_reason}};
+    if (row->outcome)
+      parent["outcome"] = outcome_name(*row->outcome);
+    if (const auto *prices = publisher_->references(id)) {
+      json refs = json::array();
+      for (const auto &price : *prices)
+        refs.push_back(
+            {{"instrument", price.instrument.hex()}, {"quote", exact(price.quote_units)}});
+      parent["admission_references"] = refs;
+    }
+    parents.push_back(std::move(parent));
+  }
+  for (const auto &[id, child] : root.children)
+    orders.push_back({{"child", id.hex()},
+                      {"parent", child->parent.hex()},
+                      {"wave", child->wave.hex()},
+                      {"instrument", child->instrument.hex()},
+                      {"side", side_name(child->side)},
+                      {"limit", child->limit.coefficient},
+                      {"endpoint", child->endpoint},
+                      {"original", child->original},
+                      {"historical", child->historical},
+                      {"economic", child->economic},
+                      {"leaves", child->leaves},
+                      {"unresolved", child->unresolved},
+                      {"lifecycle", child_lifecycle_name(child->lifecycle)},
+                      {"terminal_reason", child->terminal_reason.value_or("")},
+                      {"fees", money(child->cumulative_fees)},
+                      {"request", child->new_order_request.hex()}});
+  const auto *ledger = ex::LedgerFinancialPort::inspect(root.finance);
+  if (ledger) {
+    const auto &state = ledger->ledger();
+    for (const auto &[scope, accounting] : state.wallets) {
+      const auto &view = accounting.state();
+      json positions = json::object();
+      for (const auto &[instrument, lots] : view.positions)
+        positions[instrument.hex()] = lots;
+      wallets.push_back({{"scope", static_cast<int>(scope)},
+                         {"initial_cash", money(view.initial_cash)},
+                         {"cash", money(view.cash)},
+                         {"fees", money(view.fees)},
+                         {"held_margin", money(view.held_margin)},
+                         {"reference_gross", money(view.reference_gross)},
+                         {"positions", positions},
+                         {"executions", view.executions.size()},
+                         {"revision", view.revision}});
+      for (const auto &[execution, entry] : view.executions)
+        fills.push_back({{"execution", execution.hex()}, {"scope", static_cast<int>(scope)}});
+    }
+    for (const auto &[id, reservation] : state.reservations)
+      reservations.push_back({{"reservation", id.hex()},
+                              {"parent", reservation.parent.hex()},
+                              {"wave", reservation.wave.hex()},
+                              {"children", reservation.children.size()},
+                              {"status", static_cast<int>(reservation.status)}});
+  }
+  for (const auto &[target, candidate] : publisher_->published())
+    candidates.push_back({{"target", target.hex()},
+                          {"parent", candidate.parent.hex()},
+                          {"side", side_name(candidate.view.side)},
+                          {"limit", candidate.view.limit.coefficient},
+                          {"maximum_bundles", candidate.view.maximum_bundles.value()},
+                          {"publication_revision", candidate.publication_revision}});
+  return {{"core_lifecycle", run_lifecycle_name(root.lifecycle)},
+          {"core_seq", root.last_core_seq},
+          {"finance_revision", root.finance ? root.finance->revision() : 0},
+          {"account_fenced", root.account_fenced},
+          {"account_fence_reasons", root.account_fence_reasons},
+          {"parents", parents},
+          {"orders", orders},
+          {"fills", fills},
+          {"wallets", wallets},
+          {"reservations", reservations},
+          {"candidates", candidates}};
+}
+
+// Per basic instrument of every plant: the plant's own copy of the receiver row (level
+// counts by side) and the gate reason that currently withholds direct rows, if any.
+json EngineHost::ticker_inputs() const {
+  json rows = json::array();
+  for (const auto &ticker : tickers_) {
+    const auto &plant = ticker->plant();
+    const auto &universe = plant.universe();
+    for (const auto &instrument : universe.instruments) {
+      if (!instrument.basic)
+        continue;
+      const auto &copy = plant.adapter().instrument(instrument.slot);
+      json levels = json::array();
+      for (const auto &side : copy.sides)
+        levels.push_back(side.levels.size());
+      const auto gate = im::instrument_gate(universe, instrument.slot, plant.adapter(),
+                                            plant.gates(), true, false);
+      // The receiver's own published row for the same instrument, for comparison.
+      json receiver = nullptr;
+      const auto *runtime = feed_->runtime(ticker->owner());
+      if (const auto generation = runtime ? runtime->store().current() : nullptr)
+        for (const auto &row : generation->instruments)
+          if (row.instrument == instrument.id)
+            receiver = {
+                {"validity", static_cast<int>(row.validity)},
+                {"synchronization", static_cast<int>(row.synchronization)},
+                {"explicit_version", row.explicit_version},
+                {"report_baseline", row.report_baseline ? row.report_baseline->value() : 0}};
+      rows.push_back({{"owner", ticker->owner().value()},
+                      {"instrument", instrument.id.hex()},
+                      {"receiver", receiver},
+                      {"present", copy.present},
+                      {"definition_version", copy.definition_version},
+                      {"trading_state", static_cast<int>(copy.trading_state)},
+                      {"validity", static_cast<int>(copy.validity)},
+                      {"synchronization", static_cast<int>(copy.synchronization)},
+                      // EXPLICIT-BUY, EXPLICIT-SELL, IMPLIED-BUY, IMPLIED-SELL.
+                      {"levels", levels},
+                      {"gate", static_cast<int>(gate)}});
+    }
+  }
+  return rows;
+}
+
+json EngineHost::status() const {
+  auto body = projection();
+  body["gates"] = gates();
+  body["books"] = books();
+  body["ticker_inputs"] = ticker_inputs();
+  json quarantined = json::array();
+  for (const auto &[target, owner] : publisher_->quarantined())
+    quarantined.push_back({{"instrument", target.hex()}, {"owner", owner.value()}});
+  body["quarantined"] = quarantined;
+  const auto &evidence = feed_->evidence();
+  body["receiver"] = {{"datagrams", evidence.datagrams},
+                      {"commits", evidence.commits},
+                      {"invalidations", evidence.invalidations},
+                      {"recovery_requests", evidence.recovery_requests},
+                      {"ingress_faults", evidence.ingress_faults},
+                      {"bound_sockets", feed_->bound_sockets()}};
+  body["gateway_events"] = gateway_events_;
+  body["export_lines"] = export_->lines();
+  body["worker_computed"] = worker_->computed();
+  return body;
+}
+
+// Bounded stop through the core's staged shutdown, then gateway, receiver and writers.
+json EngineHost::stop(std::int64_t drain_ns) {
+  json summary;
+  if (stopped_ || !started_)
+    return summary;
+  const auto begin = monotonic_ns();
+  auto shutdown =
+      apply(ex::AdminInput{ex::AdminKind::shutdown, {}, begin + drain_ns, "ENGINE_STOP_COMMAND"},
+            ex::Producer::admin);
+  summary["shutdown"] = shutdown.code;
+  // Keep every lane serviced until the core drains (cancels/fences answered) or times out.
+  while (monotonic_ns() < begin + drain_ns + 1'000'000'000) {
+    const auto lifecycle = state().lifecycle;
+    if (lifecycle == ex::RunLifecycle::draining || lifecycle == ex::RunLifecycle::failed ||
+        lifecycle == ex::RunLifecycle::sealed)
+      break;
+    if (!turn())
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+  }
+  const auto drained = state().lifecycle;
+  summary["drained_lifecycle"] = run_lifecycle_name(drained);
+  // Final projections are taken before the gateway and receiver stop.
+  const auto final_projection = projection();
+  const auto final_books = books();
+  // Gateway: no new dispatch, then retire reactor operations. The client reports
+  // `shutdown_ack` only once the supervisor stops the IO host, so events are pumped for
+  // a short grace period, the host is stopped and joined, and the remaining events
+  // (including the acknowledgement) are drained afterwards.
+  client_->request_shutdown(monotonic_ns());
+  bool acked = false;
+  const auto pump = [&](std::int64_t until) {
+    while (!acked) {
+      gw::ClientEvent event;
+      if (!client_->try_pop_event(event, monotonic_ns())) {
+        if (monotonic_ns() >= until)
+          return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      acked = event.kind == gw::ClientEventKind::shutdown_ack;
+      std::vector<cp::CoreInput> translated;
+      adapter_->translate(event, translated);
+      for (auto &item : translated)
+        if (auto body = gw::integration::to_core(item))
+          apply(std::move(*body), std::holds_alternative<ex::GatewayInputV1>(*body)
+                                      ? ex::Producer::io_private
+                                      : ex::Producer::io_safety);
+    }
+  };
+  pump(monotonic_ns() + kGatewayGraceNs);
+  io_host_->request_stop();
+  const auto io = io_host_->join(std::chrono::seconds(10));
+  pump(monotonic_ns() + kGatewayGraceNs);
+  summary["gateway_shutdown_ack"] = acked;
+  summary["io_stopped"] = {
+      {"quiesced", io.quiesced}, {"retired", io.retired}, {"deadline_hit", io.deadline_hit}};
+  // Receiver: STOP barrier, bounded drain, journal seal.
+  const auto seal = feed_->stop([this](const OwnerApplication &a) { on_market(a); });
+  summary["receiver_seal"] = {{"success", seal.verdict.success},
+                              {"reason", seal.verdict.reason},
+                              {"packets", seal.io.packets}};
+  worker_->stop();
+  // Seal the core only from DRAINING; a missing drain never claims a sealed run.
+  if (drained == ex::RunLifecycle::draining) {
+    auto sealed = apply(ex::AdminInput{ex::AdminKind::seal_confirmed, {}, 0, "ENGINE_SEAL"},
+                        ex::Producer::admin);
+    summary["seal"] = sealed.code.empty() ? ex::decision_name(sealed.kind) : sealed.code;
+  }
+  stopped_ = true;
+  summary["core_lifecycle"] = run_lifecycle_name(state().lifecycle);
+  const bool journal_ok = journal_->close();
+  summary["core_journal"] = {{"ok", journal_ok}, {"records", journal_->records()}};
+  export_->emit("run.stop", monotonic_ns(), summary);
+  const bool export_ok = export_->close();
+  summary["export"] = {{"ok", export_ok}, {"lines", export_->lines()}};
+  std::ofstream(options_.run_dir / "projection.json")
+      << json{{"projection", final_projection}, {"books", final_books}}.dump(2) << '\n';
+  std::ofstream(options_.run_dir / "run.json") << summary.dump(2) << '\n';
+  return summary;
+}
+
+} // namespace atlas::engine

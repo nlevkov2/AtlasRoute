@@ -332,3 +332,70 @@ BOOST_AUTO_TEST_CASE(service_scheduler_fairness) {
   BOOST_TEST(a == 1u);
   BOOST_TEST(b == 3u);
 }
+
+namespace {
+// A planning job for DirectActionPlanner with a 100-unit grant and the given actions.
+c::PlanningJob planner_job(const Harness &h, std::vector<c::CandidateView> actions) {
+  c::PlanningJob job;
+  job.id = make_id<JobId>(0x5A, 1);
+  job.grant.amount = {must(Rational::make(100)), h.basis};
+  job.grant.consumed = {Rational{}, h.basis};
+  job.grant.returned = {Rational{}, h.basis};
+  job.actions = std::move(actions);
+  return job;
+}
+} // namespace
+
+// P1: two resource rows of one key (one per candidate consuming it) describe the same
+// capacity of 5 lots; an action using the key twice per bundle (2 lots) fits 2 bundles,
+// not min(10/1) as summing rows and dividing per use would give.
+BOOST_AUTO_TEST_CASE(direct_planner_capacity_per_key) {
+  Harness h;
+  auto view = h.candidate(50, 100);
+  view.consumption.push_back(view.consumption.front()); // same key twice per bundle
+  auto other = h.candidate2(50, 100);                   // shares the key
+  auto job = planner_job(h, {view, other});
+  const auto key = view.consumption.front().key;
+  job.resources = {{key, {}, must(ContractQty::make(5))}, {key, {}, must(ContractQty::make(5))}};
+  std::atomic<bool> cancelled{false};
+  auto result = DirectActionPlanner{}.choose(job, cancelled);
+  BOOST_REQUIRE(result.selected.size() == 1u);
+  // Action 0 fits floor(5 / 2) = 2 bundles; action 1 fits 5; equal friction keeps the first.
+  BOOST_TEST(result.selected[0].action_ordinal == 0u);
+  BOOST_TEST(result.selected[0].bundles.value() == 2);
+}
+
+// P2: the result's predicted friction is per-bundle friction times selected bundles.
+BOOST_AUTO_TEST_CASE(direct_planner_friction_is_total) {
+  Harness h;
+  auto view = h.candidate(3, 100);
+  view.predicted_friction = {7, CurrencyId(1)};
+  auto job = planner_job(h, {view});
+  job.resources = {{view.consumption.front().key, {}, must(ContractQty::make(10))}};
+  std::atomic<bool> cancelled{false};
+  auto result = DirectActionPlanner{}.choose(job, cancelled);
+  BOOST_REQUIRE(result.selected.size() == 1u);
+  BOOST_TEST(result.selected[0].bundles.value() == 3);
+  BOOST_TEST(result.predicted_friction.coefficient == 21);
+}
+
+// P3: a candidate outside the parent's price guard is never offered to the planner, so no
+// job (and no wave) is dispatched; a guard-compatible view then dispatches normally.
+BOOST_AUTO_TEST_CASE(dispatch_skips_guard_violating_candidate) {
+  Harness h;
+  h.start();
+  h.market({h.candidate(10, 120)});
+  auto spec = h.spec(5);
+  spec.limits.price_guards = {{110, h.instrument}};
+  auto id = h.submit(spec);
+  BOOST_TEST(!h.take_job().has_value());
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::data));
+  BOOST_TEST(h.parent(id).children.empty());
+  h.market({h.candidate(10, 105)});
+  h.now += 2'000'000;
+  for (const auto &fired : h.runtime->due_timers(h.now, 16))
+    h.apply(fired, Producer::timer);
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_TEST(job->job.actions.front().limit.coefficient == 105);
+}

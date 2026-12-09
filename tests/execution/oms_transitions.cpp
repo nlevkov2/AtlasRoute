@@ -380,3 +380,154 @@ BOOST_AUTO_TEST_CASE(r01_cancel_versus_fill_orderings) {
     }
   }
 }
+
+namespace {
+// Rebuild the harness runtime so it runs under `subscribed` public channels (the policy
+// is fixed at construction; nothing has been applied yet).
+void subscribe(Harness &h, std::vector<ChannelId> subscribed) {
+  h.policy.public_channels = std::move(subscribed);
+  h.journal = std::make_unique<MemoryJournal>(h.policy.run, h.policy.host, h.policy.boot,
+                                              h.policy.config_hash);
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            h.journal.get(), RuntimeMode::live);
+}
+// One cut on `channel`/`epoch` at `packet` (event ordinal 1, as the fences below use).
+c::ChannelCut cut_at(std::uint32_t channel, std::uint64_t epoch, std::uint64_t packet) {
+  return c::ChannelCut{ChannelId(channel), must(ChannelEpoch::make(epoch)),
+                       must(PacketSeq::make(packet)), 0, 1};
+}
+// Fill a five-lot wave whose last fill carries `fence`; returns the parent and its wave.
+std::pair<ParentId, WaveId> filled_wave(Harness &h, const wire::Fence &fence) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 5, 5, 0, fence));
+  return {id, *h.parent(id).open_wave};
+}
+// A fence naming the LAB source channel 5 (epoch 1) and the native channel 7 (epoch 2),
+// as the simulator's publication fence does.
+wire::Fence two_channel_fence() {
+  wire::Fence fence;
+  fence.fence_id = make_id<c::FenceId>(0xF0, 2).bytes();
+  fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  fence.watermarks.value.push_back({7, 2, 20, 0, 1});
+  return fence;
+}
+c::WaveReconciliation wave_state(Harness &h, const WaveId &wave) {
+  return h.state().waves.at(wave)->state;
+}
+} // namespace
+
+// F1: only subscribed public channels are required. The receiver publishes cuts for the
+// native channel 7 alone; covering it reconciles the wave and fills the parent even though
+// the fence also names the LAB channel 5, which this engine never receives.
+BOOST_AUTO_TEST_CASE(fence_requires_only_subscribed_channels) {
+  Harness h;
+  subscribe(h, {ChannelId(7)});
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 2, 19)}); // one packet short of the fence
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 1, 25)}); // right channel, wrong epoch: not compared
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 2, 20)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+  BOOST_REQUIRE(h.parent(id).outcome.has_value());
+  BOOST_TEST(static_cast<int>(*h.parent(id).outcome) ==
+             static_cast<int>(c::TerminalOutcome::filled));
+  BOOST_TEST(h.state().component_locks.empty());
+}
+
+// F1 fail-closed: a fence that names no subscribed channel never reconciles, whatever
+// cuts arrive (including cuts covering its own unsubscribed channel).
+BOOST_AUTO_TEST_CASE(fence_without_subscribed_channel_stays_pending) {
+  Harness h;
+  subscribe(h, {ChannelId(9)});
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  h.market({h.candidate()}, {cut_at(5, 1, 100), cut_at(7, 2, 100), cut_at(9, 1, 100)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::active));
+  BOOST_TEST(!h.state().component_locks.empty());
+}
+
+// F1 legacy: with no subscribed set every watermark stays required, so covering only the
+// native channel keeps the wave pending until the LAB channel is covered too.
+BOOST_AUTO_TEST_CASE(fence_without_policy_requires_every_watermark) {
+  Harness h;
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  h.market({h.candidate()}, {cut_at(7, 2, 20)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(5, 1, 10)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// F2: one MarketUpdate that withdraws a target and carries its fresh candidate installs
+// the fresh candidate (withdrawals apply first); a pure withdrawal still removes it.
+BOOST_AUTO_TEST_CASE(combined_update_keeps_fresh_candidate) {
+  Harness h;
+  h.start();
+  h.market({h.candidate(10, 100)});
+  BOOST_REQUIRE(h.state().candidates.contains(h.instrument));
+  auto fresh = h.candidate(4, 101);
+  h.apply(MarketUpdate{{fresh}, {}, {h.instrument}}, Producer::market);
+  BOOST_REQUIRE(h.state().candidates.contains(h.instrument));
+  BOOST_TEST(h.state().candidates.at(h.instrument)->limit.coefficient == 101);
+  BOOST_TEST(h.state().candidates.at(h.instrument)->maximum_bundles.value() == 4);
+  h.apply(MarketUpdate{{}, {}, {h.instrument}}, Producer::market);
+  BOOST_TEST(!h.state().candidates.contains(h.instrument));
+}
+
+// F7: an IOC wave that ends with no execution reconciles at once, but the parent gets no
+// new grant (so no new child) until a market update changes the view of an allowed
+// instrument; an unchanged market (cuts only) does not release it.
+BOOST_AUTO_TEST_CASE(zero_fill_wave_waits_for_fresh_view) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.order_report(child, 5, 0, 3)); // IOC expired: terminal, nothing filled
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(!h.parent(id).open_wave.has_value());
+  BOOST_TEST(h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  BOOST_TEST(!h.take_job().has_value());
+  h.market({}, {cut_at(5, 1, 3)}); // public progress but no candidate change
+  BOOST_TEST(h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  h.market({h.candidate(10, 99)}); // a changed view of the allowed instrument
+  BOOST_TEST(!h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(h.parent(id).live_grant.has_value());
+  BOOST_TEST(h.take_job().has_value());
+}
+
+// F6: the gate sums progress in the parent's exposure basis; a view whose delivered
+// progress is expressed in another basis is refused before anything is authorized.
+BOOST_AUTO_TEST_CASE(progress_basis_mismatch_refused) {
+  Harness h;
+  h.start();
+  auto view = h.candidate();
+  view.delivered_progress.unit = BasisId(h.basis.value() + 1);
+  h.market({view});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_TEST(h.plan(*job, 2).code == "PROGRESS_BASIS_MISMATCH");
+  BOOST_TEST(h.parent(id).children.empty());
+}

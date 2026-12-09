@@ -87,6 +87,8 @@ public:
   mutable std::vector<FinanceOperation> seen;        // every op of every prepare, in order
   std::optional<Rational> reserve_cap;               // refuse reservations above this
   mutable std::optional<ParentId> fence_parent_next; // reported by the next prepare
+  // Remaining injected account fences per operation kind (delta.account_fence).
+  mutable std::map<FinanceOpKind, int> account_fence_next;
 
   // Fresh initial handle at revision 1.
   static FinanceStateHandle initial() { return std::make_shared<FakeFinanceState>(); }
@@ -120,6 +122,13 @@ public:
                  op);
       if (!error.empty())
         return R::failure({error, "", "", false});
+    }
+    for (const auto &op : ops) {
+      auto fence = account_fence_next.find(finance_op_kind(op));
+      if (fence != account_fence_next.end() && fence->second > 0) {
+        --fence->second;
+        delta.account_fence = true;
+      }
     }
     // A pure duplicate (or a transport latch that was already set) changes nothing:
     // return the unchanged base and revision.

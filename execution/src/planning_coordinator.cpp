@@ -158,8 +158,11 @@ void dispatch_jobs(CoreTransaction &txn) {
     if (found == state.candidates.end())
       continue;
     const auto &candidate = *found->second;
+    // A view outside the parent's price guards would make the gate refuse the whole
+    // wave (PRICE_GUARD) on every retry; it is not offered to the planner at all.
     if (candidate.side != parent.spec.direction ||
-        candidate.actionability == c::Actionability::analytical_only)
+        candidate.actionability == c::Actionability::analytical_only ||
+        !within_guard(parent.spec, candidate.limit, candidate.side))
       continue;
     actions->push_back(candidate);
     for (const auto &use : candidate.consumption) {
@@ -210,6 +213,9 @@ void dispatch_jobs(CoreTransaction &txn) {
   job.grant = grant.grant;
   job.actions = *actions;
   job.resources = resources;
+  // Risk rows, scenario risk and account balances are left empty: the planner sees only
+  // the account revision, and finance is authoritative at reservation (ReserveWave
+  // refuses anything the account or risk limits cannot carry).
   job.account.revision = context.account_revision;
   job.now = parent.spec.schedule.start;
   job.now.value_ns = txn.now();
@@ -415,6 +421,10 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
       return "RESOURCE_ARITHMETIC";
     if (snap.actionability == c::Actionability::analytical_only)
       return "ANALYTICAL_ONLY";
+    // Progress is summed in the parent's exposure basis; a view priced in another basis
+    // cannot contribute (no implicit conversion between bases).
+    if (snap.delivered_progress.unit != parent->spec.exposure_basis)
+      return "PROGRESS_BASIS_MISMATCH";
     if (std::find(parent->spec.allowed_instruments.begin(), parent->spec.allowed_instruments.end(),
                   snap.target) == parent->spec.allowed_instruments.end())
       return "INSTRUMENT_NOT_ALLOWED";

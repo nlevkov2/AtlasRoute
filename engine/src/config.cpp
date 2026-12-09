@@ -1,0 +1,213 @@
+// Engine configuration loader: closed JSON objects, explicit fields, paths resolved
+// against the configuration file's directory. See config.hpp for the contract.
+// Ownership: engine host workstream. Cold supervisor thread only.
+#include <atlas/engine/config.hpp>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <set>
+#include <sstream>
+
+namespace atlas::engine {
+namespace {
+using json = nlohmann::json;
+
+// Collecting parser: the first refusal wins and is returned with its exact path.
+struct Reader {
+  std::optional<ConfigError> error;
+
+  // Record a refusal unless an earlier one is already recorded.
+  void fail(const std::string &path, const std::string &detail) {
+    if (!error)
+      error = ConfigError{path, detail};
+  }
+  // Refuse any key of `object` outside `allowed` (closed objects).
+  void closed(const json &object, const std::string &path, std::set<std::string> allowed) {
+    if (!object.is_object()) {
+      fail(path, "expected an object");
+      return;
+    }
+    for (const auto &[key, value] : object.items())
+      if (!allowed.contains(key))
+        fail(path + "/" + key, "unknown field");
+  }
+  // Required string member.
+  std::string text(const json &object, const std::string &path, const char *key) {
+    if (!object.contains(key) || !object.at(key).is_string()) {
+      fail(path + "/" + key, "required string");
+      return {};
+    }
+    return object.at(key).get<std::string>();
+  }
+  // Required 32-character lowercase hex identity.
+  std::string id(const json &object, const std::string &path, const char *key) {
+    auto value = text(object, path, key);
+    if (!error &&
+        (value.size() != 32 || value.find_first_not_of("0123456789abcdef") != std::string::npos))
+      fail(path + "/" + key, "expected 32 lowercase hex characters");
+    return value;
+  }
+  // Required unsigned integer within [minimum, maximum].
+  std::uint64_t number(const json &object, const std::string &path, const char *key,
+                       std::uint64_t minimum, std::uint64_t maximum) {
+    if (!object.contains(key) || !object.at(key).is_number_unsigned()) {
+      fail(path + "/" + key, "required unsigned integer");
+      return 0;
+    }
+    const auto value = object.at(key).get<std::uint64_t>();
+    if (value < minimum || value > maximum)
+      fail(path + "/" + key, "out of range");
+    return value;
+  }
+  // Optional unsigned integer with an explicit default when absent.
+  std::uint64_t number_or(const json &object, const std::string &path, const char *key,
+                          std::uint64_t fallback, std::uint64_t minimum, std::uint64_t maximum) {
+    if (!object.contains(key))
+      return fallback;
+    return number(object, path, key, minimum, maximum);
+  }
+};
+
+// Resolve a configured path against the configuration file's directory.
+std::filesystem::path resolve(const std::filesystem::path &base, const std::string &value) {
+  std::filesystem::path path(value);
+  return path.is_absolute() ? path : base / path;
+}
+} // namespace
+
+// Parse and validate one configuration document.
+Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
+                                                      const std::filesystem::path &base) {
+  using Failure = Result<EngineConfig, ConfigError>;
+  json document;
+  try {
+    document = json::parse(bytes);
+  } catch (const json::exception &e) {
+    return Failure::failure({"", std::string("JSON_PARSE: ") + e.what()});
+  }
+  Reader r;
+  r.closed(document, "",
+           {"schema", "shared_bundle", "receiver_binding", "engine", "segments", "tickers",
+            "planner", "lanes"});
+  if (r.error)
+    return Failure::failure(*r.error);
+  if (r.text(document, "", "schema") != kEngineConfigSchema)
+    r.fail("/schema", "unsupported schema");
+  EngineConfig config;
+  config.shared_bundle = resolve(base, r.text(document, "", "shared_bundle"));
+  config.receiver_binding = resolve(base, r.text(document, "", "receiver_binding"));
+
+  const auto &engine = document.contains("engine") ? document.at("engine") : json();
+  r.closed(engine, "/engine",
+           {"host_id", "boot_id", "gateway_client_id", "api_client_id", "core_id_prefix",
+            "gateway_id_prefix", "command_id_prefix", "decision_retention"});
+  if (!r.error) {
+    config.host_id = r.id(engine, "/engine", "host_id");
+    config.boot_id = r.id(engine, "/engine", "boot_id");
+    config.gateway_client_id = r.id(engine, "/engine", "gateway_client_id");
+    config.api_client_id = r.id(engine, "/engine", "api_client_id");
+    // Generated identities carry the prefix in their high bytes; zero is never valid.
+    config.core_id_prefix = r.number(engine, "/engine", "core_id_prefix", 1, 0xFFFFFFFF);
+    config.gateway_id_prefix = r.number(engine, "/engine", "gateway_id_prefix", 1, 0xFFFFFFFF);
+    config.command_id_prefix = r.number(engine, "/engine", "command_id_prefix", 1, 0xFFFFFFFF);
+    config.decision_retention = static_cast<std::uint32_t>(
+        r.number_or(engine, "/engine", "decision_retention", 4096, 0, 1u << 20));
+    if (!r.error && (config.core_id_prefix == config.gateway_id_prefix ||
+                     config.core_id_prefix == config.command_id_prefix ||
+                     config.gateway_id_prefix == config.command_id_prefix))
+      r.fail("/engine", "generated-ID prefixes must be pairwise distinct");
+  }
+
+  if (!document.contains("segments") || !document.at("segments").is_array() ||
+      document.at("segments").empty() || document.at("segments").size() > 4)
+    r.fail("/segments", "one to four segment sessions required");
+  else {
+    std::set<std::uint32_t> endpoints;
+    for (std::size_t i = 0; i < document.at("segments").size() && !r.error; ++i) {
+      const auto path = "/segments/" + std::to_string(i);
+      const auto &row = document.at("segments").at(i);
+      r.closed(row, path, {"endpoint", "session_id", "expected_account", "credential_reference"});
+      SegmentConfig segment;
+      // Endpoint 5 (broker) is excluded from the order gateway client.
+      segment.endpoint = static_cast<std::uint32_t>(r.number(row, path, "endpoint", 1, 4));
+      segment.session_id = r.id(row, path, "session_id");
+      segment.expected_account = r.id(row, path, "expected_account");
+      segment.credential_reference = r.text(row, path, "credential_reference");
+      if (!r.error && !endpoints.insert(segment.endpoint).second)
+        r.fail(path + "/endpoint", "duplicate endpoint");
+      config.segments.push_back(std::move(segment));
+    }
+  }
+
+  if (document.contains("tickers")) {
+    if (!document.at("tickers").is_array())
+      r.fail("/tickers", "expected an array");
+    else
+      for (std::size_t i = 0; i < document.at("tickers").size() && !r.error; ++i) {
+        const auto path = "/tickers/" + std::to_string(i);
+        const auto &row = document.at("tickers").at(i);
+        r.closed(row, path,
+                 {"owner_channel", "layout_channel", "instruments", "settings_revision",
+                  "conflict_prefix"});
+        TickerConfig ticker;
+        ticker.owner_channel =
+            static_cast<std::uint32_t>(r.number(row, path, "owner_channel", 1, 0xFFFFFFFF));
+        ticker.layout_channel = static_cast<std::uint32_t>(
+            r.number_or(row, path, "layout_channel", ticker.owner_channel, 1, 0xFFFFFFFF));
+        ticker.settings_revision = r.number_or(row, path, "settings_revision", 1, 1, UINT32_MAX);
+        ticker.conflict_prefix = r.number(row, path, "conflict_prefix", 1, 0xFFFFFFFF);
+        if (row.contains("instruments")) {
+          if (!row.at("instruments").is_array())
+            r.fail(path + "/instruments", "expected an array of ids");
+          else
+            for (const auto &value : row.at("instruments"))
+              if (!value.is_string() || value.get<std::string>().size() != 32)
+                r.fail(path + "/instruments", "expected 32-character instrument ids");
+              else
+                ticker.instruments.push_back(value.get<std::string>());
+        }
+        config.tickers.push_back(std::move(ticker));
+      }
+  }
+
+  if (document.contains("planner")) {
+    if (!document.at("planner").is_string() ||
+        (document.at("planner").get<std::string>() != "direct" &&
+         document.at("planner").get<std::string>() != "denomination"))
+      r.fail("/planner", "supported planners: direct, denomination");
+    else
+      config.planner = document.at("planner").get<std::string>();
+  }
+  if (document.contains("lanes")) {
+    const auto &lanes = document.at("lanes");
+    r.closed(lanes, "/lanes", {"command", "job", "result", "market_batch"});
+    if (!r.error) {
+      config.command_lane =
+          static_cast<std::uint32_t>(r.number_or(lanes, "/lanes", "command", 256, 1, 65536));
+      config.job_lane =
+          static_cast<std::uint32_t>(r.number_or(lanes, "/lanes", "job", 16, 1, 4096));
+      config.result_lane =
+          static_cast<std::uint32_t>(r.number_or(lanes, "/lanes", "result", 64, 1, 4096));
+      config.market_batch =
+          static_cast<std::uint32_t>(r.number_or(lanes, "/lanes", "market_batch", 64, 1, 4096));
+    }
+  }
+  if (r.error)
+    return Failure::failure(*r.error);
+  return config;
+}
+
+// Read a bounded configuration file and parse it relative to its own directory.
+Result<EngineConfig, ConfigError> load_engine_config(const std::filesystem::path &path) {
+  using Failure = Result<EngineConfig, ConfigError>;
+  std::ifstream file(path, std::ios::binary);
+  if (!file)
+    return Failure::failure({"", "CONFIG_UNREADABLE: " + path.string()});
+  std::ostringstream bytes;
+  bytes << file.rdbuf();
+  const auto text = bytes.str();
+  if (text.size() > (1u << 20))
+    return Failure::failure({"", "CONFIG_TOO_LARGE"});
+  return parse_engine_config(text, std::filesystem::absolute(path).parent_path());
+}
+
+} // namespace atlas::engine
