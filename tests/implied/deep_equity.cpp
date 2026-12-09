@@ -44,18 +44,32 @@ const BasisId kNano{201};
 // Settings with both owners: channel 1 (the 11 CL instruments) and channel 2 (equity).
 EffectiveSettings desk_settings() {
   auto s = settings();
-  s.owners.push_back({ChannelId(kEquityChannel), kEquity});
+  s.owners.push_back({ChannelId(kEquityChannel), kEquity, std::nullopt});
   return s;
 }
 
-// Compile a selection against the two-owner settings, returning the refusal if any.
-Result<std::shared_ptr<const CompiledUniverse>, ValidationError>
-try_compile(const SupportSelection &selection, PlantBounds bounds = {}) {
-  const auto s = desk_settings();
-  return compile(catalog(), catalog_ref(s), s, selection, bounds);
+// Native receiver owners from the admitted publisher configuration
+// (scenarios/catalog-contract-v2/publisher/configuration.json): DOCUMENTED_SUBSET channel
+// 101 has native.source_channel_id 1 (the CL layout group) and channel 102 has
+// source_channel_id 2 (ES/MES/NES). The catalog keeps layout channels 1 and 2.
+constexpr std::uint32_t kNativeCl = 101, kNativeEquity = 102;
+EffectiveSettings native_settings() {
+  auto s = settings();
+  s.owners.clear();
+  s.owners.push_back({ChannelId(kNativeCl), basic_ids(), ChannelId(1)});
+  s.owners.push_back({ChannelId(kNativeEquity), kEquity, ChannelId(2)});
+  return s;
 }
-std::shared_ptr<const CompiledUniverse> compile_desk(const SupportSelection &selection) {
-  auto compiled = try_compile(selection);
+
+// Compile a selection against the given settings (two identity owners by default),
+// returning the refusal if any.
+Result<std::shared_ptr<const CompiledUniverse>, ValidationError>
+try_compile(const SupportSelection &selection, const EffectiveSettings &s = desk_settings()) {
+  return compile(catalog(), catalog_ref(s), s, selection, PlantBounds{});
+}
+std::shared_ptr<const CompiledUniverse> compile_desk(const SupportSelection &selection,
+                                                     const EffectiveSettings &s = desk_settings()) {
+  auto compiled = try_compile(selection, s);
   if (!compiled)
     BOOST_FAIL("compile refused: " + compiled.error().code + " " + compiled.error().path + " " +
                compiled.error().detail);
@@ -155,11 +169,11 @@ struct Desk {
     return plant->on_receiver(seq<CoreSeq>(++core), ChannelId(channel), out, store);
   }
 
-  // All-OPEN baseline on both owners with a lifecycle clock before every cutoff.
+  // All-OPEN baseline on every owner with a lifecycle clock before every cutoff.
   void open_all() {
     (void)plant->on_lifecycle_time(seq<CoreSeq>(++core), kBeforeCutoff);
-    event(kChannel, {Harness::status(basic_ids())}, {});
-    event(kEquityChannel, {Harness::status(kEquity)}, {});
+    for (const auto &owner : universe->settings.owners)
+      event(owner.channel.value(), {Harness::status(owner.allowlist)}, {});
   }
   void settle() {
     for (int i = 0; i < 10000 && plant->continuation_pending(); ++i)
@@ -173,10 +187,14 @@ struct Desk {
     BOOST_FAIL("owner not compiled");
     return 0;
   }
+  // Resource key on the lineage of the owner that publishes the instrument's layout group.
   c::PrimitiveResourceKey key(InstrumentId id, Side resting, std::int64_t price) const {
-    const auto channel = catalog()->find(id)->layout_channel.value();
-    return make_key(id, resting, px(id, price),
-                    plant->adapter().owner(owner_index(channel)).lineage);
+    const auto layout = catalog()->find(id)->layout_channel;
+    std::uint32_t index = 0;
+    for (std::uint32_t i = 0; i < universe->owners.size(); ++i)
+      if (universe->owners[i].layout_channel == layout)
+        index = i;
+    return make_key(id, resting, px(id, price), plant->adapter().owner(index).lineage);
   }
 };
 
@@ -673,4 +691,87 @@ BOOST_AUTO_TEST_CASE(segments_are_independent) {
   // Channel 2's packet sequence runs independently of channel 1's.
   BOOST_TEST(d.packets[kChannel] == 2u);
   BOOST_TEST(d.packets[kEquityChannel] == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(native_owner_binding_maps_layout_channels) {
+  // Receiver owners 101/102 publish catalog layout channels 1/2: the compiler maps
+  // through the binding instead of needing a relabelled catalog copy.
+  const auto u = compile_desk(demo_selection(*catalog()), native_settings());
+  BOOST_REQUIRE(u->owners.size() == 2u);
+  BOOST_TEST(u->owners[0].channel.value() == kNativeCl);
+  BOOST_TEST(u->owners[0].layout_channel.value() == 1u);
+  BOOST_TEST(u->owners[1].channel.value() == kNativeEquity);
+  BOOST_TEST(u->owners[1].layout_channel.value() == 2u);
+  // Every CL instrument (including the recipe-7/47 sources) belongs to owner 101, the
+  // equity denominations to owner 102.
+  for (const auto id : basic_ids())
+    BOOST_TEST(u->instruments[*u->slot(id)].owner_index == 0u);
+  for (const auto id : kEquity)
+    BOOST_TEST(u->instruments[*u->slot(id)].owner_index == 1u);
+  // Economics are unchanged by the binding: same recipes and conversion as identity owners.
+  const auto identity = compile_desk(demo_selection(*catalog()));
+  BOOST_TEST(u->recipes.size() == identity->recipes.size());
+  BOOST_TEST(u->manifest.label == identity->manifest.label);
+  // The binding is part of the universe identity.
+  BOOST_TEST(!(u->universe_digest == identity->universe_digest));
+
+  // Live path: events arrive on receiver owners 101 and 102 with their own sequences.
+  Desk d(u);
+  d.open_all();
+  d.event(kNativeCl, {}, deep_books());
+  d.event(kNativeEquity, {}, {{ES, Side::sell, {{700025, 2}}}});
+  d.settle();
+  // Same hand-computed depth-two row as with identity owners: 70.00, 3 bundles.
+  const auto deep = constructed(d.plant->current(), A, 7, 2);
+  BOOST_REQUIRE(deep.size() == 1u);
+  BOOST_TEST(deep[0].eligible);
+  BOOST_TEST(deep[0].theoretical == q(70));
+  BOOST_TEST(deep[0].maximum_bundles == 3);
+  BOOST_TEST(deep[0].owner_index == 0u);
+  BOOST_TEST(uses(deep[0], d.key(R, Side::sell, 7010)) == 1);
+  const auto es = rows(d.plant->current(), c::OpportunityKind::direct, ES, Side::buy);
+  BOOST_REQUIRE(es.size() == 1u);
+  BOOST_TEST(es[0].eligible);
+  BOOST_TEST(es[0].owner_index == 1u);
+  // Segment independence: halting owner 102 leaves owner 101's rows and serial alone.
+  const auto cl_serial = d.plant->adapter().owner(0).availability_serial;
+  d.event(kNativeEquity, {Harness::status(kEquity, TradingState::halted, false, false)}, {});
+  d.settle();
+  const auto after = constructed(d.plant->current(), A, 7, 2);
+  BOOST_REQUIRE(after.size() == 1u);
+  BOOST_TEST(after[0].eligible);
+  BOOST_TEST(d.plant->adapter().owner(0).availability_serial == cl_serial);
+}
+
+BOOST_AUTO_TEST_CASE(mismatched_owner_bindings_are_refused) {
+  const auto refused = [](const EffectiveSettings &s, const SupportSelection &selection) {
+    const auto out = try_compile(selection, s);
+    BOOST_REQUIRE(!out);
+    BOOST_TEST(out.error().code == "OWNER_MISMATCH");
+    return out.error();
+  };
+  // Owner 101 without a layout binding means layout channel 101: the CL allowlist is on
+  // layout channel 1, so it is refused (this is the case the host's relabelled catalog
+  // used to paper over).
+  auto unbound = native_settings();
+  unbound.owners[0].layout_channel.reset();
+  const auto e1 = refused(unbound, basic_cl_selection());
+  BOOST_TEST(e1.detail.find("layout channel 1") != std::string::npos);
+  // Two owners cannot both publish layout channel 1.
+  auto twice = native_settings();
+  twice.owners[1].layout_channel = ChannelId(1);
+  twice.owners[1].allowlist = {A};
+  const auto e2 = refused(twice, basic_cl_selection());
+  BOOST_TEST(e2.detail.find("more than one receiver owner") != std::string::npos);
+  // An equity owner cannot allowlist a CL instrument.
+  auto foreign = native_settings();
+  foreign.owners[1].allowlist = {A, ES};
+  refused(foreign, basic_cl_selection());
+  // Equity targets with no owner bound to layout channel 2 are refused with the reason.
+  auto cl_only = native_settings();
+  cl_only.owners.pop_back();
+  const auto e3 = refused(cl_only, demo_selection(*catalog()));
+  BOOST_TEST(e3.detail.find("layout channel 2 has no receiver owner binding") != std::string::npos);
+  // The CL-only native binding still compiles the basic and deep CL universes.
+  BOOST_TEST(bool(try_compile(deep_cl_selection(), cl_only)));
 }

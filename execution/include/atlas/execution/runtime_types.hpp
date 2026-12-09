@@ -294,11 +294,30 @@ struct WorkerNotice {
   JobId job;
   std::uint64_t lease_generation{};
 };
+// Identity of one current candidate view: its construction. Direct, disseminated,
+// depth-one recipe and depth-two composed rows for the same target and side coexist; a
+// composed row shares its outer recipe id with the depth-one row and differs in depth.
+// `kind` separates a direct row from a disseminated (opaque) row, both recipe-free.
+struct CandidateKey {
+  InstrumentId target;
+  Side side{};
+  c::OpportunityKind kind{};
+  std::uint32_t recipe = 0; // 0 = no recipe
+  std::uint32_t composition_depth = 0;
+  auto operator<=>(const CandidateKey &) const = default;
+};
+// The key of a view, from its own fields.
+CandidateKey candidate_key(const c::CandidateView &view);
+
 // Trusted candidate update from the ticker/implied port plus complete channel cuts.
+// Applied in order: `invalidated` (every view of each target, e.g. a receiver
+// withdrawal), then `withdrawn` (exactly these constructions), then `candidates` (each
+// replaces the view with its key), so a combined update keeps its fresh views.
 struct MarketUpdate {
   std::vector<c::CandidateView> candidates;
   std::vector<c::ChannelCut> committed_cuts;
   std::vector<InstrumentId> invalidated;
+  std::vector<CandidateKey> withdrawn;
 };
 enum class AdminKind : std::uint8_t {
   ready = 1,

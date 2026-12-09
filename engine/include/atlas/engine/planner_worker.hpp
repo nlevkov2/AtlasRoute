@@ -29,6 +29,7 @@
 #include <atlas/engine/lanes.hpp>
 #include <atlas/execution/planner_port.hpp>
 #include <atlas/execution/runtime_types.hpp>
+#include <atlas/planner/denomination_planner.hpp>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -46,8 +47,18 @@ PlannerFactory direct_planner_factory();
 // Fails when no instrument yields economics.
 Result<PlannerFactory, std::string> denomination_planner_factory(const CatalogData &catalog);
 
+// The planner's own explanation of one computed job, published just before its result
+// when the planner provides one (the DenominationPlanner's `plan` diagnostics: retained
+// alternatives with exact progress and Money friction, per-action notes, deferrals).
+struct PlannerDecision {
+  JobId job;
+  std::uint64_t lease_generation = 0;
+  planner::PlanDiagnostics diagnostics;
+};
+
 // One worker output in publication order.
-using WorkerOutput = std::variant<execution::WorkerNotice, execution::PlanningResultEnvelopeV1>;
+using WorkerOutput =
+    std::variant<execution::WorkerNotice, execution::PlanningResultEnvelopeV1, PlannerDecision>;
 
 class PlannerWorker {
 public:

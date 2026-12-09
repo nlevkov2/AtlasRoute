@@ -481,14 +481,18 @@ BOOST_AUTO_TEST_CASE(combined_update_keeps_fresh_candidate) {
   Harness h;
   h.start();
   h.market({h.candidate(10, 100)});
-  BOOST_REQUIRE(h.state().candidates.contains(h.instrument));
+  BOOST_REQUIRE(has_target_view(h.state(), h.instrument));
   auto fresh = h.candidate(4, 101);
-  h.apply(MarketUpdate{{fresh}, {}, {h.instrument}}, Producer::market);
-  BOOST_REQUIRE(h.state().candidates.contains(h.instrument));
-  BOOST_TEST(h.state().candidates.at(h.instrument)->limit.coefficient == 101);
-  BOOST_TEST(h.state().candidates.at(h.instrument)->maximum_bundles.value() == 4);
-  h.apply(MarketUpdate{{}, {}, {h.instrument}}, Producer::market);
-  BOOST_TEST(!h.state().candidates.contains(h.instrument));
+  h.apply(MarketUpdate{{fresh}, {}, {h.instrument}, {}}, Producer::market);
+  BOOST_REQUIRE(h.state().candidates.contains(candidate_key(fresh)));
+  BOOST_TEST(h.state().candidates.at(candidate_key(fresh))->limit.coefficient == 101);
+  BOOST_TEST(h.state().candidates.at(candidate_key(fresh))->maximum_bundles.value() == 4);
+  // The same holds for a key-level withdrawal of the construction being replaced.
+  auto again = h.candidate(3, 102);
+  h.apply(MarketUpdate{{again}, {}, {}, {candidate_key(again)}}, Producer::market);
+  BOOST_TEST(h.state().candidates.at(candidate_key(again))->limit.coefficient == 102);
+  h.apply(MarketUpdate{{}, {}, {h.instrument}, {}}, Producer::market);
+  BOOST_TEST(!has_target_view(h.state(), h.instrument));
 }
 
 // F7: an IOC wave that ends with no execution reconciles at once, but the parent gets no

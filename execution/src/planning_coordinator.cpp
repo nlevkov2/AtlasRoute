@@ -153,11 +153,14 @@ void dispatch_jobs(CoreTransaction &txn) {
   const auto &parent = *txn.find_parent(grant.grant.parent);
   auto actions = std::make_shared<std::vector<c::CandidateView>>();
   std::vector<c::ResourceVersion> resources;
-  for (const auto &instrument : parent.spec.allowed_instruments) {
-    auto found = state.candidates.find(instrument);
-    if (found == state.candidates.end())
-      continue;
-    const auto &candidate = *found->second;
+  // Every current construction of every allowed instrument (direct, recipe and composed
+  // rows coexist), in key order.
+  std::vector<std::shared_ptr<const c::CandidateView>> offered;
+  for (const auto &instrument : parent.spec.allowed_instruments)
+    for (auto &view : target_views(state, instrument))
+      offered.push_back(std::move(view));
+  for (const auto &found : offered) {
+    const auto &candidate = *found;
     // A view outside the parent's price guards would make the gate refuse the whole
     // wave (PRICE_GUARD) on every retry; it is not offered to the planner at all.
     if (candidate.side != parent.spec.direction ||
@@ -428,7 +431,9 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
     if (std::find(parent->spec.allowed_instruments.begin(), parent->spec.allowed_instruments.end(),
                   snap.target) == parent->spec.allowed_instruments.end())
       return "INSTRUMENT_NOT_ALLOWED";
-    auto current = state.candidates.find(snap.target);
+    // The same construction must still be current (key = target, side, kind, recipe,
+    // composition depth); another construction of the target is a different view.
+    auto current = state.candidates.find(candidate_key(snap));
     if (current == state.candidates.end())
       return "VIEW_REVALIDATION_FAILED";
     const auto &now = *current->second;

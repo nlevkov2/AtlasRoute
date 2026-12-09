@@ -26,7 +26,9 @@
     }
   ],
   "tickers": [
-    {"owner_channel": 101, "conflict_prefix": 77}
+    {"selection": "demo", "conflict_prefix": 77,
+     "owners": [{"owner_channel": 101}, {"owner_channel": 102}]}
   ],
+  "schedule": {"twap_bins": 4},
   "planner": "direct"
 }

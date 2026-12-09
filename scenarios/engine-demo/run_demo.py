@@ -3,39 +3,54 @@
 
 Purpose
     Drive the actual engine (receiver, ticker plant, core, ledger adapter, gateway client,
-    planner worker) against the actual LAB simulator on loopback, save every artifact in
-    one run directory, and check the run's own evidence:
+    planner worker) against the actual LAB simulator on loopback sockets, save every
+    artifact in one run directory, and reconcile the run's own evidence against the
+    independently hand-computed expectations in `expectations.py`.
 
-    1. Bind a private copy of the committed v2 publisher companion to the engine binary
-       under test (measured `--identity`, the same rebinding tools/test_receiver_live.py
-       performs) and select the engine-side startup policy FROM_PACKET_ONE, which anchors
-       the receiver at packet 1 of each stream. The engine therefore binds its market
-       sockets BEFORE the publisher starts; nothing about the simulator changes.
+    1. Select the scenario's fixture bundle (`bundles/<name>`, written by
+       `make_bundles.py`; its scenario rests liquidity only after the first native
+       definition loop) and bind a private copy of its receiver companion to the engine
+       binary under test (measured `--identity`, the same rebinding
+       tools/test_receiver_live.py performs) with startup policy FROM_PACKET_ONE, which
+       anchors the receiver at packet 1 of each stream. The engine therefore binds its
+       market sockets BEFORE the publisher starts; nothing about the simulator changes.
     2. Write the engine configuration from engine.template.json.
-    3. Start atlas-engine (commands on stdin), then atlas-marketlab, then send: connect,
-       wait-ready, the scenario's submissions, wait-terminal, status, stop.
-    4. Check: the engine reached RUNNING through its own readiness gates; each submitted
-       parent reached a terminal outcome; for every FILLED parent the ledger position of
-       its instrument equals the parent's confirmed progress and the sum of its children's
-       historical fills; the wallet fee total equals the sum of child cumulative fees; no
-       reservation is still live; the export contains the gateway reports and core fills.
+    3. Start atlas-engine (commands on stdin), then atlas-marketlab with the same bundle,
+       then send: connect, wait-ready, the scenario's steps, status, stop. A scenario step
+       is either one CLI command or an `await` on the engine's own `status` (for example
+       "the receiver book shows the M03 offer"), which reads only what the engine itself
+       received; it never inspects the simulator.
+    4. Check the generic run invariants (RUNNING through the readiness gates, gap-free
+       export with clock scope, no live reservation, core sealed) and the scenario's
+       reconciliation: per-parent outcome and confirmed quantity; child orders (instrument,
+       side, endpoint, limit, filled lots) with no order on any other instrument; wallet
+       positions (no other exposure), fees, cash, held margin and reference gross in exact
+       money coefficients; schedule releases where applicable; gateway report frames for
+       every child; and the simulator's own run result.
 
-    The simulator's hidden state is never read: only its stdout readiness banner, and its
-    run result/journal are saved as artifacts beside the engine's.
+    The simulator's hidden state is never read for a decision: only its stdout readiness
+    banner; its run result and journal are saved beside the engine's artifacts and the
+    result is compared after the run.
 
 Usage
-    run_demo.py --build build/linux-debug --run-dir runs/demo-1
-                [--scenario first-trade|refusal|equity-route] [--planner direct|denomination]
+    run_demo.py --build build/linux-debug --run-dir runs/demo-1 --scenario NAME
+                [--planner direct|denomination] [--bundle DIR]
+    run_demo.py --recheck --run-dir DIR --scenario NAME   (re-evaluate saved artifacts)
 
-Scenarios (built in)
-    first-trade : one immediate BUY of 1 LAB:CL:M03 on endpoint 1 (the bound scenario rests
-                  5 lots offered at 70 on M03 from time zero; the background is off in v2).
-    refusal     : a BUY submitted before readiness (refused: RUN_NOT_RUNNING), then a
-                  price guard below any executable ask: no order may be created, and the
-                  parent is cancelled and must end terminal.
-    equity-route: an ES parent admitted and routed to the second gateway session
-                  (endpoint 2); with no equity ticker it must create no order, and it is
-                  cancelled to a terminal state.
+Scenarios (see SCENARIOS below; expected economics in expectations.py)
+    first-trade  : immediate BUY 1 LAB:CL:M03 against SELL 5 @ 70.00 (endpoint 1).
+    first-trade-t0: the same against the publisher bundle (offer rests at t=0).
+    refusal      : a pre-readiness BUY (RUN_NOT_RUNNING); a BUY whose price guard (69.99)
+                   is below the visible 70.00 ask; a BUY on halted LAB:CL:M02. No order,
+                   fill, position, fee or live reservation may result.
+    equity-route : (publisher bundle, no liquidity) an ES parent admitted on the endpoint-2
+                   route; with no candidate it creates no order and is cancelled.
+    two-segment  : BUY 1 M03 (endpoint 1) and BUY 1 ES (endpoint 2) both fill.
+    denomination : BUY 127 LAB:SP500:NANO -> 1 ES + 2 MES + 7 NES (planner denomination).
+    twap-cl / vwap-cl   : BUY 10 M03 over 4 bins -> releases [2,3,2,3] / [1,2,4,3].
+    twap-nes / vwap-nes : BUY 27 NES over 4 bins -> releases [6,7,7,7] / [2,6,10,9].
+    deep-depth2  : BUY 2 LAB:CL:M01 -> one bundle at 70.00 via depth-2 recipe 7 o 47.
+    deep-depth1  : paired control at matcher depth 1 -> only the direct 70.40 x1 fills.
 
 Exit status: 0 when every check passed, 1 otherwise.
 """
@@ -49,13 +64,24 @@ import subprocess
 import sys
 import threading
 import time
+from fractions import Fraction
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import expectations as X  # noqa: E402  (hand-computed economics beside this script)
+
 PUBLISHER = ROOT / 'scenarios/catalog-contract-v2/publisher'
-TEMPLATE = Path(__file__).resolve().parent / 'engine.template.json'
-# LAB:CL:M03, the instrument the bound scenario rests liquidity on at time zero.
-M03 = '01000000000000000300000000000000'
+BUNDLES = HERE / 'bundles'
+TEMPLATE = HERE / 'engine.template.json'
+# Side label of the receiver book rows exported by `status` (`books`).
+SELL = 'SELL'
+# core/include/atlas/core/catalog.hpp TradingState order: unknown, closed, preopen, open,
+# halted, expired -> halted is 4 in the plant copy exported by `status.ticker_inputs`.
+HALTED = 4
+# contracts::AccountScope (core/include/atlas/contracts/execution.hpp).
+FUTURES, BROKER = 1, 2
 
 
 def compact(value):
@@ -63,20 +89,23 @@ def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
 
 
+STARTED = time.monotonic()
+
+
 def log(message):
-    """Progress marker on stderr (a stalled run shows how far it got)."""
-    print('[demo] ' + message, file=sys.stderr, flush=True)
+    """Progress marker on stderr with seconds since start (shows where a run stalls)."""
+    print(f'[demo {time.monotonic() - STARTED:7.1f}s] ' + message, file=sys.stderr, flush=True)
 
 
-def bind_companion(engine, run_dir):
-    """Copy the publisher companion and bind it to this engine binary (FROM_PACKET_ONE)."""
+def bind_companion(engine, run_dir, bundle_dir):
+    """Copy a bundle with its receiver companion and bind it to this engine binary."""
     identity = json.loads(subprocess.run([str(engine), '--identity'], capture_output=True,
                                          text=True, check=True, timeout=60).stdout)
     binary, build = identity['receiver_binary_sha256'], identity['receiver_build_sha256']
     copy = run_dir / 'publisher'
     if copy.exists():
         shutil.rmtree(copy)
-    shutil.copytree(PUBLISHER, copy)
+    shutil.copytree(bundle_dir, copy)
     evidence = json.loads((copy / 'receiver-capability-evidence.json').read_text())
     evidence['binary_sha256'], evidence['build_sha256'] = binary, build
     evidence_bytes = compact(evidence) + b'\n'
@@ -98,6 +127,7 @@ class Lines:
         self.sink = sink
 
         def pump():
+            """Copy every line to the sink file and the queue; None marks EOF."""
             for line in stream:
                 if self.sink:
                     self.sink.write(line)
@@ -119,46 +149,324 @@ class Lines:
                 return line
 
 
-def scenario_commands(name):
-    """(before_connect, after_ready) command lists of a built-in scenario."""
-    if name == 'first-trade':
-        return [], ['submit ft-1 BUY LAB:CL:M03 1 immediate 4', 'wait-terminal ft-1 30']
-    if name == 'refusal':
-        return (['submit early-1 BUY LAB:CL:M03 1 immediate 4'],
-                # A guard far below any executable ask: the core must refuse every wave.
-                # The parent's deadline is max(2 x duration, 60 s), so it is cancelled
-                # after a few grant cycles and must end terminal with no order.
-                ['submit guard-1 BUY LAB:CL:M03 1 immediate 2 -9999', 'sleep 3',
-                 'cancel guard-1', 'wait-terminal guard-1 20'])
-    if name == 'equity-route':
-        # Endpoint 2 (equity segment, second gateway session): admission and routing of an
-        # ES parent. No equity ticker exists yet, so no candidate and no order may appear.
-        return [], ['submit eq-1 BUY LAB:ES:DEC26 1 immediate 2', 'sleep 3', 'cancel eq-1',
-                    'wait-terminal eq-1 20']
-    raise SystemExit('unknown scenario ' + name)
+# ---- engine-status predicates used by `await` steps (engine-received data only) ----
+
+def offer_visible(instrument, price_text, lots):
+    """Predicate: the receiver book row of `instrument` shows SELL `lots` at `price`."""
+    coefficient = X.price(price_text)
+
+    def check(status):
+        """True once the engine's own receiver generation carries the offer."""
+        for book in status.get('books', []):
+            if book['instrument'] != instrument:
+                continue
+            for side in book['sides']:
+                if side['side'] == SELL and any(
+                        level['price'] == coefficient and level['quantity'] == lots
+                        for level in side['levels']):
+                    return True
+        return False
+    check.label = f'receiver book shows SELL {lots} @ {price_text} on {instrument}'
+    return check
+
+
+def halted(instrument):
+    """Predicate: the ticker plant's copy of `instrument` is HALTED."""
+    def check(status):
+        """True once the plant copy reports the halted trading state."""
+        return any(row['instrument'] == instrument and row['trading_state'] == HALTED
+                   for row in status.get('ticker_inputs', []))
+    check.label = f'ticker plant copy of {instrument} is HALTED'
+    return check
+
+
+def await_(predicate, timeout=30):
+    """Scenario step: poll the engine `status` until `predicate` holds (or time out)."""
+    return ('await', predicate, timeout)
+
+
+# ---- scenarios: bundle, pre-connect commands, post-ready steps, expectation key ----
+
+def scenarios():
+    """name -> dict(bundle, before, after, planner, expect). Steps are commands/awaits."""
+    m03_offer = offer_visible(X.CL_M03, '70', 5)
+    return {
+        'first-trade': dict(
+            bundle='first-trade', before=[],
+            after=[await_(m03_offer), 'submit ft-1 BUY LAB:CL:M03 1 immediate 4',
+                   'wait-terminal ft-1 30']),
+        # The same trade against the committed publisher bundle, whose bound scenario
+        # rests SELL 5 @ 70.00 on M03 at t=0, before the first definition loop. It needs
+        # receiver startup buffering (FROM_PACKET_ONE holds incrementals until the
+        # definitions verify); without it the row is dropped as DEFINITION_MISSING.
+        'first-trade-t0': dict(
+            bundle=None, before=[],
+            after=[await_(m03_offer), 'submit ft-1 BUY LAB:CL:M03 1 immediate 4',
+                   'wait-terminal ft-1 30']),
+        'refusal': dict(
+            bundle='refusal',
+            before=['submit early-1 BUY LAB:CL:M03 1 immediate 4'],
+            # Guard 69.99 (coefficient 6999) is one tick below the visible 70.00 ask: every
+            # wave must be refused. The parent is cancelled and must end terminal.
+            after=[await_(m03_offer), 'submit guard-1 BUY LAB:CL:M03 1 immediate 2 6999',
+                   'sleep 3', 'cancel guard-1', 'wait-terminal guard-1 20',
+                   await_(halted(X.CL_M02)), 'submit halt-1 BUY LAB:CL:M02 1 immediate 2',
+                   'sleep 3', 'cancel halt-1', 'wait-terminal halt-1 20']),
+        'equity-route': dict(
+            bundle=None, before=[],
+            after=['submit eq-1 BUY LAB:ES:DEC26 1 immediate 2', 'sleep 3', 'cancel eq-1',
+                   'wait-terminal eq-1 20']),
+        'two-segment': dict(
+            bundle='two-segment', before=[],
+            after=[await_(m03_offer), await_(offer_visible(X.ES, '7000.25', 2)),
+                   'submit cl-1 BUY LAB:CL:M03 1 immediate 4',
+                   'submit es-1 BUY LAB:ES:DEC26 1 immediate 4',
+                   'wait-terminal cl-1 30', 'wait-terminal es-1 30']),
+        'denomination': dict(
+            bundle='denomination', before=[], planner='denomination',
+            after=[await_(offer_visible(X.ES, '7000.25', 2)),
+                   await_(offer_visible(X.MES, '7000.25', 5)),
+                   await_(offer_visible(X.NES, '7000.50', 20)),
+                   'submit nano-127 BUY LAB:SP500:NANO 127 immediate 4',
+                   'wait-terminal nano-127 30']),
+        'twap-cl': dict(
+            bundle='schedule-cl', before=[],
+            after=[await_(offer_visible(X.CL_M03, '70', 12)),
+                   'submit twap-1 BUY LAB:CL:M03 10 twap 8', 'wait-terminal twap-1 40']),
+        'vwap-cl': dict(
+            bundle='schedule-cl', before=[],
+            after=[await_(offer_visible(X.CL_M03, '70', 12)),
+                   'submit vwap-1 BUY LAB:CL:M03 10 vwap 8', 'wait-terminal vwap-1 40']),
+        'twap-nes': dict(
+            bundle='schedule-nes', before=[],
+            after=[await_(offer_visible(X.NES, '7000.50', 60)),
+                   'submit twap-27 BUY LAB:NES:DEC26 27 twap 8', 'wait-terminal twap-27 40']),
+        'vwap-nes': dict(
+            bundle='schedule-nes', before=[],
+            after=[await_(offer_visible(X.NES, '7000.50', 60)),
+                   'submit vwap-27 BUY LAB:NES:DEC26 27 vwap 8', 'wait-terminal vwap-27 40']),
+        # The deep scenarios change phase at 21.5 s (CAL halted); the parent is submitted
+        # as soon as the M01 offer is visible, well inside phase 1.
+        'deep-depth2': dict(
+            bundle='deep-depth2', before=[],
+            after=[await_(offer_visible(X.CL_M01, '70.40', 1)),
+                   'submit deep-1 BUY LAB:CL:M01 2 immediate 4', 'wait-terminal deep-1 30']),
+        'deep-depth1': dict(
+            bundle='deep-depth1', before=[],
+            after=[await_(offer_visible(X.CL_M01, '70.40', 1)),
+                   'submit deep-1 BUY LAB:CL:M01 2 immediate 4', 'wait-terminal deep-1 30']),
+    }
+
+
+# ---- reconciliation against expectations.py ----
+
+def parents_by_instruction(projection):
+    """instruction id -> parent projection row."""
+    return {p['instruction']: p for p in projection['parents']}
+
+
+def wallet(projection, scope):
+    """One wallet scope: non-zero positions and money coefficients (missing -> None)."""
+    for row in projection['wallets']:
+        if row['scope'] == scope:
+            money = {k: row[k]['coefficient'] for k in
+                     ('fees', 'cash', 'held_margin', 'reference_gross', 'initial_cash')}
+            return {i: q for i, q in row['positions'].items() if q}, money
+    return None, None
+
+
+def wallet_checks(projection, account, checks):
+    """Futures wallet == `account` (exact coefficients); broker wallet untouched."""
+    positions, money = wallet(projection, FUTURES)
+    checks.append(('futures wallet (scope 1) present', money is not None))
+    if money is None:
+        return
+    want = {i: q for i, q in account['positions'].items() if q}
+    checks.append((f'futures positions {want} (got {positions}): no other exposure',
+                   positions == want))
+    for key in ('fees', 'cash', 'held_margin', 'reference_gross'):
+        checks.append((f"futures {key} == {account[key]} USD (coefficient "
+                       f"{X.money(account[key])}; got {money[key]})",
+                       money[key] == X.money(account[key])))
+    checks.append(('futures initial cash == 1,000,000 USD',
+                   money['initial_cash'] == X.money(X.INITIAL_CASH)))
+    positions, money = wallet(projection, BROKER)
+    checks.append((f'broker wallet (scope 2) untouched: no position, no fee, cash '
+                   f'1,000,000 USD (got {positions}, {money})',
+                   money is not None and not positions and money['fees'] == 0
+                   and money['held_margin'] == 0
+                   and money['cash'] == money['initial_cash'] == X.money(X.INITIAL_CASH)))
+
+
+def grant_amounts(events, parent):
+    """Distinct grant amounts of `parent` in dispatch order (one per released grant)."""
+    seen, amounts = set(), []
+    for event in events:
+        if event['kind'] == 'job.dispatched' and event['parent'] == parent \
+                and event['grant'] not in seen:
+            seen.add(event['grant'])
+            amounts.append(Fraction(event['grant_amount']))
+    return amounts
+
+
+def reconcile(name, projection, events, checks):
+    """Append the scenario's hand-computed economic checks to `checks`."""
+    expected = X.SCENARIOS[name]
+    parents = parents_by_instruction(projection)
+    orders = projection['orders']
+    for instruction, want in expected['parent'].items():
+        parent = parents.get(instruction)
+        checks.append((f'{instruction}: parent exists', parent is not None))
+        if parent is None:
+            continue
+        if want['outcome'] is not None:
+            checks.append((f"{instruction}: outcome {want['outcome']} "
+                           f"(got {parent.get('outcome')})",
+                           parent.get('outcome') == want['outcome']))
+        checks.append((f"{instruction}: confirmed {want['confirmed']} "
+                       f"(got {parent['confirmed']})",
+                       Fraction(parent['confirmed']) == want['confirmed']))
+    # Child orders: per instrument, side/endpoint/limit and the total filled lots.
+    rows = expected.get('children') or [expected['children_total']]
+    expected_instruments = {row[0] for row in rows}
+    stray = [o for o in orders if o['instrument'] not in expected_instruments]
+    checks.append((f'no child order on any other instrument ({len(stray)} found)', not stray))
+    for instrument, side, endpoint, lots, limit in rows:
+        mine = [o for o in orders if o['instrument'] == instrument]
+        filled = sum(o['historical'] for o in mine)
+        checks.append((f'{instrument}: children filled {lots} (got {filled} in {len(mine)} '
+                       f'children)', bool(mine) and filled == lots))
+        checks.append((f'{instrument}: every child {side} on endpoint {endpoint}',
+                       bool(mine) and all(o['side'] == side and o['endpoint'] == endpoint
+                                          for o in mine)))
+        checks.append((f'{instrument}: every child limit {limit} (coefficient '
+                       f'{X.price(limit)}; got {sorted({o["limit"] for o in mine})})',
+                       bool(mine) and all(o['limit'] == X.price(limit) for o in mine)))
+        checks.append((f'{instrument}: child cumulative fees == fee policy 1 on its lots',
+                       bool(mine) and all(o['fees']['coefficient'] ==
+                                          X.money(X.child_fee(o['historical'])) for o in mine)))
+        # Each child's report stream. Exported gateway report frames carry no child id
+        # (the core resolves it), so the frames are those on the child's endpoint between
+        # its authorization and its terminal core event; the core's own child.report and
+        # child.fill events then attribute an acknowledgement and a fill to the child.
+        for order in mine:
+            own = [e for e in events if e['kind'] == 'core.event'
+                   and e.get('child') == order['child']]
+            begin = min((e['t_ns'] for e in own if e['event'] == 'child.authorized'),
+                        default=None)
+            end = max((e['t_ns'] for e in own if e['event'] == 'child.terminal'), default=None)
+            frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
+                      and e['endpoint'] == order['endpoint'] and begin is not None
+                      and end is not None and begin <= e['t_ns'] <= end]
+            names = [e['event'] for e in own]
+            checks.append((f"child {order['child'][:8]}: authorized, acknowledged "
+                           f"(child.report), filled (child.fill) and terminal ({names})",
+                           all(n in names for n in ('child.authorized', 'child.report',
+                                                    'child.fill', 'child.terminal'))))
+            checks.append((f"child {order['child'][:8]}: >= 2 gateway report frames on "
+                           f"endpoint {order['endpoint']} within its life (got "
+                           f"{[e['type'] for e in frames]})", len(frames) >= 2))
+    if 'releases' in expected:
+        parent = parents.get(next(iter(expected['parent'])))
+        amounts = grant_amounts(events, parent['parent']) if parent else []
+        checks.append((f"schedule releases {expected['releases']} "
+                       f"(got {[str(a) for a in amounts]})",
+                       amounts == [Fraction(r) for r in expected['releases']]))
+    wallet_checks(projection, expected['account'], checks)
+
+
+def published_candidates(events, target, after_ns):
+    """Candidate rows for `target` in exported core market decisions after `after_ns`."""
+    return [c for e in events if e['kind'] == 'core.decision' and e['t_ns'] >= after_ns
+            for c in e.get('market', {}).get('candidates', []) if c['target'] == target]
+
+
+def refusal_checks(projection, events, results, checks):
+    """No order, fill, position, fee or live reservation from any refused parent."""
+    early = results['submit early-1 BUY LAB:CL:M03 1 immediate 4']
+    checks.append((f"submission before readiness refused ({early.get('code')})",
+                   not early['ok'] and early.get('code') == 'RUN_NOT_RUNNING'))
+    for instruction in ('guard-1', 'halt-1'):
+        checks.append((f'{instruction} admitted (the refusal is the engine\'s, not the CLI\'s)',
+                       any(p['instruction'] == instruction for p in projection['parents'])))
+        checks.append((f'{instruction} ended terminal after cancel',
+                       results[f'wait-terminal {instruction} 20']['ok']))
+        parent = parents_by_instruction(projection).get(instruction, {}).get('parent')
+        jobs = [e for e in events if e['kind'] == 'job.dispatched' and e['parent'] == parent]
+        checks.append((f'{instruction}: no planning job dispatched ({len(jobs)} found)',
+                       parent is not None and not jobs))
+    # The guard refusal is causal only if the engine really had executable M03 liquidity
+    # as a candidate while guard-1 was live: a BUY row at 70.00 (coefficient 7000) above
+    # the 69.99 guard. Without it the "refusal" would only show an empty market.
+    submitted = [e['t_ns'] for e in events
+                 if e['kind'] == 'command.submit' and e['instruction'] == 'guard-1']
+    rows = published_candidates(events, X.CL_M03, submitted[0]) if submitted else []
+    checks.append((f'guard-1: M03 BUY candidate at limit 7000 published while live '
+                   f'({len(rows)} rows), above guard 6999',
+                   any(r['side'] == 'BUY' and r['limit'] == X.price('70') for r in rows)))
+    # The halted market must yield no M02 candidate at all once halt-1 is live.
+    submitted = [e['t_ns'] for e in events
+                 if e['kind'] == 'command.submit' and e['instruction'] == 'halt-1']
+    rows = published_candidates(events, X.CL_M02, submitted[0]) if submitted else None
+    checks.append((f'halt-1: no M02 candidate published while halted ({rows})',
+                   rows == []))
+    checks.append((f"no child order at all ({len(projection['orders'])} found)",
+                   not projection['orders']))
+    checks.append(('no execution recorded', not projection['fills']))
+    # A refused order leaves the futures wallet exactly at its initial state.
+    wallet_checks(projection, X.account([]), checks)
+
+
+def simulator_checks(name, run_dir, checks):
+    """Compare the simulator's own run result (read after the run) with expectations."""
+    path = run_dir / 'marketlab.result.json'
+    checks.append(('simulator wrote its run result', path.exists()))
+    if not path.exists():
+        return
+    result = json.loads(path.read_text())
+    # v2:RunResult: lifecycle SEALED requires a sealed run with no undelivered reports and
+    # no failed/pending publication (marketlab/src/live_exchange.cpp).
+    checks.append((f"simulator run sealed (lifecycle {result.get('lifecycle')}, "
+                   f"reasons {result.get('quality_reasons')})",
+                   result.get('lifecycle') == 'SEALED'))
 
 
 def main():
+    """Run one scenario end to end and write checks.json; exit 0 only if all pass."""
+    table = scenarios()
     parser = argparse.ArgumentParser()
     parser.add_argument('--build', default='build/linux-debug')
     parser.add_argument('--run-dir', required=True)
-    parser.add_argument('--scenario', default='first-trade')
-    parser.add_argument('--planner', choices=('direct', 'denomination'), default='direct')
+    parser.add_argument('--scenario', default='first-trade', choices=sorted(table))
+    parser.add_argument('--planner', choices=('direct', 'denomination'), default=None)
+    parser.add_argument('--bundle', help='override the scenario bundle directory')
+    parser.add_argument('--recheck', action='store_true',
+                        help='only re-evaluate the checks of an existing --run-dir')
     args = parser.parse_args()
+    if args.recheck:
+        return recheck(args.scenario, Path(args.run_dir).resolve())
+    spec = table[args.scenario]
+    planner = args.planner or spec.get('planner', 'direct')
+    bundle_dir = (Path(args.bundle).resolve() if args.bundle else
+                  BUNDLES / spec['bundle'] if spec['bundle'] else PUBLISHER)
     build = (ROOT / args.build).resolve()
     engine, marketlab = build / 'engine/atlas-engine', build / 'marketlab/atlas-marketlab'
     run_dir = Path(args.run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    companion = bind_companion(engine, run_dir)
+    companion = bind_companion(engine, run_dir, bundle_dir)
     config = TEMPLATE.read_text().replace('@SHARED_BUNDLE@', str(companion / 'bundle.json'))
     config = config.replace('@RECEIVER_BINDING@', str(companion / 'receiver-binding.json'))
     # The template's planner is replaced by the selected one (same closed schema).
     document = json.loads(config)
-    document['planner'] = args.planner
+    document['planner'] = planner
     config = json.dumps(document, indent=2)
     (run_dir / 'engine.json').write_text(config)
-    before, after = scenario_commands(args.scenario)
+    (run_dir / 'scenario.json').write_text(json.dumps(
+        {'scenario': args.scenario, 'bundle': str(bundle_dir.relative_to(ROOT))
+         if bundle_dir.is_relative_to(ROOT) else str(bundle_dir), 'planner': planner,
+         'bundle_root': json.loads((bundle_dir / 'bundle.json').read_text())['root']},
+        indent=2))
 
     log('starting engine')
     engine_out = open(run_dir / 'engine.stdout.jsonl', 'w')
@@ -183,13 +491,23 @@ def main():
         log('< ' + json.dumps({k: v for k, v in reply.items() if k not in ('status', 'gates')})[:400])
         return reply
 
-    results = {}
-    for command in before:
+    def wait_for(predicate, timeout):
+        """Poll `status` until the engine-received state satisfies `predicate`."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            status = send('status')['status']
+            if predicate(status):
+                return True
+            send('sleep 0.25')
+        return False
+
+    results, checks = {}, []
+    for command in spec['before']:
         results[command] = send(command)
 
     log('starting simulator')
     sim_out = open(run_dir / 'marketlab.stdout.log', 'w')
-    sim = subprocess.Popen([str(marketlab), '--bundle', str(PUBLISHER / 'bundle.json'),
+    sim = subprocess.Popen([str(marketlab), '--bundle', str(bundle_dir / 'bundle.json'),
                             '--port-offset', '0', '--journal', str(run_dir / 'marketlab.journal'),
                             '--result', str(run_dir / 'marketlab.result.json')],
                            stdout=subprocess.PIPE, stderr=open(run_dir / 'marketlab.stderr.log', 'w'),
@@ -197,13 +515,17 @@ def main():
     if not Lines(sim.stdout, sim_out).until(lambda l: 'atlas-marketlab ready:' in l, 60):
         raise SystemExit('simulator not ready; see marketlab.stderr.log')
 
-    checks = []
     try:
         send('connect')
         ready = send('wait-ready 90', timeout=120)
         checks.append(('engine reached RUNNING through its readiness gates', ready['ok']))
-        for command in after:
-            results[command] = send(command, timeout=120)
+        for step in spec['after']:
+            if isinstance(step, tuple):
+                _, predicate, timeout = step
+                ok = wait_for(predicate, timeout)
+                checks.append((f'await: {predicate.label}', ok))
+                continue
+            results[step] = send(step, timeout=120)
         status = send('status')['status']
         (run_dir / 'status.json').write_text(json.dumps(status, indent=2))
         summary = send('stop 10', timeout=120)['summary']
@@ -219,6 +541,19 @@ def main():
         except subprocess.TimeoutExpired:
             sim.kill()
 
+    (run_dir / 'replies.json').write_text(json.dumps(
+        {'live_checks': [{'check': c, 'ok': bool(ok)} for c, ok in checks],
+         'replies': results, 'summary': summary}, indent=2))
+    return evaluate(args.scenario, spec, run_dir, bundle_dir, planner, results, status,
+                    summary, checks)
+
+
+def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary, checks):
+    """Post-run checks over the saved artifacts; writes checks.json, returns exit status.
+
+    `checks` arrives holding the live-only checks (readiness, awaits); everything added
+    here is recomputed purely from files in `run_dir`, so `--recheck` reproduces it.
+    """
     projection = json.loads((run_dir / 'engine/projection.json').read_text())['projection']
     events = [json.loads(l) for l in (run_dir / 'engine/events.jsonl').read_text().splitlines()]
     checks.append(('export sequence is gap-free',
@@ -226,66 +561,56 @@ def main():
     checks.append(('every export line carries clock scope',
                    all(e['clock']['id'] == 3 and e['clock']['domain'] == 'LOCAL_MONOTONIC'
                        for e in events)))
-    wallets = {w['scope']: w for w in projection['wallets']}
-    orders = projection['orders']
-    for parent in projection['parents']:
-        mine = [o for o in orders if o['parent'] == parent['parent']]
-        if parent.get('outcome') == 'FILLED':
-            instrument = mine[0]['instrument']
-            position = sum(w['positions'].get(instrument, 0) for w in wallets.values())
-            filled = sum(o['historical'] for o in mine)
-            signed = filled if parent['side'] == 'BUY' else -filled
-            checks.append((f"{parent['instruction']}: ledger position == fills == confirmed",
-                           position == signed and str(filled) == parent['confirmed']))
-    fee_total = sum(w['fees']['coefficient'] for w in wallets.values())
-    child_fees = sum(o['fees']['coefficient'] for o in orders)
-    checks.append(('wallet fees == sum of child cumulative fees', fee_total == child_fees))
     checks.append(('no reservation left live',
                    all(r['status'] != 1 for r in projection['reservations'])))
-    # What the engine itself could see of the target instrument: the receiver's book rows,
-    # the plant's copy and gate, and any receiver-gap quarantine. Recorded either way so a
-    # failed fill shows whether liquidity ever reached the engine.
-    diagnostics = {
-        'target': M03,
-        'receiver_book': [b for b in status.get('books', []) if b['instrument'] == M03],
-        'ticker_input': [t for t in status.get('ticker_inputs', []) if t['instrument'] == M03],
-        'quarantined': [q for q in status.get('quarantined', []) if q['instrument'] == M03],
-        'quarantine_events': [e for e in events if e['kind'] == 'candidate.quarantine'],
-    }
-    if args.scenario == 'first-trade':
-        checks.append(('target offer visible in the engine receiver book',
-                       any(side['side'] == 'SELL' for b in diagnostics['receiver_book']
-                           for side in b['sides'])))
-        outcome = results['wait-terminal ft-1 30']['outcome']
-        checks.append(('ft-1 FILLED', outcome == 'FILLED'))
-        checks.append(('gateway reports exported',
-                       any(e['kind'] == 'gateway.event' and e['event'] == 2 for e in events)))
-        checks.append(('core recorded a fill',
-                       any(e['kind'] == 'core.event' and e['event'] == 'child.fill' for e in events)))
-    if args.scenario == 'refusal':
-        early = results['submit early-1 BUY LAB:CL:M03 1 immediate 4']
-        checks.append(('submission before readiness refused', not early['ok']))
-        guard_orders = [o for o in orders for p in projection['parents']
-                        if p['instruction'] == 'guard-1' and o['parent'] == p['parent']]
-        checks.append(('guard parent created no order', not guard_orders))
-        checks.append(('guard parent ended terminal after cancel',
-                       results['wait-terminal guard-1 20']['ok']))
-    if args.scenario == 'equity-route':
-        created = results['submit eq-1 BUY LAB:ES:DEC26 1 immediate 2']
-        checks.append(('ES parent admitted on the endpoint-2 route', created['ok']))
+    for command, reply in results.items():
+        if command.startswith('submit ') and command not in spec['before']:
+            checks.append((f"{command.split()[1]} accepted by the core ({reply.get('code')})",
+                           bool(reply.get('ok'))))
+    if name in X.SCENARIOS:
+        reconcile(name, projection, events, checks)
+    if name == 'refusal':
+        refusal_checks(projection, events, results, checks)
+    if name == 'equity-route':
         checks.append(('both gateway sessions READY_NEW and core-ready',
                        len(status['gates']['sessions']) == 2 and
                        all(s['gateway'] == 'READY_NEW' and s['core_ready']
                            for s in status['gates']['sessions'])))
-        checks.append(('no equity order without an equity candidate', not orders))
-        checks.append(('ES parent ended terminal after cancel', results['wait-terminal eq-1 20']['ok']))
+        checks.append(('no equity order without an equity candidate',
+                       not projection['orders']))
+        checks.append(('ES parent ended terminal after cancel',
+                       results['wait-terminal eq-1 20']['ok']))
+    simulator_checks(name, run_dir, checks)
     checks.append(('engine stop sealed the core', summary.get('core_lifecycle') == 'SEALED'))
-    report = {'scenario': args.scenario, 'checks': [{'check': c, 'ok': bool(ok)} for c, ok in checks],
-              'summary': summary, 'diagnostics': diagnostics}
+    # What the engine itself could see: receiver book rows, the plant's copies/gates and
+    # any receiver-gap quarantine, recorded either way for diagnosis.
+    diagnostics = {
+        'receiver_books': status.get('books', []),
+        'ticker_inputs': [t for t in status.get('ticker_inputs', [])
+                          if t['levels'] != [0, 0, 0, 0] or t['gate']],
+        'quarantined': status.get('quarantined', []),
+        'quarantine_events': [e for e in events if e['kind'] == 'candidate.quarantine'],
+        'candidates': projection['candidates'],
+    }
+    report = {'scenario': name, 'bundle': str(bundle_dir), 'planner': planner,
+              'checks': [{'check': c, 'ok': bool(ok)} for c, ok in checks],
+              'passed': all(ok for _, ok in checks), 'summary': summary,
+              'diagnostics': diagnostics}
     (run_dir / 'checks.json').write_text(json.dumps(report, indent=2))
     for check, ok in checks:
         print(('PASS ' if ok else 'FAIL ') + check)
     return 0 if all(ok for _, ok in checks) else 1
+
+
+def recheck(name, run_dir):
+    """Re-evaluate a finished run directory from its saved artifacts (no processes)."""
+    spec = scenarios()[name]
+    saved = json.loads((run_dir / 'replies.json').read_text())
+    meta = json.loads((run_dir / 'scenario.json').read_text())
+    status = json.loads((run_dir / 'status.json').read_text())
+    checks = [(c['check'], c['ok']) for c in saved['live_checks']]
+    return evaluate(name, spec, run_dir, Path(meta['bundle']), meta['planner'],
+                    saved['replies'], status, saved['summary'], checks)
 
 
 if __name__ == '__main__':

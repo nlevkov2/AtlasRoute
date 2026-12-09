@@ -20,6 +20,8 @@
 #include <atlas/core/result.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,15 +38,39 @@ struct SegmentConfig {
   std::string credential_reference;
 };
 
-// The receiver owner whose committed output feeds the ticker plant, and the catalog
-// layout channel it republishes (equal to `owner_channel` when the owner is itself the
-// layout channel). Instruments empty = every instrument of the support selection.
-struct TickerConfig {
+// One receiver owner bound into a ticker plant. `layout_channel` (0 = unchecked) is an
+// optional cross-check of the catalog layout channel the owner publishes, which itself
+// always comes from the bundle's native binding; `instruments` (empty = the owner's whole
+// admitted allowlist) restricts the plant to a subset.
+struct TickerOwnerConfig {
   std::uint32_t owner_channel = 0;
   std::uint32_t layout_channel = 0;
   std::vector<std::string> instruments;
+};
+
+// One ticker plant: its owners, support selection and matcher depth.
+//   selection: "basic_cl" (BASIC_CL_DEPTH1_V1), "deep_cl" (+ DEEP_CL_DEPTH2_V1),
+//              "equity_direct" (LAB_EQUITY_DIRECT_V1) or "demo" (all three).
+//   matching_depth: when set it must equal the bound scenario's `native_depth`; when
+//              absent the scenario's value is used (depth-two rows are executable only
+//              when the matcher composes at depth two).
+struct TickerConfig {
+  std::vector<TickerOwnerConfig> owners;
+  std::string selection = "basic_cl";
+  std::optional<unsigned> matching_depth;
   std::uint64_t settings_revision = 1;
   std::uint64_t conflict_prefix = 0;
+};
+
+// Schedule settings installed into the core policy. `twap_bins` equal TWAP bins
+// (1..60, the core's schedule bin bound); `volume_profiles` named prior-bin weights for
+// static VWAP (1..60 positive weights each), to which the catalog's VOLUME_PROFILES are
+// added at startup; `vwap_profile` the profile a CLI `vwap` parent names (a configured or
+// catalog profile; empty = the catalog's only profile, if it defines exactly one).
+struct ScheduleConfig {
+  std::uint32_t twap_bins = 60;
+  std::map<std::string, std::vector<std::uint64_t>> volume_profiles;
+  std::string vwap_profile;
 };
 
 // Validated engine configuration with paths made absolute.
@@ -60,6 +86,7 @@ struct EngineConfig {
   // Planner implementation selected for the worker ("direct" = DirectActionPlanner).
   // "direct" (core DirectActionPlanner) or "denomination" (planner/ DenominationPlanner).
   std::string planner = "direct";
+  ScheduleConfig schedule;
   // Core policy bounds the host chooses (all others stay at RuntimePolicyV1 defaults).
   std::uint32_t decision_retention = 4096;
   // Bounded lanes.

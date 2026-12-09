@@ -2,7 +2,6 @@
 // Ownership: engine host workstream. Worker thread for run(); core thread for the rest.
 #include <algorithm>
 #include <atlas/engine/planner_worker.hpp>
-#include <atlas/planner/denomination_planner.hpp>
 #include <chrono>
 
 namespace atlas::engine {
@@ -97,7 +96,15 @@ void PlannerWorker::run() {
       envelope.job = job->job.id;
       envelope.context_digest = job->context_digest;
       envelope.lease_generation = lease;
-      envelope.result = planner->choose(job->job, cancelled_);
+      // A planner that explains itself publishes its diagnostics first; `plan` returns
+      // exactly the `choose` result alongside them, so the core sees the same choice.
+      if (const auto *explained =
+              dynamic_cast<const planner::DenominationPlanner *>(planner.get())) {
+        auto diagnostics = explained->plan(job->job, cancelled_);
+        envelope.result = diagnostics.result;
+        publish(PlannerDecision{job->job.id, lease, std::move(diagnostics)});
+      } else
+        envelope.result = planner->choose(job->job, cancelled_);
       {
         std::lock_guard lock(current_mutex_);
         current_.reset();

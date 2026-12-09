@@ -548,7 +548,7 @@ struct Harness {
   }
   // Publish candidate views (and optional committed public cuts).
   CoreDecision market(std::vector<c::CandidateView> views, std::vector<c::ChannelCut> cuts = {}) {
-    return apply(MarketUpdate{std::move(views), std::move(cuts), {}}, Producer::market);
+    return apply(MarketUpdate{std::move(views), std::move(cuts), {}, {}}, Producer::market);
   }
   // Latest job handed to the worker lane.
   std::optional<PlanningJobEffect> take_job() {

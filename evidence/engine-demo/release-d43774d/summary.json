@@ -1,0 +1,251 @@
+{
+  "schema": "atlas-engine-demo-acceptance/1",
+  "revision": "d43774d6698643d530e7e38c5455921ec42bd8ee",
+  "dirty_tree": false,
+  "build": "build/linux-release",
+  "binaries": {
+    "atlas-engine": "2f3775d1f6919f8cd2da3daaa9074d5b5e55760af1e9f9505d433c67dfc1265f",
+    "atlas-marketlab": "502fec03abd3bfdddf0b4ebb626e3d8dac43ee46777efd24a235e1984ed23f59"
+  },
+  "scenarios": [
+    {
+      "scenario": "first-trade",
+      "exit": 1,
+      "seconds": 51.3,
+      "passed": false,
+      "failed_checks": [
+        "ft-1: outcome FILLED (got None)",
+        "engine stop sealed the core"
+      ],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/acc1/first-trade",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/first-trade --scenario first-trade"
+    },
+    {
+      "scenario": "first-trade-t0",
+      "exit": 1,
+      "seconds": 47.4,
+      "passed": false,
+      "failed_checks": [
+        "ft-1: outcome FILLED (got None)",
+        "engine stop sealed the core"
+      ],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/acc1/first-trade-t0",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/first-trade-t0 --scenario first-trade-t0"
+    },
+    {
+      "scenario": "refusal",
+      "exit": 0,
+      "seconds": 11.9,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 30,
+      "run_dir": "build/demo-runs/acc1/refusal",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/refusal --scenario refusal"
+    },
+    {
+      "scenario": "equity-route",
+      "exit": 0,
+      "seconds": 7.7,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 11,
+      "run_dir": "build/demo-runs/acc1/equity-route",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/equity-route --scenario equity-route"
+    },
+    {
+      "scenario": "two-segment",
+      "exit": 1,
+      "seconds": 77.3,
+      "passed": false,
+      "failed_checks": [
+        "cl-1: outcome FILLED (got None)",
+        "es-1: outcome FILLED (got CANCELLED_WITH_RESIDUAL)",
+        "es-1: confirmed 1 (got 0)",
+        "01000000000000001b00000000000000: children filled 1 (got 0 in 0 children)",
+        "01000000000000001b00000000000000: every child BUY on endpoint 2",
+        "01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+        "01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "futures positions {'01000000000000000300000000000000': 1, '01000000000000001b00000000000000': 1} (got {'01000000000000000300000000000000': 1}): no other exposure",
+        "futures fees == 2 USD (coefficient 200000000; got 100000000)",
+        "futures cash == 999998 USD (coefficient 99999800000000; got 99999900000000)",
+        "futures held_margin == 15000 USD (coefficient 1500000000000; got 500000000000)",
+        "futures reference_gross == 420000 USD (coefficient 42000000000000; got 7000000000000)",
+        "engine stop sealed the core"
+      ],
+      "check_count": 36,
+      "run_dir": "build/demo-runs/acc1/two-segment",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/two-segment --scenario two-segment"
+    },
+    {
+      "scenario": "denomination",
+      "exit": 1,
+      "seconds": 39.9,
+      "passed": false,
+      "failed_checks": [
+        "nano-127 accepted by the core (UNKNOWN_INSTRUMENT)",
+        "nano-127: parent exists",
+        "01000000000000001b00000000000000: children filled 1 (got 0 in 0 children)",
+        "01000000000000001b00000000000000: every child BUY on endpoint 2",
+        "01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+        "01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "01000000000000001c00000000000000: children filled 2 (got 0 in 0 children)",
+        "01000000000000001c00000000000000: every child BUY on endpoint 2",
+        "01000000000000001c00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+        "01000000000000001c00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "01000000000000001d00000000000000: children filled 7 (got 0 in 0 children)",
+        "01000000000000001d00000000000000: every child BUY on endpoint 2",
+        "01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])",
+        "01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "futures positions {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7} (got {}): no other exposure",
+        "futures fees == 10 USD (coefficient 1000000000; got 0)",
+        "futures cash == 999990 USD (coefficient 99999000000000; got 100000000000000)",
+        "futures held_margin == 12700 USD (coefficient 1270000000000; got 0)",
+        "futures reference_gross == 444500 USD (coefficient 44450000000000; got 0)"
+      ],
+      "check_count": 33,
+      "run_dir": "build/demo-runs/acc1/denomination",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/denomination --scenario denomination"
+    },
+    {
+      "scenario": "twap-cl",
+      "exit": 1,
+      "seconds": 65.6,
+      "passed": false,
+      "failed_checks": [
+        "twap-1: outcome FILLED (got None)",
+        "twap-1: confirmed 10 (got 1)",
+        "01000000000000000300000000000000: children filled 10 (got 1 in 1 children)",
+        "schedule releases [2, 3, 2, 3] (got ['1'])",
+        "futures positions {'01000000000000000300000000000000': 10} (got {'01000000000000000300000000000000': 1}): no other exposure",
+        "futures fees == 10 USD (coefficient 1000000000; got 100000000)",
+        "futures cash == 999990 USD (coefficient 99999000000000; got 99999900000000)",
+        "futures held_margin == 50000 USD (coefficient 5000000000000; got 500000000000)",
+        "futures reference_gross == 700000 USD (coefficient 70000000000000; got 7000000000000)",
+        "engine stop sealed the core"
+      ],
+      "check_count": 28,
+      "run_dir": "build/demo-runs/acc1/twap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/twap-cl --scenario twap-cl"
+    },
+    {
+      "scenario": "vwap-cl",
+      "exit": 1,
+      "seconds": 52.4,
+      "passed": false,
+      "failed_checks": [
+        "vwap-1 accepted by the core (VOLUME_PROFILE)",
+        "vwap-1: parent exists",
+        "01000000000000000300000000000000: children filled 10 (got 0 in 0 children)",
+        "01000000000000000300000000000000: every child BUY on endpoint 1",
+        "01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [])",
+        "01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots",
+        "schedule releases [1, 2, 4, 3] (got [])",
+        "futures positions {'01000000000000000300000000000000': 10} (got {}): no other exposure",
+        "futures fees == 10 USD (coefficient 1000000000; got 0)",
+        "futures cash == 999990 USD (coefficient 99999000000000; got 100000000000000)",
+        "futures held_margin == 50000 USD (coefficient 5000000000000; got 0)",
+        "futures reference_gross == 700000 USD (coefficient 70000000000000; got 0)"
+      ],
+      "check_count": 24,
+      "run_dir": "build/demo-runs/acc1/vwap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/vwap-cl --scenario vwap-cl"
+    },
+    {
+      "scenario": "twap-nes",
+      "exit": 1,
+      "seconds": 48.0,
+      "passed": false,
+      "failed_checks": [
+        "twap-27: outcome FILLED (got None)",
+        "twap-27: confirmed 27 (got 0)",
+        "01000000000000001d00000000000000: children filled 27 (got 0 in 0 children)",
+        "01000000000000001d00000000000000: every child BUY on endpoint 2",
+        "01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])",
+        "01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "schedule releases [6, 7, 7, 7] (got [])",
+        "futures positions {'01000000000000001d00000000000000': 27} (got {}): no other exposure",
+        "futures fees == 27 USD (coefficient 2700000000; got 0)",
+        "futures cash == 999973 USD (coefficient 99997300000000; got 100000000000000)",
+        "futures held_margin == 2700 USD (coefficient 270000000000; got 0)",
+        "futures reference_gross == 94500 USD (coefficient 9450000000000; got 0)"
+      ],
+      "check_count": 26,
+      "run_dir": "build/demo-runs/acc1/twap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/twap-nes --scenario twap-nes"
+    },
+    {
+      "scenario": "vwap-nes",
+      "exit": 1,
+      "seconds": 47.3,
+      "passed": false,
+      "failed_checks": [
+        "vwap-27 accepted by the core (VOLUME_PROFILE)",
+        "vwap-27: parent exists",
+        "01000000000000001d00000000000000: children filled 27 (got 0 in 0 children)",
+        "01000000000000001d00000000000000: every child BUY on endpoint 2",
+        "01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])",
+        "01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots",
+        "schedule releases [2, 6, 10, 9] (got [])",
+        "futures positions {'01000000000000001d00000000000000': 27} (got {}): no other exposure",
+        "futures fees == 27 USD (coefficient 2700000000; got 0)",
+        "futures cash == 999973 USD (coefficient 99997300000000; got 100000000000000)",
+        "futures held_margin == 2700 USD (coefficient 270000000000; got 0)",
+        "futures reference_gross == 94500 USD (coefficient 9450000000000; got 0)"
+      ],
+      "check_count": 24,
+      "run_dir": "build/demo-runs/acc1/vwap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/vwap-nes --scenario vwap-nes"
+    },
+    {
+      "scenario": "deep-depth2",
+      "exit": 1,
+      "seconds": 46.2,
+      "passed": false,
+      "failed_checks": [
+        "deep-1: outcome FILLED (got None)",
+        "deep-1: confirmed 2 (got 1)",
+        "01000000000000000100000000000000: children filled 2 (got 1 in 1 children)",
+        "01000000000000000100000000000000: every child limit 70.00 (coefficient 7000; got [7040])",
+        "futures positions {'01000000000000000100000000000000': 2} (got {'01000000000000000100000000000000': 1}): no other exposure",
+        "futures fees == 2 USD (coefficient 200000000; got 100000000)",
+        "futures cash == 999998 USD (coefficient 99999800000000; got 99999900000000)",
+        "futures held_margin == 10000 USD (coefficient 1000000000000; got 500000000000)",
+        "futures reference_gross == 140000 USD (coefficient 14000000000000; got 7000000000000)",
+        "engine stop sealed the core"
+      ],
+      "check_count": 27,
+      "run_dir": "build/demo-runs/acc1/deep-depth2",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/deep-depth2 --scenario deep-depth2"
+    },
+    {
+      "scenario": "deep-depth1",
+      "exit": 1,
+      "seconds": 50.4,
+      "passed": false,
+      "failed_checks": [
+        "engine stop sealed the core"
+      ],
+      "check_count": 26,
+      "run_dir": "build/demo-runs/acc1/deep-depth1",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/demo-runs/acc1/deep-depth1 --scenario deep-depth1"
+    }
+  ],
+  "passed": [
+    "refusal",
+    "equity-route"
+  ],
+  "failed": [
+    "first-trade",
+    "first-trade-t0",
+    "two-segment",
+    "denomination",
+    "twap-cl",
+    "vwap-cl",
+    "twap-nes",
+    "vwap-nes",
+    "deep-depth2",
+    "deep-depth1"
+  ]
+}

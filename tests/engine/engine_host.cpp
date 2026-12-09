@@ -10,15 +10,29 @@
 //       records, and readable by the core's own journal reader;
 //     * PlannerWorker: started -> result -> released for a computed job, released only
 //       for a job superseded before it started, the core DirectActionPlanner's choice, and
-//       the DenominationPlanner factory bound to catalog economics;
-//     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout channel
-//       1 -> owner 101), and the real ticker compiler accepts the CL owner 101;
+//       the DenominationPlanner factory bound to catalog economics, whose diagnostics are
+//       published before the result (one note per action, the same choice);
+//     * owner bindings: the bundle's native bindings map receiver owners to catalog
+//       layout channels (101 -> 1, 102 -> 2, none for a non-native channel); the real
+//       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
+//       depth 2 and 1 against the original catalog, and refuses a wrong layout binding;
+//     * configuration: the multi-owner ticker form, selection and matching depth, and the
+//       schedule block (TWAP bins, VWAP profiles) with its refusals; the catalog's
+//       LAB:STATIC_VWAP resolved into exact weights 1:2:4:3;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
 //       is released only by a recovery of the owner that withdrew the instrument.
+//     * submission targets: instrument aliases and the LAB:SP500:NANO basis label with its
+//       substitution-profile denominations;
+//     * CLI schedules: a `twap` submission built by the engine's own translation releases
+//       grants bin by bin into separate child waves on a real CoreRuntime (the execution
+//       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
+//       the configured profile's weights (or is refused without one);
 //   The live receiver/gateway/simulator path is covered by the acceptance script
 //   (scenarios/engine-demo/run_demo.py), never by doubles here.
 #define BOOST_TEST_MODULE AtlasEngineHost
+#include "../execution/harness.hpp"
 #include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/planner_worker.hpp>
 #include <atlas/engine/writer.hpp>
@@ -118,10 +132,124 @@ BOOST_AUTO_TEST_CASE(config_parses_and_resolves_paths) {
   BOOST_TEST(config.receiver_binding == std::filesystem::path("/base/binding.json"));
   BOOST_TEST(config.segments.size() == 1u);
   BOOST_TEST(config.segments[0].endpoint == 1u);
-  BOOST_TEST(config.tickers.at(0).owner_channel == 101u);
-  BOOST_TEST(config.tickers.at(0).layout_channel == 101u); // defaults to the owner
+  // The single-owner form is one owner binding; layout 0 means "derive".
+  BOOST_REQUIRE(config.tickers.at(0).owners.size() == 1u);
+  BOOST_TEST(config.tickers.at(0).owners[0].owner_channel == 101u);
+  BOOST_TEST(config.tickers.at(0).owners[0].layout_channel == 0u);
+  BOOST_TEST(config.tickers.at(0).selection == "basic_cl");
+  BOOST_TEST(!config.tickers.at(0).matching_depth.has_value());
   BOOST_TEST(config.planner == "direct");
   BOOST_TEST(config.market_batch == 64u);
+}
+
+// A two-owner demo plant: owners array, named selection and a declared matcher depth.
+BOOST_AUTO_TEST_CASE(config_parses_multi_owner_ticker) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers": [{"owner_channel": 101, "conflict_prefix": 77}])",
+             R"("tickers": [{"selection": "demo", "matching_depth": 2, "conflict_prefix": 77,
+                 "owners": [{"owner_channel": 101, "layout_channel": 1},
+                            {"owner_channel": 102}]}])"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &ticker = parsed.value().tickers.at(0);
+  BOOST_TEST(ticker.selection == "demo");
+  BOOST_TEST(ticker.matching_depth.value() == 2u);
+  BOOST_REQUIRE(ticker.owners.size() == 2u);
+  BOOST_TEST(ticker.owners[0].layout_channel == 1u);
+  BOOST_TEST(ticker.owners[1].owner_channel == 102u);
+}
+
+// Schedule settings: TWAP bins, named VWAP profiles and the profile `vwap` parents use.
+BOOST_AUTO_TEST_CASE(config_parses_schedule) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers")", R"("schedule": {"twap_bins": 4, "volume_profiles": {"front": [1, 3]},
+                                 "vwap_profile": "front"}, "tickers")"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &schedule = parsed.value().schedule;
+  BOOST_TEST(schedule.twap_bins == 4u);
+  BOOST_TEST((schedule.volume_profiles.at("front") == std::vector<std::uint64_t>{1, 3}));
+  BOOST_TEST(schedule.vwap_profile == "front");
+  // Defaults: the core's 60 TWAP bins and no VWAP profile.
+  BOOST_TEST(parse_engine_config(kValid, "/base").value().schedule.twap_bins == 60u);
+}
+
+// The bound catalog's LAB:STATIC_VWAP (bins 1/10, 1/5, 2/5, 3/10) becomes the exact
+// weights 1:2:4:3 and, as the catalog's only profile, the profile `vwap` parents name. A
+// configured profile with the catalog's name, or a vwap_profile naming nothing, refuses.
+BOOST_AUTO_TEST_CASE(schedule_resolves_catalog_volume_profiles) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  BOOST_REQUIRE(catalog.volumes.size() == 1u);
+  ScheduleConfig configured;
+  configured.twap_bins = 4;
+  auto resolved = resolve_schedule(configured, catalog);
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(resolved), "schedule refused");
+  BOOST_TEST((resolved.value().volume_profiles.at("LAB:STATIC_VWAP") ==
+              std::vector<std::uint64_t>{1, 2, 4, 3}));
+  BOOST_TEST(resolved.value().vwap_profile == "LAB:STATIC_VWAP");
+  BOOST_TEST(resolved.value().twap_bins == 4u);
+  ex::RuntimePolicyV1 policy;
+  apply_schedule(policy, resolved.value());
+  BOOST_TEST(policy.twap_bins == 4u);
+  BOOST_TEST(policy.volume_profiles.at("LAB:STATIC_VWAP").size() == 4u);
+
+  auto clash = configured;
+  clash.volume_profiles["LAB:STATIC_VWAP"] = {1};
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(clash, catalog)));
+  auto unknown = configured;
+  unknown.vwap_profile = "static4";
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(unknown, catalog)));
+  // An explicitly configured profile is kept and wins the default.
+  auto own = configured;
+  own.volume_profiles["front"] = {1, 3};
+  own.vwap_profile = "front";
+  BOOST_TEST(resolve_schedule(own, catalog).value().vwap_profile == "front");
+  // 1/3, 1/6, 1/2 -> 2:1:3 (lcm 6, gcd 1).
+  VolumeProfile thirds{
+      "T",
+      {Rational::make(1, 3).value(), Rational::make(1, 6).value(), Rational::make(1, 2).value()},
+      Rational::make(1).value()};
+  BOOST_TEST((profile_weights(thirds).value() == std::vector<std::uint64_t>{2, 1, 3}));
+}
+
+// Submission targets: an alias names the instrument in its own basis (ES: basis 27); the
+// basis label LAB:SP500:NANO names basis 201 with the denominations of
+// LAB:SP500_DENOMINATIONS (ES 0x1b, MES 0x1c, NES 0x1d, sorted); anything else refuses.
+// The spec of a basis target allows all three and refuses a price guard.
+BOOST_AUTO_TEST_CASE(submission_targets_resolve_instruments_and_bases) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const auto es = InstrumentId::parse("01000000000000001b00000000000000").value();
+  const auto mes = InstrumentId::parse("01000000000000001c00000000000000").value();
+  const auto nes = InstrumentId::parse("01000000000000001d00000000000000").value();
+  auto named = resolve_target(catalog, "LAB:ES:DEC26");
+  BOOST_REQUIRE(static_cast<bool>(named));
+  BOOST_TEST((named.value().instrument == es));
+  BOOST_TEST(named.value().basis.value() == 27u);
+  auto nano = resolve_target(catalog, "LAB:SP500:NANO");
+  BOOST_REQUIRE(static_cast<bool>(nano));
+  BOOST_TEST(!nano.value().instrument.has_value());
+  BOOST_TEST(nano.value().basis.value() == 201u);
+  BOOST_TEST((nano.value().allowed == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(nano.value().profile == "LAB:SP500_DENOMINATIONS");
+  BOOST_TEST(resolve_target(catalog, "LAB:NOPE").error() == "UNKNOWN_INSTRUMENT");
+
+  SubmitCommand command;
+  command.instruction = "nano-127";
+  command.quantity = "127";
+  ParentInputs inputs{publisher_bundle().configuration.run,
+                      {},
+                      c::ClientId::generated(4, 4).value(),
+                      InstrumentId{},
+                      nano.value().basis,
+                      0,
+                      nano.value().allowed};
+  auto spec = build_parent_spec(command, inputs, ScheduleConfig{});
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST((spec.value().allowed_instruments == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(spec.value().exposure_basis.value() == 201u);
+  BOOST_TEST((spec.value().target.amount == Rational::make(127).value()));
+  command.price_guard = "700000";
+  BOOST_TEST(build_parent_spec(command, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
 }
 
 BOOST_AUTO_TEST_CASE(config_refusals) {
@@ -143,6 +271,28 @@ BOOST_AUTO_TEST_CASE(config_refusals) {
                 "expected_account": "02000000000000000000000000000100",
                 "credential_reference": "secret://lab/run-account"})";
   refused(edited("\"segments\": [", "\"segments\": [" + segment + ","), "/segments/1/endpoint");
+  // Ticker: unknown selection, depth outside 1..2, both owner forms, duplicate owners.
+  const std::string ticker = R"({"owner_channel": 101, "conflict_prefix": 77})";
+  const auto with = [&](const std::string &row) { return edited(ticker, row); };
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "selection": "x"})"),
+          "/tickers/0/selection");
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "matching_depth": 3})"),
+          "/tickers/0/matching_depth");
+  refused(
+      with(R"({"owner_channel": 101, "conflict_prefix": 77, "owners": [{"owner_channel": 102}]})"),
+      "/tickers/0");
+  refused(
+      with(
+          R"({"conflict_prefix": 77, "owners": [{"owner_channel": 101}, {"owner_channel": 101}]})"),
+      "/tickers/0");
+  // Schedule: bins outside 1..60, zero weights, an empty VWAP profile name (whether a
+  // name exists is checked at startup against the configured and catalog profiles).
+  refused(edited(R"("tickers")", R"("schedule": {"twap_bins": 61}, "tickers")"),
+          "/schedule/twap_bins");
+  refused(edited(R"("tickers")", R"("schedule": {"volume_profiles": {"z": [0]}}, "tickers")"),
+          "/schedule/volume_profiles/z");
+  refused(edited(R"("tickers")", R"("schedule": {"vwap_profile": ""}, "tickers")"),
+          "/schedule/vwap_profile");
 }
 
 BOOST_AUTO_TEST_CASE(lane_is_bounded_fifo) {
@@ -240,54 +390,94 @@ BOOST_AUTO_TEST_CASE(worker_skips_job_superseded_before_start) {
   worker.stop();
 }
 
-BOOST_AUTO_TEST_CASE(owner_shim_changes_only_layout_channel) {
-  const auto &catalog = *publisher_bundle().foundation->catalog;
-  // The energy owner's admitted allowlist: the companion's canonical sources on 101.
+namespace {
+// The companion's admitted allowlist of one receiver owner (its canonical sources).
+std::vector<InstrumentId> companion_allowlist(std::uint32_t owner) {
   std::vector<InstrumentId> allowlist;
   std::ifstream companion(std::filesystem::path(ATLAS_SOURCE_DIR) /
                           "scenarios/catalog-contract-v2/publisher/receiver-binding.json");
   const std::string text((std::istreambuf_iterator<char>(companion)),
                          std::istreambuf_iterator<char>());
-  for (std::size_t at = text.find("\"channel_id\":101,\"instrument_id\":\"");
-       at != std::string::npos; at = text.find("\"channel_id\":101,\"instrument_id\":\"", at + 1)) {
-    const auto start = text.find("instrument_id", at) + 16;
-    allowlist.push_back(InstrumentId::parse(text.substr(start, 32)).value());
-  }
-  BOOST_REQUIRE(!allowlist.empty());
-  auto mapped = owner_mapped_catalog(catalog, ChannelId(101), allowlist);
-  BOOST_REQUIRE_MESSAGE(static_cast<bool>(mapped), "owner map refused");
-  const auto &before = catalog.definitions().instruments;
-  const auto &after = mapped.value()->definitions().instruments;
-  BOOST_REQUIRE(before.size() == after.size());
-  for (std::size_t i = 0; i < before.size(); ++i) {
-    const bool moved = before[i].layout_channel.value() == 1;
-    BOOST_TEST(after[i].layout_channel.value() ==
-               (moved ? 101u : before[i].layout_channel.value()));
-    BOOST_TEST(after[i].definition_version == before[i].definition_version);
-    BOOST_TEST((after[i].multiplier == before[i].multiplier));
-    BOOST_TEST(after[i].exposure_basis.value() == before[i].exposure_basis.value());
-  }
-  // The real ticker compiler accepts the receiver's owner channel through the shim.
-  TickerRunIdentity identity{publisher_bundle().configuration.run,
-                             BootId::generated(3, 3).value(),
-                             publisher_bundle().configuration.config,
-                             config_hash(),
-                             ProducerId(2),
-                             CatalogRef{publisher_bundle().configuration.run,
-                                        publisher_bundle().configuration.config,
-                                        catalog.definitions().epoch, sha256("catalog")}};
-  TickerConfig ticker;
-  ticker.owner_channel = 101;
-  ticker.conflict_prefix = 77;
-  auto service =
-      TickerService::create(publisher_bundle().foundation->catalog, identity, ticker, allowlist);
+  const auto needle = "\"channel_id\":" + std::to_string(owner) + ",\"instrument_id\":\"";
+  for (auto at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1))
+    allowlist.push_back(InstrumentId::parse(text.substr(at + needle.size(), 32)).value());
+  return allowlist;
+}
+
+// Run identity of a plant compiled in a test (receiver catalog reference of the bundle).
+TickerRunIdentity test_identity() {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  return {publisher_bundle().configuration.run,
+          BootId::generated(3, 3).value(),
+          publisher_bundle().configuration.config,
+          config_hash(),
+          ProducerId(2),
+          CatalogRef{publisher_bundle().configuration.run, publisher_bundle().configuration.config,
+                     catalog.definitions().epoch, sha256("catalog")}};
+}
+} // namespace
+
+// The committed bundle's native bindings: owner 101 publishes catalog layout channel 1
+// (CL), 102 publishes 2 (equity); the CL definition channel 201 is not an owner.
+BOOST_AUTO_TEST_CASE(native_layout_channels_from_bundle) {
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(101)).value().value() == 1u);
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(102)).value().value() == 2u);
+  BOOST_TEST(!native_layout_channel(publisher_bundle(), ChannelId(201)).has_value());
+}
+
+// The real compiler accepts the basic CL plant and the demo selection over both owners
+// (CL and the equity segment) at matcher depth 2 and 1, with explicit layout bindings
+// against the original catalog; binding 101 to the equity layout is refused.
+BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
+  const std::vector<TickerOwnerScope> energy{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)}};
+  TickerConfig basic;
+  basic.owners = {{101, 0, {}}};
+  basic.conflict_prefix = 77;
+  auto service = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       basic, energy, 1);
   if (!service)
     BOOST_FAIL(service.error());
-  BOOST_TEST(service.value()->owner().value() == 101u);
+  BOOST_TEST(service.value()->serves(ChannelId(101)));
+  BOOST_TEST(!service.value()->serves(ChannelId(102)));
   std::size_t direct = 0;
   for (const auto &row : service.value()->plant().universe().instruments)
     direct += row.direct_supported;
   BOOST_TEST(direct > 0u);
+
+  const std::vector<TickerOwnerScope> wrong{
+      {ChannelId(101), ChannelId(2), companion_allowlist(101)}};
+  BOOST_TEST(!static_cast<bool>(TickerService::create(publisher_bundle().foundation->catalog,
+                                                      test_identity(), basic, wrong, 1)));
+
+  const std::vector<TickerOwnerScope> both{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)},
+      {ChannelId(102), ChannelId(2), companion_allowlist(102)}};
+  TickerConfig demo;
+  demo.owners = {{101, 0, {}}, {102, 0, {}}};
+  demo.selection = "demo";
+  demo.conflict_prefix = 77;
+  for (const unsigned depth : {2u, 1u}) {
+    auto plant = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       demo, both, depth);
+    if (!plant)
+      BOOST_FAIL(plant.error());
+    BOOST_TEST(plant.value()->serves(ChannelId(102)));
+    BOOST_TEST(plant.value()->matching_depth() == depth);
+    BOOST_TEST(plant.value()->plant().universe().owners.size() == 2u);
+    // The equity targets (catalog layout channel 2) are compiled on owner 102, which
+    // records layout channel 2.
+    const auto &catalog = *publisher_bundle().foundation->catalog;
+    std::size_t equity = 0;
+    for (const auto &row : plant.value()->plant().universe().instruments)
+      if (catalog.find(row.id)->layout_channel.value() == 2) {
+        ++equity;
+        const auto &owner = plant.value()->plant().universe().owners[row.owner_index];
+        BOOST_TEST(owner.channel.value() == 102u);
+        BOOST_TEST(owner.layout_channel.value() == 2u);
+      }
+    BOOST_TEST(equity == 3u);
+  }
 }
 
 BOOST_AUTO_TEST_CASE(publisher_without_parents_publishes_nothing) {
@@ -323,14 +513,119 @@ BOOST_AUTO_TEST_CASE(worker_runs_denomination_planner) {
   PlannerWorker worker(factory.value(), 4, 16);
   worker.start();
   BOOST_REQUIRE(worker.submit(job(1, 3, 5)));
-  auto outputs = drain(worker, 3);
-  BOOST_REQUIRE(outputs.size() == 3u);
+  // started -> planner decision -> result -> released.
+  auto outputs = drain(worker, 4);
+  BOOST_REQUIRE(outputs.size() == 4u);
   BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[0]).kind) ==
              static_cast<int>(ex::WorkerNoticeKind::started));
-  // The synthetic job's fee policy has no catalog binding, so whatever the planner
-  // decides, it answers with a result envelope for this lease.
-  BOOST_TEST(std::get<ex::PlanningResultEnvelopeV1>(outputs[1]).lease_generation == 1u);
-  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[2]).kind) ==
+  const auto &decision = std::get<PlannerDecision>(outputs[1]);
+  const auto &envelope = std::get<ex::PlanningResultEnvelopeV1>(outputs[2]);
+  BOOST_TEST(decision.lease_generation == 1u);
+  BOOST_TEST((decision.job == envelope.job));
+  // One note per job action, and the explained choice is exactly the submitted result.
+  BOOST_TEST(decision.diagnostics.actions.size() == 1u);
+  BOOST_TEST(static_cast<int>(decision.diagnostics.result.status) ==
+             static_cast<int>(envelope.result.status));
+  BOOST_TEST(decision.diagnostics.result.selected.size() == envelope.result.selected.size());
+  BOOST_TEST(envelope.lease_generation == 1u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[3]).kind) ==
              static_cast<int>(ex::WorkerNoticeKind::released));
   worker.stop();
+}
+
+namespace {
+namespace xt = atlas::execution::test;
+
+// A real CoreRuntime (harness doubles for finance/gateway) whose policy carries the
+// engine's configured schedule settings, installed exactly as the host does.
+std::unique_ptr<xt::Harness> scheduled_core(const ScheduleConfig &schedule) {
+  auto h = std::make_unique<xt::Harness>();
+  apply_schedule(h->policy, schedule);
+  h->runtime = std::make_unique<ex::CoreRuntime>(h->binding(), h->finance, h->gateway,
+                                                 h->permits.get(), nullptr, ex::RuntimeMode::live);
+  return h;
+}
+
+// Submission context on the harness's identities and clock.
+ParentInputs harness_inputs(const xt::Harness &h) {
+  return {h.policy.run, h.at(0), h.client, h.instrument, h.basis, h.now, {}};
+}
+
+// Exact amount of a parent's live grant.
+Rational live_amount(const xt::Harness &h, const ParentId &id) {
+  return h.state().grants.at(*h.parent(id).live_grant)->grant.amount.amount;
+}
+
+// Fill `child` completely and publish the cut covering its fence, reconciling the wave.
+void fill_wave(xt::Harness &h, const ChildId &child, std::uint64_t lots, std::uint64_t n) {
+  wire::Fence fence;
+  fence.fence_id = xt::make_id<c::FenceId>(0xF0, n).bytes();
+  fence.watermarks.value.push_back({5, 1, 10 + n, 0, 1});
+  h.report(h.order_report(child, lots, 0, 1));
+  h.report(h.fill(child, n, lots, lots, 0, fence));
+  h.market({h.candidate(30)}, {c::ChannelCut{ChannelId(5), xt::must(ChannelEpoch::make(1)),
+                                             xt::must(PacketSeq::make(10 + n)), 0, 1}});
+}
+
+// Fire every core timer due at the harness clock.
+void fire_due(xt::Harness &h) {
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, ex::Producer::timer);
+}
+} // namespace
+
+// TWAP 8 lots over 4 s in 4 configured bins: cumulative entitlement [2, 4, 6, 8]. The
+// first grant is 2; after its wave fills nothing more is granted inside bin 1; at bin 2 a
+// new grant of 2 becomes a second child wave.
+BOOST_AUTO_TEST_CASE(cli_twap_parent_releases_grants_into_waves) {
+  ScheduleConfig schedule;
+  schedule.twap_bins = 4;
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "twap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::twap;
+  command.duration_ns = 4'000'000'000;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto first = h->authorize(id, 2);
+  fill_wave(*h, first, 2, 1);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(2)));
+  BOOST_TEST(!h->parent(id).live_grant.has_value());
+  h->now += 1'000'000'000; // bin 2
+  fire_due(*h);
+  BOOST_REQUIRE(h->parent(id).live_grant.has_value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto second = h->authorize(id, 2);
+  fill_wave(*h, second, 2, 2);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(4)));
+  BOOST_REQUIRE(h->parent(id).children.size() == 2u);
+  BOOST_TEST(h->child(first).wave != h->child(second).wave);
+}
+
+// Static VWAP with the configured profile {1, 3} over 2 bins: cumulative [2, 8] of 8, so
+// the first grant is 2. Without a configured profile the submission is refused.
+BOOST_AUTO_TEST_CASE(cli_vwap_parent_uses_configured_profile) {
+  ScheduleConfig schedule;
+  schedule.volume_profiles["front"] = {1, 3};
+  schedule.vwap_profile = "front";
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "vwap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::static_vwap;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST(spec.value().schedule.volume_profile.value() == "front");
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  auto refused = build_parent_spec(command, harness_inputs(*h), ScheduleConfig{});
+  BOOST_REQUIRE(!static_cast<bool>(refused));
+  BOOST_TEST(refused.error() == "NO_VOLUME_PROFILE");
 }

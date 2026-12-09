@@ -41,6 +41,7 @@
 //   to its component and communicating through bounded lanes.
 #pragma once
 #include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/export.hpp>
 #include <atlas/engine/market_feed.hpp>
@@ -57,16 +58,6 @@
 namespace atlas::engine {
 
 // One parent submission from the CLI.
-struct SubmitCommand {
-  std::string instruction; // client instruction id (1..128 chars)
-  Side side = Side::buy;
-  std::string instrument; // 32-hex instrument id or catalog alias/source id
-  std::string quantity;   // target in the instrument's exposure basis units
-  contracts::ScheduleAlgorithm algorithm = contracts::ScheduleAlgorithm::immediate;
-  std::int64_t duration_ns = 4'000'000'000;  // schedule end - start
-  std::int64_t deadline_ns = 60'000'000'000; // schedule deadline - start
-  std::optional<std::string> price_guard;    // optional limit guard (quote units, exact)
-};
 
 // Result of one command, printed by the CLI as one JSON line.
 struct CommandReply {
@@ -127,11 +118,14 @@ private:
   // Move the core to READY/RUNNING once every gate holds.
   void check_readiness();
   bool gates_hold() const;
-  // Resolve a CLI instrument string through the catalog.
-  std::optional<InstrumentId> resolve(const std::string &text) const;
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
   nlohmann::json books() const;
+  // Hex id of the child a gateway event resolved to (see host.cpp).
+  std::string resolved_child(const order_gateway::ClientEvent &event,
+                             std::uint64_t events_before) const;
+  // Export and retain one planner explanation (worker output).
+  void on_planner_decision(const PlannerDecision &decision);
   // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).
   nlohmann::json ticker_inputs() const;
   const execution::CoreState &state() const;
@@ -149,6 +143,10 @@ private:
   std::unique_ptr<order_gateway::integration::CoreGatewayPort> port_;
   execution::LedgerFinancialPort finance_;
   execution::RuntimePolicyV1 policy_;
+  // Planner the worker runs: "direct", "denomination" or "injected" (tests).
+  std::string planner_name_;
+  // Configured schedule plus the catalog's volume profiles (resolve_schedule).
+  ScheduleConfig schedule_;
   std::unique_ptr<FileCoreJournal> journal_;
   std::unique_ptr<execution::CoreRuntime> core_;
   std::unique_ptr<MarketFeed> feed_;
@@ -168,6 +166,8 @@ private:
   bool started_ = false, connected_ = false, running_ = false, stopped_ = false;
   bool candidates_dirty_ = false, plants_dirty_ = true, holds_dirty_ = true;
   std::int64_t last_gate_check_ns_ = 0;
+  // Most recent planner explanations, oldest first (bounded).
+  std::deque<nlohmann::json> planner_decisions_;
   std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
   std::uint64_t gateway_events_ = 0;
   std::string last_gate_signature_;

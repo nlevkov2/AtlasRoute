@@ -178,6 +178,30 @@ Per-suite linux-debug direct runs:
   commit. Every new canonical key is written only for composed rows, conversions or
   direct-only selections, so a basic-only projection serializes the same keys.
 
+## Engine demo T4b: explicit OwnerBinding layout channel (validated locally, 2026-12-09)
+
+**Source:** branch `engine/ticker-owner`, base `32078de` plus commit `e355423`. The
+change is in `implied/src/reference_compiler.cpp`, `reference_compiler.hpp`,
+`tests/implied/deep_equity.cpp`, `ticker_harness.hpp` and `implied/README.md`.
+
+**New test cases:**
+- `native_owner_binding_maps_layout_channels`: receiver owners 101 and 102 are bound to
+  layout channels 1 and 2. The depth-two row comes out at 70.00 with 3 bundles, as in
+  the identity case. The equity row sits on owner 102, and halting owner 102 does not
+  change owner 101's serial.
+- `mismatched_owner_bindings_are_refused`: four cases are refused with `OWNER_MISMATCH`:
+  - an unbound owner 101;
+  - layout channel 1 bound twice;
+  - a CL instrument on the equity owner;
+  - layout channel 2 with no owner.
+
+| Check | Result |
+|---|---|
+| clang-format gate | exit 0 |
+| linux-debug CTest `^(implied-\|ticker-\|engine-host)` | 10/10 passed. ticker-deep-equity has 11 cases. `engine-host` still passes with its `owner_mapped_catalog` shim, because an identity binding over the relabelled catalog stays valid. |
+| linux-release CTest (same set) | 10/10 passed |
+| linux-asan-ubsan CTest (same set) | 10/10 passed, no sanitizer report |
+
 ## Not run / not qualified
 
 * linux-tsan and linux-fuzz: **not run locally** (TSan needs native x86-64). Hosted CI

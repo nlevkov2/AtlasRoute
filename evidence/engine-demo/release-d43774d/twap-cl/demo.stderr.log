@@ -1,0 +1,40 @@
+[demo     4.0s] starting engine
+[demo     8.6s] starting simulator
+[demo     9.0s] > connect
+[demo     9.0s] < {"command": "connect", "ok": true}
+[demo     9.0s] > wait-ready 90
+[demo     9.2s] < {"command": "wait-ready", "ok": true}
+[demo     9.2s] > status
+[demo     9.2s] < {"command": "status"}
+[demo     9.2s] > sleep 0.25
+[demo     9.5s] < {"command": "sleep", "ok": true}
+[demo     9.5s] > status
+[demo     9.5s] < {"command": "status"}
+[demo     9.5s] > sleep 0.25
+[demo     9.8s] < {"command": "sleep", "ok": true}
+[demo     9.8s] > status
+[demo     9.8s] < {"command": "status"}
+[demo     9.8s] > sleep 0.25
+[demo    10.0s] < {"command": "sleep", "ok": true}
+[demo    10.0s] > status
+[demo    10.0s] < {"command": "status"}
+[demo    10.0s] > sleep 0.25
+[demo    10.3s] < {"command": "sleep", "ok": true}
+[demo    10.3s] > status
+[demo    10.3s] < {"command": "status"}
+[demo    10.3s] > sleep 0.25
+[demo    10.5s] < {"command": "sleep", "ok": true}
+[demo    10.5s] > status
+[demo    10.5s] < {"command": "status"}
+[demo    10.5s] > sleep 0.25
+[demo    10.8s] < {"command": "sleep", "ok": true}
+[demo    10.8s] > status
+[demo    10.8s] < {"command": "status"}
+[demo    10.8s] > submit twap-1 BUY LAB:CL:M03 10 twap 8
+[demo    10.8s] < {"code": "CREATED", "command": "submit", "detail": {"decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo    10.8s] > wait-terminal twap-1 40
+[demo    50.9s] < {"command": "wait-terminal", "instruction": "twap-1", "ok": false, "outcome": ""}
+[demo    50.9s] > status
+[demo    50.9s] < {"command": "status"}
+[demo    50.9s] > stop 10
+[demo    61.4s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 86}, "core_lifecycle": "FAILED", "drained_lifecycle": "FAILED", "export": {"lines": 93, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "shutdown": "OK"}}

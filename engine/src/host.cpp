@@ -1,6 +1,7 @@
 // AtlasRoute engine host. See host.hpp for the composition, readiness and clock rules.
 // Ownership: engine host workstream. Core thread for every method below.
 #include <algorithm>
+#include <atlas/contracts/scenario.hpp>
 #include <atlas/engine/host.hpp>
 #include <atlas/execution/receiver_bridge.hpp>
 #include <atlas/implied/basic_valuation.hpp>
@@ -24,6 +25,8 @@ constexpr std::size_t kExportQueueBytes = 256u << 20;
 constexpr std::size_t kGatewayEventsPerTurn = 256;
 constexpr std::size_t kTimersPerTurn = 64;
 constexpr std::size_t kWorkerOutputsPerTurn = 16;
+// Planner decisions retained for the projection (the export keeps every one).
+constexpr std::size_t kRetainedPlannerDecisions = 64;
 constexpr std::uint32_t kRefreshSlicesPerTurn = 64;
 // The plant's lifecycle clock advances at most this often.
 constexpr std::int64_t kLifecycleIntervalNs = 100'000'000;
@@ -32,6 +35,49 @@ constexpr std::uint32_t kMarketRoundsPerTurn = 16;
 constexpr std::int64_t kGateIntervalNs = 20'000'000;
 // Event pumping around the gateway IO host's stop at shutdown.
 constexpr std::int64_t kGatewayGraceNs = 500'000'000;
+
+// Channel numbers of a plant's owners, for the export.
+json owner_list(const std::vector<ChannelId> &owners) {
+  json out = json::array();
+  for (const auto &owner : owners)
+    out.push_back(owner.value());
+  return out;
+}
+
+// The run's matcher composition depth: the bound scenario's `native_depth`, loaded and
+// validated through the same contracts loader (and support) the simulator uses.
+Result<unsigned, std::string> scenario_matching_depth(const std::filesystem::path &bundle_path,
+                                                      const SharedContractBundle &shared) {
+  using R = Result<unsigned, std::string>;
+  const auto &run = shared.configuration;
+  if (!run.v2)
+    return R::failure("SCENARIO_BINDING: v2 configuration required");
+  const auto ref = std::find_if(run.artifacts.begin(), run.artifacts.end(),
+                                [](const auto &a) { return a.role == "SCENARIO"; });
+  if (ref == run.artifacts.end())
+    return R::failure("SCENARIO_BINDING: no bound scenario");
+  const auto &catalog = *shared.foundation->catalog;
+  contracts::ScenarioSupport support;
+  support.metadata_only = true; // topology only: the engine executes no scenario event
+  support.instruments = run.v2->instruments;
+  for (const auto &stream : run.v2->channels)
+    if (std::find(run.v2->publication_channels.begin(), run.v2->publication_channels.end(),
+                  stream.channel_id) != run.v2->publication_channels.end())
+      support.streams.push_back(stream);
+  std::set<EndpointId> endpoints;
+  for (const auto &id : run.v2->instruments)
+    endpoints.insert(catalog.find(id)->endpoint);
+  for (const auto &segment : run.segments)
+    if (endpoints.contains(segment.id))
+      support.endpoints.push_back(segment.id);
+  support.endpoints.push_back(run.broker.id);
+  auto loaded = contracts::load_scenario_artifact(bundle_path.parent_path() / ref->path, catalog,
+                                                  run, support);
+  if (!loaded)
+    return R::failure("SCENARIO_BINDING: " + loaded.error().code + " " + loaded.error().path + " " +
+                      loaded.error().detail);
+  return loaded.value()->native_depth;
+}
 
 // Lowercase hex identities of a list of instruments, for the export.
 json hex_list(const std::vector<InstrumentId> &ids) {
@@ -129,29 +175,6 @@ json cut_json(const c::ChannelCut &cut) {
           {"packet", cut.packet.value()},
           {"message", cut.message_ordinal},
           {"event", cut.event_ordinal}};
-}
-
-// Exact rational from "n" or "n/d" text.
-std::optional<Rational> parse_exact(const std::string &text) {
-  try {
-    std::size_t used = 0;
-    const auto slash = text.find('/');
-    const auto n = std::stoll(text.substr(0, slash), &used);
-    if (used != text.substr(0, slash).size())
-      return std::nullopt;
-    std::int64_t d = 1;
-    if (slash != std::string::npos) {
-      d = std::stoll(text.substr(slash + 1), &used);
-      if (used != text.size() - slash - 1)
-        return std::nullopt;
-    }
-    auto value = Rational::make(n, d);
-    if (!value)
-      return std::nullopt;
-    return value.value();
-  } catch (...) {
-    return std::nullopt;
-  }
 }
 
 // Engine clock stamp (steady clock, id 3, epoch 1) for schedule fields.
@@ -347,6 +370,13 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   self.journal_ = std::make_unique<FileCoreJournal>(self.options_.run_dir / "core.atjr", policy.run,
                                                     policy.host, policy.boot, policy.config_hash,
                                                     kJournalQueueBytes);
+  // Configured TWAP bins, the configured and catalog VWAP profiles; the core turns
+  // schedules into grants.
+  auto schedule = resolve_schedule(config.schedule, self.catalog_->definitions());
+  if (!schedule)
+    return Failure::failure(schedule.error());
+  self.schedule_ = std::move(schedule.value());
+  apply_schedule(policy, self.schedule_);
   ex::RuntimeBinding runtime{policy, initial.value(), {}, true};
   self.core_ = std::make_unique<ex::CoreRuntime>(std::move(runtime), self.finance_, *self.port_,
                                                  self.permits_.get(), self.journal_.get(),
@@ -359,12 +389,41 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
                              policy.config_hash,
                              binding.producers.back().producer,
                              self.feed_->admission().resolver->catalog_ref()};
+  // The run's matcher composition depth comes from the bound scenario; a configured
+  // depth must agree with it, so depth-two rows are never executable against a matcher
+  // that does not compose at depth two.
+  auto scenario_depth = scenario_matching_depth(config.shared_bundle, *self.bundle_);
+  if (!scenario_depth)
+    return Failure::failure(scenario_depth.error());
+  std::set<std::uint32_t> served;
   for (const auto &ticker : config.tickers) {
-    const auto scope = self.feed_->scope(ChannelId(ticker.owner_channel));
-    if (scope.empty())
-      return Failure::failure("TICKER_CONFIG: owner " + std::to_string(ticker.owner_channel) +
-                              " is not a selected receiver owner");
-    auto service = TickerService::create(self.catalog_, identity, ticker, scope);
+    if (ticker.matching_depth && *ticker.matching_depth != scenario_depth.value())
+      return Failure::failure(
+          "TICKER_CONFIG: matching_depth " + std::to_string(*ticker.matching_depth) +
+          " differs from the scenario native_depth " + std::to_string(scenario_depth.value()));
+    std::vector<TickerOwnerScope> scopes;
+    for (const auto &owner : ticker.owners) {
+      const auto scope = self.feed_->scope(ChannelId(owner.owner_channel));
+      if (scope.empty())
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " is not a selected receiver owner");
+      // One plant per owner: two plants ingesting one owner would hold two copies.
+      if (!served.insert(owner.owner_channel).second)
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " is bound to two plants");
+      // The layout channel this owner publishes comes from the receiver's admitted
+      // native binding; a configured layout_channel is only a cross-check of it.
+      const ChannelId channel(owner.owner_channel);
+      const auto layout = native_layout_channel(*self.feed_->admission().source, channel);
+      const auto effective = layout.value_or(channel).value();
+      if (owner.layout_channel != 0 && owner.layout_channel != effective)
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " publishes layout channel " + std::to_string(effective) +
+                                ", configured " + std::to_string(owner.layout_channel));
+      scopes.push_back({channel, layout, std::vector<InstrumentId>(scope.begin(), scope.end())});
+    }
+    auto service =
+        TickerService::create(self.catalog_, identity, ticker, scopes, scenario_depth.value());
     if (!service)
       return Failure::failure(service.error());
     self.tickers_.push_back(std::move(service.value()));
@@ -378,6 +437,8 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
       return Failure::failure(made.error());
     factory = std::move(made.value());
   }
+  // The planner actually running, exported at run start (an injected one is "injected").
+  self.planner_name_ = self.options_.planner ? "injected" : config.planner;
   self.worker_ = std::make_unique<PlannerWorker>(factory ? factory : direct_planner_factory(),
                                                  config.job_lane, config.result_lane);
   self.export_ = std::make_unique<Exporter>(self.options_.run_dir / "events.jsonl",
@@ -400,6 +461,7 @@ Result<bool, std::string> EngineHost::start() {
                  {"receiver_effective_hash", hex(binding.effective_hash)},
                  {"startup_policy", static_cast<int>(binding.startup_policy)},
                  {"routes", policy_.routes.size()},
+                 {"planner", planner_name_},
                  {"public_channels",
                   [&] {
                     json rows = json::array();
@@ -532,15 +594,27 @@ void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision
                               {"progress", exact(view.delivered_progress.amount)},
                               {"friction", money(view.predicted_friction)},
                               {"conflict", view.conflict.hex()},
-                              {"kind", static_cast<int>(view.kind)}});
+                              {"kind", static_cast<int>(view.kind)},
+                              {"recipe", view.recipe ? view.recipe->value() : 0u},
+                              {"composition_depth", view.composition_depth}});
       for (const auto &target : update->invalidated)
         invalidated.push_back(target.hex());
-      body["market"] = {{"cuts", cuts}, {"candidates", candidates}, {"invalidated", invalidated}};
-      if (cuts.empty() && candidates.empty() && invalidated.empty())
+      json withdrawn = json::array();
+      for (const auto &key : update->withdrawn)
+        withdrawn.push_back({{"target", key.target.hex()},
+                             {"side", side_name(key.side)},
+                             {"kind", static_cast<int>(key.kind)},
+                             {"recipe", key.recipe},
+                             {"composition_depth", key.composition_depth}});
+      body["market"] = {{"cuts", cuts},
+                        {"candidates", candidates},
+                        {"invalidated", invalidated},
+                        {"withdrawn", withdrawn}};
+      if (cuts.empty() && candidates.empty() && invalidated.empty() && withdrawn.empty())
         body.erase("market");
       // Pure cut updates are exported as part of the market event; skip the decision line.
-      if (candidates.empty() && invalidated.empty() && decision.effects.empty() &&
-          decision.kind == ex::DecisionKind::committed)
+      if (candidates.empty() && invalidated.empty() && withdrawn.empty() &&
+          decision.effects.empty() && decision.kind == ex::DecisionKind::committed)
         goto events;
     }
     export_->emit("core.decision", input.admitted_ns, std::move(body));
@@ -578,7 +652,7 @@ events:
 void EngineHost::on_market(const OwnerApplication &application) {
   const auto *runtime = feed_->runtime(application.owner);
   for (auto &ticker : tickers_)
-    if (ticker->owner() == application.owner && runtime) {
+    if (ticker->serves(application.owner) && runtime) {
       (void)ticker->on_receiver(CoreSeq::make(++plant_sequence_).value(), application,
                                 runtime->store());
       plants_dirty_ = true;
@@ -637,6 +711,44 @@ void EngineHost::on_market(const OwnerApplication &application) {
   export_->emit("market.commit", linkage.applied_ns, std::move(body));
 }
 
+// Export one planner explanation and retain it (bounded) for the projection: the chosen
+// plan, every retained alternative in objective order with exact progress (rational in
+// the parent basis) and exact Money friction, each action's note and the deferred inputs.
+void EngineHost::on_planner_decision(const PlannerDecision &decision) {
+  const auto selected = [](const std::vector<c::SelectedAction> &actions) {
+    json out = json::array();
+    for (const auto &action : actions)
+      out.push_back({{"ordinal", action.action_ordinal}, {"bundles", action.bundles.value()}});
+    return out;
+  };
+  const auto &diagnostics = decision.diagnostics;
+  json alternatives = json::array();
+  for (std::size_t rank = 0; rank < diagnostics.alternatives.size(); ++rank) {
+    const auto &alternative = diagnostics.alternatives[rank];
+    alternatives.push_back({{"rank", rank},
+                            {"selected", selected(alternative.selected)},
+                            {"progress", exact(alternative.progress)},
+                            {"friction", money(alternative.friction)}});
+  }
+  json notes = json::array();
+  for (const auto &note : diagnostics.actions)
+    notes.push_back(
+        {{"ordinal", note.ordinal}, {"code", note.code}, {"upper_bundles", note.upper_bundles}});
+  json body = {{"job", decision.job.hex()},
+               {"lease_generation", decision.lease_generation},
+               {"status", static_cast<int>(diagnostics.result.status)},
+               {"selected", selected(diagnostics.result.selected)},
+               {"progress", exact(diagnostics.result.predicted_progress.amount)},
+               {"friction", money(diagnostics.result.predicted_friction)},
+               {"alternatives", alternatives},
+               {"actions", notes},
+               {"deferred", diagnostics.deferred}};
+  planner_decisions_.push_back(body);
+  if (planner_decisions_.size() > kRetainedPlannerDecisions)
+    planner_decisions_.pop_front();
+  export_->emit("planner.decision", monotonic_ns(), std::move(body));
+}
+
 // Project parents through the plants; withdrawals and installations as separate inputs.
 void EngineHost::publish_candidates() {
   std::vector<TickerService *> plants;
@@ -666,7 +778,7 @@ void EngineHost::publish_holds() {
   for (auto &ticker : tickers_) {
     const auto effects = ticker->on_holds(CoreSeq::make(++plant_sequence_).value(), overlay);
     export_->emit("ticker.holds", monotonic_ns(),
-                  {{"owner", ticker->owner().value()},
+                  {{"owners", owner_list(ticker->owners())},
                    {"revision", overlay.revision},
                    {"holds", overlay.holds.size()},
                    {"reason", static_cast<int>(effects.reason)}});
@@ -709,7 +821,9 @@ json EngineHost::gates() const {
          {"cut", generation ? cut_json(generation->cut) : json()}});
   }
   for (const auto &ticker : tickers_)
-    plants.push_back({{"owner", ticker->owner().value()},
+    plants.push_back({{"owners", owner_list(ticker->owners())},
+                      {"selection", ticker->selection()},
+                      {"matching_depth", ticker->matching_depth()},
                       {"publication_revision", ticker->plant().current().publication_revision},
                       {"direct_rows", ticker->plant().current().direct.size()}});
   for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
@@ -757,6 +871,22 @@ void EngineHost::check_readiness() {
   export_->emit("readiness.running", monotonic_ns(), {{"running", running_}});
 }
 
+// The child a gateway event belongs to: the gateway's own child id when it carries one,
+// otherwise the single child named by the core events its frame produced (sequence above
+// `events_before`, i.e. the order report or fill the core resolved by order identity).
+// Empty when the frame resolved to no child or to several.
+std::string EngineHost::resolved_child(const gw::ClientEvent &event,
+                                       std::uint64_t events_before) const {
+  if (const auto own = id_hex(event.child_id); own.find_first_not_of('0') != std::string::npos)
+    return own;
+  std::set<std::string> children;
+  const auto &events = state().events;
+  for (auto it = events.rbegin(); it != events.rend() && it->sequence > events_before; ++it)
+    if (it->child)
+      children.insert(it->child->hex());
+  return children.size() == 1 ? *children.begin() : std::string();
+}
+
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
 bool EngineHost::turn() {
   if (!started_ || stopped_)
@@ -796,21 +926,10 @@ bool EngineHost::turn() {
       break;
     progressed = true;
     ++gateway_events_;
-    if (event.kind != gw::ClientEventKind::frame_observed &&
-        event.kind != gw::ClientEventKind::progress)
-      export_->emit("gateway.event", monotonic_ns(),
-                    {{"event", static_cast<int>(event.kind)},
-                     {"slot", event.session_slot},
-                     {"endpoint", settings_->sessions.at(event.session_slot).endpoint},
-                     {"io_owner_sequence", event.io_owner_sequence},
-                     {"state", gw::session_state_name(event.state)},
-                     {"original_sequence", event.original_sequence},
-                     {"previous_sequence", event.previous_sequence},
-                     {"type", event.type},
-                     {"via_replay", event.via_replay},
-                     {"request", id_hex(event.request_id)},
-                     {"child", id_hex(event.child_id)},
-                     {"reason", gw::reason_name(event.reason)}});
+    // The frame is applied first so the export can name the child the core resolved it
+    // to; the line keeps the observation time, before the core events it caused.
+    const auto observed_ns = monotonic_ns();
+    const auto events_before = state().events.empty() ? 0 : state().events.back().sequence;
     std::vector<cp::CoreInput> translated;
     adapter_->translate(event, translated);
     for (auto &item : translated) {
@@ -822,6 +941,22 @@ bool EngineHost::turn() {
                                 : ex::Producer::io_safety;
       apply(std::move(*body), producer);
     }
+    if (event.kind != gw::ClientEventKind::frame_observed &&
+        event.kind != gw::ClientEventKind::progress)
+      export_->emit("gateway.event", observed_ns,
+                    {{"event", static_cast<int>(event.kind)},
+                     {"slot", event.session_slot},
+                     {"endpoint", settings_->sessions.at(event.session_slot).endpoint},
+                     {"io_owner_sequence", event.io_owner_sequence},
+                     {"state", gw::session_state_name(event.state)},
+                     {"original_sequence", event.original_sequence},
+                     {"previous_sequence", event.previous_sequence},
+                     {"type", event.type},
+                     {"via_replay", event.via_replay},
+                     {"request", id_hex(event.request_id)},
+                     {"child", resolved_child(event, events_before)},
+                     {"gateway_child", id_hex(event.child_id)},
+                     {"reason", gw::reason_name(event.reason)}});
   }
   // Planner worker outputs (notices and results).
   for (std::size_t n = 0; n < kWorkerOutputsPerTurn; ++n) {
@@ -832,15 +967,21 @@ bool EngineHost::turn() {
     std::visit(
         [&](auto &value) {
           using T = std::decay_t<decltype(value)>;
-          if constexpr (std::is_same_v<T, ex::PlanningResultEnvelopeV1>)
-            export_->emit("job.result", monotonic_ns(),
-                          {{"job", value.job.hex()},
-                           {"status", static_cast<int>(value.result.status)},
-                           {"selected", value.result.selected.size()},
-                           {"bundles", value.result.selected.empty()
-                                           ? 0
-                                           : value.result.selected.front().bundles.value()}});
-          apply(std::move(value), ex::Producer::worker);
+          // A planner explanation is engine observability only; notices and results
+          // are core inputs.
+          if constexpr (std::is_same_v<T, PlannerDecision>) {
+            on_planner_decision(value);
+          } else {
+            if constexpr (std::is_same_v<T, ex::PlanningResultEnvelopeV1>)
+              export_->emit("job.result", monotonic_ns(),
+                            {{"job", value.job.hex()},
+                             {"status", static_cast<int>(value.result.status)},
+                             {"selected", value.result.selected.size()},
+                             {"bundles", value.result.selected.empty()
+                                             ? 0
+                                             : value.result.selected.front().bundles.value()}});
+            apply(std::move(value), ex::Producer::worker);
+          }
         },
         *output);
   }
@@ -868,73 +1009,41 @@ bool EngineHost::turn() {
   return progressed;
 }
 
-std::optional<InstrumentId> EngineHost::resolve(const std::string &text) const {
-  if (auto id = InstrumentId::parse(text); id && catalog_->find(id.value()))
-    return id.value();
-  for (const auto &instrument : catalog_->definitions().instruments) {
-    if (instrument.source_identifier == text)
-      return instrument.id;
-    for (const auto &alias : instrument.aliases)
-      if (alias == text)
-        return instrument.id;
-  }
-  return std::nullopt;
-}
-
 // Build and submit one parent; the core's acceptance and the ledger decide.
 CommandReply EngineHost::submit(const SubmitCommand &command) {
   CommandReply reply;
-  const auto instrument = resolve(command.instrument);
-  if (!instrument) {
-    reply.code = "UNKNOWN_INSTRUMENT";
+  auto target = resolve_target(catalog_->definitions(), command.instrument);
+  if (!target) {
+    reply.code = target.error();
     return reply;
   }
-  const auto quantity = parse_exact(command.quantity);
-  if (!quantity) {
-    reply.code = "INVALID_QUANTITY";
-    return reply;
-  }
-  const auto *spec = catalog_->find(*instrument);
   auto client = c::ClientId::parse(options_.config.api_client_id);
   if (!client) {
     reply.code = "INVALID_CLIENT";
     return reply;
   }
-  const auto now = monotonic_ns();
-  c::ParentSpec parent;
-  parent.run = policy_.run;
-  parent.client = client.value();
-  parent.client_instruction_id = command.instruction;
-  parent.mandate = c::Mandate::target_exposure;
-  parent.direction = command.side;
-  parent.exposure_basis = spec->exposure_basis;
-  parent.target = {*quantity, spec->exposure_basis};
-  parent.allowed_instruments = {*instrument};
-  parent.schedule.algorithm = command.algorithm;
-  parent.schedule.start = stamp(policy_.host, policy_.boot, now);
-  parent.schedule.end = stamp(policy_.host, policy_.boot, now + command.duration_ns);
-  parent.schedule.deadline = stamp(policy_.host, policy_.boot, now + command.deadline_ns);
-  parent.schedule.maximum_wave = {*quantity, spec->exposure_basis};
-  if (command.algorithm == c::ScheduleAlgorithm::static_vwap)
-    parent.schedule.volume_profile = "static4";
-  parent.limits.residual_tolerance = {Rational{}, spec->exposure_basis};
-  if (command.price_guard) {
-    try {
-      parent.limits.price_guards.push_back({std::stoll(*command.price_guard), *instrument});
-    } catch (...) {
-      reply.code = "INVALID_PRICE_GUARD";
-      return reply;
-    }
+  const auto &resolved = target.value();
+  ParentInputs inputs{policy_.run,     stamp(policy_.host, policy_.boot, 0),
+                      client.value(),  resolved.instrument.value_or(InstrumentId{}),
+                      resolved.basis,  monotonic_ns(),
+                      resolved.allowed};
+  auto built = build_parent_spec(command, inputs, schedule_);
+  if (!built) {
+    reply.code = built.error();
+    return reply;
   }
-  parent.completion = c::CompletionPolicy::cancel_remainder_at_end;
+  const auto &parent = built.value();
+  const auto quantity = std::optional<Rational>(parent.target.amount);
   c::CoreCommand core;
   core.operation = c::CoreOperation::submit_parent;
   core.authenticated_client = parent.client;
   core.run_epoch = policy_.epoch;
   core.idempotency_key = "cli:" + command.instruction;
   core.client_request_id = command.instruction;
+  const auto target_name = resolved.instrument ? resolved.instrument->hex()
+                                               : "basis:" + std::to_string(resolved.basis.value());
   core.semantic_digest = sha256("submit:" + command.instruction + ":" + exact(*quantity) + ":" +
-                                instrument->hex() + ":" + side_name(command.side));
+                                target_name + ":" + side_name(command.side));
   core.body = parent;
   outcomes_.clear();
   auto decision = apply(ex::ApiCommandInput{core}, ex::Producer::api);
@@ -949,12 +1058,21 @@ CommandReply EngineHost::submit(const SubmitCommand &command) {
   auto found = root.instructions.find({parent.client, command.instruction});
   if (found != root.instructions.end())
     reply.detail["parent"] = found->second.hex();
-  reply.detail["instrument"] = instrument->hex();
+  json allowed = json::array();
+  for (const auto &id : parent.allowed_instruments)
+    allowed.push_back(id.hex());
+  reply.detail["instrument"] = resolved.instrument ? resolved.instrument->hex() : "";
+  reply.detail["basis"] = resolved.basis.value();
+  reply.detail["allowed"] = allowed;
+  if (!resolved.profile.empty())
+    reply.detail["substitution_profile"] = resolved.profile;
   reply.detail["decision"] = ex::decision_name(decision.kind);
   export_->emit("command.submit", monotonic_ns(),
                 {{"instruction", command.instruction},
                  {"side", side_name(command.side)},
-                 {"instrument", instrument->hex()},
+                 {"instrument", reply.detail["instrument"]},
+                 {"basis", resolved.basis.value()},
+                 {"allowed", allowed},
                  {"quantity", exact(*quantity)},
                  {"algorithm", static_cast<int>(command.algorithm)},
                  {"code", reply.code},
@@ -1103,14 +1221,21 @@ json EngineHost::projection() const {
                               {"children", reservation.children.size()},
                               {"status", static_cast<int>(reservation.status)}});
   }
-  for (const auto &[target, candidate] : publisher_->published())
-    candidates.push_back({{"target", target.hex()},
+  for (const auto &[key, candidate] : publisher_->published())
+    candidates.push_back({{"target", key.target.hex()},
                           {"parent", candidate.parent.hex()},
                           {"side", side_name(candidate.view.side)},
+                          {"kind", static_cast<int>(key.kind)},
+                          {"recipe", key.recipe},
+                          {"composition_depth", key.composition_depth},
                           {"limit", candidate.view.limit.coefficient},
                           {"maximum_bundles", candidate.view.maximum_bundles.value()},
                           {"publication_revision", candidate.publication_revision}});
-  return {{"core_lifecycle", run_lifecycle_name(root.lifecycle)},
+  json decisions = json::array();
+  for (const auto &decision : planner_decisions_)
+    decisions.push_back(decision);
+  return {{"planner_decisions", decisions},
+          {"core_lifecycle", run_lifecycle_name(root.lifecycle)},
           {"core_seq", root.last_core_seq},
           {"finance_revision", root.finance ? root.finance->revision() : 0},
           {"account_fenced", root.account_fenced},
@@ -1141,7 +1266,8 @@ json EngineHost::ticker_inputs() const {
                                             plant.gates(), true, false);
       // The receiver's own published row for the same instrument, for comparison.
       json receiver = nullptr;
-      const auto *runtime = feed_->runtime(ticker->owner());
+      const auto owner = universe.owners[instrument.owner_index].channel;
+      const auto *runtime = feed_->runtime(owner);
       if (const auto generation = runtime ? runtime->store().current() : nullptr)
         for (const auto &row : generation->instruments)
           if (row.instrument == instrument.id)
@@ -1150,7 +1276,7 @@ json EngineHost::ticker_inputs() const {
                 {"synchronization", static_cast<int>(row.synchronization)},
                 {"explicit_version", row.explicit_version},
                 {"report_baseline", row.report_baseline ? row.report_baseline->value() : 0}};
-      rows.push_back({{"owner", ticker->owner().value()},
+      rows.push_back({{"owner", owner.value()},
                       {"instrument", instrument.id.hex()},
                       {"receiver", receiver},
                       {"present", copy.present},

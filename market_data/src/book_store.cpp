@@ -306,6 +306,12 @@ Result<BookTransaction, BookFault> BookStore::stage(const StagedEvent &event) {
   // at or below the cut as covered state is the specification's installation rule, and
   // treating them as new reports would reject every correct installation. Replayed
   // successors after the cut are ordinary events and are checked normally.
+  //
+  // The set is every report number the event consumes for the instrument: book rows and
+  // trade-summary rows together, because `RptSeq` is one per-instrument revision over
+  // both (§6.4) and the publisher numbers a trade before the book rows it causes (trade
+  // r+1, book r+2). Checking book rows alone refused every public trade event, and left a
+  // trade-only event's numbers unchecked.
   std::map<std::array<std::uint8_t, 16>, std::vector<std::uint64_t>> reports;
   for (const auto &operation : event.operations) {
     const auto found = index_.find(operation.instrument.bytes());
@@ -313,6 +319,17 @@ Result<BookTransaction, BookFault> BookStore::stage(const StagedEvent &event) {
       return Failure::failure(
           fault(BookError::unknown_instrument, "/operations/instrument_id", operation.instrument));
     reports[operation.instrument.bytes()].push_back(operation.sequence.value());
+  }
+  // A recovery snapshot carries state, not trades: trade rows there would be history
+  // presented as covered state, so they refuse the installation.
+  if (event.recovery_installation && !event.trade_reports.empty())
+    return Failure::failure(fault(BookError::report_continuity, "/trade_reports",
+                                  event.trade_reports.front().instrument));
+  for (const auto &trade : event.trade_reports) {
+    if (!index_.contains(trade.instrument.bytes()))
+      return Failure::failure(
+          fault(BookError::unknown_instrument, "/trade_reports/instrument_id", trade.instrument));
+    reports[trade.instrument.bytes()].push_back(trade.sequence.value());
   }
   for (auto &[key, numbers] : reports) {
     const auto &state = scratch_[index_.at(key)];
@@ -516,8 +533,29 @@ Result<BookTransaction, BookFault> BookStore::stage(const StagedEvent &event) {
     if (cut.sequence.value() <= baseline)
       return Failure::failure(
           fault(BookError::report_continuity, "/instrument_cuts/sequence", cut.instrument));
+    // Outside an installation the cut must be exactly the last number of the contiguous
+    // set checked above (baseline + n), so a baseline can never move past a number no
+    // row of this event consumed.
+    if (!event.recovery_installation) {
+      const auto found = reports.find(cut.instrument.bytes());
+      if (found == reports.end() || cut.sequence.value() != baseline + found->second.size())
+        return Failure::failure(
+            fault(BookError::report_continuity, "/instrument_cuts/sequence", cut.instrument));
+    }
     state->report_baseline = cut.sequence;
   }
+  // Conversely every instrument that consumed report numbers must advance its baseline
+  // to their end, or the next event would be checked against a stale baseline.
+  if (!event.recovery_installation)
+    for (const auto &[key, numbers] : reports) {
+      (void)numbers;
+      const bool advanced = std::any_of(
+          event.instrument_cuts.begin(), event.instrument_cuts.end(),
+          [&key](const contracts::InstrumentCut &cut) { return cut.instrument.bytes() == key; });
+      if (!advanced)
+        return Failure::failure(fault(BookError::report_continuity, "/instrument_cuts",
+                                      scratch_[index_.at(key)].instrument));
+    }
 
   BookTransaction transaction;
   transaction.cut_ = event.cut;

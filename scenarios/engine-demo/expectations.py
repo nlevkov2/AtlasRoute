@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Hand-computed expected economics for every engine-demo scenario.
+
+Purpose
+    The acceptance checks in `run_demo.py` compare a live run's final projection and
+    export against the numbers in this file. Every number is derived here, by plain
+    exact arithmetic (`fractions.Fraction`), from the demo bundle's scenario prices and
+    quantities (`make_bundles.py`) and the catalog contract terms copied below. Nothing
+    is read from engine output, so a wrong engine computation cannot make its own
+    expectation.
+
+Catalog terms used (copied from scenarios/catalog-contract-v2/publisher/foundation and
+cross-checked against those files by tests/acceptance/test_demo_bundles.py)
+    * Fee policy 1 (every demo instrument): cumulative, 1 USD per native contract,
+      minimum 0, posting scale 2, NEAREST_TIES_EVEN.
+    * Futures cash policy FEES_ONLY_NO_SETTLEMENT_V1: cash moves only by fees.
+    * Initial futures cash 1,000,000 USD; account gross cap 1,000,000 USD; margin cap
+      250,000 USD.
+    * Margin per lot (admission.margin): CL 5,000; ES 10,000; MES 1,000; NES 100 USD.
+    * Reference gross per lot = anchor x multiplier x quantity step: CL 70 x 1000 =
+      70,000; ES 7000 x 50 = 350,000; MES 7000 x 5 = 35,000; NES 7000 x 1/2 = 3,500 USD.
+    * Price scale 2 (order limits are integer hundredths); money is an integer
+      coefficient at 10^-8 (core/src/config.cpp parses money amounts at scale 8).
+    * Exposure: CL/ES/MES/NES lots in their own basis; basis 201 LAB:SP500:NANO counts
+      ES/MES/NES as 100/10/1 atoms.
+
+Schedule arithmetic (master spec / execution/src/ports.cpp contract, restated)
+    TWAP cumulative entitlement after k of n bins = floor(E k / n) (k = n is exactly E);
+    static VWAP cumulative = floor(E * sum(w[0..k)) / sum(w)). Releases are the
+    successive differences.
+"""
+from fractions import Fraction
+from math import floor
+
+MONEY_SCALE = 10 ** 8
+PRICE_SCALE = 100
+
+CL_M01 = '01000000000000000100000000000000'
+CL_M02 = '01000000000000000200000000000000'
+CL_M03 = '01000000000000000300000000000000'
+ES = '01000000000000001b00000000000000'
+MES = '01000000000000001c00000000000000'
+NES = '01000000000000001d00000000000000'
+
+INITIAL_CASH = Fraction(1_000_000)
+FEE_PER_CONTRACT = Fraction(1)          # fee policy 1, USD per native contract
+FEE_POSTING_SCALE = 2
+MARGIN = {CL_M01: 5000, CL_M02: 5000, CL_M03: 5000, ES: 10000, MES: 1000, NES: 100}
+REFERENCE_GROSS = {CL_M01: Fraction(70 * 1000), CL_M02: Fraction(70 * 1000),
+                   CL_M03: Fraction(70 * 1000), ES: Fraction(7000 * 50),
+                   MES: Fraction(7000 * 5), NES: Fraction(7000, 2)}
+NANO_ATOMS = {ES: 100, MES: 10, NES: 1}
+GROSS_CAP = Fraction(1_000_000)
+MARGIN_CAP = Fraction(250_000)
+
+
+def round_half_even(value, scale):
+    """Round an exact Fraction to `scale` decimals, ties to even (fee posting rule)."""
+    step = Fraction(1, 10 ** scale)
+    units = value / step
+    low = floor(units)
+    rest = units - low
+    if rest > Fraction(1, 2) or (rest == Fraction(1, 2) and low % 2 == 1):
+        low += 1
+    return low * step
+
+
+def child_fee(contracts):
+    """Cumulative fee-policy-1 charge of one child after `contracts` filled lots."""
+    return round_half_even(FEE_PER_CONTRACT * contracts, FEE_POSTING_SCALE)
+
+
+def money(usd):
+    """Exact USD amount -> the engine's integer money coefficient (10^-8)."""
+    value = Fraction(usd) * MONEY_SCALE
+    assert value.denominator == 1, usd
+    return int(value)
+
+
+def price(text):
+    """Decimal price text -> integer order-limit coefficient at scale 2."""
+    value = Fraction(text) * PRICE_SCALE
+    assert value.denominator == 1, text
+    return int(value)
+
+
+def twap_releases(target, bins):
+    """Per-bin TWAP releases: differences of floor(E k / n), last bin exact."""
+    cumulative = [floor(Fraction(target * k, bins)) for k in range(1, bins)] + [target]
+    return [b - a for a, b in zip([0] + cumulative[:-1], cumulative)]
+
+
+def vwap_releases(target, weights):
+    """Per-bin static-VWAP releases: differences of floor(E * prefix / total)."""
+    total = sum(weights)
+    cumulative = [floor(Fraction(target * sum(weights[:k]), total))
+                  for k in range(1, len(weights))] + [target]
+    return [b - a for a, b in zip([0] + cumulative[:-1], cumulative)]
+
+
+def account(fills):
+    """Expected wallet after `fills` = [(instrument, lots, price_text), ...], one child each.
+
+    Returns positions, fees, cash, held margin and reference gross in exact USD, plus the
+    notional actually paid (informational: futures settle no principal in this policy).
+    """
+    positions, fees, notional = {}, Fraction(0), Fraction(0)
+    for instrument, lots, text in fills:
+        positions[instrument] = positions.get(instrument, 0) + lots
+        fees += child_fee(lots)
+        multiplier = REFERENCE_GROSS[instrument] / (7000 if instrument in NANO_ATOMS else 70)
+        notional += Fraction(text) * multiplier * lots
+    margin = sum(MARGIN[i] * abs(q) for i, q in positions.items())
+    gross = sum(REFERENCE_GROSS[i] * abs(q) for i, q in positions.items())
+    assert margin <= MARGIN_CAP and gross <= GROSS_CAP, 'scenario breaches account caps'
+    return {'positions': positions, 'fees': fees, 'cash': INITIAL_CASH - fees,
+            'held_margin': Fraction(margin), 'reference_gross': gross, 'notional': notional}
+
+
+# Denomination demo books (make_bundles.EQUITY_BOOKS): best levels ES 7000.25 x2,
+# MES 7000.25 x5, NES 7000.50 x20; the core keeps one candidate per target, so only the
+# best level of each instrument is an action. Plans delivering exactly E atoms, with
+# friction = sum over children of lots x (price - 7000) x multiplier + fee:
+#   E = 127: 1 ES + 2 MES + 7 NES -> price 12.50 + 2.50 + 1.75 = 16.75, fees 10.00
+#            -> 26.75 USD; the only other exact plan 1 ES + 1 MES + 17 NES -> 12.50 +
+#            1.25 + 4.25 = 18.00, fees 19.00 -> 37.00 USD; 0 ES needs >= 77 NES (> 20).
+#   E = 27:  2 MES + 7 NES -> 2.50 + 1.75 + 9.00 fees = 13.25 USD versus 1 MES + 17 NES
+#            -> 1.25 + 4.25 + 18.00 = 23.50 USD; 27 NES exceeds the 20 offered.
+DENOMINATION = {
+    127: {'choice': {ES: 1, MES: 2, NES: 7}, 'friction': Fraction('26.75'),
+          'runner_up': ({ES: 1, MES: 1, NES: 17}, Fraction('37.00'))},
+    27: {'choice': {MES: 2, NES: 7}, 'friction': Fraction('13.25'),
+         'runner_up': ({MES: 1, NES: 17}, Fraction('23.50'))},
+}
+DENOMINATION_PRICES = {ES: '7000.25', MES: '7000.25', NES: '7000.50'}
+
+
+def denomination_friction(choice):
+    """Price friction versus the 7000 reference plus fee-policy-1 fees, in USD."""
+    total = Fraction(0)
+    for instrument, lots in choice.items():
+        multiplier = REFERENCE_GROSS[instrument] / 7000
+        total += (Fraction(DENOMINATION_PRICES[instrument]) - 7000) * multiplier * lots
+        total += child_fee(lots)
+    return total
+
+
+# Per-scenario expectations. 'children' lists the expected child orders as
+# (instrument, side, endpoint, lots filled, limit price text); 'account' the wallet.
+SCENARIOS = {
+    'first-trade': {
+        'parent': {'ft-1': {'outcome': 'FILLED', 'confirmed': 1}},
+        'children': [(CL_M03, 'BUY', 1, 1, '70')],
+        'account': account([(CL_M03, 1, '70')]),
+    },
+    # The publisher bundle's own scenario (scenarios/catalog-contract-v2/publisher,
+    # scenarios/empty.json) rests the same M03 SELL 5 @ 70 at t=0: identical economics.
+    'first-trade-t0': {
+        'parent': {'ft-1': {'outcome': 'FILLED', 'confirmed': 1}},
+        'children': [(CL_M03, 'BUY', 1, 1, '70')],
+        'account': account([(CL_M03, 1, '70')]),
+    },
+    'two-segment': {
+        'parent': {'cl-1': {'outcome': 'FILLED', 'confirmed': 1},
+                   'es-1': {'outcome': 'FILLED', 'confirmed': 1}},
+        'children': [(CL_M03, 'BUY', 1, 1, '70'), (ES, 'BUY', 2, 1, '7000.25')],
+        'account': account([(CL_M03, 1, '70'), (ES, 1, '7000.25')]),
+    },
+    'denomination': {
+        'parent': {'nano-127': {'outcome': 'FILLED', 'confirmed': 127}},
+        'children': [(ES, 'BUY', 2, 1, '7000.25'), (MES, 'BUY', 2, 2, '7000.25'),
+                     (NES, 'BUY', 2, 7, '7000.50')],
+        'account': account([(ES, 1, '7000.25'), (MES, 2, '7000.25'), (NES, 7, '7000.50')]),
+    },
+    # Recipe 7 over recipe 47 at matcher depth 2: (70.10 + 0.20 + 69.70) / 2 = 70.00 per
+    # M01 lot, two lots per bundle; the direct M01 offer (70.40 x1) is never touched.
+    'deep-depth2': {
+        'parent': {'deep-1': {'outcome': 'FILLED', 'confirmed': 2}},
+        'children': [(CL_M01, 'BUY', 1, 2, '70.00')],
+        'account': account([(CL_M01, 2, '70.00')]),
+    },
+    # Paired control at matcher depth 1: the 70.00 row is analytical only, so the only
+    # executable M01 liquidity is the direct 70.40 x1; the remainder is cancelled.
+    'deep-depth1': {
+        'parent': {'deep-1': {'outcome': None, 'confirmed': 1}},
+        'children': [(CL_M01, 'BUY', 1, 1, '70.40')],
+        'account': account([(CL_M01, 1, '70.40')]),
+    },
+    # 10 CL lots fit the 1,000,000 USD gross cap (10 x 70,000); 4 bins.
+    'twap-cl': {
+        'parent': {'twap-1': {'outcome': 'FILLED', 'confirmed': 10}},
+        'releases': twap_releases(10, 4),
+        'children_total': (CL_M03, 'BUY', 1, 10, '70'),
+        'account': account([(CL_M03, q, '70') for q in twap_releases(10, 4)]),
+    },
+    'vwap-cl': {
+        'parent': {'vwap-1': {'outcome': 'FILLED', 'confirmed': 10}},
+        'releases': vwap_releases(10, [1, 2, 4, 3]),
+        'children_total': (CL_M03, 'BUY', 1, 10, '70'),
+        'account': account([(CL_M03, q, '70') for q in vwap_releases(10, [1, 2, 4, 3])]),
+    },
+    'twap-nes': {
+        'parent': {'twap-27': {'outcome': 'FILLED', 'confirmed': 27}},
+        'releases': twap_releases(27, 4),
+        'children_total': (NES, 'BUY', 2, 27, '7000.50'),
+        'account': account([(NES, q, '7000.50') for q in twap_releases(27, 4)]),
+    },
+    'vwap-nes': {
+        'parent': {'vwap-27': {'outcome': 'FILLED', 'confirmed': 27}},
+        'releases': vwap_releases(27, [1, 2, 4, 3]),
+        'children_total': (NES, 'BUY', 2, 27, '7000.50'),
+        'account': account([(NES, q, '7000.50') for q in vwap_releases(27, [1, 2, 4, 3])]),
+    },
+}
+
+# Self-consistency of the hand derivations above (run on import; cheap and exact).
+assert twap_releases(27, 4) == [6, 7, 7, 7]
+assert vwap_releases(27, [1, 2, 4, 3]) == [2, 6, 10, 9]
+assert twap_releases(10, 4) == [2, 3, 2, 3]
+assert vwap_releases(10, [1, 2, 4, 3]) == [1, 2, 4, 3]
+for _e, _row in DENOMINATION.items():
+    assert sum(NANO_ATOMS[i] * q for i, q in _row['choice'].items()) == _e
+    assert denomination_friction(_row['choice']) == _row['friction']
+    assert denomination_friction(_row['runner_up'][0]) == _row['runner_up'][1]
+assert SCENARIOS['first-trade']['account']['fees'] == Fraction(1)
+assert SCENARIOS['first-trade']['account']['cash'] == Fraction(999_999)
+assert SCENARIOS['denomination']['account']['fees'] == Fraction(10)

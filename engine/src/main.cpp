@@ -190,7 +190,7 @@ int main(int argc, char **argv) {
   EngineHost::Options options;
   options.config = config.value();
   options.run_dir = run_dir;
-  options.planner = direct_planner_factory();
+  // No injected planner: the host builds the configured one ("direct" or "denomination").
   options.invoked = argv[0];
   auto host = EngineHost::create(std::move(options));
   if (!host) {
