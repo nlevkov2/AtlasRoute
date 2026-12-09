@@ -1,0 +1,334 @@
+// core-grants-jobs: schedule arithmetic (TWAP T=27 cumulative [6,13,20,27], static
+// VWAP releases [2,6,10,9]), no look-ahead, grant conservation, stale/duplicate worker
+// results, the proposal gate, the bounded retry ladder and liveness parking, job
+// deadlines, the single physical worker lease and deterministic service fairness
+// (core-oms spec §6, §7.1, §3.4). Uses test-only doubles: not integrated behavior.
+#define BOOST_TEST_MODULE core_grants_jobs
+#include <boost/test/included/unit_test.hpp>
+
+#include "harness.hpp"
+
+using namespace atlas;
+using namespace atlas::execution;
+using namespace atlas::execution::test;
+namespace c = atlas::contracts;
+
+namespace {
+// Apply every timer due at the harness time.
+void fire_due(Harness &h) {
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, Producer::timer);
+}
+// Grant row of a parent's live grant.
+const GrantRow &live_grant(const Harness &h, const ParentId &id) {
+  return *h.state().grants.at(*h.parent(id).live_grant);
+}
+} // namespace
+
+// TWAP T=27 over 4 bins: cumulative entitlement [6,13,20,27].
+BOOST_AUTO_TEST_CASE(twap_27_cumulative) {
+  std::vector<Rational> expected{q(6), q(13), q(20), q(27)};
+  for (std::uint64_t k = 1; k <= 4; ++k)
+    BOOST_TEST(twap_cumulative(q(27), q(1), k, 4).value() == expected[k - 1]);
+  BOOST_TEST(!twap_cumulative(q(27), q(1), 1, 0));
+}
+
+// Static VWAP T=27 over prior volumes {1,3,5,4}: releases [2,6,10,9].
+BOOST_AUTO_TEST_CASE(static_vwap_27_releases) {
+  std::vector<std::uint64_t> bins{1, 3, 5, 4};
+  std::vector<Rational> releases;
+  Rational previous;
+  for (std::uint64_t k = 1; k <= 4; ++k) {
+    auto cumulative = vwap_cumulative(q(27), q(1), bins, k).value();
+    releases.push_back(exact(subtract(cumulative, previous)));
+    previous = cumulative;
+  }
+  BOOST_TEST(releases == (std::vector<Rational>{q(2), q(6), q(10), q(9)}),
+             boost::test_tools::per_element());
+  BOOST_TEST(!vwap_cumulative(q(27), q(1), {0, 0}, 1));
+}
+
+// Entitlement counts only bins that have started: no future-bin look-ahead.
+BOOST_AUTO_TEST_CASE(scheduler_has_no_lookahead) {
+  ReleaseScheduler scheduler;
+  ScheduleInput in;
+  in.schedule.algorithm = c::ScheduleAlgorithm::twap;
+  in.schedule.start.value_ns = 1000;
+  in.schedule.end.value_ns = 5000; // 4 bins of 1000 ns
+  in.target = q(27);
+  in.atom = q(1);
+  in.volume_bins = {1, 1, 1, 1};
+  in.now_ns = 1000;
+  auto at_start = scheduler.evaluate(in).value();
+  BOOST_TEST(at_start.entitlement == q(6));
+  BOOST_TEST(at_start.new_authority == q(6));
+  BOOST_REQUIRE(at_start.next_timer_ns.has_value());
+  BOOST_TEST(*at_start.next_timer_ns == 2000);
+  in.now_ns = 1999;
+  BOOST_TEST(scheduler.evaluate(in).value().entitlement == q(6));
+  in.now_ns = 2000;
+  BOOST_TEST(scheduler.evaluate(in).value().entitlement == q(13));
+  // Existing P+U+G reduces new authority; it never goes negative.
+  in.confirmed = q(10);
+  in.unspent = q(5);
+  BOOST_TEST(scheduler.evaluate(in).value().new_authority == q(0));
+  in.schedule.algorithm = c::ScheduleAlgorithm::adaptive_vwap;
+  BOOST_TEST(scheduler.evaluate(in).error() == "ADAPTIVE_VWAP_REQUIRES_SCHEDULING_WORKSTREAM");
+}
+
+// Zero eligible horizon is refused at admission.
+BOOST_AUTO_TEST_CASE(zero_horizon_refused) {
+  Harness h;
+  h.start();
+  auto s = h.spec(27, c::ScheduleAlgorithm::twap);
+  s.schedule.end = s.schedule.start;
+  BOOST_TEST(
+      h.apply(ApiCommandInput{h.command(c::CoreOperation::submit_parent, std::nullopt, s)}).code ==
+      "ZERO_ELIGIBLE_HORIZON");
+}
+
+// Runtime TWAP: 6 at the first bin; the next bin releases 7 more after reconciliation.
+BOOST_AUTO_TEST_CASE(twap_runtime_releases_by_bin) {
+  Harness h;
+  h.policy.twap_bins = 4;
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            nullptr, RuntimeMode::live);
+  h.start();
+  h.market({h.candidate(30)});
+  auto id = h.submit(h.spec(27, c::ScheduleAlgorithm::twap));
+  BOOST_TEST(live_grant(h, id).grant.amount.amount == q(6));
+  auto child = h.authorize(id, 6);
+  wire::Fence fence;
+  fence.fence_id = make_id<c::FenceId>(0xF0, 1).bytes();
+  fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  h.report(h.order_report(child, 6, 0, 1));
+  h.report(h.fill(child, 1, 6, 6, 0, fence));
+  h.market({h.candidate(30)}, {c::ChannelCut{ChannelId(5), must(ChannelEpoch::make(1)),
+                                             must(PacketSeq::make(10)), 0, 1}});
+  BOOST_TEST(!h.parent(id).open_wave.has_value());
+  BOOST_TEST(h.parent(id).confirmed == q(6));
+  // Still inside bin 1: entitlement 6 is fully used, so no new grant.
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  h.now += 1'000'000'000; // bin 2 starts (horizon 4 s, 4 bins)
+  fire_due(h);
+  BOOST_REQUIRE(h.parent(id).live_grant.has_value());
+  BOOST_TEST(live_grant(h, id).grant.amount.amount == q(7));
+}
+
+// Partial consumption commits the grant and returns the exact balance.
+BOOST_AUTO_TEST_CASE(partial_plan_conserves_grant) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto grant_id = *h.parent(id).live_grant;
+  auto child = h.authorize(id, 3);
+  const auto &g = h.state().grants.at(grant_id)->grant;
+  BOOST_TEST(static_cast<int>(g.state) == static_cast<int>(c::GrantState::committed));
+  BOOST_TEST(g.consumed.amount == q(3));
+  BOOST_TEST(g.returned.amount == q(2));
+  BOOST_TEST(h.child(child).original == 3);
+  // One unreconciled wave per parent: no new grant while it is open.
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  BOOST_TEST(unresolved_progress(h.state(), h.parent(id)) == q(3));
+}
+
+// A result for a superseded job is a journaled no-op: no child, no reservation.
+BOOST_AUTO_TEST_CASE(stale_result_after_pause) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  h.control(c::CoreOperation::pause_parent, id);
+  auto supersessions = h.runtime->take_supersessions();
+  BOOST_TEST(supersessions.size() == 1u);
+  auto prepares = h.finance.prepares;
+  auto d = h.plan(*job, 5);
+  BOOST_TEST(d.code == "STALE_JOB:PAUSE");
+  BOOST_TEST(h.state().children.empty());
+  BOOST_TEST(h.finance.prepares == prepares);
+}
+
+// Exactly-once evaluation: duplicates are no-ops; conflicting results fence the account.
+BOOST_AUTO_TEST_CASE(duplicate_and_conflicting_results) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_TEST(h.plan(*job, 2).code == "AUTHORIZED");
+  BOOST_TEST(h.plan(*job, 2).code == "DUPLICATE_RESULT");
+  BOOST_TEST(h.parent(id).children.size() == 1u);
+  BOOST_TEST(h.plan(*job, 3).code == "CONFLICTING_RESULT");
+  BOOST_TEST(h.state().account_fenced);
+}
+
+// Gate refusals use stable codes, create nothing and retry the grant.
+BOOST_AUTO_TEST_CASE(gate_refusals) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_TEST(h.plan(*job, 6).code == "GRANT_EXCEEDED");
+  BOOST_TEST(h.state().children.empty());
+  const auto &g = live_grant(h, id);
+  BOOST_TEST(static_cast<int>(g.grant.state) == static_cast<int>(c::GrantState::available));
+  BOOST_TEST(g.next_retry_ns == h.now + 1'000'000);
+  // Retry fires, a new job dispatches; a worse current price fails revalidation.
+  h.now += 1'000'000;
+  fire_due(h);
+  job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  h.market({h.candidate(10, 101)});
+  BOOST_TEST(h.plan(*job, 2).code == "VIEW_REVALIDATION_FAILED");
+  h.now += 2'000'000;
+  fire_due(h);
+  job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  auto infeasible = h.result(*job, 0, c::SearchStatus::infeasible_in_stated_universe);
+  BOOST_TEST(h.apply(infeasible, Producer::worker).code == "NO_FEASIBLE");
+  BOOST_TEST(h.state().children.empty());
+}
+
+// Finance refusal: no child/reservation/consumption; ladder 1,2,4,8,16 ms then park.
+BOOST_AUTO_TEST_CASE(finance_refusal_retry_ladder_and_park) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  h.finance.refuse_next[FinanceOpKind::bind_child] = 100;
+  std::vector<std::int64_t> delays;
+  for (int attempt = 0; attempt < 6; ++attempt) {
+    auto job = h.take_job();
+    BOOST_REQUIRE(job.has_value());
+    auto revision = h.state().finance->revision();
+    auto d = h.plan(*job, 2);
+    BOOST_TEST(d.code.rfind("FINANCE_REFUSED", 0) == 0u);
+    BOOST_TEST(h.state().finance->revision() == revision);
+    BOOST_TEST(h.state().children.empty());
+    const auto &g = live_grant(h, id);
+    BOOST_TEST(g.grant.consumed.amount == q(0));
+    delays.push_back(g.next_retry_ns - h.now);
+    if (attempt == 5)
+      break; // stay parked on the liveness timer
+    h.now = g.next_retry_ns;
+    fire_due(h);
+  }
+  BOOST_TEST(delays == (std::vector<std::int64_t>{1'000'000, 2'000'000, 4'000'000, 8'000'000,
+                                                  16'000'000, 100'000'000}),
+             boost::test_tools::per_element());
+  BOOST_TEST(h.parent(id).parked);
+  BOOST_TEST(!h.take_job().has_value()); // parked: waits for liveness or improvement
+  // A material market improvement wakes the parked grant before its liveness timer
+  // and resets the ladder; the live grant does not suppress the retry (G-02).
+  h.finance.refuse_next.clear();
+  h.now += 1;
+  h.market({h.candidate(12)});
+  BOOST_TEST(!h.parent(id).parked);
+  BOOST_TEST(h.parent(id).retry_attempts == 0u);
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_TEST(h.plan(*job, 2).code == "AUTHORIZED");
+}
+
+// Job deadline supersedes and retries; the replacement waits for the physical lease.
+BOOST_AUTO_TEST_CASE(job_deadline_and_lease_release) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  h.apply(WorkerNotice{WorkerNoticeKind::started, job->job.id, job->context.lease_generation},
+          Producer::worker);
+  BOOST_TEST(static_cast<int>(h.state().jobs.at(job->job.id)->state) ==
+             static_cast<int>(c::JobState::running));
+  h.now = job->context.deadline_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.state().jobs.at(job->job.id)->state) ==
+             static_cast<int>(c::JobState::superseded));
+  BOOST_TEST(h.state().worker_lease.has_value()); // old buffers still leased
+  h.now += 1'000'000;
+  fire_due(h);
+  BOOST_TEST(!h.take_job().has_value()); // retry is due but the lease is not released
+  h.apply(WorkerNotice{WorkerNoticeKind::released, job->job.id, job->context.lease_generation},
+          Producer::worker);
+  // The release and the replacement dispatch commit together: the lease moves to the
+  // new job only after the old physical lease is gone.
+  auto next = h.take_job();
+  BOOST_REQUIRE(next.has_value());
+  BOOST_REQUIRE(h.state().worker_lease.has_value());
+  BOOST_TEST(*h.state().worker_lease == next->job.id);
+  BOOST_TEST(*h.state().worker_lease != job->job.id);
+  BOOST_TEST(next->context.lease_generation == job->context.lease_generation + 1);
+  BOOST_TEST(h.plan(*next, 5).code == "AUTHORIZED");
+  BOOST_TEST(h.parent(id).children.size() == 1u);
+}
+
+// Two parents share the single worker fairly: oldest grant first, then the next.
+BOOST_AUTO_TEST_CASE(parents_share_worker_without_exceeding_authority) {
+  Harness h;
+  h.start();
+  h.market({h.candidate(20)});
+  auto a = h.submit(h.spec(5));
+  auto b = h.submit(h.spec(4));
+  auto first = h.take_job();
+  BOOST_REQUIRE(first.has_value());
+  BOOST_TEST(first->job.parent == a);
+  BOOST_TEST(!h.take_job().has_value());
+  // Both parents hold AVAILABLE/IN_PLANNING grants without exceeding their targets.
+  for (const auto &id : {a, b}) {
+    const auto &p = h.parent(id);
+    BOOST_TEST(radd(radd(p.confirmed, unresolved_progress(h.state(), p)),
+                    unspent_grant(h.state(), p)) <= p.target);
+  }
+  BOOST_TEST(h.plan(*first, 5).code == "AUTHORIZED");
+  auto second = h.take_job();
+  BOOST_REQUIRE(second.has_value());
+  BOOST_TEST(second->job.parent == b);
+}
+
+// Service rounds visit every ready class with persisted rotation cursors.
+BOOST_AUTO_TEST_CASE(service_scheduler_fairness) {
+  using S = ServiceScheduler;
+  S scheduler;
+  std::vector<S::Lane> ready{{S::Class::private_reports, 1, 100},
+                             {S::Class::private_reports, 2, 100},
+                             {S::Class::private_reports, 3, 100},
+                             {S::Class::market, 7, 100},
+                             {S::Class::api, 3, 2},
+                             {S::Class::safety, 9, 1}};
+  auto round = scheduler.plan(ready);
+  std::size_t reports = 0;
+  bool api = false, safety = false, market = false;
+  for (const auto &v : round) {
+    if (v.cls == S::Class::private_reports) {
+      reports += v.take;
+      BOOST_TEST(v.take <= 32u);
+    }
+    api = api || v.cls == S::Class::api;
+    safety = safety || v.cls == S::Class::safety;
+    market = market || v.cls == S::Class::market;
+  }
+  BOOST_TEST(reports == 32u);
+  BOOST_TEST((api && safety && market));
+  BOOST_REQUIRE(!round.empty());
+  BOOST_TEST(static_cast<int>(round.front().cls) == static_cast<int>(S::Class::safety));
+  // 32 reports over three lanes at 4 per visit: lanes 1 and 2 get three visits, lane 3
+  // two. The persisted cursor starts the next round at lane 3, so the short lane is
+  // compensated instead of the rotation resetting to lane 1.
+  auto first_lane = [](const std::vector<S::Visit> &visits) {
+    for (const auto &v : visits)
+      if (v.cls == S::Class::private_reports)
+        return v.lane;
+    return 0u;
+  };
+  auto a = first_lane(round);
+  auto b = first_lane(scheduler.plan(ready));
+  BOOST_TEST(a == 1u);
+  BOOST_TEST(b == 3u);
+}
