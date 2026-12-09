@@ -5,6 +5,7 @@
 #include <atlas/engine/host.hpp>
 #include <atlas/execution/receiver_bridge.hpp>
 #include <atlas/implied/basic_valuation.hpp>
+#include <atlas/wire/codec.hpp>
 #include <ctime>
 #include <fstream>
 
@@ -933,31 +934,111 @@ json EngineHost::dispatched_actions(const c::PlanningJob &job) const {
   return rows;
 }
 
-// The child a gateway frame belongs to, as the core resolved it: the single child named
-// by the core events the frame produced (the order report or fill the core matched by
-// order identity). The payload child id is used only when the frame produced no core
-// event at all, so a frame the core refused (UNKNOWN_CHILD, wrong session) is never
-// exported under a foreign payload id. Empty when the core events name no child or several.
-std::string core_resolved_child(const std::deque<ex::PublicEvent> &events,
-                                std::uint64_t events_before, const std::string &payload_child) {
-  std::set<std::string> children;
-  bool produced = false;
-  for (auto it = events.rbegin(); it != events.rend() && it->sequence > events_before; ++it) {
-    produced = true;
-    if (it->child)
-      children.insert(it->child->hex());
-  }
-  if (!produced)
-    return payload_child.find_first_not_of('0') != std::string::npos ? payload_child
-                                                                     : std::string();
-  return children.size() == 1 ? *children.begin() : std::string();
+namespace {
+// Typed child id of a wire identity; none when zero or invalid.
+std::optional<ChildId> wire_child(const wire::Id &bytes) {
+  if (bytes == wire::Id{})
+    return std::nullopt;
+  auto parsed = ChildId::parse(id_hex(bytes));
+  return parsed ? std::optional<ChildId>(parsed.value()) : std::nullopt;
 }
 
-// Export child of one gateway event against the core events appended since
-// `events_before` (see core_resolved_child).
-std::string EngineHost::resolved_child(const gw::ClientEvent &event,
-                                       std::uint64_t events_before) const {
-  return core_resolved_child(state().events, events_before, id_hex(event.child_id));
+// Child of the economic group `fragment` completes against the core's pending parts:
+// none when the group stays incomplete, the slot is already filled or it does not decode.
+// The core posts a completed group to the group's own child, so that is the child read.
+std::optional<ChildId> completed_group_child(const ex::CoreState &state,
+                                             const wire::ExecutionFragment &fragment) {
+  wire::Bytes whole;
+  if (fragment.fragment_count == 1 && fragment.fragment_index == 0) {
+    whole = fragment.fragment.value;
+  } else {
+    auto execution = ExecutionId::parse(id_hex(fragment.execution_id));
+    if (!execution)
+      return std::nullopt;
+    auto found = state.fragments.find(execution.value());
+    if (found == state.fragments.end() || found->second.parts.size() != fragment.fragment_count ||
+        fragment.fragment_index >= fragment.fragment_count)
+      return std::nullopt;
+    const auto &parts = found->second.parts;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+      const bool own = i == fragment.fragment_index;
+      if (own == parts[i].has_value())
+        return std::nullopt; // own slot already filled, or another part still missing
+      const auto &part = own ? fragment.fragment.value : *parts[i];
+      whole.insert(whole.end(), part.begin(), part.end());
+    }
+  }
+  auto group = wire::decode_group(whole);
+  if (!group || group.consumed != whole.size())
+    return std::nullopt;
+  return wire_child(group.frame->child_id);
+}
+} // namespace
+
+// Identity of a gateway-originated input before it is applied: the session and payload
+// child of a report frame (decoded from the exact bytes the core decodes), or the
+// activation of a transport outcome. A ReplayBatch or a non-report payload names none.
+GatewayInputIdentity gateway_input_identity(const ex::CoreState &state,
+                                            const ex::CoreInputBody &body) {
+  GatewayInputIdentity identity;
+  if (const auto *input = std::get_if<ex::GatewayInputV1>(&body)) {
+    identity.session = input->session;
+    auto decoded = wire::decode_gateway(input->frame);
+    if (!decoded || decoded.consumed != input->frame.size())
+      return identity;
+    std::visit(
+        [&](const auto &payload) {
+          using T = std::decay_t<decltype(payload)>;
+          if constexpr (std::is_same_v<T, wire::OrderReport> ||
+                        std::is_same_v<T, wire::Correction> ||
+                        std::is_same_v<T, wire::PublicationFence>)
+            identity.claimed = wire_child(payload.child_id);
+          else if constexpr (std::is_same_v<T, wire::Reject>) {
+            if (payload.child_id)
+              identity.claimed = wire_child(*payload.child_id);
+          } else if constexpr (std::is_same_v<T, wire::ExecutionFragment>)
+            identity.claimed = completed_group_child(state, payload);
+        },
+        decoded.frame->payload);
+  } else if (const auto *observed = std::get_if<ex::TransportObserved>(&body)) {
+    identity.activation = observed->activation;
+  }
+  return identity;
+}
+
+// The child the core accepted one gateway input as. Accepted means committed, or a
+// duplicate the core matched to history it already applied (a repeated report, fence or
+// execution); a frame the core only buffered has not been applied yet.
+std::optional<ChildId> core_input_child(const ex::CoreState &state,
+                                        const GatewayInputIdentity &identity,
+                                        const ex::CoreDecision &decision) {
+  const bool accepted = (decision.kind == ex::DecisionKind::committed ||
+                         decision.kind == ex::DecisionKind::duplicate) &&
+                        decision.code != "BUFFERED" && decision.code != "DUPLICATE_BUFFERED_REPORT";
+  if (!accepted)
+    return std::nullopt;
+  if (identity.session && identity.claimed) {
+    auto child = state.children.find(*identity.claimed);
+    if (child != state.children.end() &&
+        ex::same_session(child->second->session, *identity.session))
+      return identity.claimed;
+    return std::nullopt;
+  }
+  if (identity.activation) {
+    auto activation = state.activations.find(*identity.activation);
+    if (activation != state.activations.end() && state.children.contains(activation->second.child))
+      return activation->second.child;
+  }
+  return std::nullopt;
+}
+
+// The single child the inputs of one gateway event resolved to; "" for none or several.
+std::string resolved_child_hex(std::span<const std::optional<ChildId>> children) {
+  std::set<std::string> named;
+  for (const auto &child : children)
+    if (child)
+      named.insert(child->hex());
+  return named.size() == 1 ? *named.begin() : std::string();
 }
 
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
@@ -1007,11 +1088,13 @@ bool EngineHost::turn() {
     progressed = true;
     ++gateway_events_;
     // The frame is applied first so the export can name the child the core resolved it
-    // to; the line keeps the observation time, before the core events it caused.
+    // to from its decision; the line keeps the observation time, before the core events
+    // it caused.
     const auto observed_ns = monotonic_ns();
-    const auto events_before = state().events.empty() ? 0 : state().events.back().sequence;
     std::vector<cp::CoreInput> translated;
     adapter_->translate(event, translated);
+    std::vector<std::optional<ChildId>> resolved;
+    json decisions = json::array();
     for (auto &item : translated) {
       auto body = gw::integration::to_core(item);
       if (!body)
@@ -1019,7 +1102,10 @@ bool EngineHost::turn() {
       const auto producer = std::holds_alternative<ex::GatewayInputV1>(*body)
                                 ? ex::Producer::io_private
                                 : ex::Producer::io_safety;
-      apply(std::move(*body), producer);
+      const auto identity = gateway_input_identity(state(), *body);
+      const auto decision = apply(std::move(*body), producer);
+      decisions.push_back({{"kind", ex::decision_name(decision.kind)}, {"code", decision.code}});
+      resolved.push_back(core_input_child(state(), identity, decision));
     }
     if (event.kind != gw::ClientEventKind::frame_observed &&
         event.kind != gw::ClientEventKind::progress)
@@ -1034,8 +1120,9 @@ bool EngineHost::turn() {
                      {"type", event.type},
                      {"via_replay", event.via_replay},
                      {"request", id_hex(event.request_id)},
-                     {"child", resolved_child(event, events_before)},
+                     {"child", resolved_child_hex(resolved)},
                      {"gateway_child", id_hex(event.child_id)},
+                     {"decisions", decisions},
                      {"reason", gw::reason_name(event.reason)}});
   }
   // Planner worker outputs (notices and results).

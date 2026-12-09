@@ -8,7 +8,7 @@
 //     caller treats that as material evidence loss (never a silent drop).
 //   * FileCoreJournal implements the core's `JournalSink` over a BoundedFileWriter. Each
 //     record is framed by the core's own `MemoryJournal` codec (proposed atlas-core-journal/1,
-//     ATJR v3 kind 4): a fresh MemoryJournal per record yields the 92-byte file header plus
+//     ATJR v5 kind 4): a fresh MemoryJournal per record yields the 92-byte file header plus
 //     exactly that record, so the file is byte-identical to what one MemoryJournal would
 //     have produced, while memory stays bounded. The header is written once.
 //
