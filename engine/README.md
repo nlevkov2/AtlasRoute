@@ -173,25 +173,21 @@ An instrument-scoped receiver withdrawal (a book or trade row the receiver could
 apply, for example `DEFINITION_MISSING`) loses book state that only a recovery
 installation restores. The host quarantines those instruments: no candidate is published
 for them until a successful recovery result of the same owner, even if a later receiver
-commit shows them VALID/LIVE again (which the current receiver does; see below).
+commit shows them VALID/LIVE again. Since receiver `9009290` the receiver itself holds
+such owners unavailable (an unrecovered gap) until a covering recovery, so the host
+quarantine is defence in depth.
 
-## Live findings (2026-12-08, pinned container, v2 publisher bundle)
+## Live findings (2026-12-09, pinned container, Release, v2 publisher bundle)
 
-* `refusal` and `equity-route` pass every check against a live `atlas-marketlab`: two
-  gateway sessions (endpoints 1 and 2) reach READY_NEW and core READY, the run reaches
-  RUNNING through the gates, a pre-readiness submission is refused, a guarded parent and
-  an ES parent create no order and end terminal after cancel, the export is gap-free,
-  the gateway acknowledges shutdown and the core seals.
-* `first-trade` cannot fill against the bound scenario. `LiveExchange::start` admits the
-  scenario's time-zero PLACE (5 @ 70 on LAB:CL:M03) before it posts the first definition
-  loop, so the incremental row reaches the receiver before the definition is verified and
-  is dropped (`DEFINITION_MISSING`); fixture recovery mode V1 cannot restore it. The
-  receiver then republishes M03 VALID/LIVE with an empty book (no report baseline), which
-  is fail-open; the host quarantines M03 instead. The engine therefore never sees
-  liquidity, publishes no candidate and sends no order. Unblocking needs one of: the
-  simulator emitting definitions before time-zero events, a resealed scenario placing
-  liquidity after the first definition loop, recovery mode V2 so the snapshot installs
-  the book, or a receiver policy that applies rows from the admitted definition.
+All 12 demo scenarios pass against a live `atlas-marketlab` with the real core, ledger
+financial adapter, gateway and receiver (`evidence/engine-demo/release-f85a6c6`,
+363/363 checks): first-trade and first-trade-t0 (real ack + fill, parent FILLED, exact
+ledger), refusal, equity-route, two-segment, denomination, TWAP/VWAP on CL and NES,
+deep-depth2 and its depth-1 control. The 2026-12-08 first-trade blocker (time-zero rows
+before the first definition loop) was a receiver gap, not a simulator defect: spec 02 §5
+requires startup buffering, implemented in receiver `311ac10`; trade-row report numbering
+was fixed in `39d43eb`. Release builds are used for acceptance; Debug under emulation can
+miss the planner deadline.
 
 ## Known limitations (current revision)
 

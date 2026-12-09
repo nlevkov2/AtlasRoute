@@ -1,0 +1,67 @@
+# Engine demo handoffs (Richard, Miguel)
+
+Purpose: ready-to-send handoff text from the engine integration lead to the simulator
+owner (Richard) and the observability/capture owner (Miguel). The lead does not message
+them directly (controller policy); Nate forwards or adapts these notes. Every claim
+names the revision and evidence it rests on, so the recipient can verify it against the
+repository instead of trusting the summary. Keep this file current with
+`docs/demo/ENGINE_DEMO_STATUS.md`; stale items must be removed, not left as history.
+
+Baseline for both notes: local `engine/integration` merge of `engine/runtime-demo`
+`f85a6c6` (runtime host, demo plants, planner, schedules, OwnerBinding, acceptance
+bundles, receiver fixes `311ac10`/`39d43eb`). Acceptance evidence:
+`evidence/engine-demo/release-f85a6c6/` (12/12 scenarios, 363/363 checks, Release,
+pinned `atlasroute-task1a:local` image, live `atlas-marketlab`). Hosted CI for this
+revision: pending (see status file).
+
+## For Richard (simulator / publisher)
+
+1. **Time-zero events before the first definition loop: no change needed.**
+   `LiveExchange::start()` admits scenario events at t=0 before it posts the first native
+   definition loop. Spec 02 §5 requires a FROM_PACKET_ONE receiver to buffer incrementals
+   while definitions are unresolved, so this ordering is legal. The receiver now does
+   that (`311ac10`), and the original publisher scenario (SELL 5 @ 70.00 on LAB:CL:M03 at
+   t=0) builds the book and fills (`first-trade-t0`, 27/27). Limit: if the definition loop
+   takes longer than the receiver's successor bound (256 packets / 1 MiB by default), the
+   receiver records `DEFINITION_STARTUP_BOUND` and needs ALRC recovery; under fixture
+   recovery mode V1 that recovery is refused (never-updated baselines, spec 02 §8.4) and
+   V2 requires an admitted run manifest, so the owner would stay INVALID (fail closed).
+   Please confirm the definition loop is always emitted well inside that bound.
+2. **Report numbering confirmed.** The publisher uses one RptSeq counter per instrument
+   across trade, explicit and implied rows (`marketlab/src/cme_publisher.cpp`), which is
+   what spec 02 §6.4 says. The receiver previously checked continuity over book rows
+   only and refused every trade event; fixed in `39d43eb`. No simulator change.
+3. **Deep (depth-2) demo bundle.** The ticker's `DEEP_CL_DEPTH2_V1` scenarios need a v2
+   bundle binding; the engine demo uses fixture bundles under
+   `scenarios/engine-demo/bundles/` that are byte copies of the publisher bundle with only
+   the scenario and its derived hashes rebound (`make_bundles.py --check`). If you want
+   these as first-class publisher scenarios, they can be resealed from those files.
+4. **Still open on your side:** V2 run-manifest hash (the engine must not stamp the config
+   hash as the run-manifest hash, so V2 recovery stays unavailable until a manifest is
+   admitted); spec 02 §5 sign-off for the buffering reading above; the stale pin in
+   `ownership.md`.
+
+## For Miguel (observability export / capture)
+
+1. **Contract:** `engine/README.md` § "Export schema `atlas-engine-export/1`". One JSON
+   object per line in `<run-dir>/events.jsonl`; `seq` is gap-free from 1; all engine
+   times share one LOCAL_MONOTONIC clock (`clock` header); publisher SendingTime appears
+   only as `source_sending_time` and is never mixed with engine time; quantities are exact
+   integers or `"n/d"` rationals, money is `{coefficient, currency}`.
+2. **Causal chain of a trade:** `command.submit` → `core.event grant.created` →
+   `job.dispatched`/`job.result` → `core.decision` (AUTHORIZED, child) → `gateway.event`
+   reports → `core.event child.fill` → `market.commit` covering the wave's publication
+   fence → `core.event wave.reconciled` → parent terminal.
+3. **New since the last note:** `gateway.event.child` now carries the child the core
+   resolved the frame to (raw gateway id kept as `gateway_child`); `planner.decision`
+   exports the DenominationPlanner's choice, alternatives and exact friction;
+   `run.start.planner` names the planner actually running.
+4. **Known gaps:** two late frames in first-trade (report types 9 and 14) resolve to no
+   child and export an empty `child`; `market.commit` reports `availability` but not the
+   receiver's unrecovered-gap reason (the standalone `atlas-md-receiver` summary has it as
+   `books[].unrecovered_gaps`); denomination `friction` is measured against reference
+   prices frozen at admission (fees-only when those equal the visible asks), which differs
+   from the hand expectations' 7000.00 reference — convention under review.
+5. **Sample runs to capture from:** `evidence/engine-demo/release-f85a6c6/<scenario>/`
+   (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
+   reproduce: `docs/demo/RUNBOOK.md`.
