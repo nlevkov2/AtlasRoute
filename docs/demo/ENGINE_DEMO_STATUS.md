@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin) | `28851d7` (receiver baseline only) |
-| Local composed tip | `679253b` (merges + specs/format gate/status). Pushed for preservation/CI as `origin/engine/demo-baseline`; `engine/integration` on origin unchanged until validated + reviewed |
+| Local composed tip | `engine/integration` = `c776268` (baseline d61d8f2 + status). Candidate `32078de` (detached worktree `worktrees/int-compose`) = + runtime-host `dc841b4` (incl. ticker `44f969c`, planner `610e7ee`) + ledger fix `7f9f26c`; Debug validation running. Baseline pushed as `origin/engine/demo-baseline`; origin `engine/integration` unchanged until validated + reviewed |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
 ## Preflight (2026-12-08, lead)
@@ -65,10 +65,11 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | T0 | Preflight, adopt/commit worker output, compose baseline | lead | — | done (local) |
 | T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker; worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | done: `f124eb8` (chown step + `tools/ci-collect-logs.sh`; local ownership regression passes). integration/catalog-ci fast-forwarded and pushed (PR #4); merged into engine/integration as `d61d8f2`. Hosted run pending |
 | T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` (sources; d61d8f2 adds only CI/evidence/docs) | Debug: build 705/705, ctest 72/72, format-check + check_contracts PASS. Release/ASan running |
-| T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, two segments, export/projections | engine-runtime worker; branch `engine/runtime-host`; owns `engine/`, `tests/engine/`, `scenarios/engine-demo/`, narrow `execution/` edits | `679253b` | running |
-| T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
+| T3 | Engine host | engine-runtime worker; branch `engine/runtime-host` (pushed) | `679253b` | phase A/C done `dc841b4`: atlas-engine host + core fixes F1/F2(min)/F3/F6/F7/P1–P3 (`ae2b3bd`,`b4edd55`). Live: refusal 9/9, equity-route (2 sessions READY_NEW) 10/10, first-trade 6/10 — no liquidity (t=0 PLACE precedes definition loop). T3b (equity+depth-2 wiring, core rekey, alternatives export, TWAP/VWAP CLI) on `engine/runtime-demo` from `32078de`: running |
+| T4 | ES/MES/NES direct + one depth-2 construction | engine-implied worker; branch `engine/ticker-demo` (pushed) | `679253b` | done `01c8d37`,`44f969c`: DEEP_CL_DEPTH2_V1 (recipe 7∘47, 70.00×3 hand-checked) + LAB_EQUITY_DIRECT_V1 (nano 100/10/1 from catalog profile); 9/9 Debug/Release/ASan. T4b OwnerBinding mapping on `engine/ticker-owner` from `32078de`: running |
 | T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo` | `679253b` | done: `610e7ee` (pushed). planner-denomination 25 cases + schedule-chain 4 cases pass Debug/Release/ASan; E=27 → 2 MES+7 NES $0.95 vs $1.35; E=127 → 1 ES+2 MES+7 NES $3.55 vs $3.95; TWAP [6,7,7,7], VWAP [2,6,10,9]. Core findings P1–P4 routed to runtime. Merge pending (after Release/ASan) |
-| T6 | Real-component acceptance smoke + scenarios + evidence | engine-verification (not started) | after T3 phase A | pending |
+| T6 | Demo fixture bundles (liquidity after definitions, equity depth, depth-2 native_depth 2, TWAP/VWAP) + acceptance + RUNBOOK | engine-verification worker; branch `engine/demo-acceptance`; owns `scenarios/engine-demo/` (bundles, run_demo.py), `tests/acceptance/`, `evidence/engine-demo/` | `32078de` | running |
+| T9 | Receiver fail-open: material data dropped for DEFINITION_MISSING then instrument republished VALID/LIVE with empty book → must stay INVALID/GAP until recovery | receiver-fix worker; branch `engine/receiver-definition-gap`; owns `market_data/`, `tests/market_data/` | `32078de` | running |
 | T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | T7a (d61d8f2) done — findings below; routed |
 | T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) + review F3/F4 adapter | ledger-fix worker; branch `engine/ledger-lifetime-debit` | `679253b` | done: `979ac5d` (T8), `7f9f26c` (F3 pending-replacement no longer account-fences; integrity quarantine does; F4 fenced_parents mapped). ledger/correction/adapter 4/4 Debug/Release/ASan. State digest tag → atlas-ledger-state/2 (in-process only). Pushed; merge pending |
 
@@ -128,6 +129,8 @@ _(pending T2)_
 | #6 | engine/ledger-risk → engine/integration | `0086224` |
 
 ## External handoffs
+
+- Richard (simulator), pending T6/T9 outcome: `LiveExchange::start()` admits t=0 scenario events before the first native definition loop, so FROM_PACKET_ONE receivers cannot build t=0 books; either emit the definition loop first or document that scenarios must place liquidity after it. Depth-2 deep-demo scenarios need a v2 bundle binding (T6 attempting on the fixture side).
 
 - Richard (simulator): V2 recovery needs the admitted run-manifest hash passed to the
   simulator (receiver refuses V2 with RECOVERY_CONTRACT_UNAVAILABLE; no config-hash
