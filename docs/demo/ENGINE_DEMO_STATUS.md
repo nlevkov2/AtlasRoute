@@ -141,8 +141,18 @@ ASan targeted 14/14, format + check_contracts PASS. Not run by T10: Release, TSa
 ctest, live acceptance.
 Next: T3d runtime (branch engine/runtime-wiring from 6dc8adc) fills composed chain on both
 sides, forgets source-dependent signatures, verifies child linkage live, then full Debug/
-Release ctest + ASan targeted + 12-scenario acceptance. T7d independent review of e9370ca
-running. Then one hosted CI checkpoint on engine/integration.
+Release ctest + ASan targeted + 12-scenario acceptance. T7d review of e9370ca: SAFE TO INTEGRATE (no regression), but:
+  W1 [pre-existing, demo path, CONFIRMED by lead in release-f85a6c6/denomination] a
+     multi-child wave reconciles before every executed child's fence (wave.reconciled
+     seq 99; child 3's frames incl. fence at 101-105) → source holds/locks released before
+     public depletion is covered (spec core-oms §5.3). Fix before checkpoint.
+  W2 F9 inert end to end (ticker never fills composed_recipes) — in T3d.
+  W3 journal/digest format changed without version bump; W4 TERMINAL_REPORT_CONFIRMED too
+     broad (NOT_SENT child, repeated status events); W5 INTEGRATION.md overstates F7 demo
+     impact; host `child` should stay core-resolved (T3d); depth-1 chain rule (empty).
+T10b core worker (branch engine/core-wave-fences from 6dc8adc): W1, W3, W4, chain rule,
+docs. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
+acceptance + full ctest on the merged tip, then one hosted CI checkpoint.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
