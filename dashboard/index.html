@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AtlasRoute — Live Execution & Analytics</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182133;
+      --border: #243047;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --green: #22c55e;
+      --red: #ef4444;
+      --blue: #38bdf8;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.3px;
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.live { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.demo { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
+    .dot.err  { background: var(--red); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    input, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    input { width: 210px; }
+    button {
+      cursor: pointer;
+      font-family: var(--sans);
+      font-weight: 600;
+    }
+    button:hover { border-color: var(--blue); }
+    button.primary { background: #1d4ed8; border-color: #2563eb; }
+    button.demo-btn { background: #92400e; border-color: #d97706; }
+    button.danger { background: #7f1d1d; border-color: #dc2626; }
+
+    .run-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding: 8px 18px;
+      background: #0e1420;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .run-bar span strong { color: var(--text); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 12px;
+      padding: 14px 18px 24px;
+      max-width: 1680px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .col-4 { grid-column: span 4; }
+    .col-5 { grid-column: span 5; }
+    .col-6 { grid-column: span 6; }
+    .col-7 { grid-column: span 7; }
+    .col-8 { grid-column: span 8; }
+    .col-12 { grid-column: span 12; }
+    @media (max-width: 1100px) {
+      .col-4, .col-5, .col-6, .col-7, .col-8 { grid-column: span 12; }
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #cbd5e1;
+    }
+    .badge {
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--blue);
+    }
+    .badge.ok { color: var(--green); border-color: #166534; }
+    .badge.warn { color: var(--amber); border-color: #92400e; }
+    .badge.bad { color: var(--red); border-color: #991b1b; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    th, td {
+      text-align: right;
+      padding: 5px 6px;
+      border-bottom: 1px solid #1c2638;
+      white-space: nowrap;
+    }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; }
+    tr.selected-row { background: rgba(56, 189, 248, 0.12); }
+
+    .bid { color: var(--green); }
+    .ask { color: var(--red); }
+    .implied { color: var(--purple); font-weight: 600; }
+    .muted { color: var(--muted); }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 8px;
+    }
+    .kpi {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); }
+    .kpi-val { font-family: var(--mono); font-size: 16px; font-weight: 700; margin-top: 2px; }
+
+    .books-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .implied-callout {
+      background: rgba(167, 139, 250, 0.09);
+      border: 1px solid rgba(167, 139, 250, 0.4);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .scroll {
+      max-height: 230px;
+      overflow-y: auto;
+    }
+    .log-box {
+      background: #080c13;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      max-height: 170px;
+      overflow-y: auto;
+      color: #9fb0c9;
+    }
+    .log-line { margin-bottom: 3px; word-break: break-all; }
+    canvas {
+      width: 100%;
+      height: 110px;
+      background: #090d16;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span id="statusDot" class="dot"></span>
+      <span>AtlasRoute</span>
+      <span id="statusText" class="badge">DISCONNECTED</span>
+    </div>
+    <div class="controls">
+      <input id="apiBase" type="text" value="http://127.0.0.1:8080" placeholder="http://host:port" />
+      <button class="primary" onclick="connectLive()">Connect Live (SSE)</button>
+      <button class="demo-btn" onclick="toggleDemo()">Start Demo Feed</button>
+      <button class="danger" onclick="disconnectAll()">Stop</button>
+    </div>
+  </header>
+
+  <div class="run-bar">
+    <span>Run ID: <strong id="runId">—</strong></span>
+    <span>Epoch: <strong id="runEpoch">—</strong></span>
+    <span>Scope: <strong id="runScope">—</strong></span>
+    <span>Events Rx: <strong id="eventCount">0</strong></span>
+    <span>SSE Gaps: <strong id="gapCount">0</strong></span>
+    <span>MSGWs: <strong id="msgwStatus">MSGW-1 / MSGW-2</strong></span>
+  </div>
+
+  <main class="grid">
+    <!-- 1. Order Books + Deeper Implied -->
+    <section class="card col-6">
+      <div class="card-header">
+        <span class="card-title">Order Books &amp; Deeper Implied</span>
+        <span id="bookInstrument" class="badge">ES / MES</span>
+      </div>
+      <div class="books-split">
+        <div>
+          <div class="muted" style="margin-bottom:4px;font-weight:600;">Displayed Book (Direct + Standard Implied)</div>
+          <table>
+            <thead><tr><th>Bid Qty</th><th>Bid</th><th>Ask</th><th>Ask Qty</th></tr></thead>
+            <tbody id="displayedBookBody"></tbody>
+          </table>
+        </div>
+        <div>
+          <div class="muted" style="margin-bottom:4px;font-weight:600;">Engine Deeper Implied (Synthetic)</div>
+          <table>
+            <thead><tr><th>Path</th><th>Side</th><th>Price</th><th>Qty</th></tr></thead>
+            <tbody id="deeperImpliedBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="impliedCallout" class="implied-callout">
+        Waiting for deeper implied opportunity absent from displayed book...
+      </div>
+    </section>
+
+    <!-- 2. Execution Choices: Large/Micro/Nano + TWAP/VWAP -->
+    <section class="card col-6">
+      <div class="card-header">
+        <span class="card-title">Execution Choices (Contract Substitution &amp; Schedule)</span>
+        <span id="algoBadge" class="badge">TWAP / Static VWAP</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Active Strategy</div><div id="kpiAlgo" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">Parent Progress</div><div id="kpiProgress" class="kpi-val">0%</div></div>
+        <div class="kpi"><div class="kpi-label">Selected Mix</div><div id="kpiMix" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">Est. Edge vs Base</div><div id="kpiEdge" class="kpi-val">—</div></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Candidate Combination</th>
+            <th>Exec Price</th>
+            <th>Fees ($)</th>
+            <th>Avail Liq</th>
+            <th>Risk / Margin</th>
+            <th>Choice</th>
+          </tr>
+        </thead>
+        <tbody id="choicesBody"></tbody>
+      </table>
+    </section>
+
+    <!-- 3. Orders & Fills (Dual MSGW) -->
+    <section class="card col-7">
+      <div class="card-header">
+        <span class="card-title">Child Orders &amp; Fills (MSGW-1 / MSGW-2)</span>
+        <span id="fillsBadge" class="badge ok">0 fills</span>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Order ID</th>
+              <th>MSGW</th>
+              <th>Inst</th>
+              <th>Slice</th>
+              <th>Side</th>
+              <th>Qty</th>
+              <th>Price</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 4. Positions, Risk & FinanceSnapshot -->
+    <section class="card col-5">
+      <div class="card-header">
+        <span class="card-title">Positions &amp; Financial Accounting</span>
+        <span id="riskBadge" class="badge ok">ADMISSION OPEN</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Recorded Cash</div><div id="kpiCash" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">Held Margin</div><div id="kpiMargin" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">Charged Fees</div><div id="kpiFees" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">Avail Capacity</div><div id="kpiCap" class="kpi-val">—</div></div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Instrument</th><th>Net Pos</th><th>Avg Px</th><th>Wallet</th><th>Unrealized</th></tr>
+        </thead>
+        <tbody id="positionsBody"></tbody>
+      </table>
+    </section>
+
+    <!-- 5. Latency Measurements -->
+    <section class="card col-5">
+      <div class="card-header">
+        <span class="card-title">Latency Measurements (Tick → Plan → Order)</span>
+        <span id="latSamples" class="badge">0 samples</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Last (µs)</div><div id="latLast" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">p50 (µs)</div><div id="latP50" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">p95 (µs)</div><div id="latP95" class="kpi-val">—</div></div>
+        <div class="kpi"><div class="kpi-label">p99 (µs)</div><div id="latP99" class="kpi-val">—</div></div>
+      </div>
+      <canvas id="latencyCanvas" width="600" height="110"></canvas>
+    </section>
+
+    <!-- 6. Raw SSE Stream Inspector -->
+    <section class="card col-7">
+      <div class="card-header">
+        <span class="card-title">Live SSE Event Stream (/v1/events)</span>
+        <button onclick="clearLogs()" style="padding:2px 8px;font-size:11px;">Clear</button>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </main>
+
+  <script>
+    let eventSource = null;
+    let demoTimer = null;
+    const state = {
+      events: 0,
+      gaps: 0,
+      orders: [],
+      latencies: [],
+      positions: new Map(),
+      finance: { cash: 250000, margin: 0, fees: 0, capacity: 250000, frozen: false }
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setStatus(mode, text) {
+      const dot = $('statusDot');
+      dot.className = 'dot ' + (mode || '');
+      $('statusText').textContent = text;
+    }
+
+    function appendLog(type, payload) {
+      const box = $('logBox');
+      const line = document.createElement('div');
+      line.className = 'log-line';
+      const ts = new Date().toISOString().split('T')[1].slice(0, 12);
+      const str = typeof payload === 'string' ? payload : JSON.stringify(payload);
+      line.textContent = `[${ts}] event=${type} ${str.slice(0, 260)}`;
+      box.prepend(line);
+      while (box.children.length > 80) box.removeChild(box.lastChild);
+    }
+
+    function clearLogs() { $('logBox').innerHTML = ''; }
+
+    function disconnectAll() {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+      setStatus('', 'DISCONNECTED');
+    }
+
+    async function connectLive() {
+      disconnectAll();
+      const base = $('apiBase').value.replace(/\/$/, '');
+      setStatus('', 'CONNECTING...');
+      try {
+        const res = await fetch(`${base}/v1/run`);
+        if (res.ok) {
+          const run = await res.json();
+          $('runId').textContent = (run.run_id || '—').slice(0, 16);
+          $('runEpoch').textContent = run.run_epoch ?? '—';
+          $('runScope').textContent = run.scope ?? '—';
+          appendLog('run_info', run);
+        }
+      } catch (e) {
+        appendLog('error', `GET /v1/run failed (check CORS or server): ${e.message}`);
+      }
+
+      eventSource = new EventSource(`${base}/v1/events`);
+      eventSource.onopen = () => setStatus('live', 'LIVE SSE');
+      eventSource.onerror = () => setStatus('err', 'SSE ERROR / RETRYING');
+
+      eventSource.addEventListener('gap', (ev) => {
+        state.gaps++;
+        $('gapCount').textContent = state.gaps;
+        appendLog('gap', ev.data);
+      });
+
+      // Listen to default messages and common AtlasRoute event names
+      const handler = (ev) => {
+        state.events++;
+        $('eventCount').textContent = state.events;
+        let data;
+        try { data = JSON.parse(ev.data); } catch { data = { raw: ev.data }; }
+        appendLog(ev.type, data);
+        ingestEvent(ev.type, data);
+      };
+      eventSource.onmessage = handler;
+      ['book', 'market_snapshot', 'deeper_implied', 'plan', 'execution_choice',
+       'order', 'fill', 'execution_report', 'position', 'finance_snapshot', 'latency']
+        .forEach((evt) => eventSource.addEventListener(evt, handler));
+    }
+
+    function ingestEvent(type, d) {
+      if (d.displayed_book || d.bids || d.asks) renderBooks(d);
+      if (d.candidates || d.choices || d.strategy) renderChoices(d);
+      if (d.order_id || d.child_id || type === 'order' || type === 'fill' || type === 'execution_report') {
+        pushOrder(d);
+      }
+      if (d.positions || d.wallets || d.recorded_cash !== undefined || type === 'finance_snapshot') {
+        renderFinance(d);
+      }
+      if (d.latency_us !== undefined || d.tick_to_order_us !== undefined) {
+        pushLatency(d.latency_us ?? d.tick_to_order_us);
+      }
+    }
+
+    function renderBooks(d) {
+      if (d.instrument) $('bookInstrument').textContent = d.instrument;
+      const bids = d.displayed_book?.bids || d.bids || [];
+      const asks = d.displayed_book?.asks || d.asks || [];
+      const rows = Math.max(bids.length, asks.length, 1);
+      $('displayedBookBody').innerHTML = Array.from({ length: Math.min(rows, 5) }, (_, i) => {
+        const b = bids[i] || {};
+        const a = asks[i] || {};
+        return `<tr>
+          <td class="bid">${b.qty ?? ''}</td>
+          <td class="bid">${b.price ?? ''}</td>
+          <td class="ask">${a.price ?? ''}</td>
+          <td class="ask">${a.qty ?? ''}</td>
+        </tr>`;
+      }).join('');
+
+      if (d.deeper_implied) {
+        $('deeperImpliedBody').innerHTML = d.deeper_implied.map((x) => `
+          <tr>
+            <td class="implied">${x.path}</td>
+            <td>${x.side}</td>
+            <td class="implied">${x.price}</td>
+            <td>${x.qty}</td>
+          </tr>`).join('');
+      }
+      if (d.implied_note) $('impliedCallout').textContent = d.implied_note;
+    }
+
+    function renderChoices(d) {
+      if (d.strategy) $('kpiAlgo').textContent = d.strategy;
+      if (d.progress !== undefined) $('kpiProgress').textContent = `${d.progress}%`;
+      if (d.selected_mix) $('kpiMix').textContent = d.selected_mix;
+      if (d.edge) $('kpiEdge').textContent = d.edge;
+      const list = d.candidates || d.choices || [];
+      if (list.length) {
+        $('choicesBody').innerHTML = list.map((c) => `
+          <tr class="${c.selected ? 'selected-row' : ''}">
+            <td>${c.combo}</td>
+            <td>${c.exec_price}</td>
+            <td>${c.fees}</td>
+            <td>${c.liquidity}</td>
+            <td>${c.risk}</td>
+            <td>${c.selected ? '<span class="badge ok">SELECTED</span>' : '<span class="muted">alt</span>'}</td>
+          </tr>`).join('');
+      }
+    }
+
+    function pushOrder(d) {
+      const ts = new Date().toISOString().split('T')[1].slice(0, 8);
+      state.orders.unshift({
+        ts,
+        id: d.order_id || d.child_id || 'ORD',
+        msgw: d.msgw || d.gateway || 'MSGW-1',
+        inst: d.instrument || 'MES',
+        slice: d.slice || 'TWAP',
+        side: d.side || 'BUY',
+        qty: d.qty ?? d.filled_qty ?? 0,
+        price: d.price ?? '—',
+        status: d.status || 'ACK'
+      });
+      if (state.orders.length > 40) state.orders.pop();
+      const fills = state.orders.filter((o) => String(o.status).includes('FILL')).length;
+      $('fillsBadge').textContent = `${fills} fills`;
+      $('ordersBody').innerHTML = state.orders.map((o) => `
+        <tr>
+          <td class="muted">${o.ts}</td>
+          <td>${o.id}</td>
+          <td>${o.msgw}</td>
+          <td>${o.inst}</td>
+          <td>${o.slice}</td>
+          <td class="${o.side === 'BUY' ? 'bid' : 'ask'}">${o.side}</td>
+          <td>${o.qty}</td>
+          <td>${o.price}</td>
+          <td><span class="badge ${String(o.status).includes('FILL') ? 'ok' : ''}">${o.status}</span></td>
+        </tr>`).join('');
+    }
+
+    function renderFinance(d) {
+      const f = state.finance;
+      if (d.recorded_cash !== undefined) f.cash = d.recorded_cash;
+      if (d.held_margin !== undefined) f.margin = d.held_margin;
+      if (d.charged_fees !== undefined) f.fees = d.charged_fees;
+      if (d.available_capacity !== undefined) f.capacity = d.available_capacity;
+      $('kpiCash').textContent = `$${Number(f.cash).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+      $('kpiMargin').textContent = `$${Number(f.margin).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+      $('kpiFees').textContent = `$${Number(f.fees).toFixed(2)}`;
+      $('kpiCap').textContent = `$${Number(f.capacity).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+
+      const badge = $('riskBadge');
+      if (d.frozen) {
+        badge.className = 'badge bad';
+        badge.textContent = 'FROZEN / FENCED';
+      } else {
+        badge.className = 'badge ok';
+        badge.textContent = 'ADMISSION OPEN';
+      }
+
+      if (Array.isArray(d.positions)) {
+        $('positionsBody').innerHTML = d.positions.map((p) => `
+          <tr>
+            <td>${p.instrument}</td>
+            <td class="${p.net >= 0 ? 'bid' : 'ask'}">${p.net > 0 ? '+' + p.net : p.net}</td>
+            <td>${p.avg_px}</td>
+            <td class="muted">${p.wallet}</td>
+            <td class="${p.pnl >= 0 ? 'bid' : 'ask'}">${p.pnl >= 0 ? '+' : ''}$${Number(p.pnl).toFixed(2)}</td>
+          </tr>`).join('');
+      }
+    }
+
+    function quantile(sorted, q) {
+      if (!sorted.length) return 0;
+      const idx = Math.min(sorted.length - 1, Math.floor(q * sorted.length));
+      return sorted[idx];
+    }
+
+    function pushLatency(us) {
+      const val = Number(us);
+      if (Number.isNaN(val)) return;
+      state.latencies.push(val);
+      if (state.latencies.length > 120) state.latencies.shift();
+      const sorted = [...state.latencies].sort((a, b) => a - b);
+      $('latSamples').textContent = `${state.latencies.length} samples`;
+      $('latLast').textContent = val.toFixed(1);
+      $('latP50').textContent = quantile(sorted, 0.50).toFixed(1);
+      $('latP95').textContent = quantile(sorted, 0.95).toFixed(1);
+      $('latP99').textContent = quantile(sorted, 0.99).toFixed(1);
+      drawLatencyChart();
+    }
+
+    function drawLatencyChart() {
+      const canvas = $('latencyCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      const data = state.latencies;
+      if (data.length < 2) return;
+      const max = Math.max(...data, 100);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      data.forEach((v, i) => {
+        const x = (i / (data.length - 1)) * (w - 16) + 8;
+        const y = h - 10 - (v / max) * (h - 20);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    // --- Local Demo Mode (matches Nate's demo scope) ---
+    function toggleDemo() {
+      if (demoTimer) { disconnectAll(); return; }
+      disconnectAll();
+      setStatus('demo', 'DEMO SIMULATED');
+      $('runId').textContent = 'demo-421-atlas01';
+      $('runEpoch').textContent = '1';
+      $('runScope').textContent = 'DEMO_DUAL_MSGW';
+
+      let step = 0;
+      let esPos = 0, mesPos = 0, fees = 0;
+      demoTimer = setInterval(() => {
+        step++;
+        const mid = 5820.25 + Math.sin(step * 0.4) * 0.75;
+        const p = (x) => x.toFixed(2);
+
+        ingestEvent('book', {
+          instrument: 'ESZ6 / MESZ6 (MSGW-1 & MSGW-2)',
+          displayed_book: {
+            bids: [{ qty: 18, price: p(mid - 0.25) }, { qty: 34, price: p(mid - 0.50) }, { qty: 50, price: p(mid - 0.75) }],
+            asks: [{ qty: 14, price: p(mid + 0.25) }, { qty: 29, price: p(mid + 0.50) }, { qty: 41, price: p(mid + 0.75) }]
+          },
+          deeper_implied: [
+            { path: 'ESZ6-ESH7 + ESH7', side: 'BUY', price: p(mid), qty: 6 },
+            { path: 'MESZ6 x10 Synthetic', side: 'BUY', price: p(mid + 0.10), qty: 4 }
+          ],
+          implied_note: `Deeper Implied BUY @ ${p(mid)} (1 tick inside displayed ask ${p(mid + 0.25)}) — absent from standard implied book`
+        });
+
+        const algo = step % 2 === 0 ? 'Static VWAP' : 'TWAP';
+        const prog = Math.min(100, step * 8);
+        ingestEvent('execution_choice', {
+          strategy: algo,
+          progress: prog,
+          selected_mix: '1x ES + 5x MES',
+          edge: '+$18.75 / slice',
+          candidates: [
+            { combo: '2x ES (Large)', exec_price: p(mid + 0.25), fees: '$5.16', liquidity: '14 lots', risk: '$26,400', selected: false },
+            { combo: '1x ES + 5x MES (Hybrid)', exec_price: p(mid + 0.05), fees: '$6.42', liquidity: '28 eq', risk: '$19,800', selected: true },
+            { combo: '15x MES (Micro)', exec_price: p(mid + 0.15), fees: '$9.30', liquidity: '62 lots', risk: '$19,800', selected: false }
+          ]
+        });
+
+        const isMsgw1 = step % 2 === 1;
+        const inst = isMsgw1 ? 'ESZ6' : 'MESZ6';
+        const qty = isMsgw1 ? 1 : 5;
+        if (isMsgw1) esPos += qty; else mesPos += qty;
+        fees += isMsgw1 ? 2.58 : 3.10;
+
+        ingestEvent('fill', {
+          order_id: `C-${1000 + step}`,
+          msgw: isMsgw1 ? 'MSGW-1' : 'MSGW-2',
+          instrument: inst,
+          slice: `${algo} #${step}`,
+          side: 'BUY',
+          qty,
+          price: p(mid + (isMsgw1 ? 0.0 : 0.10)),
+          status: step % 3 === 0 ? 'ACK' : 'FILLED'
+        });
+
+        ingestEvent('finance_snapshot', {
+          recorded_cash: 250000 - fees,
+          held_margin: esPos * 13200 + mesPos * 1320,
+          charged_fees: fees,
+          available_capacity: Math.max(0, 250000 - (esPos * 13200 + mesPos * 1320) - fees),
+          frozen: false,
+          positions: [
+            { instrument: 'ESZ6', net: esPos, avg_px: p(mid), wallet: 'FUTURES_USD', pnl: esPos * 12.5 },
+            { instrument: 'MESZ6', net: mesPos, avg_px: p(mid + 0.1), wallet: 'FUTURES_USD', pnl: mesPos * 1.25 }
+          ]
+        });
+
+        const lat = 38 + Math.random() * 28 + (step % 7 === 0 ? 45 : 0);
+        pushLatency(lat);
+        state.events++;
+        $('eventCount').textContent = state.events;
+      }, 1100);
+    }
+  </script>
+</body>
+</html>

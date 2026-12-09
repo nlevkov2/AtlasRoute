@@ -401,6 +401,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     }
 
     void send_response(http::response<http::string_body> res) {
+      res.set(http::field::access_control_allow_origin, "*");
       auto sp = std::make_shared<http::response<http::string_body>>(std::move(res));
       sp->prepare_payload();
       const bool close = sp->need_eof();
@@ -554,6 +555,15 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     const std::string_view path = strip_query(target);
     const unsigned ver = req.version();
     const bool keep_alive = req.keep_alive();
+    if (req.method() == http::verb::options) {
+      http::response<http::string_body> res{http::status::no_content, ver};
+      res.set(http::field::access_control_allow_methods, "GET, POST, PATCH, DELETE, OPTIONS");
+      res.set(http::field::access_control_allow_headers,
+              "Authorization, Content-Type, Idempotency-Key, If-Match, Last-Event-ID");
+      res.keep_alive(keep_alive);
+      session->send_response(std::move(res));
+      return;
+    }
 
     // Unauthenticated health probes.
     if (req.method() == http::verb::get && path == "/health/live") {
@@ -790,7 +800,8 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: text/event-stream\r\n"
         "Cache-Control: no-cache\r\n"
-        "Connection: keep-alive\r\n\r\n";
+        "Connection: keep-alive\r\n"
+        "Access-Control-Allow-Origin: *\r\n\r\n";
     sub->enqueue_raw(std::move(headers));
 
     // Replay retained events strictly after resume_after_seq.
