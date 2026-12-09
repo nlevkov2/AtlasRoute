@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin) | `28851d7` (receiver baseline only) |
-| Local composed tip | `bf2f9ac` + lead commit (specs, format gate, this file) — not pushed until validated |
+| Local composed tip | `679253b` (merges + specs/format gate/status). Pushed for preservation/CI as `origin/engine/demo-baseline`; `engine/integration` on origin unchanged until validated + reviewed |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
 ## Preflight (2026-12-08, lead)
@@ -63,14 +63,14 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | ID | Task | Owner | Base | Status |
 |---|---|---|---|---|
 | T0 | Preflight, adopt/commit worker output, compose baseline | lead | — | done (local) |
-| T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker, worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | running |
-| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | local tip | running (Debug build) |
-| T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, evidence | TBD (engine-runtime) | validated T2 tip | pending |
-| T4 | Second segment direct coverage + one deeper implied construction | TBD (engine-implied) | validated T2 tip | pending |
-| T5 | Denomination alternatives + planner/TWAP/static-VWAP child flow | TBD (engine-planning) | validated T2 tip | pending |
-| T6 | Real-component acceptance smoke + scenarios + evidence | TBD (engine-verification) | after T3 | pending |
+| T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker; worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | running |
+| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` | running (Debug build) |
+| T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, two segments, export/projections | engine-runtime worker; branch `engine/runtime-host`; owns `engine/`, `tests/engine/`, `scenarios/engine-demo/`, narrow `execution/` edits | `679253b` | running |
+| T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
+| T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo`; owns `planner/`, `tests/planner/` | `679253b` | running |
+| T6 | Real-component acceptance smoke + scenarios + evidence | engine-verification (not started) | after T3 phase A | pending |
 | T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | pending |
-| T8 | Ledger correction lifetime-debit edge (100→200→110→180 must count 270) | lead or planning worker | — | pending |
+| T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) | ledger-fix worker; branch `engine/ledger-lifetime-debit`; owns ledger.hpp/.cpp + ledger tests/oracle | `679253b` | running |
 
 ## Build environment
 
@@ -87,6 +87,9 @@ _(pending T2)_
 
 ## Decisions
 
+- Demo second segment = equity (segment 2, endpoint 2: ES/MES/NES); denomination demo uses catalog basis 201 `LAB:SP500:NANO` (factor 201, NANO_EXPOSURE), present in the V2 catalog.
+- Component branches pushed (normal pushes): engine/ticker, engine/gateway, integration/receiver-simulator (new); engine/core-oms updated.
+
 - GBI depth follows the publisher's unclamped profile implied levels (user decision 2026-12-08).
 - Root CMake order: execution → implied → engine_io → execution/order_gateway (gateway's
   real-core boundary suite requires `atlas::core_runtime` to exist first).
@@ -100,7 +103,7 @@ _(pending T2)_
 | #2 | marketlab/review-fixes → catalog-simulator-integration | draft |
 | #3 | marketlab/options-fx → marketlab/review-fixes | draft (7f624aa) |
 | #4 | integration/catalog-ci → marketlab/review-fixes | collector ownership failure; T1 |
-| #5 | engine/core-oms → engine/integration | head now `1ca0f58` locally (not pushed yet) |
+| #5 | engine/core-oms → engine/integration | head `1ca0f58` (pushed) |
 | #6 | engine/ledger-risk → engine/integration | `0086224` |
 
 ## External handoffs
