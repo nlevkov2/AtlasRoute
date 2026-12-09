@@ -1496,3 +1496,150 @@ BOOST_AUTO_TEST_CASE(discarded_material_rows_and_statuses_request_recovery) {
     BOOST_CHECK_EQUAL(core.side(kM01, c::BookDomain::explicit_book, Side::buy).levels.size(), 0u);
   }
 }
+
+// --- Trade rows share the per-instrument report sequence (receiver blocker B1) ---
+//
+// §6.4: `RptSeq` is one per-instrument revision for trade and book rows; an event's report
+// set for prior baseline r must be exactly r+1..r+n. The publisher numbers a fill's trade
+// before the book rows it causes. The decoded first-trade packet 4 is TradeSummary RptSeq 2
+// (indicator 0x01) then a book change RptSeq 3 (0x84) after baseline 1. Checking book rows
+// alone refused that event as a gap. Expected books and baselines are written by hand.
+
+// The field shape: trade r+1 then book r+2 in one event commits once, emits the trade and
+// advances the baseline to r+2; a trade-only event then advances it by one with no depth
+// change.
+BOOST_AUTO_TEST_CASE(trade_then_book_reports_share_one_sequence) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  // Baseline 1: the resting bid 4 @ 69.99.
+  BOOST_REQUIRE_EQUAL(
+      core.deliver(
+              datagram(11, 50,
+                       {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+              kIncremental)
+          .commits.size(),
+      1u);
+  // Packet 12: a trade of 1 (RptSeq 2), then the bid changes to 3 (RptSeq 3).
+  const auto fill = core.deliver(
+      datagram(12, 60,
+               {trade_message(0x01, {{mantissa(6999), 1, kWireM01, 2}}),
+                book_message(0x84, {{mantissa(6999), 3, kWireM01, 3, {}, 1, 1, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(fill.commits.size(), 1u);
+  BOOST_CHECK(fill.invalidations.empty());
+  BOOST_CHECK(fill.requests.empty());
+  BOOST_REQUIRE_EQUAL(fill.trades.size(), 1u);
+  BOOST_CHECK_EQUAL(fill.trades.front().native_quantity, 1);
+  BOOST_CHECK_EQUAL(fill.trades.front().key.sequence.value(), 2u);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 3u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 3}}, true);
+  BOOST_CHECK(core.store->available());
+
+  // A trade-only event (RptSeq 4) advances the baseline and leaves depth alone.
+  const auto print = core.deliver(
+      datagram(13, 70, {trade_message(0x81, {{mantissa(6999), 2, kWireM01, 4}})}), kIncremental);
+  BOOST_REQUIRE_EQUAL(print.commits.size(), 1u);
+  BOOST_CHECK_EQUAL(print.trades.size(), 1u);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 4u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 3}}, true);
+
+  // Two trades then a book row in one event: r+1, r+2, r+3 across categories.
+  const auto sweep = core.deliver(
+      datagram(14, 80,
+               {trade_message(0x01,
+                              {{mantissa(6999), 1, kWireM01, 5}, {mantissa(6999), 1, kWireM01, 6}}),
+                book_message(0x84, {{mantissa(6999), 1, kWireM01, 7, {}, 1, 1, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(sweep.commits.size(), 1u);
+  BOOST_CHECK_EQUAL(sweep.trades.size(), 2u);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 7u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 1}}, true);
+}
+
+// Fail-closed: a hole in the combined sequence is still a gap. Trade r+1 then book r+3,
+// a trade-only jump to r+2, and a repeated trade number each refuse the event with
+// REPORT_CONTINUITY, publish no trade or depth, leave the baseline and request recovery.
+BOOST_AUTO_TEST_CASE(combined_report_sequence_gaps_are_refused) {
+  struct Case {
+    const char *name;
+    std::vector<std::vector<std::uint8_t>> messages;
+  };
+  const std::vector<Case> cases{
+      {"trade r+1, book r+3",
+       {trade_message(0x01, {{mantissa(6999), 1, kWireM01, 2}}),
+        book_message(0x84, {{mantissa(6999), 3, kWireM01, 4, {}, 1, 1, '0'}})}},
+      {"trade-only r+2", {trade_message(0x81, {{mantissa(6999), 1, kWireM01, 3}})}},
+      {"repeated trade r+1",
+       {trade_message(0x01, {{mantissa(6999), 1, kWireM01, 2}, {mantissa(6999), 1, kWireM01, 2}}),
+        book_message(0x84, {{mantissa(6999), 2, kWireM01, 3, {}, 1, 1, '0'}})}},
+  };
+  for (const auto &row : cases) {
+    FakeCore core;
+    core.anchor(10, 0, 7, 1, core.zero_baselines());
+    BOOST_REQUIRE_EQUAL(
+        core.deliver(
+                datagram(11, 50,
+                         {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+                kIncremental)
+            .commits.size(),
+        1u);
+    const auto refused = core.deliver(datagram(12, 60, row.messages), kIncremental);
+    BOOST_CHECK_MESSAGE(refused.commits.empty(), row.name);
+    BOOST_CHECK_MESSAGE(refused.trades.empty(), row.name);
+    BOOST_CHECK_MESSAGE(invalidated(refused, {id(kM01)}, "REPORT_CONTINUITY"), row.name);
+    BOOST_CHECK_MESSAGE(refused.requests.size() == 1u, row.name);
+    BOOST_CHECK_MESSAGE(!core.reducer->unrecovered_gaps().empty(), row.name);
+    BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 1u);
+    expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 4}}, true);
+    BOOST_CHECK(!core.store->available());
+  }
+}
+
+// Recovery across trade rows: a midstream receiver retains the fill packet as a successor;
+// a snapshot cut before it installs baseline 1 and the replay applies trade 2 and book 3
+// (the trade is marked recovered); a later live trade-and-book event continues from 3.
+BOOST_AUTO_TEST_CASE(recovery_replays_trade_rows_in_the_combined_sequence) {
+  FakeCore core;
+  // Packet 12 is the first observation: trade RptSeq 2 then book change RptSeq 3.
+  const auto retained = core.deliver(
+      datagram(12, 60,
+               {trade_message(0x01, {{mantissa(6999), 1, kWireM01, 2}}),
+                book_message(0x84, {{mantissa(6999), 3, kWireM01, 3, {}, 1, 1, '0'}})}),
+      kIncremental);
+  BOOST_CHECK(retained.commits.empty());
+  BOOST_CHECK(core.reducer->needs_recovery());
+
+  // Snapshot at the end of packet 11: bid 4 @ 69.99 at baseline 1.
+  auto installed = core.try_anchor(11, 0, 7, 1, {{id(kM01), 1}, {id(kM02), 0}, {id(kM03), 0}},
+                                   core.reducer->loss_generation(),
+                                   {snapshot_level(core, kM01, Side::buy, 6999, 4, 1)});
+  if (!installed)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(installed.error().error) +
+               " " + installed.error().field);
+  BOOST_CHECK_EQUAL(installed.value().replayed_events, 1u);
+  BOOST_REQUIRE_EQUAL(core.installed.trades.size(), 1u);
+  BOOST_CHECK(core.installed.trades.front().recovered);
+  BOOST_CHECK_EQUAL(core.installed.trades.front().key.sequence.value(), 2u);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 3u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 3}}, true);
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK_EQUAL(core.store->current()->cut.packet.value(), 12u);
+
+  // Live processing continues in the same combined sequence.
+  const auto next =
+      core.deliver(datagram(13, 70,
+                            {trade_message(0x01, {{mantissa(6999), 3, kWireM01, 4}}),
+                             book_message(0x84, {{{}, {}, kWireM01, 5, {}, 1, 2, '0'}})}),
+                   kIncremental);
+  BOOST_REQUIRE_EQUAL(next.commits.size(), 1u);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM01))->report_baseline->value(), 5u);
+  BOOST_CHECK_EQUAL(core.side(kM01, c::BookDomain::explicit_book, Side::buy).levels.size(), 0u);
+
+  // A snapshot whose installed rows carried a trade would be history posing as state:
+  // the store refuses such an installation outright.
+  StagedEvent snapshot;
+  snapshot.cut = core.store->current()->cut;
+  snapshot.recovery_installation = true;
+  snapshot.trade_reports.push_back({id(kM01), InstrumentSeq::make(5).value()});
+  BOOST_CHECK(!core.store->stage(snapshot));
+}
