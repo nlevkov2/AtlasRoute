@@ -171,7 +171,17 @@ the parent).
 Promotion plan: push to origin engine/demo-baseline (no push trigger) + ONE workflow_dispatch
 run; independent review T7e of cac9fa9/752b516/e60307c in parallel; on both green, push
 origin engine/integration and cancel the duplicate push run of the identical SHA.
-Hosted: run 48285054155 (workflow_dispatch, engine/demo-baseline @ 9c6e611) in progress.
+Hosted: run 48285054155 (workflow_dispatch, engine/demo-baseline @ 9c6e611) SUCCESS, all 5
+parallel jobs on native x86-64: linux-debug 76/76 + format-check + check_contracts PASS;
+linux-release 76/76; linux-asan-ubsan 76/76; linux-tsan 76/76 (first native TSan pass of the
+full engine tree); linux-fuzz smoke PASS. Wall time 10:49→11:32 UTC (~43 min).
+PROMOTED 2026-12-09: origin engine/integration 28851d7 → 9c6e611 (fast-forward; CI on this
+exact SHA + 12/12 acceptance at identical source e60307c + reviews T7b/T7c/T7d/T7e with no
+unresolved demo-path blocker). PRs #5 (core-oms) and #6 (ledger-risk) now MERGED.
+The push-triggered duplicate run 48292463389 on 9c6e611 was NOT started by GitHub: "recent
+account payments have failed or your spending limit needs to be increased" — Actions
+allowance exhausted; no minutes consumed. From here hosted validation is BLOCKED/PENDING
+for every new revision (never reported as passed); billing is not to be changed.
 T7e final review (cac9fa9, 752b516, 85fc1ad, e60307c; 9c6e611 source == e60307c): NO
 unresolved demo-path blockers. W1 closed (gate oms.cpp:1564-1575; units match; marketlab
 sends one type-14 per traded order after its terminal report; scripted check over all 12
