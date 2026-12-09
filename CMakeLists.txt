@@ -271,3 +271,9 @@ endif()
 # and strictly independent of marketlab: tests may launch that simulator as a separate
 # process, but no receiver library includes its headers or links its targets.
 add_subdirectory(market_data)
+
+# Shared engine reactor host (one io_context thread for engine transport services) and
+# the engine-side order gateway client. Both are independent of marketlab: tests drive
+# an in-process scripted LAB peer, never the simulator's libraries.
+add_subdirectory(engine_io)
+add_subdirectory(execution/order_gateway)
