@@ -68,8 +68,8 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | T3 | Engine host | engine-runtime worker; branch `engine/runtime-host` (pushed) | `679253b` | phase A/C done `dc841b4`: atlas-engine host + core fixes F1/F2(min)/F3/F6/F7/P1–P3 (`ae2b3bd`,`b4edd55`). Live: refusal 9/9, equity-route (2 sessions READY_NEW) 10/10, first-trade 6/10 — no liquidity (t=0 PLACE precedes definition loop). T3b (equity+depth-2 wiring, core rekey, alternatives export, TWAP/VWAP CLI) on `engine/runtime-demo` from `32078de`: running |
 | T4 | ES/MES/NES direct + one depth-2 construction | engine-implied worker; branch `engine/ticker-demo` (pushed) | `679253b` | done `01c8d37`,`44f969c`: DEEP_CL_DEPTH2_V1 (recipe 7∘47, 70.00×3 hand-checked) + LAB_EQUITY_DIRECT_V1 (nano 100/10/1 from catalog profile); 9/9 Debug/Release/ASan. T4b OwnerBinding mapping on `engine/ticker-owner` from `32078de`: running |
 | T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo` | `679253b` | done: `610e7ee` (pushed). planner-denomination 25 cases + schedule-chain 4 cases pass Debug/Release/ASan; E=27 → 2 MES+7 NES $0.95 vs $1.35; E=127 → 1 ES+2 MES+7 NES $3.55 vs $3.95; TWAP [6,7,7,7], VWAP [2,6,10,9]. Core findings P1–P4 routed to runtime. Merge pending (after Release/ASan) |
-| T6 | Demo fixture bundles (liquidity after definitions, equity depth, depth-2 native_depth 2, TWAP/VWAP) + acceptance + RUNBOOK | engine-verification worker; branch `engine/demo-acceptance`; owns `scenarios/engine-demo/` (bundles, run_demo.py), `tests/acceptance/`, `evidence/engine-demo/` | `32078de` | running (told to merge receiver 311ac10 and rerun original first-trade) |
-| T9 | Receiver fail-open: material data dropped for DEFINITION_MISSING then instrument republished VALID/LIVE with empty book → must stay INVALID/GAP until recovery | receiver-fix worker; branch `engine/receiver-definition-gap` | `32078de` | `9009290` (all discarded material events hold an unrecovered gap; INVALID/GAP until covering recovery) + `311ac10` (spec §5 startup buffering → FROM_PACKET_ONE builds t=0 book). Debug md-* 31/31 @9009290; md-native-state 22/22 @311ac10; full matrix finishing |
+| T6 | Demo fixture bundles (liquidity after definitions, equity depth, depth-2 native_depth 2, TWAP/VWAP) + acceptance + RUNBOOK | engine-verification worker; branch `engine/demo-acceptance`; owns `scenarios/engine-demo/` (bundles, run_demo.py), `tests/acceptance/`, `evidence/engine-demo/` | `32078de` | `dcdf413`,`d185ee1`,`22e1f0c` (merge 311ac10),`d43774d`,`55beecd`: 8 bundles (events ≥1.5 s; reproducible), hand expectations, run_acceptance.py, RUNBOOK, evidence/engine-demo/release-d43774d. Release: refusal 30/30, equity-route 11/11 PASS; first-trade & first-trade-t0 25/27 — real ack+fill, ledger exact (pos +1 M03, fee 1.00, margin 5,000, gross 70,000) but parent never FILLED / stop SHUTDOWN_DRAIN_TIMEOUT (B1). Others blocked on P1–P4. Uncommitted receiver diagnostic (B1 patch) → first-trade 27/27, twap-cl 45/46. |
+| T9 | Receiver fail-open: material data dropped for DEFINITION_MISSING then instrument republished VALID/LIVE with empty book → must stay INVALID/GAP until recovery | receiver-fix worker; branch `engine/receiver-definition-gap` | `32078de` | `9009290` (all discarded material events hold an unrecovered gap; INVALID/GAP until covering recovery) + `311ac10` (spec §5 startup buffering → FROM_PACKET_ONE builds t=0 book). Debug md-* 31/31 @9009290; md-native-state 22/22 @311ac10; full matrix finishing; NEW B1: trade-summary rows consume report numbers but BookStore continuity counts only book ops → every trade event refused REPORT_CONTINUITY. Assigned to receiver worker (same branch). |
 | T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | T7a (d61d8f2) done — findings below; routed |
 | T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) + review F3/F4 adapter | ledger-fix worker; branch `engine/ledger-lifetime-debit` | `679253b` | done: `979ac5d` (T8), `7f9f26c` (F3 pending-replacement no longer account-fences; integrity quarantine does; F4 fenced_parents mapped). ledger/correction/adapter 4/4 Debug/Release/ASan. State digest tag → atlas-ledger-state/2 (in-process only). Pushed; merge pending |
 
@@ -87,6 +87,17 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 | F7 | Zero-fill IOC wave re-releases full authority without backoff. | runtime |
 | Host | ack_applied after every commit; adapter clock == core txn clock domain. | runtime |
 | Docs | Stale claims in execution/INTEGRATION.md and execution/README.md after merge. | runtime |
+
+## Acceptance blockers (from T6, 2026-12-09)
+
+| Id | Owner | Item |
+|---|---|---|
+| B1 | receiver worker | trade report-number continuity (blocks every fill → FILLED and clean stop) |
+| P1 | runtime worker | equity ticker/candidates (owner 102, LAB_EQUITY_DIRECT_V1) |
+| P2 | runtime worker | CLI basis-target submit LAB:SP500:NANO → denomination planner (127 → 1 ES+2 MES+7 NES, 26.75 USD) |
+| P3 | runtime worker | load LAB:STATIC_VWAP (1:2:4:3); configurable TWAP bins (4) |
+| P4 | runtime worker | depth-2 selection from matcher depth (BUY 2 M01 @ 70.00) |
+| X1 | runtime worker | export resolved child id in gateway.event report frames (Miguel) |
 
 ## Hosted CI budget policy (user, 2026-12-09)
 
