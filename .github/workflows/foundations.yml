@@ -1,5 +1,15 @@
 # Native Linux x86-64 is the authoritative foundation CI environment. Provisioning
 # is explicit; every subsequent configure/build/test/fuzz command is network disabled.
+#
+# Storage and time budget (measured on ubuntu-24.04 hosted runners, December 2026):
+# the runner starts with ~13 GB free and ~7.9 GB remains after the image build. Build
+# trees peak at 1.6 GB (debug), 1.3 GB (release), 3.1 GB (ASan/UBSan), 1.9 GB (TSan) and
+# 3.7 GB (fuzz), so keeping finished trees exhausts the disk in the fuzz step. Each tree
+# is therefore deleted at the end of the step that built it, but only after every check
+# that reads it has passed; a failing step leaves its tree for log collection. The one
+# complete run took 54.5 minutes, another was cancelled at the old 60-minute limit while
+# building fuzz, and image provisioning alone has varied from 7 to 21 minutes.
+# Run records and evidence: docs/contracts/catalog-ci-baseline.md.
 name: Task 1A foundations
 on:
   push:
@@ -8,7 +18,9 @@ on:
 jobs:
   foundations:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # 60 minutes cancelled a run during the fuzz build after all earlier suites passed;
+    # keep headroom for provisioning variance instead of shortening any suite.
+    timeout-minutes: 120
     env:
       # The Dockerfile uses read-only RUN bind mounts, not archive COPY layers.
       DOCKER_BUILDKIT: '1'
@@ -28,37 +40,70 @@ jobs:
           sh tools/ci-disk-usage.sh after-image-build
       - name: Offline debug, release and sanitizer suites
         run: |
+          # `sh -e` stops at the first failing command, so a tree is only removed once its
+          # own tests (and, for linux-debug, format-check and the contract checks) passed.
           docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
             for preset in linux-debug linux-release linux-asan-ubsan; do
               cmake --preset "$preset"
               cmake --build --preset "$preset"
               ctest --preset "$preset" --timeout 900
+              if [ "$preset" = linux-debug ]; then
+                cmake --build build/linux-debug --target format-check
+                python3.12 tools/check_contracts --build build/linux-debug
+              fi
               sh tools/ci-disk-usage.sh "after-$preset"
+              sh tools/ci-retain-logs.sh "$preset"
+              rm -rf "build/$preset"
             done
-            cmake --build build/linux-debug --target format-check
-            python3.12 tools/check_contracts --build build/linux-debug
           '
       - name: Separate offline TSan suite
         # Clang's TSan must be able to disable ASLR for its shadow-memory reservation.
         run: |
-          # The runner ends with well under 1 GiB free. Finished build trees are removed before
-          # the next one is built, so a larger tree does not fail on a full disk.
           docker run --rm --platform linux/amd64 --network=none --security-opt seccomp=unconfined -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
-            rm -rf build/linux-debug build/linux-release build/linux-asan-ubsan
             cmake --preset linux-tsan
             cmake --build --preset linux-tsan
             ctest --preset linux-tsan --timeout 900
             sh tools/ci-disk-usage.sh after-linux-tsan
+            sh tools/ci-retain-logs.sh linux-tsan
+            rm -rf build/linux-tsan
           '
       - name: Offline fixed-seed parser fuzz smoke
+        # The last tree is kept; the always-run collection steps below retain its logs.
         run: |
           docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
-            rm -rf build/linux-tsan
             cmake --preset linux-fuzz
             cmake --build --preset linux-fuzz
             python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
             sh tools/ci-disk-usage.sh after-linux-fuzz
           '
+      - name: Return container outputs to the runner user (including failures)
+        # The suite containers run as root, so ci-logs/, build/ and rewritten evidence/
+        # files are root-owned and the host collector could not create ci-logs/linux-fuzz
+        # (run 48219176717). Only ownership changes, never contents or earlier step results,
+        # so a failed suite still fails the job. The image is the only container source;
+        # if it is unavailable no suite container ran and there is nothing to return.
+        if: always()
+        run: |
+          if docker image inspect atlasroute-task1a:ci >/dev/null 2>&1; then
+            docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci \
+              chown -R "$(id -u):$(id -g)" /workspace
+          else
+            echo 'atlasroute-task1a:ci is unavailable, so no suite container ran.'
+          fi
+      - name: Collect remaining validation logs (including failures)
+        # Retains any tree still present (the failing/cancelled step's tree or the final
+        # fuzz tree) and every evidence/ file the run rewrote; fails only if ci-logs/ is
+        # unwritable, after collecting what it can.
+        if: always()
+        run: sh tools/ci-collect-logs.sh
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: foundations-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Final disk diagnostics (including failures)
         if: always()
         run: sh tools/ci-disk-usage.sh final

@@ -1,0 +1,342 @@
+{
+  "purpose": "Integration record for the catalog/review-fix baseline and its CI log-retention change. Records identities and observed results only; it is not native GitHub Actions or release qualification of this tree.",
+  "revisions": {
+    "pr1_catalog_simulator_integration": "21981428f3cb2d69f7118cd5a39f5d35c3af1aea",
+    "pr2_review_fixes": "37486284892ac3e81af0b4eb6e64265554546c73",
+    "review_fix_source_commit": "e7564b2",
+    "build_tree_cleanup_commit": "3748628",
+    "this_change_base": "37486284892ac3e81af0b4eb6e64265554546c73",
+    "collector_ownership_base": "4deb60ca1d0ce37f7f3c721743d640340f067725"
+  },
+  "catalog_source_index": {
+    "recorded_in": "evidence/catalog-contract-v2-identities.json",
+    "recorded": "eb549235b0f25f9b1c6530c4bcb41f1ff55ed203a59451d7f3aecc1795326956",
+    "recomputed_at_pr1": "eb549235b0f25f9b1c6530c4bcb41f1ff55ed203a59451d7f3aecc1795326956",
+    "recomputed_at_review_fixes": "2554a1dcff06d3c3aa5058588201593a55b255018fc3779d448eaa8e694e9e75",
+    "method": "tools/shared/catalog_v2_inventory.py source_identity() rules applied to committed tree objects",
+    "inventory_regenerated": false,
+    "review_fix_changed_files": [
+      {
+        "path": "marketlab/include/marketlab/cme_publisher.hpp",
+        "inventory": {
+          "length": "4773",
+          "sha256": "9af29e23562c38601888d83d5166a34a57f68dd0833c8f4f70c995e3b1442dbd"
+        },
+        "review_fixes": {
+          "length": "4859",
+          "sha256": "07b272353a4856151270d88767abb268469005bc7e399d502e54c3c16aa418dd"
+        }
+      },
+      {
+        "path": "marketlab/include/marketlab/segment_engine.hpp",
+        "inventory": {
+          "length": "14138",
+          "sha256": "d692f8d821d465ae12d885ade12654705ca0815de47fc6ee51354883f5964ab3"
+        },
+        "review_fixes": {
+          "length": "14266",
+          "sha256": "7b163f60d747901047d222fd97bc7230e257e141b64f295833b12ff774139d74"
+        }
+      },
+      {
+        "path": "marketlab/src/cme_publisher.cpp",
+        "inventory": {
+          "length": "26615",
+          "sha256": "c1a11faf76391f925cc9ed4c88f6f62fe9306d681c091b77dd24494eda8e260f"
+        },
+        "review_fixes": {
+          "length": "27140",
+          "sha256": "2561abf8b5c95a47e40fea23b7517f887ab5337d5d40c056d7757f13330bd245"
+        }
+      },
+      {
+        "path": "marketlab/src/exchange.cpp",
+        "inventory": {
+          "length": "23927",
+          "sha256": "547d6624dd0ad1404f38262cdc56370be32c4782441f94526324279faa36744b"
+        },
+        "review_fixes": {
+          "length": "24931",
+          "sha256": "65090972d4a17f2c31502f62d4845aa60f2560cd76d897e9babdae14e4327205"
+        }
+      },
+      {
+        "path": "marketlab/src/gateway.cpp",
+        "inventory": {
+          "length": "53270",
+          "sha256": "0154e7b4534cdaa30b94a0765d00199e21f535c491e628301367473309fc3d89"
+        },
+        "review_fixes": {
+          "length": "53447",
+          "sha256": "9d2cd4a805b569d7240956ce29f8829e74d55c5c66fcb146649eb1ce578b0621"
+        }
+      },
+      {
+        "path": "marketlab/src/live_exchange.cpp",
+        "inventory": {
+          "length": "22138",
+          "sha256": "57528c687d3acb29b6ddc3d3706c55e5bbb3973a6c61bc4d3d7a749b7d20fd6e"
+        },
+        "review_fixes": {
+          "length": "22433",
+          "sha256": "099e2275f65bb6d985382c8cd7d0cb6dd5fb515df33e87951f210948a4ca96c2"
+        }
+      },
+      {
+        "path": "marketlab/src/segment_engine.cpp",
+        "inventory": {
+          "length": "34824",
+          "sha256": "22fbf41d460b58e723dabe04029a3dc3d69e086a67f5a0ffd49d75b6b373ef26"
+        },
+        "review_fixes": {
+          "length": "35503",
+          "sha256": "7fe32be714d7706f75a43ce0f11c660fafa5889e0213cad5e8bc444b91168430"
+        }
+      },
+      {
+        "path": "marketlab/tests/catalog_v2_test.cpp",
+        "inventory": {
+          "length": "38541",
+          "sha256": "b3c06c9ae243ce05f4bddfaf78fafa67c8e2949e7cc01ec7e9f1dd2234d2cc3f"
+        },
+        "review_fixes": {
+          "length": "40637",
+          "sha256": "cdfe32dfdcd0c91baa5199d469cf5db7bdaf8afb19f382123c11dc9343b521e3"
+        }
+      },
+      {
+        "path": "marketlab/tests/native_live_test.cpp",
+        "inventory": {
+          "length": "13843",
+          "sha256": "a77d842c6bd86473f05544593c75f4ae939e6a8de548dd5f56402d93931e1866"
+        },
+        "review_fixes": {
+          "length": "13984",
+          "sha256": "1ebe67952584588242e6583bdb284a5431ad3a90ac175c085ab57ab467f5e093"
+        }
+      },
+      {
+        "path": "marketlab/tests/native_v2_test.cpp",
+        "inventory": {
+          "length": "17997",
+          "sha256": "042c9d13bb2d18fcc5f3c0e27201ea3b76f445218191d5901522bbaa25a89c72"
+        },
+        "review_fixes": {
+          "length": "19123",
+          "sha256": "f3b92fb770e953d86aa4ff1ad449a2cefb50edadd5cce0db53a12927fd3640dd"
+        }
+      }
+    ],
+    "unchanged_by_review_fixes": "schemas, corpus, v2 run fixtures and frozen legacy artifacts"
+  },
+  "workflow_identity": [
+    {
+      "revision": "2198142",
+      "sha256": "9c9d6948d6846f748b343921e5c7645a53badbdceadf9c0ee3ade2e9893cc50c",
+      "note": "also recorded by evidence/task1b-release.json; no build-tree cleanup"
+    },
+    {
+      "revision": "3748628",
+      "sha256": "e8d50f2c6e55d2db236e433cf88d8b9295411f02a78d5fae56df9ab3eb03e244",
+      "note": "Richard: remove finished trees before the next build"
+    },
+    {
+      "revision": "4deb60c",
+      "length": "5637",
+      "sha256": "995bfbf13e596f6fe694d90fc368110ad4bd231e5983cf2ad9c72080b8042a28",
+      "note": "per-step cleanup after checks, retained logs, artifact upload, 120-minute limit"
+    },
+    {
+      "revision": "ci/collector-ownership (this change)",
+      "length": "6013",
+      "sha256": "44d39bf7e64da25fdda07f64842b8e7048d384ec57c18d0fb6d15e7fe53aaca0",
+      "note": "always-run chown of container outputs to the runner user before collection; collection moved to tools/ci-collect-logs.sh"
+    }
+  ],
+  "hosted_runs": [
+    {
+      "run": 48017967049,
+      "pr": 1,
+      "head": "2198142",
+      "workflow": "9c9d6948",
+      "passed": [
+        "debug/release/asan-ubsan",
+        "tsan"
+      ],
+      "failed_step": "fuzz smoke",
+      "cause": "disk exhausted: job annotation \"No space left on device\" from the runner diagnostic log; step log unavailable"
+    },
+    {
+      "run": 48040466252,
+      "branch": "market-data-receiver",
+      "head": "28851d7",
+      "workflow": "9c9d6948",
+      "passed": [
+        "debug/release/asan-ubsan",
+        "tsan"
+      ],
+      "failed_step": "fuzz smoke",
+      "cause": "disk exhausted: 72G/72G used, build/ 12G, clang crash at end of file"
+    },
+    {
+      "run": 48017967274,
+      "pr": 2,
+      "head": "3748628",
+      "workflow": "e8d50f2c",
+      "passed": [
+        "debug/release/asan-ubsan",
+        "tsan"
+      ],
+      "failed_step": "fuzz smoke (cancelled)",
+      "cause": "60-minute job limit while compiling fuzz; 4.5G free at final diagnostics"
+    },
+    {
+      "run": 48027959135,
+      "pr": 3,
+      "head": "b079bf3",
+      "workflow": "e8d50f2c",
+      "passed": [
+        "all steps"
+      ],
+      "duration_minutes": 54.5,
+      "min_free_gb": 2.0
+    },
+    {
+      "run": 48219176717,
+      "pr": 4,
+      "event": "pull_request",
+      "head": "4deb60c",
+      "workflow": "995bfbf1",
+      "passed": [
+        "provisioning",
+        "debug/release/asan-ubsan (31/31 each, format-check, check_contracts)",
+        "tsan (31/31)",
+        "fuzz smoke (decimal, config, wire)"
+      ],
+      "sanitizer_reports": 0,
+      "free_gb_after": {
+        "image": 7.9,
+        "linux-debug": 6.5,
+        "linux-release": 6.7,
+        "linux-asan-ubsan": 5.1,
+        "linux-tsan": 6.2,
+        "linux-fuzz": 4.5
+      },
+      "duration_minutes": 48,
+      "failed_step": "Collect remaining validation logs (including failures)",
+      "cause": "ownership: root-created ci-logs/ in the suite containers; host mkdir ci-logs/linux-fuzz and ci-logs/evidence-outputs: Permission denied",
+      "artifact": "foundations-logs-48219176717-1, 60562 bytes, without linux-fuzz logs or rewritten evidence outputs"
+    },
+    {
+      "run": 48219144641,
+      "event": "push",
+      "head": "4deb60c",
+      "workflow": "995bfbf1",
+      "failed_step": "Collect remaining validation logs (including failures)",
+      "cause": "same Permission denied on ci-logs/linux-fuzz and ci-logs/evidence-outputs; all earlier steps passed"
+    }
+  ],
+  "local_validation": {
+    "environment": "Docker Desktop on macOS ARM64; Linux amd64 through Rosetta; image sha256:4468db13009fbf069369f2c6edd1294aca492bcc3212b5b5f28031749e7f90c7; --network=none; fresh build trees; tools/ctest_emulated.py",
+    "tree": "37486284892ac3e81af0b4eb6e64265554546c73 plus the uncommitted CI log-retention change",
+    "linux-debug": {
+      "configure_build": "passed",
+      "ctest_full_run": {
+        "passed": 30,
+        "failed": 1,
+        "failed_tests": [
+          "marketlab-tcp_server: CTest TIMEOUT 120 s, no output"
+        ]
+      },
+      "tcp_server_isolated_reruns": {
+        "passed": 3,
+        "failed": 0,
+        "seconds": [
+          1.79,
+          3.0,
+          1.71
+        ]
+      },
+      "tcp_server_direct": "passed",
+      "clean_full_run": false
+    },
+    "format_check": "passed",
+    "check_contracts": "passed: Task 1A 48 negative checks; Task 1B focused checks",
+    "linux-release": {
+      "configure_build": "passed",
+      "ctest": {
+        "passed": 31,
+        "failed": 0
+      }
+    },
+    "linux-asan-ubsan": {
+      "configure_build": "passed",
+      "ctest": {
+        "passed": 31,
+        "failed": 0
+      },
+      "sanitizer_reports": 0
+    },
+    "linux-fuzz": {
+      "configure_build": "passed",
+      "seed": 173,
+      "seconds_each": 61,
+      "runs": {
+        "decimal": 1747515,
+        "config": 89544,
+        "wire": 4305
+      },
+      "findings": 0
+    },
+    "linux-tsan": {
+      "configure_build": "passed",
+      "runtime": "UNVERIFIED",
+      "startup_exit": 66,
+      "diagnosis": "ThreadSanitizer: memory layout is incompatible, even though ASLR is disabled"
+    },
+    "ci_retain_logs": "5 files retained from the real linux-debug tree; stubbed workflow loop removes passing trees and keeps a failing tree for collection",
+    "workflow_static_checks": "YAML parsed; run blocks bash -n; container scripts sh -n; git diff --check; actionlint unavailable"
+  },
+  "collector_ownership_validation": {
+    "environment": "Docker Desktop on macOS ARM64; image atlasroute-task1a:local; --network=none; named Docker volume as workspace (Linux ownership); simulated runner 1001:1001; no builds",
+    "macos_bind_mount": "container-root files appear owned by the host user, so the original failure cannot reproduce there",
+    "static_checks": "YAML parsed; every run block bash -n; tools/ci-*.sh sh -n; tools/ci-collect-logs.sh dash -n; git diff --check",
+    "cases": {
+      "4deb60c collector without ownership step": "exit 1, Permission denied on ci-logs/linux-fuzz and ci-logs/evidence-outputs",
+      "new collector without ownership step": "exit 1 with ::error:: per unwritable destination",
+      "ownership step then new collector": "exit 0; 6 files retained, all 1001-owned; 0 paths left with another owner",
+      "ownership step then 4deb60c collector": "exit 0",
+      "both steps repeated": "exit 0"
+    },
+    "git_listing": "stubbed: the image has no git; listing commands unchanged from 4deb60c",
+    "hosted": "pending"
+  },
+  "inputs": {
+    ".github/workflows/foundations.yml": {
+      "length": "6013",
+      "sha256": "44d39bf7e64da25fdda07f64842b8e7048d384ec57c18d0fb6d15e7fe53aaca0"
+    },
+    "tools/ci-retain-logs.sh": {
+      "length": "2037",
+      "sha256": "89aaa1c5b41a471628d2acaeb0a664d0a7934a83b992e7680f07dc34f29d58a1"
+    },
+    "tools/ci-collect-logs.sh": {
+      "length": "2621",
+      "sha256": "f879472121fdef40cd07f89f578d726624bce857049ab44845788271fda0fce8"
+    },
+    "tools/ci-disk-usage.sh": {
+      "length": "731",
+      "sha256": "dee775b8bdbd80a99a028d3982cc6c891a0966618a762a6119f6e3fafce6ccfd"
+    },
+    ".gitignore": {
+      "length": "287",
+      "sha256": "6df163435b3bd998ce3aef2695df750ca6142a5255c2c53b6d9719074b2114b1"
+    },
+    "docs/contracts/catalog-ci-baseline.md": {
+      "length": "10654",
+      "sha256": "345e564b2ca3405c3c30d6ac74f8fac465711d3e5e1b0242d71952a17ef10a7a"
+    }
+  },
+  "native_github_actions": "pending: this workflow revision has not run on a hosted runner",
+  "tsan_runtime_qualified": false
+}
