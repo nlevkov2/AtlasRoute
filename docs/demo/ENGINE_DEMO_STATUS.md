@@ -99,7 +99,15 @@ Known: denomination friction convention differs (planner 10.00 vs 19.00 fees-onl
 expectations 26.75 vs 37.00 vs 7000.00 reference) — choice identical; under review T7c.
 Two late gateway frames (types 9, 14) map to no child. Still one parent per (target, side).
 Pending before promotion: Debug full ctest+format+contracts on merged tree (running),
-reviews T7b (receiver) and T7c (runtime), then one hosted CI run on engine/integration.
+review T7c (runtime), then one hosted CI run on engine/integration.
+T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
+reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
+point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
+for drain-fails-midway, holes while held, consume-triggered drain, multi-instrument mixed
+trade/book event, baseline-0 trade-only, remaining discard reasons, unrecovered_gaps key;
+atlas-engine host exports only `available`, not the gap reason (host.cpp:681,706);
+redundant /install/discarded_material check; stale Limits::successor_packets comment;
+drained events stamped at drain time.
 
 ## Acceptance blockers (from T6, 2026-12-09) — all resolved at f85a6c6
 
