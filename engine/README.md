@@ -53,10 +53,10 @@ selection: `basic_cl` (default, BASIC_CL_DEPTH1_V1), `deep_cl` (+ DEEP_CL_DEPTH2
 The matcher depth passed to the selection is the bound scenario's `native_depth`, read
 through the same contracts loader the simulator uses; an explicit `matching_depth` must
 equal it or the engine refuses to start. Below depth two the composed rows stay
-ANALYTICAL_ONLY and are never published. The publisher takes the ticker's own best row per
-(target, side) (`best_per_target`), and every row the plant offered as executable in its
-previous publication but no longer does (`withdrawn_actions`) is withdrawn before any
-installation.
+ANALYTICAL_ONLY and are never published. The publisher takes the ticker's own best row of
+each construction (`best_per_construction`), and every construction the plant offered as
+executable in its previous publication but no longer does (`withdrawn_actions`) is
+withdrawn by key (`MarketUpdate.withdrawn`) before any installation.
 
 ## Readiness (fail closed)
 
@@ -103,7 +103,7 @@ are integer coefficients at the instrument's catalog scale; money is
 |---|---|
 | `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, public channels, sessions, tickers, lifecycle clock label |
 | `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
-| `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict) and invalidated targets |
+| `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth), invalidated targets and withdrawn construction keys |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
 | `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, actions, lease generation; result status, selected bundles |
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request and child ids, reason |
@@ -159,9 +159,10 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
   `owner_mapped_catalog` hands the plant a validated catalog copy with each owner's layout
   group relabelled to the owner (no economic field changes). It has exactly one call site,
   in `TickerService::create`. The core, ledger and receiver keep the original catalog.
-* **Candidates keyed by target.** The core keeps one candidate per target, so the host
-  projects at most one live parent per target (oldest first) and publishes exactly one
-  DIRECT row per target; withdrawals are separate inputs before installations.
+* **One parent per (target, side).** The core keys candidates by construction (target,
+  side, kind, recipe, composition depth), and the host publishes the ticker's best row of
+  each construction (`best_per_construction`) for the oldest live parent of each (target,
+  side); a younger parent on the same target and side plans over the same views.
 * **Second segment.** The host admits any configured endpoints in one Client (sessions
   are sequenced independently), but candidates exist only where the ticker compiles direct
   coverage; the basic selection covers CL only.

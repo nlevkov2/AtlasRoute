@@ -1297,11 +1297,16 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   // Withdrawals first: a combined update replaces stale views with the fresh candidates
   // it carries instead of deleting them.
   for (const auto &instrument : update.invalidated) {
-    state.candidates.erase(instrument);
+    erase_target_views(state, instrument);
     changed.insert(instrument);
   }
+  for (const auto &key : update.withdrawn) {
+    state.candidates.erase(key);
+    changed.insert(key.target);
+  }
   for (const auto &candidate : update.candidates) {
-    state.candidates[candidate.target] = std::make_shared<const c::CandidateView>(candidate);
+    state.candidates[candidate_key(candidate)] =
+        std::make_shared<const c::CandidateView>(candidate);
     changed.insert(candidate.target);
   }
   for (const auto &cut : update.committed_cuts) {
@@ -1316,8 +1321,12 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
     if ((job->state == c::JobState::queued || job->state == c::JobState::running) && job->actions)
       for (const auto &action : *job->actions)
         if (std::find(update.invalidated.begin(), update.invalidated.end(), action.target) !=
-            update.invalidated.end())
+                update.invalidated.end() ||
+            std::find(update.withdrawn.begin(), update.withdrawn.end(), candidate_key(action)) !=
+                update.withdrawn.end()) {
           stale.push_back(id);
+          break;
+        }
   for (const auto &id : stale)
     supersede_job(txn, id, "SOURCE_INVALIDATED");
   // A changed, present view of an allowed instrument releases a zero-fill hold.
@@ -1325,7 +1334,7 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   for (const auto &[id, parent] : state.parents)
     if (parent->awaiting_fresh_view)
       for (const auto &instrument : parent->spec.allowed_instruments)
-        if (changed.contains(instrument) && state.candidates.contains(instrument)) {
+        if (changed.contains(instrument) && has_target_view(state, instrument)) {
           refreshed.push_back(id);
           break;
         }
@@ -1336,7 +1345,7 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   for (const auto &[id, parent] : state.parents)
     if (parent->live_grant && parent->retry_attempts > 0)
       for (const auto &instrument : parent->spec.allowed_instruments)
-        if (changed.contains(instrument) && state.candidates.contains(instrument)) {
+        if (changed.contains(instrument) && has_target_view(state, instrument)) {
           wake.push_back(id);
           break;
         }

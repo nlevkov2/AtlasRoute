@@ -597,15 +597,27 @@ void EngineHost::after_commit(const ex::CoreInput &input, const ex::CoreDecision
                               {"progress", exact(view.delivered_progress.amount)},
                               {"friction", money(view.predicted_friction)},
                               {"conflict", view.conflict.hex()},
-                              {"kind", static_cast<int>(view.kind)}});
+                              {"kind", static_cast<int>(view.kind)},
+                              {"recipe", view.recipe ? view.recipe->value() : 0u},
+                              {"composition_depth", view.composition_depth}});
       for (const auto &target : update->invalidated)
         invalidated.push_back(target.hex());
-      body["market"] = {{"cuts", cuts}, {"candidates", candidates}, {"invalidated", invalidated}};
-      if (cuts.empty() && candidates.empty() && invalidated.empty())
+      json withdrawn = json::array();
+      for (const auto &key : update->withdrawn)
+        withdrawn.push_back({{"target", key.target.hex()},
+                             {"side", side_name(key.side)},
+                             {"kind", static_cast<int>(key.kind)},
+                             {"recipe", key.recipe},
+                             {"composition_depth", key.composition_depth}});
+      body["market"] = {{"cuts", cuts},
+                        {"candidates", candidates},
+                        {"invalidated", invalidated},
+                        {"withdrawn", withdrawn}};
+      if (cuts.empty() && candidates.empty() && invalidated.empty() && withdrawn.empty())
         body.erase("market");
       // Pure cut updates are exported as part of the market event; skip the decision line.
-      if (candidates.empty() && invalidated.empty() && decision.effects.empty() &&
-          decision.kind == ex::DecisionKind::committed)
+      if (candidates.empty() && invalidated.empty() && withdrawn.empty() &&
+          decision.effects.empty() && decision.kind == ex::DecisionKind::committed)
         goto events;
     }
     export_->emit("core.decision", input.admitted_ns, std::move(body));
@@ -1170,10 +1182,13 @@ json EngineHost::projection() const {
                               {"children", reservation.children.size()},
                               {"status", static_cast<int>(reservation.status)}});
   }
-  for (const auto &[target, candidate] : publisher_->published())
-    candidates.push_back({{"target", target.hex()},
+  for (const auto &[key, candidate] : publisher_->published())
+    candidates.push_back({{"target", key.target.hex()},
                           {"parent", candidate.parent.hex()},
                           {"side", side_name(candidate.view.side)},
+                          {"kind", static_cast<int>(key.kind)},
+                          {"recipe", key.recipe},
+                          {"composition_depth", key.composition_depth},
                           {"limit", candidate.view.limit.coefficient},
                           {"maximum_bundles", candidate.view.maximum_bundles.value()},
                           {"publication_revision", candidate.publication_revision}});

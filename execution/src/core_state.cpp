@@ -24,6 +24,42 @@ bool child_unresolved(const ChildRow &child) noexcept {
 }
 
 // U = sum over the parent's children of U_child * progress_per_native (exact).
+// The key of a view from its construction fields.
+CandidateKey candidate_key(const c::CandidateView &view) {
+  return {view.target, view.side, view.kind, view.recipe ? view.recipe->value() : 0u,
+          view.composition_depth};
+}
+
+namespace {
+// Smallest key of `target`: keys order by target first, then side, kind, recipe, depth,
+// all of which value-initialize to their minimum.
+CandidateKey first_key(const InstrumentId &target) {
+  CandidateKey key{};
+  key.target = target;
+  return key;
+}
+} // namespace
+
+std::vector<std::shared_ptr<const c::CandidateView>> target_views(const CoreState &state,
+                                                                  const InstrumentId &target) {
+  std::vector<std::shared_ptr<const c::CandidateView>> views;
+  for (auto it = state.candidates.lower_bound(first_key(target));
+       it != state.candidates.end() && it->first.target == target; ++it)
+    views.push_back(it->second);
+  return views;
+}
+
+bool has_target_view(const CoreState &state, const InstrumentId &target) {
+  auto it = state.candidates.lower_bound(first_key(target));
+  return it != state.candidates.end() && it->first.target == target;
+}
+
+void erase_target_views(CoreState &state, const InstrumentId &target) {
+  auto it = state.candidates.lower_bound(first_key(target));
+  while (it != state.candidates.end() && it->first.target == target)
+    it = state.candidates.erase(it);
+}
+
 Rational unresolved_progress(const CoreState &state, const ParentRow &parent) {
   Rational total;
   for (const auto &id : parent.children) {

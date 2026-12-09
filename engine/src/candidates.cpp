@@ -178,13 +178,21 @@ void CandidatePublisher::release_owner(ChannelId owner) {
 
 void CandidatePublisher::forget(std::span<const InstrumentId> targets) {
   for (const auto &target : targets)
-    signatures_.erase(target);
+    std::erase_if(signatures_, [&](const auto &entry) { return entry.first.target == target; });
+}
+
+// The core key of a ticker construction (same fields as `candidate_key` of its view).
+ex::CandidateKey key_of(const im::ConstructionKey &construction) {
+  return {construction.target, construction.side, construction.kind,
+          construction.recipe ? construction.recipe->value() : 0u, construction.composition_depth};
 }
 
 // Project every live parent and diff against the last publication.
 std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerService *> plants,
                                                          const ex::CoreState &state) {
-  std::map<InstrumentId, PublishedCandidate> next;
+  std::map<ex::CandidateKey, PublishedCandidate> next;
+  // (target, side) pairs already projected for an older parent.
+  std::set<std::pair<InstrumentId, Side>> owned;
   // Parent ids are allocated monotonically, so map order is oldest first.
   for (const auto &[id, row] : state.parents) {
     const auto &parent = *row;
@@ -201,10 +209,12 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
     if (!lots || lots.value() <= 0)
       continue;
     for (const auto &target : parent.spec.allowed_instruments) {
-      // The core keys candidates by target: an older parent already owns this target.
-      // A quarantined target (receiver gap without recovery) is never offered.
-      if (next.contains(target) || quarantined_.contains(target))
+      // An older parent already owns this (target, side): the same constructions would
+      // be published twice. A quarantined target (receiver gap without recovery) is
+      // never offered.
+      if (owned.contains({target, parent.spec.direction}) || quarantined_.contains(target))
         continue;
+      owned.insert({target, parent.spec.direction});
       for (auto *service : plants) {
         auto &plant = service->plant();
         const auto slot = plant.universe().slot(target);
@@ -230,18 +240,17 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
         auto projected = im::project_for_parent(plant, snapshot, context);
         if (!projected)
           continue;
-        // One row per (target, side) while the core keys candidates by target: the
-        // ticker's own best (`best_per_target`, projected actions are best-first), of any
-        // construction (direct, recipe, composed). An ANALYTICAL_ONLY best is not
-        // executable and is never published in place of a worse executable row.
+        // The core keys candidates by construction (target, side, kind, recipe, depth),
+        // so the ticker's best row of EACH construction is published
+        // (`best_per_construction`): direct, depth-one and depth-two rows coexist.
+        // ANALYTICAL_ONLY rows are not executable and are never published.
         const auto &actions = projected.value().actions;
-        for (const auto ordinal : im::best_per_target(projected.value())) {
+        for (const auto ordinal : im::best_per_construction(projected.value())) {
           const auto &action = actions[ordinal];
           if (action.target == target && action.side == parent.spec.direction &&
-              action.actionability != c::Actionability::analytical_only) {
-            next[target] = {id, action, snapshot.publication_revision, projected.value().digest};
-            break;
-          }
+              action.actionability != c::Actionability::analytical_only)
+            next[ex::candidate_key(action)] = {id, action, snapshot.publication_revision,
+                                               projected.value().digest};
         }
         break;
       }
@@ -249,35 +258,36 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
   }
   ex::MarketUpdate withdraw, install;
   // Rows the plant offered as executable in its previous publication and no longer does
-  // (F5): every published target they name is withdrawn, so no capacity outlives the
-  // view that advertised it. The previous snapshot is an owned copy per plant.
-  std::set<InstrumentId> retracted;
+  // (F5): every published construction they name is withdrawn, so no capacity outlives
+  // the view that advertised it. The previous snapshot is an owned copy per plant.
+  std::set<ex::CandidateKey> retracted;
   for (auto *service : plants) {
     const auto &current = service->plant().current();
     auto previous = previous_.find(service);
     if (previous != previous_.end() &&
         previous->second.publication_revision != current.publication_revision)
       for (const auto &gone : im::withdrawn_actions(previous->second, current))
-        if (signatures_.contains(gone.construction.target))
-          retracted.insert(gone.construction.target);
+        if (signatures_.contains(key_of(gone.construction)))
+          retracted.insert(key_of(gone.construction));
     if (previous == previous_.end() ||
         previous->second.publication_revision != current.publication_revision)
       previous_.insert_or_assign(service, current);
   }
-  for (const auto &[target, signature] : signatures_) {
-    auto fresh = next.find(target);
-    // A changed row is withdrawn first (separate input), then installed again, so the
-    // core supersedes jobs that captured the old view and never keeps a stale capacity.
+  for (const auto &[key, signature] : signatures_) {
+    auto fresh = next.find(key);
+    // A changed row is withdrawn first (separate input, by construction key), then
+    // installed again, so the core supersedes jobs that captured the old view and never
+    // keeps a stale capacity.
     if (fresh == next.end() || candidate_signature(fresh->second.view) != signature ||
-        retracted.contains(target))
-      withdraw.invalidated.push_back(target);
+        retracted.contains(key))
+      withdraw.withdrawn.push_back(key);
   }
-  for (const auto &target : withdraw.invalidated)
-    signatures_.erase(target);
-  for (const auto &[target, candidate] : next)
-    if (!signatures_.contains(target)) {
+  for (const auto &key : withdraw.withdrawn)
+    signatures_.erase(key);
+  for (const auto &[key, candidate] : next)
+    if (!signatures_.contains(key)) {
       install.candidates.push_back(candidate.view);
-      signatures_[target] = candidate_signature(candidate.view);
+      signatures_[key] = candidate_signature(candidate.view);
     }
   published_ = std::move(next);
   // Drop frozen references of parents that are no longer live (bounded table).
@@ -289,7 +299,7 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
       ++it;
   }
   std::vector<ex::MarketUpdate> updates;
-  if (!withdraw.invalidated.empty())
+  if (!withdraw.withdrawn.empty())
     updates.push_back(std::move(withdraw));
   if (!install.candidates.empty())
     updates.push_back(std::move(install));

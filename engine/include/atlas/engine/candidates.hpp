@@ -136,8 +136,8 @@ public:
   void release_owner(ChannelId owner);
   // Quarantined targets with the owner that withdrew them.
   const std::map<InstrumentId, ChannelId> &quarantined() const noexcept { return quarantined_; }
-  // Candidates as last published, by target.
-  const std::map<InstrumentId, PublishedCandidate> &published() const noexcept {
+  // Candidates as last published, by construction key.
+  const std::map<execution::CandidateKey, PublishedCandidate> &published() const noexcept {
     return published_;
   }
   // Frozen admission reference prices of one parent, if frozen yet.
@@ -148,8 +148,8 @@ private:
   void freeze(const ParentId &parent, Side side, const implied::PlantSnapshot &snapshot);
   std::uint64_t job_prefix_ = 0, job_counter_ = 0;
   std::map<ParentId, std::vector<AllocatedPrice>> references_;
-  std::map<InstrumentId, PublishedCandidate> published_;
-  std::map<InstrumentId, std::string> signatures_;
+  std::map<execution::CandidateKey, PublishedCandidate> published_;
+  std::map<execution::CandidateKey, std::string> signatures_;
   std::map<InstrumentId, ChannelId> quarantined_;
   // Each plant's last seen publication (owned copy) for `withdrawn_actions`.
   std::map<const TickerService *, implied::PlantSnapshot> previous_;

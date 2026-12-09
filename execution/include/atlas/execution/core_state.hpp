@@ -255,7 +255,8 @@ struct CoreState {
   std::map<IdempotencyKey, IdempotencyEntry> idempotency;
   std::uint32_t safety_keys_used{};
   std::map<std::pair<ClientId, std::string>, ParentId> instructions;
-  std::map<InstrumentId, std::shared_ptr<const c::CandidateView>> candidates;
+  // Current views by construction (target first, so one target's views are contiguous).
+  std::map<CandidateKey, std::shared_ptr<const c::CandidateView>> candidates;
   std::uint64_t market_generation{};
   std::map<std::pair<std::uint32_t, std::uint64_t>, c::ChannelCut> public_cuts;
   std::map<ExecutionId, FragmentState> fragments;
@@ -275,6 +276,13 @@ struct CoreState {
 
 // Canonical decision digest of a committed root (finance contributes its own digest).
 ContentHash digest(const CoreState &state);
+// Every current candidate view of `target` (all constructions), in key order.
+std::vector<std::shared_ptr<const c::CandidateView>> target_views(const CoreState &state,
+                                                                  const InstrumentId &target);
+// Whether any current candidate view names `target`.
+bool has_target_view(const CoreState &state, const InstrumentId &target);
+// Drop every candidate view of `target`.
+void erase_target_views(CoreState &state, const InstrumentId &target);
 // Exact unresolved progress U of a parent: sum of child U times frozen progress/step.
 Rational unresolved_progress(const CoreState &state, const ParentRow &parent);
 // Live unspent grant authority G of a parent.

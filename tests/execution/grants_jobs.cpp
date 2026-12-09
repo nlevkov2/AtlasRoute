@@ -399,3 +399,94 @@ BOOST_AUTO_TEST_CASE(dispatch_skips_guard_violating_candidate) {
   BOOST_REQUIRE(job.has_value());
   BOOST_TEST(job->job.actions.front().limit.coefficient == 105);
 }
+
+namespace {
+// Three constructions of the harness instrument on the buy side, each with its own
+// conflict and source level: a direct row (100), a depth-one recipe-7 row (99) and the
+// depth-two composition of recipe 7 (98). Their keys differ only in kind/recipe/depth.
+struct Constructions {
+  c::CandidateView direct, recipe, deep;
+};
+Constructions constructions(const Harness &h) {
+  Constructions out{h.candidate(10, 100), h.candidate(10, 99), h.candidate(10, 98)};
+  out.direct.kind = c::OpportunityKind::direct;
+  out.recipe.kind = c::OpportunityKind::local_derived;
+  out.recipe.recipe = RecipeId(7);
+  out.recipe.composition_depth = 1;
+  out.recipe.conflict = make_id<ConflictId>(0x66, 7);
+  out.deep = out.recipe;
+  out.deep.limit = {98, h.instrument};
+  out.deep.consumption.front().key.price = {98, h.instrument};
+  out.deep.composition_depth = 2;
+  out.deep.conflict = make_id<ConflictId>(0x66, 8);
+  return out;
+}
+} // namespace
+
+// Rekey: direct, depth-one and depth-two rows of one (target, side) coexist; a key-level
+// withdrawal removes exactly one construction, a target invalidation removes all.
+BOOST_AUTO_TEST_CASE(constructions_coexist_and_withdraw_individually) {
+  Harness h;
+  h.start();
+  const auto rows = constructions(h);
+  h.market({rows.direct, rows.recipe, rows.deep});
+  BOOST_TEST(target_views(h.state(), h.instrument).size() == 3u);
+  h.apply(MarketUpdate{{}, {}, {}, {candidate_key(rows.deep)}}, Producer::market);
+  BOOST_TEST(target_views(h.state(), h.instrument).size() == 2u);
+  BOOST_TEST(!h.state().candidates.contains(candidate_key(rows.deep)));
+  BOOST_TEST(h.state().candidates.contains(candidate_key(rows.recipe)));
+  BOOST_TEST(h.state().candidates.contains(candidate_key(rows.direct)));
+  h.apply(MarketUpdate{{}, {}, {h.instrument}, {}}, Producer::market);
+  BOOST_TEST(target_views(h.state(), h.instrument).empty());
+}
+
+// Dispatch offers the planner every current construction of an allowed instrument.
+BOOST_AUTO_TEST_CASE(dispatch_offers_every_construction) {
+  Harness h;
+  h.start();
+  const auto rows = constructions(h);
+  h.market({rows.direct, rows.recipe, rows.deep});
+  h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_REQUIRE(job->job.actions.size() == 3u);
+  std::set<std::uint32_t> depths;
+  for (const auto &action : job->job.actions)
+    depths.insert(action.composition_depth);
+  BOOST_TEST((depths == std::set<std::uint32_t>{0u, 1u, 2u}));
+}
+
+// A plan over the direct row stays valid when another construction of the same target
+// is installed: the gate revalidates the planned construction by its own key. (Keyed by
+// target alone, the depth-two install would have replaced the direct view and the gate
+// would refuse VIEW_REVALIDATION_FAILED.)
+BOOST_AUTO_TEST_CASE(plan_survives_new_construction_of_same_target) {
+  Harness h;
+  h.start();
+  const auto rows = constructions(h);
+  h.market({rows.direct});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_REQUIRE(job->job.actions.size() == 1u);
+  h.market({rows.deep});
+  BOOST_TEST(h.plan(*job, 2).code == "AUTHORIZED");
+  BOOST_TEST(h.parent(id).children.size() == 1u);
+}
+
+// Withdrawing one construction supersedes a job that captured it (SOURCE_INVALIDATED),
+// so no plan over a withdrawn view can reach the gate.
+BOOST_AUTO_TEST_CASE(withdrawn_construction_supersedes_dependent_job) {
+  Harness h;
+  h.start();
+  const auto rows = constructions(h);
+  h.market({rows.direct, rows.deep});
+  h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  (void)h.runtime->take_supersessions();
+  h.apply(MarketUpdate{{}, {}, {}, {candidate_key(rows.deep)}}, Producer::market);
+  BOOST_TEST(static_cast<int>(h.state().jobs.at(job->job.id)->state) ==
+             static_cast<int>(c::JobState::superseded));
+  BOOST_TEST(h.runtime->take_supersessions().size() == 1u);
+}
