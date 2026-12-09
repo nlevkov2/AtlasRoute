@@ -100,6 +100,67 @@ process, add `--recheck`:
 | `twap-nes` / `vwap-nes` | schedule-nes | BUY 27 NES twap/vwap 8 s | releases [6,7,7,7] / [2,6,10,9]; 27 filled @ 7000.50; fees 27.00 |
 | `deep-depth2` | deep-depth2 | BUY 2 M01 immediate | one bundle 2 @ 70.00 via recipe 7 over 47 (RATIO 70.10 + CAL 0.20 + M03 69.70); direct 70.40 untouched; fees 2.00 |
 | `deep-depth1` | deep-depth1 | BUY 2 M01 immediate | control: only direct 1 @ 70.40 fills; position +1 M01; fees 1.00 |
+| `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
+
+### Fail-closed wave reconciliation (`fence-uncovered`)
+
+The bundle adds two shared `FEED` faults (`contracts/scenario-v1.schema.json`): from
+t = 2.501 s every packet of the CL native incremental channel 101 and its snapshot
+channel 301 is dropped on both paths. That is 1 ms after a marker offer (M01 SELL 1 @
+80.00) is published. The engine submits only after its own receiver shows the marker,
+so the public depletion that the venue's PublicationFence names never reaches the
+receiver. Expected behavior:
+
+1. The child fills privately and the fence frame (type 14) arrives.
+2. After one wave lifetime (5 s), the core emits `wave.blocked` FENCE_NOT_COVERED.
+3. The source holds stay published (`ticker.holds` never returns to 0) and the parent
+   never becomes terminal.
+4. Because of that, `stop` cannot drain, and the core times out to FAILED instead of
+   claiming a sealed run.
+
+Two side effects are expected. About 2.4 s after the snapshot loop goes silent, the
+receiver invalidates owner 101 (`market.commit` channel 301, `AUX_FRESHNESS`). The
+simulator still seals its run, because modeled drops are not publication failures.
+
+The other fail-closed paths cannot be produced with the current simulator faults:
+
+- FENCE_MISSING: `REPORT_DROP` drops whole report writes, and the gateway replays any
+  gap.
+- `wave.late_execution`: no fault creates an execution after a terminal report.
+
+Both need a new simulator fault, which the simulator owner would add:
+
+- a fault that suppresses the type-14 PublicationFence of the next N executions on an
+  endpoint, including in status replies and replays;
+- a fault that sends one extra execution group for a client child after its terminal
+  report.
+
+### Core journal verification
+
+Every scenario also runs `scenarios/engine-demo/journal_check.py` on
+`engine/core.atjr`. It is an independent ATJR v5 reader. It checks:
+
+- the header identity;
+- the CRC32C of every record, and the fragment groups;
+- input/decision pairing;
+- the record count against `engine/run.json`;
+- that every exported `core.decision` matches the journal: input, producer, owner
+  sequence, commit, classification, code, finance revision, state digest and effect
+  count.
+
+Its facts (journal SHA-256, final state digest) go into `checks.json` and the
+acceptance `summary.json`. This is not a reducer replay. `atlas::execution::replay_journal`
+has no entry point in any built binary for a run directory, and each result records that
+in `journal.replay`. To verify one run by hand:
+
+```sh
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/journal_check.py build/demo-runs/first-trade
+docker exec atlas-demo-$USER python3.12 tests/acceptance/test_journal_check.py build/demo-runs/first-trade
+```
+
+The second command proves that the verifier rejects defects in a copy of that real
+journal: a flipped byte, truncation, a missing decision, a wrong version, an altered
+exported digest, and a wrong record count.
 
 ## 5. Run the acceptance pass and save evidence
 
@@ -109,6 +170,9 @@ docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py 
   --build build/linux-release --runs build/demo-runs \
   --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
 ```
+
+With no `--scenario`, the pass runs all 13 scenarios in the table above. The
+twap/vwap rows count as two scenarios each.
 
 The pass runs the scenarios one after another and writes
 `evidence/engine-demo/<label>/summary.json`. It records the revision, the binary
