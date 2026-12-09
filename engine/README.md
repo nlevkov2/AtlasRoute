@@ -201,7 +201,7 @@ lines whenever they change.
 | File | Content |
 |---|---|
 | `events.jsonl` | engine export (schema below) |
-| `core.atjr` | core journal, ATJR v5 kind 4 (`atlas-core-journal/1`; state digest layout tag 3; v3/v4 files are refused), byte-identical to `MemoryJournal` |
+| `core.atjr` | core journal, ATJR v6 kind 4 (`atlas-core-journal/1`; state digest layout tag 4; v3/v4/v5 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
 | `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level) |
 | `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
