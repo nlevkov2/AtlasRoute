@@ -172,6 +172,7 @@ bool execute(EngineHost &host, const std::string &line, json &summary) {
   }
   return true;
 }
+
 // `--replay --config FILE --journal FILE` (flag pairs in any order after --replay):
 // assemble, replay read-only, print the verdict; exit 0 verified, 1 failed, 2 refused.
 int replay_main(const std::vector<std::string> &arguments, const char *invoked) {

@@ -295,6 +295,9 @@ BOOST_AUTO_TEST_CASE(journal_under_another_binding_is_refused) {
   BOOST_TEST(verdict.replayed);
   BOOST_TEST(!verdict.verified);
   BOOST_TEST(verdict.report["verdict"] == "BINDING_MISMATCH");
+  // Only the boot differs, and the detail names it (not the equal config hashes).
+  BOOST_TEST(verdict.report["detail"] == "boot journal 0e000000000000000200000000000000 "
+                                         "configured 0e000000000000000200000000000099");
   BOOST_TEST(verdict.report["replay"]["applied"] == 0u);
 }
 

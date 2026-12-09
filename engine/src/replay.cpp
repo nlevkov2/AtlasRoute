@@ -84,8 +84,18 @@ ReplayVerdict verify_core_journal(std::span<const std::uint8_t> bytes, const Cor
     detail = read.reason;
   } else if (binding_mismatch) {
     verdict = "BINDING_MISMATCH";
-    detail = "journal config " + report.mismatches.front().recorded + ", configured " +
-             report.mismatches.front().replayed;
+    // The core's mismatch row always shows the config hashes; name every header identity
+    // that actually differs (run, boot or config) from the journal header itself.
+    const auto &policy = assembly.policy;
+    const auto differ = [&](const char *name, const std::string &recorded,
+                            const std::string &configured) {
+      if (recorded != configured)
+        detail += std::string(detail.empty() ? "" : "; ") + name + " journal " + recorded +
+                  " configured " + configured;
+    };
+    differ("run", read.run.hex(), policy.run.hex());
+    differ("boot", read.boot.hex(), policy.boot.hex());
+    differ("config", hash_hex(read.config), hash_hex(policy.config_hash));
   } else if (!report.mismatches.empty()) {
     verdict = "DECISION_MISMATCH";
     detail = std::to_string(report.mismatches.size()) + " field(s) differ, first at admission " +
