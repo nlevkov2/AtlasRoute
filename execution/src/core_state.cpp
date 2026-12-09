@@ -1,7 +1,10 @@
 // Committed core root helpers: session ordering, canonical decision digest and derived
 // P/U/G aggregation (core-oms spec §2.1, §6.1, §12.2). Engine/core workstream.
 // The digest covers every decision-relevant table in deterministic key order plus the
-// finance-supplied digest; outbox/events are included so replay compares effects too.
+// finance-supplied digest, the current candidate views by content and the committed
+// outbox by full effect content, so replay compares pending effects too. The bounded
+// public event queue is a projection output and is covered only through its sequence
+// counter (api_event_seq), not by content.
 #include "archive_types.hpp"
 #include <algorithm>
 #include <atlas/execution/grants.hpp>
@@ -175,7 +178,9 @@ Rational unspent_grant(const CoreState &state, const ParentRow &parent) {
 }
 
 // Canonical digest over all decision-relevant committed state. Every table is hashed
-// with a count prefix so adjacent tables can never alias one another's encodings.
+// with a count prefix so adjacent tables can never alias one another's encodings, and
+// every value through its full canonical archive encoding (layout 4: candidate views,
+// per-session applied report hashes, full outbox effects and full idempotent outcomes).
 ContentHash digest(const CoreState &state) {
   archive::Writer w;
   using archive::io;
@@ -188,7 +193,9 @@ ContentHash digest(const CoreState &state) {
   // source withdrawals, per-child fences); 3 = T10c (count prefixes on every table,
   // market generation, public cuts, fragments, quarantine, fence generation,
   // instructions, safety keys, timer counter, restart/drain state, session recovery
-  // fields and blocked-wave reasons).
+  // fields and blocked-wave reasons); 4 = T10d (candidate view content, session
+  // applied-report hashes, full outbox effect bodies, full idempotency keys and
+  // outcomes, and the id/arm ordinal of every armed timer).
   put(kStateDigestLayout);
   put(state.lifecycle);
   put(state.last_core_seq);
@@ -236,6 +243,13 @@ ContentHash digest(const CoreState &state) {
     put(row->replay_attempts);
     put(row->replay_request);
     put(row->failed_report);
+    // Content hash of every applied position: a re-delivered position is a duplicate
+    // only when its hash matches, otherwise a conflict that freezes the session.
+    count(row->applied_hashes.size());
+    for (const auto &[seq, hash] : row->applied_hashes) {
+      put(seq);
+      put(hash);
+    }
   }
   count(state.activations.size());
   for (const auto &[id, row] : state.activations)
@@ -253,9 +267,16 @@ ContentHash digest(const CoreState &state) {
   }
   count(state.idempotency.size());
   for (const auto &[key, entry] : state.idempotency) {
+    // Every key component (layout 3 hashed only the client's key string, so entries of
+    // different clients, operations or resources under one string could alias).
+    put(key.epoch);
+    archive::put(w, key.client);
+    put(key.operation);
+    archive::put(w, key.resource);
     archive::put(w, key.key);
     archive::put(w, entry.semantics);
-    put(entry.outcome.http_status);
+    // The whole recorded outcome is what a retried key replays to its client.
+    archive::put(w, entry.outcome);
     put(entry.safety);
   }
   put(state.safety_keys_used);
@@ -271,10 +292,16 @@ ContentHash digest(const CoreState &state) {
     put(key.entity);
     put(armed.generation);
     put(armed.deadline_ns);
+    // The id is what a recorded firing must match to be current, and the arm ordinal
+    // orders firings that share a deadline. (The registry's generation/id/ordinal
+    // counters surface in the next armed entry, so they are covered from that commit.)
+    put(armed.id);
+    put(armed.ordinal);
   }
+  // Committed, not yet delivered effects in commit order, by full content.
   count(state.outbox.size());
   for (const auto &effect : state.outbox)
-    put(effect.id);
+    archive::put(w, effect);
   put(static_cast<std::uint8_t>(state.stop_latched | (state.writer_failed << 1) |
                                 (state.account_fenced << 2) | (state.new_run_barrier << 3)));
   count(state.account_fence_reasons.size());
@@ -305,6 +332,16 @@ ContentHash digest(const CoreState &state) {
   for (const auto &[key, generation] : state.candidate_generations) {
     archive::put(w, key);
     put(generation);
+  }
+  // Current candidate views by content (prices, quantities, capacity, sources): the gate
+  // and planning snapshots decide on them, so a view differing only in content must
+  // change the digest. A null view (never installed) hashes as an absence marker.
+  count(state.candidates.size());
+  for (const auto &[key, view] : state.candidates) {
+    archive::put(w, key);
+    put(static_cast<std::uint8_t>(view != nullptr));
+    if (view)
+      archive::put(w, *view);
   }
   // Pending economic-group fragments (assembly state decides later postings).
   count(state.fragments.size());

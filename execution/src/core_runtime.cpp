@@ -453,10 +453,17 @@ void CoreRuntime::reduce_timer(CoreTransaction &txn, const TimerFired &fired) {
   case TimerKind::wave_lifetime:
     // Lifetime expiry: cancel anything still live, then apply the reconcile-timeout
     // backstop (re-arm while unresolved, else BLOCKED with holds kept; spec §5.3).
+    // The timer re-arms every lifetime while a child is unresolved, so a child whose
+    // cancel the venue REJECTED is not cancelled again here: a fresh request on every
+    // expiry would grow its retired requests without bound. The reject already issued
+    // a status query; the child-status escalation (status attempts, then
+    // BLOCKED_UNKNOWN_CHILD) owns it and its holds stay in place (fail closed).
     if (auto id = entity_id<WaveId>(fired.entity); id && txn.find_wave(*id)) {
       const auto children = txn.find_wave(*id)->children;
       for (const auto &child : children)
-        request_cancel(txn, child);
+        if (const auto *row = txn.find_child(child);
+            row && row->cancellation != c::Cancellation::rejected)
+          request_cancel(txn, child);
       expire_wave(txn, *id);
     }
     break;

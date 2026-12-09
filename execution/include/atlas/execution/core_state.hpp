@@ -16,8 +16,10 @@
 // Units/identity: Rational progress in the parent basis; integer native steps;
 // nanoseconds in the run clock domain; IDs from one run/boot prefix, never reused.
 // Bounds: RuntimePolicyV1 table caps are checked at admission/authorization.
-// Replay: digest() is a canonical SHA-256 over every decision-relevant field and is
-// compared by replay after each decision.
+// Replay: digest() is a canonical SHA-256 over every decision-relevant field (candidate
+// views, applied report hashes, outbox effects and idempotent outcomes by full content)
+// and is compared by replay after each decision. The public event queue is a bounded
+// projection output covered only through api_event_seq.
 #pragma once
 #include <atlas/execution/financial_port.hpp>
 #include <atlas/execution/gateway_port.hpp>
@@ -293,7 +295,7 @@ struct CoreState {
 };
 
 // Layout version of `digest` (see its first hashed field).
-inline constexpr std::uint16_t kStateDigestLayout = 3;
+inline constexpr std::uint16_t kStateDigestLayout = 4;
 // Canonical decision digest of a committed root (finance contributes its own digest).
 ContentHash digest(const CoreState &state);
 // Every current candidate view of `target` (all constructions), in key order.

@@ -1651,13 +1651,22 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
 // FENCE_NOT_COVERED (fences present, committed public cuts do not cover them). Source
 // holds and component locks stay held (never released on elapsed time) and the parent
 // keeps its reconciliation blocker and shows WAVE_BLOCKED:<reason>; only a later
-// covering reconciliation in refresh_wave clears it. The spec's authoritative
-// snapshot/rebase request is not issued: no public-snapshot request path into the
-// receiver exists yet (documented in INTEGRATION.md).
+// covering reconciliation in refresh_wave clears it. Before classifying, the wave is
+// re-evaluated by refresh_wave: a wave whose resolution arrived through a path that did
+// not itself refresh it (for example a pending duplicate fragment completing after the
+// covering cut) reconciles here instead of being BLOCKED as FENCE_NOT_COVERED while a
+// committed cut already covers it. The spec's authoritative snapshot/rebase request is
+// not issued: no public-snapshot request path into the receiver exists yet
+// (documented in INTEGRATION.md).
 void expire_wave(CoreTransaction &txn, const WaveId &id) {
+  const auto *before = txn.find_wave(id);
+  if (!before || before->state == c::WaveReconciliation::reconciled ||
+      before->state == c::WaveReconciliation::blocked)
+    return;
+  // Reconcile from committed facts first; the parent is refreshed by maintain().
+  refresh_wave(txn, id);
   const auto *existing = txn.find_wave(id);
-  if (!existing || existing->state == c::WaveReconciliation::reconciled ||
-      existing->state == c::WaveReconciliation::blocked)
+  if (!existing || existing->state == c::WaveReconciliation::reconciled)
     return;
   if (!wave_private_resolved(txn, *existing)) {
     txn.arm(TimerKind::wave_lifetime, id.bytes(), txn.now() + txn.policy().wave_lifetime_ns);
