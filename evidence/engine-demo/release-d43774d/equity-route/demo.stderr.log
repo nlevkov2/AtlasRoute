@@ -1,0 +1,18 @@
+[demo     1.4s] starting engine
+[demo     3.3s] starting simulator
+[demo     3.6s] > connect
+[demo     3.6s] < {"command": "connect", "ok": true}
+[demo     3.6s] > wait-ready 90
+[demo     3.7s] < {"command": "wait-ready", "ok": true}
+[demo     3.7s] > submit eq-1 BUY LAB:ES:DEC26 1 immediate 2
+[demo     3.7s] < {"code": "CREATED", "command": "submit", "detail": {"decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000001b00000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     3.7s] > sleep 3
+[demo     6.7s] < {"command": "sleep", "ok": true}
+[demo     6.7s] > cancel eq-1
+[demo     6.7s] < {"code": "CANCEL_REQUESTED", "command": "cancel", "ok": true}
+[demo     6.7s] > wait-terminal eq-1 20
+[demo     6.7s] < {"command": "wait-terminal", "instruction": "eq-1", "ok": true, "outcome": "CANCELLED_WITH_RESIDUAL"}
+[demo     6.7s] > status
+[demo     6.7s] < {"command": "status"}
+[demo     6.7s] > stop 10
+[demo     7.3s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 42}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 57, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdown

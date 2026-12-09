@@ -1,0 +1,249 @@
+{
+  "scenario": "denomination",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/denomination",
+  "planner": "denomination",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 2 @ 7000.25 on 01000000000000001b00000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 7000.25 on 01000000000000001c00000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 20 @ 7000.50 on 01000000000000001d00000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "nano-127 accepted by the core (UNKNOWN_INSTRUMENT)",
+      "ok": false
+    },
+    {
+      "check": "nano-127: parent exists",
+      "ok": false
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001b00000000000000: children filled 1 (got 0 in 0 children)",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001b00000000000000: every child BUY on endpoint 2",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001c00000000000000: children filled 2 (got 0 in 0 children)",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001c00000000000000: every child BUY on endpoint 2",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001c00000000000000: every child limit 7000.25 (coefficient 700025; got [])",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001c00000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001d00000000000000: children filled 7 (got 0 in 0 children)",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001d00000000000000: every child BUY on endpoint 2",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])",
+      "ok": false
+    },
+    {
+      "check": "01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": false
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7} (got {}): no other exposure",
+      "ok": false
+    },
+    {
+      "check": "futures fees == 10 USD (coefficient 1000000000; got 0)",
+      "ok": false
+    },
+    {
+      "check": "futures cash == 999990 USD (coefficient 99999000000000; got 100000000000000)",
+      "ok": false
+    },
+    {
+      "check": "futures held_margin == 12700 USD (coefficient 1270000000000; got 0)",
+      "ok": false
+    },
+    {
+      "check": "futures reference_gross == 444500 USD (coefficient 44450000000000; got 0)",
+      "ok": false
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop sealed the core",
+      "ok": true
+    }
+  ],
+  "passed": false,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 36
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 45,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 5,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000001b00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700025,
+                "quantity": 2
+              },
+              {
+                "price": 700050,
+                "quantity": 3
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 5,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000001c00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700025,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 5,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000001d00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700050,
+                "quantity": 20
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      }
+    ],
+    "ticker_inputs": [],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

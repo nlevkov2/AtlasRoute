@@ -1,0 +1,132 @@
+{
+  "scenario": "equity-route",
+  "bundle": "/workspace/scenarios/catalog-contract-v2/publisher",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "eq-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "both gateway sessions READY_NEW and core-ready",
+      "ok": true
+    },
+    {
+      "check": "no equity order without an equity candidate",
+      "ok": true
+    },
+    {
+      "check": "ES parent ended terminal after cancel",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop sealed the core",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 42
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 57,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 2,
+          "message": 0,
+          "packet": 3
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

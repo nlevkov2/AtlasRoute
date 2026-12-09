@@ -1,0 +1,39 @@
+diff --git a/market_data/include/atlas/market_data/book_store.hpp b/market_data/include/atlas/market_data/book_store.hpp
+index 62ac4af..67a0f36 100644
+--- a/market_data/include/atlas/market_data/book_store.hpp
++++ b/market_data/include/atlas/market_data/book_store.hpp
+@@ -238,6 +238,8 @@ struct StagedEvent {
+   // number of the event. Status-only instruments are absent: they are never assigned a
+   // fake revision.
+   std::vector<contracts::InstrumentCut> instrument_cuts;
++  // EXPERIMENT (T6, uncommitted): report numbers consumed by trade rows of this event.
++  std::vector<contracts::InstrumentCut> trade_reports;
+   // True when this event is part of a recovery installation, which replaces the whole
+   // owner scope's baselines and increments the lineage.
+   bool recovery_installation = false;
+diff --git a/market_data/src/book_store.cpp b/market_data/src/book_store.cpp
+index 0b79f3b..4cd1f07 100644
+--- a/market_data/src/book_store.cpp
++++ b/market_data/src/book_store.cpp
+@@ -314,6 +314,8 @@ Result<BookTransaction, BookFault> BookStore::stage(const StagedEvent &event) {
+           fault(BookError::unknown_instrument, "/operations/instrument_id", operation.instrument));
+     reports[operation.instrument.bytes()].push_back(operation.sequence.value());
+   }
++  for (const auto &trade : event.trade_reports) // EXPERIMENT (T6, uncommitted)
++    reports[trade.instrument.bytes()].push_back(trade.sequence.value());
+   for (auto &[key, numbers] : reports) {
+     const auto &state = scratch_[index_.at(key)];
+     const std::uint64_t baseline = state.report_baseline ? state.report_baseline->value() : 0;
+diff --git a/market_data/src/receiver.cpp b/market_data/src/receiver.cpp
+index 5037bc6..74f1c5c 100644
+--- a/market_data/src/receiver.cpp
++++ b/market_data/src/receiver.cpp
+@@ -1797,6 +1797,8 @@ void ReceiverReducer::close_event(const DatagramInput &input, ReducerOutput &out
+   // sort restores the logical report order without rejecting a valid contiguous set
+   // that arrived out of numeric order across categories.
+   event.operations = staging_.operations;
++  for (const auto &trade : staging_.trades) // EXPERIMENT (T6, uncommitted)
++    event.trade_reports.push_back({trade.instrument, trade.key.sequence});
+   std::stable_sort(event.operations.begin(), event.operations.end(),
+                    [](const BookOperation &a, const BookOperation &b) {
+                      if (a.instrument != b.instrument)

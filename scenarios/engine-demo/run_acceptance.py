@@ -40,7 +40,8 @@ DEFAULT = ['first-trade', 'first-trade-t0', 'refusal', 'two-segment', 'denominat
            'twap-cl', 'vwap-cl',
            'twap-nes', 'vwap-nes', 'deep-depth2', 'deep-depth1']
 # Text artifacts copied into evidence (relative to the run directory).
-KEEP = ['checks.json', 'scenario.json', 'engine.json', 'status.json', 'engine.stdout.jsonl',
+KEEP = ['checks.json', 'replies.json', 'scenario.json', 'engine.json', 'status.json',
+        'engine.stdout.jsonl',
         'engine.stderr.log', 'marketlab.stdout.log', 'marketlab.stderr.log',
         'marketlab.result.json', 'demo.stdout.log', 'demo.stderr.log',
         'engine/projection.json', 'engine/run.json', 'engine/events.jsonl']
