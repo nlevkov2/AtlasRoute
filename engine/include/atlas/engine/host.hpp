@@ -66,12 +66,30 @@ struct CommandReply {
   nlohmann::json detail;
 };
 
-// The child one gateway frame is exported under (`gateway.event.child`): the single child
-// named by the core events the frame produced (sequence above `events_before`), empty for
-// none or several; `payload_child` (lowercase hex, all zeros when absent) only when the
-// frame produced no core event at all.
-std::string core_resolved_child(const std::deque<execution::PublicEvent> &events,
-                                std::uint64_t events_before, const std::string &payload_child);
+// What one gateway-originated core input names, captured before the core applies it
+// (the core may erase the state needed to read it, e.g. a completed fragment group).
+struct GatewayInputIdentity {
+  // Report frame: its session and the child its payload names (for an execution
+  // fragment, the child of the economic group this fragment completes; none otherwise).
+  std::optional<SessionKey> session;
+  std::optional<ChildId> claimed;
+  // Transport outcome: the activation it reports on.
+  std::optional<execution::ActivationId> activation;
+};
+// Identity of `body` against the core state it is about to be applied to.
+GatewayInputIdentity gateway_input_identity(const execution::CoreState &state,
+                                            const execution::CoreInputBody &body);
+// The child the core accepted one gateway input as, from the decision for that input
+// and the state after it: a report frame the core applied (or recognized as already
+// applied) for a child it knows on that session, or a transport outcome of a known
+// activation. Refused, quarantined, buffered and no-op decisions resolve to none, as do
+// events the input caused for other children (for example a session freeze withdrawing
+// an undelivered child).
+std::optional<ChildId> core_input_child(const execution::CoreState &state,
+                                        const GatewayInputIdentity &identity,
+                                        const execution::CoreDecision &decision);
+// Export `child` of one gateway event: the single child its inputs resolved to, else "".
+std::string resolved_child_hex(std::span<const std::optional<ChildId>> children);
 
 class EngineHost {
 public:
@@ -130,9 +148,6 @@ private:
   nlohmann::json books() const;
   // Export rows of a dispatched job's actions (see host.cpp).
   nlohmann::json dispatched_actions(const contracts::PlanningJob &job) const;
-  // Hex id of the child a gateway event resolved to (see host.cpp).
-  std::string resolved_child(const order_gateway::ClientEvent &event,
-                             std::uint64_t events_before) const;
   // Export and retain one planner explanation (worker output).
   void on_planner_decision(const PlannerDecision &decision);
   // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).

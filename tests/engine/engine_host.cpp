@@ -1005,28 +1005,134 @@ BOOST_AUTO_TEST_CASE(unchanged_row_returns_after_source_owner_recovers) {
   BOOST_TEST(h.state().candidates.contains(key));
 }
 
-// T3d/T7d: gateway.event `child` is the core's resolution. A frame whose core events
-// name one child exports it even against a different payload id; a frame the core
-// refused (event without a child) exports none, never the payload claim; several children
-// export none; the payload id is used only when the frame produced no core event.
-BOOST_AUTO_TEST_CASE(gateway_event_child_is_core_resolved) {
-  const auto child = ChildId::generated(0x43, 1).value();
-  const auto other = ChildId::generated(0x43, 2).value();
-  const std::string payload = other.hex();
-  const std::string none(payload.size(), '0');
-  std::deque<ex::PublicEvent> events;
-  events.push_back({4, 0, "ORDER_ACKED", std::nullopt, child, ""});
-  // Nothing after sequence 4: payload claim when present, else empty.
-  BOOST_TEST(core_resolved_child(events, 4, payload) == payload);
-  BOOST_TEST(core_resolved_child(events, 4, none).empty());
-  // One core child wins over a foreign payload id.
-  BOOST_TEST(core_resolved_child(events, 3, payload) == child.hex());
-  // A refused frame: a core event without a child, never the payload id.
-  events.push_back({5, 0, "GATEWAY_QUARANTINED", std::nullopt, std::nullopt, "UNKNOWN_CHILD"});
-  BOOST_TEST(core_resolved_child(events, 4, payload).empty());
-  // Two children named by one frame: ambiguous, empty.
-  events.push_back({6, 0, "FILLED", std::nullopt, other, ""});
-  BOOST_TEST(core_resolved_child(events, 3, payload).empty());
+namespace {
+// Outcome of delivering one gateway report frame to a real core, as the host exports it.
+struct FrameOutcome {
+  ex::CoreDecision decision;
+  std::string child;                   // gateway.event `child`
+  std::vector<ex::PublicEvent> events; // core events the frame caused
+};
+
+// Deliver `payload` as the next report frame exactly as EngineHost::turn does: capture
+// the input identity, apply, then resolve the export child from the decision.
+FrameOutcome deliver(xt::Harness &h, wire::GatewayPayload payload) {
+  const auto seq = ++h.report_seq;
+  ex::CoreInputBody body = h.gateway_input(seq, h.frame(seq, std::move(payload)));
+  const auto before = h.state().events.empty() ? 0 : h.state().events.back().sequence;
+  const auto identity = gateway_input_identity(h.state(), body);
+  FrameOutcome out;
+  out.decision = h.apply(std::move(body), ex::Producer::io_private);
+  const std::vector<std::optional<ChildId>> resolved{
+      core_input_child(h.state(), identity, out.decision)};
+  out.child = resolved_child_hex(resolved);
+  for (const auto &event : h.state().events)
+    if (event.sequence > before)
+      out.events.push_back(event);
+  return out;
+}
+
+// Whether `events` hold one of `kind`, naming `child` when given.
+bool caused(const std::vector<ex::PublicEvent> &events, const std::string &kind,
+            std::optional<ChildId> child = std::nullopt) {
+  return std::any_of(events.begin(), events.end(),
+                     [&](const auto &e) { return e.kind == kind && (!child || e.child == child); });
+}
+
+// One parent on the harness instrument with a single authorized two-lot child.
+std::pair<ParentId, ChildId> one_child(xt::Harness &h) {
+  h.start();
+  h.market({h.candidate(10, 100)});
+  const auto parent = h.submit(h.spec(2));
+  return {parent, h.authorize(parent, 2)};
+}
+
+// A one-channel publication fence at `packet` (channel 5, epoch 1), and its covering cut.
+wire::Fence fence_at(std::uint64_t packet, std::uint64_t counter) {
+  wire::Fence f;
+  f.fence_id = c::FenceId::generated(0xF1, counter).value().bytes();
+  f.watermarks.value.push_back({5, 1, packet, 0, 1});
+  return f;
+}
+c::ChannelCut cut_through(std::uint64_t packet) {
+  return {ChannelId(5), ChannelEpoch::make(1).value(), PacketSeq::make(packet).value(), 0, 1};
+}
+// A standalone PublicationFence frame for `child`.
+wire::PublicationFence fence_frame(const ChildId &child, std::uint64_t packet,
+                                   std::uint64_t counter) {
+  wire::PublicationFence f;
+  f.child_id = child.bytes();
+  f.terminal_report_seq = 1;
+  f.fence = fence_at(packet, counter);
+  return f;
+}
+} // namespace
+
+// T3e/T7e: a report naming a child the core does not know is refused (UNKNOWN_CHILD) and
+// freezes the session; the freeze withdraws the undelivered child X (child.withdrawn X),
+// yet the frame is exported under no child: neither the foreign payload id nor X.
+BOOST_AUTO_TEST_CASE(refused_frame_exports_no_child_even_when_freeze_withdraws_one) {
+  xt::Harness h;
+  // A full activation lane keeps the child's activation committed (never delivered).
+  h.gateway.activate_result = ex::OutboxResult::full;
+  const auto [parent, undelivered] = one_child(h);
+  BOOST_TEST(h.gateway.activations.empty());
+  const auto foreign = ChildId::generated(0x43, 9).value();
+  const auto out = deliver(h, h.order_report(foreign, 2, 0, 1));
+  BOOST_TEST(static_cast<int>(out.decision.kind) == static_cast<int>(ex::DecisionKind::fault));
+  BOOST_TEST(out.decision.code == "UNKNOWN_CHILD");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(caused(out.events, "child.withdrawn", undelivered));
+  BOOST_TEST(out.child.empty());
+  // The session is frozen now: a valid report for the known child is not applied.
+  const auto after = deliver(h, h.order_report(undelivered, 2, 0, 1));
+  BOOST_TEST(after.decision.code == "SESSION_FROZEN");
+  BOOST_TEST(after.child.empty());
+  (void)parent;
+}
+
+// T3e/T7e: the frame that closes a wave (the child's standalone fence, covered by an
+// earlier public cut) is exported under that child although its own core events name
+// only the wave and parent. A repeat fence after reconciliation is accepted as that
+// child's benign duplicate (LATE_FENCE_DUPLICATE) and keeps the child; a fence for a
+// child the core does not know is a no-op (FENCE_UNKNOWN_CHILD) under no child.
+BOOST_AUTO_TEST_CASE(wave_closing_fence_exports_the_fenced_child) {
+  xt::Harness h;
+  const auto [parent, child] = one_child(h);
+  const auto fill = deliver(h, h.fill(child, 1, 2, 2, 0));
+  BOOST_TEST(static_cast<int>(fill.decision.kind) == static_cast<int>(ex::DecisionKind::committed));
+  BOOST_TEST(fill.child == child.hex());
+  h.market({}, {cut_through(12)});
+  BOOST_TEST(!caused(fill.events, "wave.reconciled"));
+  const auto closing = deliver(h, fence_frame(child, 12, 1));
+  BOOST_TEST(static_cast<int>(closing.decision.kind) ==
+             static_cast<int>(ex::DecisionKind::committed));
+  BOOST_TEST(caused(closing.events, "wave.reconciled"));
+  BOOST_TEST(std::none_of(closing.events.begin(), closing.events.end(),
+                          [](const auto &e) { return e.child.has_value(); }));
+  BOOST_TEST(closing.child == child.hex());
+  const auto repeat = deliver(h, fence_frame(child, 12, 2));
+  BOOST_TEST(static_cast<int>(repeat.decision.kind) ==
+             static_cast<int>(ex::DecisionKind::duplicate));
+  BOOST_TEST(repeat.decision.code == "LATE_FENCE_DUPLICATE");
+  BOOST_TEST(repeat.child == child.hex());
+  const auto stray = deliver(h, fence_frame(ChildId::generated(0x43, 9).value(), 12, 3));
+  BOOST_TEST(static_cast<int>(stray.decision.kind) == static_cast<int>(ex::DecisionKind::noop));
+  BOOST_TEST(stray.decision.code == "FENCE_UNKNOWN_CHILD");
+  BOOST_TEST(stray.child.empty());
+  BOOST_TEST(static_cast<int>(h.parent(parent).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// T3e: several resolved children (or none) export no child; one exports its id.
+BOOST_AUTO_TEST_CASE(resolved_child_hex_requires_a_single_child) {
+  const auto a = ChildId::generated(0x43, 1).value();
+  const auto b = ChildId::generated(0x43, 2).value();
+  const std::vector<std::optional<ChildId>> one{std::nullopt, a, a};
+  const std::vector<std::optional<ChildId>> two{a, b};
+  const std::vector<std::optional<ChildId>> none{std::nullopt};
+  BOOST_TEST(resolved_child_hex(one) == a.hex());
+  BOOST_TEST(resolved_child_hex(two).empty());
+  BOOST_TEST(resolved_child_hex(none).empty());
 }
 
 // F10/F8: a single named target in a basis other than its own (single-member profile) is
