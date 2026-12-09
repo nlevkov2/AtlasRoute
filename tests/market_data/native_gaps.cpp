@@ -227,7 +227,7 @@ ExpectedDiscard channel(const char *reason, const char *error) {
   return {{}, reason, error, 11, cut(10, 0, 7)};
 }
 
-// Return whether a timer command arms (or cancels) `kind`, and return the first match.
+// Return the first timer command of `kind` that arms (`arm`) or cancels it, if any.
 std::optional<TimerCommand> timer(const ReducerOutput &output, TimerKind kind, bool arm) {
   for (const auto &command : output.timers)
     if (command.kind == kind && command.arm == arm)
