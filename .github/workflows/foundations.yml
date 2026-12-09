@@ -20,10 +20,18 @@
 # Timeouts are 25 minutes of provisioning budget plus about twice the measured suite
 # time, or a bounded estimate where the suite has not completed on this tree.
 name: Task 1A foundations
+# Hosted minutes are budgeted (private repository, free plan): pushes run only for the
+# stable integration branches, pull requests run for every update, and a newer commit on
+# the same ref cancels the superseded run. Feature branches are validated locally and in
+# their pull request; workflow_dispatch remains available for an explicit hosted check.
 on:
   push:
+    branches: [main, engine/integration]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: foundations-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   foundations:
     name: foundations (${{ matrix.preset }})
@@ -67,10 +75,13 @@ jobs:
           # Accounting is diagnostic; a daemon snapshot-query error must not skip tests.
           docker history --human=false atlasroute-task1a:ci || echo 'Image history unavailable; see build/export log.'
           sh tools/ci-disk-usage.sh after-image-build
-          # The verified archives (~1.4 GB) are only image build inputs, and this fresh
-          # runner is discarded after the job; the ASan tree alone left 843 MB free.
-          rm -rf .cache
-          sh tools/ci-disk-usage.sh after-cache-release
+          # .cache/ must stay: CMake configure re-verifies the pinned archives through
+          # `tools/bootstrap --verify-only` (CMakeLists.txt), so removing it fails every
+          # preset with MISSING_DEPENDENCY (run 48252125949). For disk headroom (the ASan
+          # tree alone left 843 MB free) remove preinstalled SDKs this build never uses;
+          # the hosted runner is discarded after the job.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup || echo 'Preinstalled SDK cleanup incomplete.'
+          sh tools/ci-disk-usage.sh after-sdk-release
       - name: Offline ${{ matrix.preset }} suite
         # `sh -e` stops at the first failing command, so the tree is only removed once its
         # checks passed; a failing suite leaves it for the collection step. The commands per

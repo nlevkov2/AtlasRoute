@@ -154,10 +154,16 @@
       "note": "always-run chown of container outputs to the runner user before collection; collection moved to tools/ci-collect-logs.sh"
     },
     {
-      "revision": "ci/parallel-jobs (this change)",
+      "revision": "40c22fa",
       "length": "6814",
       "sha256": "a77e966b2df6e0c13c388e9cb170ce9c84e01374bf9e474fc983373341e9bd60",
       "note": "one fail-fast-off matrix job per preset on fresh runners; per-job provisioning, .cache release after image build, timeouts 75/90/120/120/90, per-preset artifacts"
+    },
+    {
+      "revision": "lead budget/cache correction (this change)",
+      "length": "7697",
+      "sha256": "f37888ea99513fda30df27ce7c2d55eef94e2e9665733e028e8bf5adbe568007",
+      "note": "keep .cache/ (configure re-verifies archives; run 48252125949 failed MISSING_DEPENDENCY in all five jobs); free unused runner SDKs instead; push only main/engine/integration; concurrency cancels superseded runs"
     }
   ],
   "hosted_runs": [
@@ -285,6 +291,14 @@
       "ownership_step": "passed",
       "collection": "passed: 22 files, including 3 from the cancelled linux-tsan tree",
       "artifact": "foundations-logs-48231528278-1, 142298 bytes"
+    },
+    {
+      "run": 48252125949,
+      "ref": "engine/demo-baseline",
+      "revision": "0d3097c",
+      "workflow_sha256": "a77e966b2df6e0c13c388e9cb170ce9c84e01374bf9e474fc983373341e9bd60",
+      "conclusion": "failure",
+      "cause": "all five matrix jobs failed at configure: MISSING_DEPENDENCY .cache/archives/llvm.tar.xz after the workflow removed .cache/; no suite ran"
     }
   ],
   "local_validation": {
@@ -376,8 +390,8 @@
   },
   "inputs": {
     ".github/workflows/foundations.yml": {
-      "length": "6814",
-      "sha256": "a77e966b2df6e0c13c388e9cb170ce9c84e01374bf9e474fc983373341e9bd60"
+      "length": "7697",
+      "sha256": "f37888ea99513fda30df27ce7c2d55eef94e2e9665733e028e8bf5adbe568007"
     },
     "tools/ci-retain-logs.sh": {
       "length": "2037",
@@ -396,8 +410,8 @@
       "sha256": "6df163435b3bd998ce3aef2695df750ca6142a5255c2c53b6d9719074b2114b1"
     },
     "docs/contracts/catalog-ci-baseline.md": {
-      "length": "15509",
-      "sha256": "726afa6be4adec3912a57f883b38cf4e581cc199585b8d2e0ae23a3edf5f9082"
+      "length": "16759",
+      "sha256": "81c65fbaccefb1c62c1de46b4810f83f7675cc468a11745992a1e5046133b240"
     }
   },
   "native_github_actions": "pending: this workflow revision has not run on a hosted runner",

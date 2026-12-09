@@ -88,6 +88,18 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 | Host | ack_applied after every commit; adapter clock == core txn clock domain. | runtime |
 | Docs | Stale claims in execution/INTEGRATION.md and execution/README.md after merge. | runtime |
 
+## Hosted CI budget policy (user, 2026-12-09)
+
+Actions allowance ~90% used; paid usage NOT authorized. Rules: no duplicate push/PR runs;
+cancel superseded runs; batch changes into coherent checkpoints; hosted checks only for
+stable integration revisions; investigate failures locally first; parallel jobs cost the
+sum of their minutes. Workflow now triggers on push only for main/engine/integration, on
+pull_request, and workflow_dispatch, with a concurrency group cancelling superseded runs.
+Feature/worker branches whose tip still has the old workflow trigger a run on every push:
+do not push them individually — integrate locally and push integration checkpoints (or
+cancel the run immediately). If the budget blocks workflows, hosted validation is marked
+pending; never reported as passed.
+
 ## Build environment
 
 - Host: macOS arm64, 8 CPU; Docker Desktop 8 CPU / 8 GB. Pinned image `atlasroute-task1a:local`
@@ -101,7 +113,7 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 
 - Candidate `32078de` (runtime host + ticker demo + planner + ledger fixes) integrated Debug (local, Rosetta): build clean, ctest 76/76, format-check + check_contracts PASS.
 - Baseline d61d8f2-sources (679253b) Release: ctest 72/72 PASS. ASan/UBSan: 67/72 under host load avg ~14 (other workers building). Isolation analysis: marketlab-public_feeds and order-gateway-safety pass when rerun alone; marketlab-virtual_run (215 s) and marketlab-catalog_v2 (275 s) pass with no sanitizer report when run without ctest's 120 s TIMEOUT; md-native-live failed by a 60 s subprocess timeout on `atlas-md-receiver --admit` (load). No AddressSanitizer/UBSan report in any run. Status: ASan NOT clean-passed locally; rerun md-native-live under low load and rely on native CI ASan.
-- Hosted run 48231528278 (engine/demo-baseline @ d61d8f2, full engine tree, native x86-64): Debug 72/72, Release 72/72, ASan/UBSan 72/72 PASS (88 min); TSan cancelled by the 120-min job timeout after 25 min; fuzz skipped. → T1b done `40c22fa`: one matrix job per preset on fresh runners (fail-fast off; timeouts Debug 75/Release 90/ASan 120/TSan 120/Fuzz 90 min; `.cache/` deleted after image build for ~1.4 GB headroom; commands unchanged). Merged into engine/integration (`0d3097c`); hosted run on engine/demo-baseline pending. Trade-off: ~35 extra runner-minutes per run (5 provisionings); README pin still stale (pre-existing).
+- Hosted run 48231528278 (engine/demo-baseline @ d61d8f2, full engine tree, native x86-64): Debug 72/72, Release 72/72, ASan/UBSan 72/72 PASS (88 min); TSan cancelled by the 120-min job timeout after 25 min; fuzz skipped. → T1b done `40c22fa`: one matrix job per preset on fresh runners (fail-fast off; timeouts Debug 75/Release 90/ASan 120/TSan 120/Fuzz 90 min; `.cache/` deleted after image build for ~1.4 GB headroom; commands unchanged). Merged into engine/integration (`0d3097c`); hosted run 48252125949 FAILED in all 5 jobs at configure (workflow removed .cache/, which configure re-verifies) — no suite ran. Lead correction: keep .cache/, free unused runner SDKs, push triggers limited + concurrency. Hosted re-run deferred to the next stable integration revision (budget). Trade-off: ~35 extra runner-minutes per run (5 provisionings); README pin still stale (pre-existing).
 - Hosted: run 48231480560 (integration/catalog-ci push @ f124eb8) SUCCESS incl. chown + collector + upload — collector fix confirmed natively. Run 48231261544 (integration/receiver-simulator @ 1d462ca, older 3748628 workflow): Debug 45/45, Release 45/45, ASan build died 'No space left on device' (infrastructure; tree-retention). engine/demo-baseline @ d61d8f2 (new workflow) running: 48231528278; superseded 679253b run cancelled.
 - Integrated Debug (local pinned image, Rosetta, sources = 679253b): build clean 705/705 (12 min, -j2); `tools/ctest_emulated.py --preset linux-debug` 72/72 passed; format-check (now incl. execution/, engine_io/) and `check_contracts` PASS. Evidence files rewritten by live tests restored.
 - Run 48219176717 (PR #4 @ 4deb60c, hosted native): Debug/Release/ASan 31/31 each, native TSan 31/31, fuzz smoke pass; only the log collector failed (root-owned ci-logs). Fixed by f124eb8.

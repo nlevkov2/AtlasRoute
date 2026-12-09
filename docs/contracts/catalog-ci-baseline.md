@@ -222,3 +222,23 @@ ASan `ctest`, a failing Debug `check_contracts` or a failing fuzz smoke, the scr
 at that command, kept the tree, and the collector retained its log.
 
 Hosted results for the matrix layout are pending.
+
+## Matrix layout correction and budget controls (lead, 2026-12-09)
+
+Hosted run 48252125949 (engine/demo-baseline @ 0d3097c, matrix layout `a77e966b…`):
+all five jobs provisioned successfully and then failed at configure with
+`MISSING_DEPENDENCY:/workspace/.cache/archives/llvm.tar.xz`. The layout removed
+`.cache/` after the image build on the assumption that only the image build reads it,
+but `CMakeLists.txt` runs `tools/bootstrap --verify-only` during configure, which
+re-verifies those archives. No suite ran; this was a workflow defect, not a test result.
+
+Correction: `.cache/` is kept. Disk headroom for the ASan tree comes instead from
+removing preinstalled runner SDKs this build never uses (`/usr/share/dotnet`,
+`/usr/local/lib/android`, `/opt/ghc`, `/usr/local/.ghcup`) on the discarded runner.
+
+Budget controls (the account's included Actions allowance is nearly used; paid usage is
+not authorized): `push` now runs only for `main` and `engine/integration`, every
+`pull_request` update still runs, and a `concurrency` group cancels a superseded run on
+the same ref or pull request. Feature branches are validated locally; hosted runs are
+reserved for stable integration revisions. Hosted results for the corrected matrix are
+pending.
