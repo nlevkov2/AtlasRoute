@@ -52,6 +52,24 @@ def cumulative_fills(fills, side_sign=-1):
     return rows
 
 
+def lifetime_consumed(head_debits, bust):
+    """Lifetime cash consumed after each head of one lineage (ledger-risk §9.2).
+
+    Consumption is the running sum of positive increments between successive head debits,
+    starting from a zero debit before the original: an upward step from the CURRENT head
+    consumes its increment, a downward step consumes nothing and restores nothing, and a bust
+    (head debit becomes zero) keeps everything already consumed. Returns one value per head,
+    plus one more for the bust when requested.
+    """
+    consumed, previous, out = Fraction(0), Fraction(0), []
+    heads = list(head_debits) + ([Fraction(0)] if bust else [])
+    for debit in heads:
+        consumed += max(Fraction(0), debit - previous)
+        previous = debit
+        out.append(consumed)
+    return out
+
+
 def pair(value):
     """Fraction -> [numerator, denominator] for the probe's JSON input."""
     return [value.numerator, value.denominator]
@@ -129,14 +147,22 @@ class LedgerRiskOracle(unittest.TestCase):
         cls.broker.append(('PER_FILL', 1000, 2500, wrong))
         # Correction chains on a 4-share buy (prices in USD). The 50.00 order limit bounds the hold;
         # corrected heads are authoritative facts and are not limited by it.
+        # The $100 -> $200 -> $110 -> $180 chain (25, 50, 27.50, 45 per share) separates the
+        # cumulative-incremental rule (270) from the former high-water rule (200).
         cls.chains = [
             {'prices': [Fraction(25), Fraction(50), Fraction(2750, 100)], 'bust': True},
             {'prices': [Fraction(25), Fraction(20)], 'bust': False},
             {'prices': [Fraction(25), Fraction(30), Fraction(26), Fraction(40), Fraction(2501, 100)],
              'bust': True},
+            {'prices': [Fraction(25), Fraction(50), Fraction(2750, 100), Fraction(45)],
+             'bust': False},
+            {'prices': [Fraction(25), Fraction(50), Fraction(2750, 100), Fraction(45)],
+             'bust': True, 'duplicates': True},
+            {'prices': [Fraction(25), Fraction(50)], 'bust': True},
         ]
         payload = {'chains': [{'limit_coefficient': 5000, 'prices': [pair(p) for p in c['prices']],
-                               'bust': c['bust']} for c in cls.chains],
+                               'bust': c['bust'], 'duplicates': c.get('duplicates', False)}
+                              for c in cls.chains],
                    'support': cls.support, 'broker': [
             {'order_steps': steps, 'limit_coefficient': limit, 'fills': [
                 {'steps': row['steps'], 'price': pair(row['price']), 'exact': pair(row['exact']),
@@ -215,19 +241,43 @@ class LedgerRiskOracle(unittest.TestCase):
         self.assertEqual(got['outcomes'], [1, 3])  # applied, quarantined
         self.assertEqual(parse(got['final']['cash']), Fraction(1_000_000) - Fraction(2, 100) - CENT)
 
-    def test_lifetime_cash_is_debit_high_water_per_lineage(self):
-        """Finding 2: lifetime cash = max debit over every head ever applied (never refunded)."""
+    def test_lifetime_cash_is_cumulative_positive_incremental_debit(self):
+        """Finding 2: lifetime cash = sum of upward head steps per lineage (never refunded)."""
         fee = broker_fee(4000)  # 0.005 * 4 = 0.02 >= 0.01 minimum
         self.assertEqual(fee, Fraction(2, 100))
         for chain, got in zip(self.chains, self.output['chains']):
             debits = [4 * p for p in chain['prices']]
-            expected_lifetime = [max(debits[:k + 1]) for k in range(len(debits))]
+            expected_lifetime = lifetime_consumed(debits, chain['bust'])
             expected_cash = [Fraction(1_000_000) - d - fee for d in debits]
             if chain['bust']:
-                expected_lifetime.append(max(debits))
                 expected_cash.append(Fraction(1_000_000) - fee)  # fee retained, debit restored
             self.assertEqual([parse(s['lifetime_debits']) for s in got['steps']], expected_lifetime)
             self.assertEqual([parse(s['cash']) for s in got['steps']], expected_cash)
+
+    def test_lifetime_cash_worked_chains(self):
+        """Hand-computed lifetime values for the named chains, independent of the helper."""
+        steps = [[parse(s['lifetime_debits']) for s in got['steps']]
+                 for got in self.output['chains']]
+        # 100 -> 200 -> 110, bust: 100, +100, +0, bust keeps 200.
+        self.assertEqual(steps[0], [100, 200, 200, 200])
+        # 100 -> 80: a pure decrease consumes the original 100 only.
+        self.assertEqual(steps[1], [100, 100])
+        # 100 -> 120 -> 104 -> 160 -> 100.04, bust: 100, +20, +0, +56, +0, +0.
+        self.assertEqual(steps[2], [100, 120, 120, 176, 176, 176])
+        # 100 -> 200 -> 110 -> 180: 100 + 100 + 0 + 70 = 270 (the high-water rule said 200).
+        self.assertEqual(steps[3], [100, 200, 200, 270])
+        # Same chain with every correction replayed, then busted: duplicates and bust add 0.
+        self.assertEqual(steps[4], [100, 200, 200, 270, 270])
+        # 100 -> 200, bust: the bust keeps the 200 already consumed.
+        self.assertEqual(steps[5], [100, 200, 200])
+
+    def test_duplicate_correction_replay_changes_nothing(self):
+        """A replayed correction association is a no-op: no revision, no lifetime movement."""
+        chain, got = self.chains[4], self.output['chains'][4]
+        self.assertTrue(chain['duplicates'])
+        replayed = [s for s in got['steps'] if 'duplicate_revision_delta' in s]
+        self.assertEqual(len(replayed), len(chain['prices']) - 1)
+        self.assertEqual([s['duplicate_revision_delta'] for s in replayed], [0, 0, 0])
 
     def test_example_a_futures(self):
         """Worked example A: capacity 974,995; cash 999,995 after fills; bust retains fees."""

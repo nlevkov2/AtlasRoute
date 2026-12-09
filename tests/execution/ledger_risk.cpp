@@ -1347,6 +1347,155 @@ BOOST_AUTO_TEST_CASE(lifetime_cash_budget_decrease_and_breach_deficit) {
   BOOST_CHECK_EQUAL(amend.error().primary.code, "PARENT_EXPENDITURE_LIMIT");
 }
 
+// Cumulative positive incremental debits: $100 -> $200 -> $110 -> $180 consumes
+// 100 + 100 + 0 + 70 = $270. The former high-water rule saw only $200, so a two-share child
+// that fits under 200 must now be refused; a duplicate replay of the last correction is a
+// no-op and an amendment cannot set the budget between the old and new consumed totals.
+BOOST_AUTO_TEST_CASE(lifetime_cash_upward_after_downward_consumes_increment_again) {
+  Ledger l({}, {}, r(1000));
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  l.commit({budgeted(parent, r(300)), wave(1, parent,
+                                           {intent(child, c::AccountScope::broker, FUND, Side::buy,
+                                                   4000, 2500, r(1, 1000))})});
+  const auto g100 = four_shares(child, 300, r(25));
+  l.commit({original(c::AccountScope::broker, g100),
+            report(c::AccountScope::broker, child, 4000, 4000, true, 1)});
+  const auto g200 = reprice4(g100, 301, r(50));
+  correct(l, child, g100, g200, 400);
+  const auto g110 = reprice4(g200, 302, r(2750, 100));
+  correct(l, child, g200, g110, 401);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(200));
+  // Upward from the CURRENT $110 head consumes its full $70 increment.
+  const auto g180 = reprice4(g110, 303, r(45));
+  correct(l, child, g110, g180, 402);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(270));
+  // Wallet: 1000 - 180 debit - 0.02 retained fee.
+  BOOST_CHECK(l.wallet(c::AccountScope::broker).recorded_cash == r(81998, 100));
+  // Duplicate replay of the $180 correction changes nothing.
+  const auto rev = l.state->revision;
+  l.commit({e::ApplyCorrection{c::AccountScope::broker, association(child, g110, 402, g180),
+                               std::nullopt, std::nullopt}});
+  BOOST_CHECK_EQUAL(l.state->revision, rev);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(270));
+  reconcile_resume(l, parent);
+  // Remaining capacity 300 - 270.02 = 29.98. Two shares need 50 + F(2,000) 0.01 + 0.01
+  // allowance = 50.02 -> 320.04 > 300 (the high-water rule would see 250.04 and admit it).
+  auto refused = l.prepare({wave(2, parent,
+                                 {intent(id<ChildId>(11), c::AccountScope::broker, FUND, Side::buy,
+                                         2000, 2500, r(1, 1000))})});
+  BOOST_REQUIRE(!refused);
+  BOOST_CHECK_EQUAL(refused.error().primary.code, "PARENT_EXPENDITURE_LIMIT");
+  BOOST_CHECK(refused.error().primary.requested_or_worst == "320.04");
+  // One share: 25 + 0.01 + 0.01 = 25.02 -> 295.04 <= 300 is still admitted.
+  BOOST_REQUIRE(l.prepare({wave(2, parent,
+                                {intent(id<ChildId>(11), c::AccountScope::broker, FUND, Side::buy,
+                                        1000, 2500, r(1, 1000))})}));
+  // Amendment to 260 (above the old 200.02, below the consumed 270.02) is refused.
+  auto amend =
+      l.prepare({e::AmendParent{parent, r(20), std::nullopt, Money{usd(r(260)), CurrencyId(1)},
+                                std::nullopt, std::nullopt, 2}});
+  BOOST_REQUIRE(!amend);
+  BOOST_CHECK_EQUAL(amend.error().primary.code, "PARENT_EXPENDITURE_LIMIT");
+}
+
+// A bust after $100 -> $200 keeps the $200 already consumed (head debit drops to zero and
+// nothing is restored); replaying the bust is a no-op.
+BOOST_AUTO_TEST_CASE(lifetime_cash_bust_after_upward_correction_keeps_consumed) {
+  Ledger l({}, {}, r(1000));
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  l.commit({budgeted(parent, r(300)), wave(1, parent,
+                                           {intent(child, c::AccountScope::broker, FUND, Side::buy,
+                                                   4000, 2500, r(1, 1000))})});
+  const auto g100 = four_shares(child, 300, r(25));
+  l.commit({original(c::AccountScope::broker, g100),
+            report(c::AccountScope::broker, child, 4000, 4000, true, 1)});
+  const auto g200 = reprice4(g100, 301, r(50));
+  correct(l, child, g100, g200, 400);
+  l.commit({e::ApplyCorrection{c::AccountScope::broker, association(child, g200, 401), std::nullopt,
+                               std::nullopt}});
+  // Wallet cash is restored except the retained fee; lifetime consumption is not.
+  BOOST_CHECK(l.wallet(c::AccountScope::broker).recorded_cash == r(99998, 100));
+  BOOST_CHECK(lifetime_debits(l, parent) == r(200));
+  const auto rev = l.state->revision;
+  l.commit({e::ApplyCorrection{c::AccountScope::broker, association(child, g200, 401), std::nullopt,
+                               std::nullopt}});
+  BOOST_CHECK_EQUAL(l.state->revision, rev);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(200));
+}
+
+// Two lineages of one parent are accounted independently and summed: child A
+// $100 -> $200 -> $110 -> $180 consumes 270, child B $100 -> $80 consumes 100, total 370.
+BOOST_AUTO_TEST_CASE(lifetime_cash_sums_per_lineage_for_multi_child_parent) {
+  Ledger l({}, {}, r(1000));
+  const auto parent = id<ParentId>(1);
+  const auto a = id<ChildId>(10);
+  const auto b = id<ChildId>(11);
+  l.commit({budgeted(parent, r(500)),
+            wave(1, parent,
+                 {intent(a, c::AccountScope::broker, FUND, Side::buy, 4000, 2500, r(1, 1000)),
+                  intent(b, c::AccountScope::broker, FUND, Side::buy, 4000, 2500, r(1, 1000))})});
+  const auto a100 = four_shares(a, 300, r(25));
+  const auto b100 = four_shares(b, 500, r(25));
+  l.commit({original(c::AccountScope::broker, a100),
+            report(c::AccountScope::broker, a, 4000, 4000, true, 1)});
+  l.commit({original(c::AccountScope::broker, b100),
+            report(c::AccountScope::broker, b, 4000, 4000, true, 1)});
+  BOOST_CHECK(lifetime_debits(l, parent) == r(200));
+  const auto a200 = reprice4(a100, 301, r(50));
+  correct(l, a, a100, a200, 400);
+  const auto b80 = reprice4(b100, 501, r(20));
+  correct(l, b, b100, b80, 500);
+  const auto a110 = reprice4(a200, 302, r(2750, 100));
+  correct(l, a, a200, a110, 401);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(300));
+  correct(l, a, a110, reprice4(a110, 303, r(45)), 402);
+  BOOST_CHECK(lifetime_debits(l, parent) == r(370));
+  // Fees are separate: F(4,000) = 0.02 per child.
+  BOOST_CHECK(l.parent(parent).lifetime_fees[CurrencyId(1)] == r(4, 100));
+  // Wallet: 1000 - 180 - 80 - 0.04.
+  BOOST_CHECK(l.wallet(c::AccountScope::broker).recorded_cash == r(73996, 100));
+}
+
+// An authoritative upward correction after a downward one pushes the parent over budget: it
+// posts in full and records a named deficit at the cumulative 270.02 (the high-water rule
+// would have reported 200.02 <= 250 and no breach at all).
+BOOST_AUTO_TEST_CASE(lifetime_cash_reupward_correction_breach_records_deficit) {
+  Ledger l({}, {}, r(1000));
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  l.commit({budgeted(parent, r(250)), wave(1, parent,
+                                           {intent(child, c::AccountScope::broker, FUND, Side::buy,
+                                                   4000, 2500, r(1, 1000))})});
+  const auto g100 = four_shares(child, 300, r(25));
+  l.commit({original(c::AccountScope::broker, g100),
+            report(c::AccountScope::broker, child, 4000, 4000, true, 1)});
+  const auto g200 = reprice4(g100, 301, r(50));
+  correct(l, child, g100, g200, 400);
+  const auto g110 = reprice4(g200, 302, r(2750, 100));
+  correct(l, child, g200, g110, 401);
+  const auto has_deficit = [&] {
+    for (const auto &row : l.snap().deficits)
+      if (row.row.code == "PARENT_EXPENDITURE_LIMIT")
+        return true;
+    return false;
+  };
+  BOOST_CHECK(!has_deficit());
+  const auto g180 = reprice4(g110, 303, r(45));
+  const auto delta = l.commit({e::ApplyCorrection{
+      c::AccountScope::broker, association(child, g110, 402, g180), g180, hash(g180)}});
+  BOOST_CHECK(outcome(delta) == e::OperationOutcome::applied);
+  BOOST_CHECK(l.wallet(c::AccountScope::broker).recorded_cash == r(81998, 100));
+  BOOST_CHECK(lifetime_debits(l, parent) == r(270));
+  bool named = false;
+  for (const auto &row : l.snap().deficits)
+    named = named ||
+            (row.row.code == "PARENT_EXPENDITURE_LIMIT" && row.row.requested_or_worst == "270.02");
+  BOOST_CHECK(named);
+  BOOST_CHECK(!l.snap().admission_open);
+}
+
 // Finding 4: identical malformed facts coalesce; distinct ones past capacity are counted,
 // latch FAULT_RETENTION_EXHAUSTED and keep admission closed; valid facts keep posting.
 BOOST_AUTO_TEST_CASE(fault_retention_is_bounded_and_fails_closed) {

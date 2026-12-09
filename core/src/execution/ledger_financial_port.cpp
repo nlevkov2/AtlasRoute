@@ -258,6 +258,9 @@ ReservationSummary summary(const ledger::LedgerState &s, const ledger::Reservati
   return out;
 }
 // Projection of the canonical delta from the two internal states and the internal delta.
+// quarantined covers both integrity quarantines and replacements awaiting association;
+// account_fence is set only for integrity quarantines, deficits and new freeze reasons;
+// fenced_parents carries the ledger's per-parent authority withdrawals.
 FinancialDelta project(const ledger::LedgerHandle &base_handle,
                        const ledger::LedgerHandle &next_handle,
                        const ledger::LedgerDelta &internal) {
@@ -268,16 +271,25 @@ FinancialDelta project(const ledger::LedgerHandle &base_handle,
                   std::all_of(internal.operations.begin(), internal.operations.end(), [](auto &o) {
                     return o.outcome == ledger::OperationOutcome::duplicate_noop;
                   });
-  out.quarantined =
+  // A real integrity quarantine (fee policy mismatch, identity conflict, stale head...): the
+  // fact was rolled back and the account must be fenced until explicit recovery.
+  const bool integrity_quarantine =
       std::any_of(internal.operations.begin(), internal.operations.end(),
                   [](auto &o) { return o.outcome == ledger::OperationOutcome::quarantined; });
-  // A replacement retained ahead of its association posts nothing: canonical "quarantined".
+  // A legitimate replacement retained ahead of its association posts nothing and is reported
+  // as canonical "quarantined" (contract), but it is ordinary correction sequencing: the
+  // parent is already fenced by its pending_group correction state, so no account fence.
+  bool pending_replacement = false;
   for (const auto &[scope, wallet] : next.wallets)
     for (const auto &[execution, group] : wallet.state().replacements) {
       (void)group;
       if (!base.wallets.at(scope).state().replacements.contains(execution))
-        out.quarantined = true;
+        pending_replacement = true;
     }
+  out.quarantined = integrity_quarantine || pending_replacement;
+  // Parents whose uncommitted authority finance withdraws (correction fence or parent
+  // breach/deficit), as computed by the ledger for this transition.
+  out.fenced_parents = internal.fenced_parents;
   const auto fees_before = child_fees(base), fees_after = child_fees(next);
   for (const auto &[id, child] : next.children) {
     (void)child;
@@ -322,7 +334,8 @@ FinancialDelta project(const ledger::LedgerHandle &base_handle,
   const bool new_freeze =
       std::any_of(next.freeze_reasons.begin(), next.freeze_reasons.end(),
                   [&](const auto &reason) { return !base.freeze_reasons.contains(reason); });
-  out.account_fence = out.quarantined || !out.deficits.empty() || new_freeze;
+  // Account fence: integrity quarantine, any new deficit, or a newly latched freeze reason.
+  out.account_fence = integrity_quarantine || !out.deficits.empty() || new_freeze;
   return out;
 }
 // Field-wise transaction key equality (the canonical key has no operator==).
