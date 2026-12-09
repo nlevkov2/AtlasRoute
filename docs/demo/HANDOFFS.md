@@ -61,6 +61,18 @@ because the Actions allowance is exhausted.
    - **Late execution group:** `CORRECT` changes price, not cumulative quantity. Needed: a
      fault that sends one extra execution group for a client child after its terminal
      report → expected `wave.late_execution` + quarantine LATE_GROUP_AFTER_TERMINAL.
+6. **Receiver gap recovery is unavailable with the current recovery mode** (from verification
+   T6c, branch `engine/verify-t6c`; scenario `gap-unrecovered`). The publisher's recovery
+   mode `LAB_ALRC_NATIVE_CUT_V1` is refused by the receiver (`RECOVERY_CONTRACT_UNAVAILABLE`,
+   then `RECOVERY_EXHAUSTED`), and the snapshot loop can only recover an owner that already
+   committed a cut. So a CL owner that crosses the startup bound (256 packets) before its
+   definitions arrive stays gapped for the whole run — the engine correctly refuses to run
+   (fail closed), but there is no covered-gap counterpart. Inferred from receiver source,
+   not yet run: an incremental hole after RUNNING is likewise unrecoverable in this
+   configuration. Needed: the V2 recovery contract (`LAB_ALRC_NATIVE_CUT_V2` and its
+   aggregate schema, with the admitted run-manifest hash of item 4), and a simulator fault
+   that creates a gap after RUNNING (an unsupported or definition-less book row, or a
+   recovery-server outage).
 
 ## For Miguel (observability export / capture)
 
