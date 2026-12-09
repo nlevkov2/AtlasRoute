@@ -227,6 +227,36 @@ SCENARIOS = {
     },
 }
 
+# Receiver-gap expectations (bundle gap-unrecovered), derived from the bundle and the
+# receiver contract, never from a run:
+#   * The CL native owner is incremental channel 101 (publisher configuration); its
+#     definition loop 201 is lost on both paths from scenario t=0, before the first loop.
+#   * FROM_PACKET_ONE holds every incremental packet from packet 1 while definitions are
+#     unresolved, up to the binding's startup successor bound, publisher limits.json
+#     `successor_packets` = 256 (spec 02 §5 "buffer incrementals within successor
+#     bounds"). Packets 1..256 are held; packet 257 cannot be, so the receiver records ONE
+#     channel-wide gap (instrument null) whose packet is the oldest unapplied packet, 1,
+#     with reason DEFINITION_STARTUP_BOUND, and withdraws the owner on packet 257.
+#   * Nothing can cover it: installation needs verified definitions (lost all run); a
+#     native snapshot loop is only a candidate when anchored to a committed cut, and this
+#     owner never commits; the publisher's recovery mode is LAB_ALRC_NATIVE_CUT_V1, whose
+#     aggregate the receiver refuses (market_data/src/recovery.cpp, mode_unavailable ->
+#     RECOVERY_CONTRACT_UNAVAILABLE). Each of the receiver's three attempts (fixed policy)
+#     therefore fails with that reason and the episode ends RECOVERY_EXHAUSTED (terminal).
+#   * The engine's readiness requires every receiver owner available, so it never reaches
+#     RUNNING and a submission is refused RUN_NOT_RUNNING. The engine's other receiver
+#     owner (102, segment 2) keeps its definitions and stays gap-free.
+GAP = {
+    'owner': 101,
+    'healthy_owners': (102,),
+    'reason': 'DEFINITION_STARTUP_BOUND',
+    'gaps': [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}],
+    'successor_packets': 256,
+    'trigger_packet': 257,
+    'recovery_attempts': 3,
+    'recovery_failure': 'RECOVERY_CONTRACT_UNAVAILABLE',
+}
+
 # Self-consistency of the hand derivations above (run on import; cheap and exact).
 assert twap_releases(27, 4) == [6, 7, 7, 7]
 assert vwap_releases(27, [1, 2, 4, 3]) == [2, 6, 10, 9]
