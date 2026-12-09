@@ -7,12 +7,15 @@ names the revision and evidence it rests on, so the recipient can verify it agai
 repository instead of trusting the summary. Keep this file current with
 `docs/demo/ENGINE_DEMO_STATUS.md`; stale items must be removed, not left as history.
 
-Baseline for both notes: local `engine/integration` merge of `engine/runtime-demo`
-`f85a6c6` (runtime host, demo plants, planner, schedules, OwnerBinding, acceptance
-bundles, receiver fixes `311ac10`/`39d43eb`). Acceptance evidence:
-`evidence/engine-demo/release-f85a6c6/` (12/12 scenarios, 363/363 checks, Release,
-pinned `atlasroute-task1a:local` image, live `atlas-marketlab`). Hosted CI for this
-revision: pending (see status file).
+Baseline for both notes: origin `engine/integration` @ `9c6e611` (promoted 2026-12-09):
+runtime host, demo plants, planners, schedules, OwnerBinding, receiver fixes `311ac10`/
+`39d43eb`, core source invalidation and per-child wave fences, catalog-referenced friction.
+Acceptance evidence: `evidence/engine-demo/release-e60307c/` (identical source; 12/12
+scenarios, 367/367 checks, Release, pinned `atlasroute-task1a:local`, live
+`atlas-marketlab`). Hosted CI run 48285054155 on `9c6e611`: Debug, Release, ASan/UBSan and
+TSan 76/76 each, format, contracts and fuzz smoke PASS. Follow-up revisions after `9c6e611`
+(journal ATJR v5, `wave.blocked`) are validated locally only: the Actions allowance is
+exhausted.
 
 ## For Richard (simulator / publisher)
 
