@@ -33,8 +33,16 @@ the simulator, and drives the CLI commands below.
 Commands (one per line, one JSON reply line each): `connect`, `wait-ready S`,
 `submit INSTR BUY|SELL INSTRUMENT QTY [immediate|twap|vwap] [DURATION_S] [GUARD]`,
 `cancel INSTR`, `wait-terminal INSTR S`, `status`, `sleep S`, `stop [DRAIN_S]`.
-`INSTRUMENT` is a 32-hex id or a catalog alias such as `LAB:CL:M01`; `QTY` is exact
-(`n` or `n/d`) in the instrument's exposure basis.
+`INSTRUMENT` is a 32-hex id or a catalog alias such as `LAB:CL:M01`, or an exposure
+basis label such as `LAB:SP500:NANO`; `QTY` is exact (`n` or `n/d`) in the resolved
+basis. A named instrument parents in its own exposure basis with itself as the only
+allowed instrument. A basis label parents in that basis (LAB:SP500:NANO is basis 201)
+with the allowed denominations of the catalog's single substitution profile over it
+(`LAB:SP500_DENOMINATIONS`: ES, MES, NES delivering 100/10/1 atoms per contract); the
+publisher projects such a parent as one TARGET_EXPOSURE mandate per plant, and with
+`"planner": "denomination"` the planner chooses the mix (`submit nano-127 BUY
+LAB:SP500:NANO 127 immediate 4`). A price guard needs a named instrument. Resolution is
+`resolve_target` (engine/include/atlas/engine/commands.hpp).
 
 ## Schedules (TWAP / static VWAP)
 
@@ -48,10 +56,17 @@ core uses:
 "schedule": {"twap_bins": 4, "volume_profiles": {"front": [1, 3]}, "vwap_profile": "front"}
 ```
 
-`twap_bins` (1..60, default 60) equal TWAP bins; `volume_profiles` named prior-bin weights
-(1..60 positive integers each); `vwap_profile` the profile a `vwap` submission names (it
-must exist; without it `vwap` submissions are refused `NO_VOLUME_PROFILE`). The settings
-are installed into the core policy before the run starts (`apply_schedule`), and the
+`twap_bins` (1..60, default 60) equal TWAP bins (the demo template uses 4);
+`volume_profiles` named prior-bin weights (1..60 positive integers each). At startup the
+bound catalog's VOLUME_PROFILES are added under their catalog id as exact integer
+weights (`resolve_schedule`; LAB:STATIC_VWAP bins 0.1/0.2/0.4/0.3 become 1:2:4:3); a
+configured profile with a catalog name refuses startup. `vwap_profile` names the profile
+a `vwap` submission uses (configured or catalog); when it is unset, no profile is
+configured and the catalog defines exactly one, that one is used; otherwise without it
+`vwap` submissions are refused `NO_VOLUME_PROFILE`, and a name that exists nowhere refuses
+startup. Expected 4-bin releases: 10 lots TWAP [2,3,2,3], VWAP [1,2,4,3]; 27 lots TWAP
+[6,7,7,7], VWAP [2,6,10,9]. The settings are installed into the core policy before the
+run starts (`apply_schedule`), and the
 translation from a CLI submission to the exact ParentSpec is `build_parent_spec`
 (engine/include/atlas/engine/commands.hpp), shared by the host and the tests.
 
@@ -128,17 +143,17 @@ are integer coefficients at the instrument's catalog scale; money is
 
 | `kind` | Causal identities and fields |
 |---|---|
-| `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, public channels, sessions, tickers, lifecycle clock label |
+| `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, the planner actually running (`direct`, `denomination` or `injected`), public channels, sessions, tickers, lifecycle clock label |
 | `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
 | `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth), invalidated targets and withdrawn construction keys |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
 | `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
 | `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, actions, lease generation; result status, selected bundles |
-| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request and child ids, reason |
+| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the frame belongs to (the gateway's own child id when it carries one, else the single child named by the core events the frame produced, i.e. the order report or fill the core resolved; empty when none or several), `gateway_child` = the raw gateway child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld from candidates until a recovery of that owner installs |
 | `readiness.gates` / `readiness.running` | every gate's state (receiver owners, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
-| `command.submit` | instruction, side, instrument, exact quantity, algorithm, outcome code, parent id |
+| `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
 
 Causal chain of a trade: `command.submit` (parent) -> `core.event grant.created` ->
@@ -185,8 +200,9 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
   each construction (`best_per_construction`) for the oldest live parent of each (target,
   side); a younger parent on the same target and side plans over the same views.
 * **Second segment.** The host admits any configured endpoints in one Client (sessions
-  are sequenced independently), but candidates exist only where the ticker compiles direct
-  coverage; the basic selection covers CL only.
+  are sequenced independently); candidates exist only where the plant's selection
+  compiles coverage (`basic_cl` covers CL only; `demo`, used by the demo template, adds
+  the equity denominations on owner 102 and the depth-two CL recipes).
 * **Planner.** `"planner": "direct"` (core DirectActionPlanner, default) or
   `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics,
   whose diagnostics are exported as `planner.decision`).

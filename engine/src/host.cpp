@@ -370,8 +370,13 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   self.journal_ = std::make_unique<FileCoreJournal>(self.options_.run_dir / "core.atjr", policy.run,
                                                     policy.host, policy.boot, policy.config_hash,
                                                     kJournalQueueBytes);
-  // Configured TWAP bins and VWAP profiles; the core turns schedules into grants.
-  apply_schedule(policy, config.schedule);
+  // Configured TWAP bins, the configured and catalog VWAP profiles; the core turns
+  // schedules into grants.
+  auto schedule = resolve_schedule(config.schedule, self.catalog_->definitions());
+  if (!schedule)
+    return Failure::failure(schedule.error());
+  self.schedule_ = std::move(schedule.value());
+  apply_schedule(policy, self.schedule_);
   ex::RuntimeBinding runtime{policy, initial.value(), {}, true};
   self.core_ = std::make_unique<ex::CoreRuntime>(std::move(runtime), self.finance_, *self.port_,
                                                  self.permits_.get(), self.journal_.get(),
@@ -432,6 +437,8 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
       return Failure::failure(made.error());
     factory = std::move(made.value());
   }
+  // The planner actually running, exported at run start (an injected one is "injected").
+  self.planner_name_ = self.options_.planner ? "injected" : config.planner;
   self.worker_ = std::make_unique<PlannerWorker>(factory ? factory : direct_planner_factory(),
                                                  config.job_lane, config.result_lane);
   self.export_ = std::make_unique<Exporter>(self.options_.run_dir / "events.jsonl",
@@ -454,6 +461,7 @@ Result<bool, std::string> EngineHost::start() {
                  {"receiver_effective_hash", hex(binding.effective_hash)},
                  {"startup_policy", static_cast<int>(binding.startup_policy)},
                  {"routes", policy_.routes.size()},
+                 {"planner", planner_name_},
                  {"public_channels",
                   [&] {
                     json rows = json::array();
@@ -863,6 +871,22 @@ void EngineHost::check_readiness() {
   export_->emit("readiness.running", monotonic_ns(), {{"running", running_}});
 }
 
+// The child a gateway event belongs to: the gateway's own child id when it carries one,
+// otherwise the single child named by the core events its frame produced (sequence above
+// `events_before`, i.e. the order report or fill the core resolved by order identity).
+// Empty when the frame resolved to no child or to several.
+std::string EngineHost::resolved_child(const gw::ClientEvent &event,
+                                       std::uint64_t events_before) const {
+  if (const auto own = id_hex(event.child_id); own.find_first_not_of('0') != std::string::npos)
+    return own;
+  std::set<std::string> children;
+  const auto &events = state().events;
+  for (auto it = events.rbegin(); it != events.rend() && it->sequence > events_before; ++it)
+    if (it->child)
+      children.insert(it->child->hex());
+  return children.size() == 1 ? *children.begin() : std::string();
+}
+
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
 bool EngineHost::turn() {
   if (!started_ || stopped_)
@@ -902,21 +926,10 @@ bool EngineHost::turn() {
       break;
     progressed = true;
     ++gateway_events_;
-    if (event.kind != gw::ClientEventKind::frame_observed &&
-        event.kind != gw::ClientEventKind::progress)
-      export_->emit("gateway.event", monotonic_ns(),
-                    {{"event", static_cast<int>(event.kind)},
-                     {"slot", event.session_slot},
-                     {"endpoint", settings_->sessions.at(event.session_slot).endpoint},
-                     {"io_owner_sequence", event.io_owner_sequence},
-                     {"state", gw::session_state_name(event.state)},
-                     {"original_sequence", event.original_sequence},
-                     {"previous_sequence", event.previous_sequence},
-                     {"type", event.type},
-                     {"via_replay", event.via_replay},
-                     {"request", id_hex(event.request_id)},
-                     {"child", id_hex(event.child_id)},
-                     {"reason", gw::reason_name(event.reason)}});
+    // The frame is applied first so the export can name the child the core resolved it
+    // to; the line keeps the observation time, before the core events it caused.
+    const auto observed_ns = monotonic_ns();
+    const auto events_before = state().events.empty() ? 0 : state().events.back().sequence;
     std::vector<cp::CoreInput> translated;
     adapter_->translate(event, translated);
     for (auto &item : translated) {
@@ -928,6 +941,22 @@ bool EngineHost::turn() {
                                 : ex::Producer::io_safety;
       apply(std::move(*body), producer);
     }
+    if (event.kind != gw::ClientEventKind::frame_observed &&
+        event.kind != gw::ClientEventKind::progress)
+      export_->emit("gateway.event", observed_ns,
+                    {{"event", static_cast<int>(event.kind)},
+                     {"slot", event.session_slot},
+                     {"endpoint", settings_->sessions.at(event.session_slot).endpoint},
+                     {"io_owner_sequence", event.io_owner_sequence},
+                     {"state", gw::session_state_name(event.state)},
+                     {"original_sequence", event.original_sequence},
+                     {"previous_sequence", event.previous_sequence},
+                     {"type", event.type},
+                     {"via_replay", event.via_replay},
+                     {"request", id_hex(event.request_id)},
+                     {"child", resolved_child(event, events_before)},
+                     {"gateway_child", id_hex(event.child_id)},
+                     {"reason", gw::reason_name(event.reason)}});
   }
   // Planner worker outputs (notices and results).
   for (std::size_t n = 0; n < kWorkerOutputsPerTurn; ++n) {
@@ -980,37 +1009,25 @@ bool EngineHost::turn() {
   return progressed;
 }
 
-std::optional<InstrumentId> EngineHost::resolve(const std::string &text) const {
-  if (auto id = InstrumentId::parse(text); id && catalog_->find(id.value()))
-    return id.value();
-  for (const auto &instrument : catalog_->definitions().instruments) {
-    if (instrument.source_identifier == text)
-      return instrument.id;
-    for (const auto &alias : instrument.aliases)
-      if (alias == text)
-        return instrument.id;
-  }
-  return std::nullopt;
-}
-
 // Build and submit one parent; the core's acceptance and the ledger decide.
 CommandReply EngineHost::submit(const SubmitCommand &command) {
   CommandReply reply;
-  const auto instrument = resolve(command.instrument);
-  if (!instrument) {
-    reply.code = "UNKNOWN_INSTRUMENT";
+  auto target = resolve_target(catalog_->definitions(), command.instrument);
+  if (!target) {
+    reply.code = target.error();
     return reply;
   }
-  const auto *spec = catalog_->find(*instrument);
   auto client = c::ClientId::parse(options_.config.api_client_id);
   if (!client) {
     reply.code = "INVALID_CLIENT";
     return reply;
   }
-  ParentInputs inputs{policy_.run,          stamp(policy_.host, policy_.boot, 0),
-                      client.value(),       *instrument,
-                      spec->exposure_basis, monotonic_ns()};
-  auto built = build_parent_spec(command, inputs, options_.config.schedule);
+  const auto &resolved = target.value();
+  ParentInputs inputs{policy_.run,     stamp(policy_.host, policy_.boot, 0),
+                      client.value(),  resolved.instrument.value_or(InstrumentId{}),
+                      resolved.basis,  monotonic_ns(),
+                      resolved.allowed};
+  auto built = build_parent_spec(command, inputs, schedule_);
   if (!built) {
     reply.code = built.error();
     return reply;
@@ -1023,8 +1040,10 @@ CommandReply EngineHost::submit(const SubmitCommand &command) {
   core.run_epoch = policy_.epoch;
   core.idempotency_key = "cli:" + command.instruction;
   core.client_request_id = command.instruction;
+  const auto target_name = resolved.instrument ? resolved.instrument->hex()
+                                               : "basis:" + std::to_string(resolved.basis.value());
   core.semantic_digest = sha256("submit:" + command.instruction + ":" + exact(*quantity) + ":" +
-                                instrument->hex() + ":" + side_name(command.side));
+                                target_name + ":" + side_name(command.side));
   core.body = parent;
   outcomes_.clear();
   auto decision = apply(ex::ApiCommandInput{core}, ex::Producer::api);
@@ -1039,12 +1058,21 @@ CommandReply EngineHost::submit(const SubmitCommand &command) {
   auto found = root.instructions.find({parent.client, command.instruction});
   if (found != root.instructions.end())
     reply.detail["parent"] = found->second.hex();
-  reply.detail["instrument"] = instrument->hex();
+  json allowed = json::array();
+  for (const auto &id : parent.allowed_instruments)
+    allowed.push_back(id.hex());
+  reply.detail["instrument"] = resolved.instrument ? resolved.instrument->hex() : "";
+  reply.detail["basis"] = resolved.basis.value();
+  reply.detail["allowed"] = allowed;
+  if (!resolved.profile.empty())
+    reply.detail["substitution_profile"] = resolved.profile;
   reply.detail["decision"] = ex::decision_name(decision.kind);
   export_->emit("command.submit", monotonic_ns(),
                 {{"instruction", command.instruction},
                  {"side", side_name(command.side)},
-                 {"instrument", instrument->hex()},
+                 {"instrument", reply.detail["instrument"]},
+                 {"basis", resolved.basis.value()},
+                 {"allowed", allowed},
                  {"quantity", exact(*quantity)},
                  {"algorithm", static_cast<int>(command.algorithm)},
                  {"code", reply.code},

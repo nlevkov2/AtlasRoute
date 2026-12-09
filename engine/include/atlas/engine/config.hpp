@@ -64,8 +64,9 @@ struct TickerConfig {
 
 // Schedule settings installed into the core policy. `twap_bins` equal TWAP bins
 // (1..60, the core's schedule bin bound); `volume_profiles` named prior-bin weights for
-// static VWAP (1..60 positive weights each); `vwap_profile` the profile a CLI `vwap`
-// parent names (must be one of `volume_profiles`; empty = VWAP submissions refused).
+// static VWAP (1..60 positive weights each), to which the catalog's VOLUME_PROFILES are
+// added at startup; `vwap_profile` the profile a CLI `vwap` parent names (a configured or
+// catalog profile; empty = the catalog's only profile, if it defines exactly one).
 struct ScheduleConfig {
   std::uint32_t twap_bins = 60;
   std::map<std::string, std::vector<std::uint64_t>> volume_profiles;

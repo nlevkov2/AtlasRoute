@@ -38,6 +38,7 @@
 #include <atlas/implied/ticker_plant.hpp>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 
 namespace atlas::engine {
@@ -127,11 +128,12 @@ class CandidatePublisher {
 public:
   explicit CandidatePublisher(std::uint64_t job_prefix) : job_prefix_(job_prefix) {}
   // Project every live parent through the plants and return the change against what was
-  // last published, as core inputs in order: first one input withdrawing every target
-  // whose row disappeared or changed, then one input installing the fresh rows. Empty when
-  // nothing changed. The core keys candidates by target only, so at most one parent (the
-  // oldest live one) is projected per target and exactly one DIRECT row (best limit for
-  // that parent's side) is published per target.
+  // last published, as core inputs in order: first one input withdrawing (by construction
+  // key) every row that disappeared, changed or was retracted by its plant, then one input
+  // installing the fresh rows. Empty when nothing changed. The oldest live parent of each
+  // (target, side) is projected and the ticker's best executable row of each construction
+  // is published. A named parent is projected as TARGET_INSTRUMENT; a parent over several
+  // allowed instruments (basis target) as one TARGET_EXPOSURE mandate per plant.
   std::vector<execution::MarketUpdate> update(std::vector<TickerService *> plants,
                                               const execution::CoreState &state);
   // Forget targets the core already dropped (a receiver withdrawal applied through the
@@ -154,6 +156,11 @@ public:
   const std::vector<AllocatedPrice> *references(const ParentId &parent) const noexcept;
 
 private:
+  // TARGET_EXPOSURE projection of one multi-instrument parent (see update()).
+  void project_exposure(std::span<TickerService *const> plants, const ParentId &id,
+                        const execution::ParentRow &parent, const Rational &open,
+                        std::set<std::pair<InstrumentId, Side>> &owned,
+                        std::map<execution::CandidateKey, PublishedCandidate> &next);
   // Freeze Pref for `parent` from the plant's current direct rows.
   void freeze(const ParentId &parent, Side side, const implied::PlantSnapshot &snapshot);
   std::uint64_t job_prefix_ = 0, job_counter_ = 0;

@@ -195,6 +195,57 @@ ex::CandidateKey key_of(const im::ConstructionKey &construction) {
           construction.recipe ? construction.recipe->value() : 0u, construction.composition_depth};
 }
 
+// One TARGET_EXPOSURE projection per plant over the parent's allowed instruments that
+// plant compiles; each (target, side) is offered for its oldest parent only and a
+// quarantined target never. Executable best rows per construction go into `next`.
+void CandidatePublisher::project_exposure(std::span<TickerService *const> plants,
+                                          const ParentId &id, const ex::ParentRow &parent,
+                                          const Rational &open,
+                                          std::set<std::pair<InstrumentId, Side>> &owned,
+                                          std::map<ex::CandidateKey, PublishedCandidate> &next) {
+  const auto side = parent.spec.direction;
+  for (auto *service : plants) {
+    auto &plant = service->plant();
+    std::vector<InstrumentId> served;
+    for (const auto &target : parent.spec.allowed_instruments)
+      if (plant.universe().slot(target) && !owned.contains({target, side}) &&
+          !quarantined_.contains(target))
+        served.push_back(target);
+    if (served.empty())
+      continue;
+    const auto &snapshot = plant.current();
+    if (!references_.contains(id))
+      freeze(id, side, snapshot);
+    const auto *prices = references(id);
+    if (!prices)
+      continue;
+    im::ParentContext context;
+    context.run = parent.spec.run;
+    context.parent = id;
+    context.parent_version = parent.decision_version;
+    context.job = JobId::generated(job_prefix_, ++job_counter_).value();
+    context.side = side;
+    context.basis = parent.spec.exposure_basis;
+    context.mandate = im::ParentMandate::target_exposure;
+    context.allowed_instruments = served;
+    context.remaining_progress = open;
+    context.admission_prices = *prices;
+    auto projected = im::project_for_parent(plant, snapshot, context);
+    if (!projected)
+      continue;
+    for (const auto &target : served)
+      owned.insert({target, side});
+    const auto &actions = projected.value().actions;
+    for (const auto ordinal : im::best_per_construction(projected.value())) {
+      const auto &action = actions[ordinal];
+      if (action.side == side && action.actionability != c::Actionability::analytical_only &&
+          std::find(served.begin(), served.end(), action.target) != served.end())
+        next[ex::candidate_key(action)] = {id, action, snapshot.publication_revision,
+                                           projected.value().digest};
+    }
+  }
+}
+
 // Project every live parent and diff against the last publication.
 std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerService *> plants,
                                                          const ex::CoreState &state) {
@@ -213,6 +264,14 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
     auto open = subtract(remaining.value(), ex::unresolved_progress(state, parent));
     if (!open || open.value() <= Rational{})
       continue;
+    // A parent over several allowed instruments (a basis target such as LAB:SP500:NANO
+    // with ES/MES/NES) is projected as one TARGET_EXPOSURE mandate per plant: every
+    // denomination delivers the catalog progress per contract in the parent basis and
+    // whole bundles never exceed the remaining progress.
+    if (parent.spec.allowed_instruments.size() > 1) {
+      project_exposure(plants, id, parent, open.value(), owned, next);
+      continue;
+    }
     auto lots = floor_div(open.value().numerator(), open.value().denominator());
     if (!lots || lots.value() <= 0)
       continue;

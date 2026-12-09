@@ -17,9 +17,12 @@
 //       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
 //       depth 2 and 1 against the original catalog, and refuses a wrong layout binding;
 //     * configuration: the multi-owner ticker form, selection and matching depth, and the
-//       schedule block (TWAP bins, VWAP profiles) with its refusals;
+//       schedule block (TWAP bins, VWAP profiles) with its refusals; the catalog's
+//       LAB:STATIC_VWAP resolved into exact weights 1:2:4:3;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
 //       is released only by a recovery of the owner that withdrew the instrument.
+//     * submission targets: instrument aliases and the LAB:SP500:NANO basis label with its
+//       substitution-profile denominations;
 //     * CLI schedules: a `twap` submission built by the engine's own translation releases
 //       grants bin by bin into separate child waves on a real CoreRuntime (the execution
 //       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
@@ -171,6 +174,84 @@ BOOST_AUTO_TEST_CASE(config_parses_schedule) {
   BOOST_TEST(parse_engine_config(kValid, "/base").value().schedule.twap_bins == 60u);
 }
 
+// The bound catalog's LAB:STATIC_VWAP (bins 1/10, 1/5, 2/5, 3/10) becomes the exact
+// weights 1:2:4:3 and, as the catalog's only profile, the profile `vwap` parents name. A
+// configured profile with the catalog's name, or a vwap_profile naming nothing, refuses.
+BOOST_AUTO_TEST_CASE(schedule_resolves_catalog_volume_profiles) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  BOOST_REQUIRE(catalog.volumes.size() == 1u);
+  ScheduleConfig configured;
+  configured.twap_bins = 4;
+  auto resolved = resolve_schedule(configured, catalog);
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(resolved), "schedule refused");
+  BOOST_TEST((resolved.value().volume_profiles.at("LAB:STATIC_VWAP") ==
+              std::vector<std::uint64_t>{1, 2, 4, 3}));
+  BOOST_TEST(resolved.value().vwap_profile == "LAB:STATIC_VWAP");
+  BOOST_TEST(resolved.value().twap_bins == 4u);
+  ex::RuntimePolicyV1 policy;
+  apply_schedule(policy, resolved.value());
+  BOOST_TEST(policy.twap_bins == 4u);
+  BOOST_TEST(policy.volume_profiles.at("LAB:STATIC_VWAP").size() == 4u);
+
+  auto clash = configured;
+  clash.volume_profiles["LAB:STATIC_VWAP"] = {1};
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(clash, catalog)));
+  auto unknown = configured;
+  unknown.vwap_profile = "static4";
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(unknown, catalog)));
+  // An explicitly configured profile is kept and wins the default.
+  auto own = configured;
+  own.volume_profiles["front"] = {1, 3};
+  own.vwap_profile = "front";
+  BOOST_TEST(resolve_schedule(own, catalog).value().vwap_profile == "front");
+  // 1/3, 1/6, 1/2 -> 2:1:3 (lcm 6, gcd 1).
+  VolumeProfile thirds{
+      "T",
+      {Rational::make(1, 3).value(), Rational::make(1, 6).value(), Rational::make(1, 2).value()},
+      Rational::make(1).value()};
+  BOOST_TEST((profile_weights(thirds).value() == std::vector<std::uint64_t>{2, 1, 3}));
+}
+
+// Submission targets: an alias names the instrument in its own basis (ES: basis 27); the
+// basis label LAB:SP500:NANO names basis 201 with the denominations of
+// LAB:SP500_DENOMINATIONS (ES 0x1b, MES 0x1c, NES 0x1d, sorted); anything else refuses.
+// The spec of a basis target allows all three and refuses a price guard.
+BOOST_AUTO_TEST_CASE(submission_targets_resolve_instruments_and_bases) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const auto es = InstrumentId::parse("01000000000000001b00000000000000").value();
+  const auto mes = InstrumentId::parse("01000000000000001c00000000000000").value();
+  const auto nes = InstrumentId::parse("01000000000000001d00000000000000").value();
+  auto named = resolve_target(catalog, "LAB:ES:DEC26");
+  BOOST_REQUIRE(static_cast<bool>(named));
+  BOOST_TEST((named.value().instrument == es));
+  BOOST_TEST(named.value().basis.value() == 27u);
+  auto nano = resolve_target(catalog, "LAB:SP500:NANO");
+  BOOST_REQUIRE(static_cast<bool>(nano));
+  BOOST_TEST(!nano.value().instrument.has_value());
+  BOOST_TEST(nano.value().basis.value() == 201u);
+  BOOST_TEST((nano.value().allowed == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(nano.value().profile == "LAB:SP500_DENOMINATIONS");
+  BOOST_TEST(resolve_target(catalog, "LAB:NOPE").error() == "UNKNOWN_INSTRUMENT");
+
+  SubmitCommand command;
+  command.instruction = "nano-127";
+  command.quantity = "127";
+  ParentInputs inputs{publisher_bundle().configuration.run,
+                      {},
+                      c::ClientId::generated(4, 4).value(),
+                      InstrumentId{},
+                      nano.value().basis,
+                      0,
+                      nano.value().allowed};
+  auto spec = build_parent_spec(command, inputs, ScheduleConfig{});
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST((spec.value().allowed_instruments == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(spec.value().exposure_basis.value() == 201u);
+  BOOST_TEST((spec.value().target.amount == Rational::make(127).value()));
+  command.price_guard = "700000";
+  BOOST_TEST(build_parent_spec(command, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
+}
+
 BOOST_AUTO_TEST_CASE(config_refusals) {
   auto refused = [](const std::string &text, const std::string &path) {
     auto parsed = parse_engine_config(text, "/base");
@@ -204,12 +285,13 @@ BOOST_AUTO_TEST_CASE(config_refusals) {
       with(
           R"({"conflict_prefix": 77, "owners": [{"owner_channel": 101}, {"owner_channel": 101}]})"),
       "/tickers/0");
-  // Schedule: bins outside 1..60, zero weights, a VWAP profile that is not defined.
+  // Schedule: bins outside 1..60, zero weights, an empty VWAP profile name (whether a
+  // name exists is checked at startup against the configured and catalog profiles).
   refused(edited(R"("tickers")", R"("schedule": {"twap_bins": 61}, "tickers")"),
           "/schedule/twap_bins");
   refused(edited(R"("tickers")", R"("schedule": {"volume_profiles": {"z": [0]}}, "tickers")"),
           "/schedule/volume_profiles/z");
-  refused(edited(R"("tickers")", R"("schedule": {"vwap_profile": "none"}, "tickers")"),
+  refused(edited(R"("tickers")", R"("schedule": {"vwap_profile": ""}, "tickers")"),
           "/schedule/vwap_profile");
 }
 
@@ -466,7 +548,7 @@ std::unique_ptr<xt::Harness> scheduled_core(const ScheduleConfig &schedule) {
 
 // Submission context on the harness's identities and clock.
 ParentInputs harness_inputs(const xt::Harness &h) {
-  return {h.policy.run, h.at(0), h.client, h.instrument, h.basis, h.now};
+  return {h.policy.run, h.at(0), h.client, h.instrument, h.basis, h.now, {}};
 }
 
 // Exact amount of a parent's live grant.

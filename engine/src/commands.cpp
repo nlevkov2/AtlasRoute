@@ -1,10 +1,99 @@
 // Engine command translation. See commands.hpp.
 // Ownership: engine host workstream; core thread only.
+#include <algorithm>
 #include <atlas/engine/commands.hpp>
 #include <charconv>
+#include <numeric>
 
 namespace atlas::engine {
 namespace c = atlas::contracts;
+
+// Scale exact bins to the smallest integer weights with the same ratios.
+Result<std::vector<std::uint64_t>, std::string> profile_weights(const VolumeProfile &profile) {
+  using R = Result<std::vector<std::uint64_t>, std::string>;
+  constexpr std::int64_t kMaxWeight = 1'000'000'000;
+  if (profile.bins.empty() || profile.bins.size() > 60)
+    return R::failure("VOLUME_PROFILE: " + profile.id + " needs 1..60 bins");
+  std::int64_t scale = 1; // lcm of the denominators
+  for (const auto &bin : profile.bins) {
+    if (bin <= Rational{})
+      return R::failure("VOLUME_PROFILE: " + profile.id + " has a non-positive bin");
+    scale = std::lcm(scale, bin.denominator());
+    if (scale > kMaxWeight)
+      return R::failure("VOLUME_PROFILE: " + profile.id + " denominators too large");
+  }
+  std::vector<std::int64_t> scaled;
+  std::int64_t divisor = 0;
+  for (const auto &bin : profile.bins) {
+    // numerator * (scale / denominator) is exact; both factors are bounded by 10^9 only
+    // after the check, so the product is formed in 128 bits.
+    const auto weight = static_cast<__int128>(bin.numerator()) * (scale / bin.denominator());
+    if (weight > kMaxWeight)
+      return R::failure("VOLUME_PROFILE: " + profile.id + " weight exceeds 10^9");
+    scaled.push_back(static_cast<std::int64_t>(weight));
+    divisor = std::gcd(divisor, scaled.back());
+  }
+  std::vector<std::uint64_t> weights;
+  for (const auto weight : scaled)
+    weights.push_back(static_cast<std::uint64_t>(weight / divisor));
+  return weights;
+}
+
+// Configured profiles plus the catalog's, and the profile `vwap` submissions name.
+Result<ScheduleConfig, std::string> resolve_schedule(const ScheduleConfig &configured,
+                                                     const CatalogData &catalog) {
+  using R = Result<ScheduleConfig, std::string>;
+  auto resolved = configured;
+  for (const auto &profile : catalog.volumes) {
+    if (resolved.volume_profiles.contains(profile.id))
+      return R::failure("SCHEDULE_CONFIG: volume profile " + profile.id +
+                        " is defined by the catalog and the configuration");
+    auto weights = profile_weights(profile);
+    if (!weights)
+      return R::failure(weights.error());
+    resolved.volume_profiles[profile.id] = std::move(weights.value());
+  }
+  if (resolved.vwap_profile.empty() && catalog.volumes.size() == 1 &&
+      configured.volume_profiles.empty())
+    resolved.vwap_profile = catalog.volumes.front().id;
+  if (!resolved.vwap_profile.empty() && !resolved.volume_profiles.contains(resolved.vwap_profile))
+    return R::failure("SCHEDULE_CONFIG: vwap_profile " + resolved.vwap_profile +
+                      " is neither a configured nor a catalog volume profile");
+  return resolved;
+}
+
+// Named instrument first (id, source identifier, alias), then an exposure-basis label.
+Result<ResolvedTarget, std::string> resolve_target(const CatalogData &catalog,
+                                                   const std::string &text) {
+  using R = Result<ResolvedTarget, std::string>;
+  const auto parsed = InstrumentId::parse(text);
+  for (const auto &instrument : catalog.instruments) {
+    const bool named = (parsed && parsed.value() == instrument.id) ||
+                       instrument.source_identifier == text ||
+                       std::find(instrument.aliases.begin(), instrument.aliases.end(), text) !=
+                           instrument.aliases.end();
+    if (named)
+      return ResolvedTarget{instrument.id, instrument.exposure_basis, {instrument.id}, {}};
+  }
+  for (const auto &basis : catalog.bases) {
+    if (basis.label != text)
+      continue;
+    const SubstitutionProfile *found = nullptr;
+    for (const auto &profile : catalog.substitutions)
+      if (profile.basis == basis.id) {
+        // Two profiles over one basis would make the allowed set a guess.
+        if (found)
+          return R::failure("AMBIGUOUS_SUBSTITUTION");
+        found = &profile;
+      }
+    if (!found)
+      return R::failure("NO_SUBSTITUTION_PROFILE");
+    ResolvedTarget target{std::nullopt, basis.id, found->instruments, found->id};
+    std::sort(target.allowed.begin(), target.allowed.end());
+    return target;
+  }
+  return R::failure("UNKNOWN_INSTRUMENT");
+}
 
 // Configured settings replace the core defaults; profiles are added by name.
 void apply_schedule(execution::RuntimePolicyV1 &policy, const ScheduleConfig &schedule) {
@@ -58,7 +147,8 @@ Result<c::ParentSpec, std::string> build_parent_spec(const SubmitCommand &comman
   parent.direction = command.side;
   parent.exposure_basis = inputs.basis;
   parent.target = {*quantity, inputs.basis};
-  parent.allowed_instruments = {inputs.instrument};
+  parent.allowed_instruments =
+      inputs.allowed.empty() ? std::vector<InstrumentId>{inputs.instrument} : inputs.allowed;
   parent.schedule.algorithm = command.algorithm;
   parent.schedule.start = at(inputs.now_ns);
   parent.schedule.end = at(inputs.now_ns + command.duration_ns);
@@ -73,6 +163,8 @@ Result<c::ParentSpec, std::string> build_parent_spec(const SubmitCommand &comman
   }
   parent.limits.residual_tolerance = {Rational{}, inputs.basis};
   if (command.price_guard) {
+    if (inputs.instrument == InstrumentId{})
+      return R::failure("INVALID_PRICE_GUARD");
     std::int64_t guard = 0;
     const auto &text = *command.price_guard;
     auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), guard);

@@ -118,11 +118,12 @@ private:
   // Move the core to READY/RUNNING once every gate holds.
   void check_readiness();
   bool gates_hold() const;
-  // Resolve a CLI instrument string through the catalog.
-  std::optional<InstrumentId> resolve(const std::string &text) const;
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
   nlohmann::json books() const;
+  // Hex id of the child a gateway event resolved to (see host.cpp).
+  std::string resolved_child(const order_gateway::ClientEvent &event,
+                             std::uint64_t events_before) const;
   // Export and retain one planner explanation (worker output).
   void on_planner_decision(const PlannerDecision &decision);
   // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).
@@ -142,6 +143,10 @@ private:
   std::unique_ptr<order_gateway::integration::CoreGatewayPort> port_;
   execution::LedgerFinancialPort finance_;
   execution::RuntimePolicyV1 policy_;
+  // Planner the worker runs: "direct", "denomination" or "injected" (tests).
+  std::string planner_name_;
+  // Configured schedule plus the catalog's volume profiles (resolve_schedule).
+  ScheduleConfig schedule_;
   std::unique_ptr<FileCoreJournal> journal_;
   std::unique_ptr<execution::CoreRuntime> core_;
   std::unique_ptr<MarketFeed> feed_;

@@ -234,10 +234,11 @@ Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
           }
       }
       if (schedule.contains("vwap_profile")) {
+        // It may name a catalog volume profile, so existence is checked at startup
+        // (resolve_schedule) against the configured and the catalog profiles.
         if (!schedule.at("vwap_profile").is_string() ||
-            !config.schedule.volume_profiles.contains(
-                schedule.at("vwap_profile").get<std::string>()))
-          r.fail("/schedule/vwap_profile", "must name one of volume_profiles");
+            schedule.at("vwap_profile").get<std::string>().empty())
+          r.fail("/schedule/vwap_profile", "expected a profile name");
         else
           config.schedule.vwap_profile = schedule.at("vwap_profile").get<std::string>();
       }
