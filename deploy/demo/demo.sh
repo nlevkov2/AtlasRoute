@@ -92,10 +92,12 @@ cmd_smoke() {
   sleep "$seconds"
   # Count captured packets by destination port. The ring file being written may end in
   # a partial record; tshark reads everything before it, then exits non-zero ("cut
-  # short"), which is expected here and not a failure.
+  # short"), which is expected here and not a failure. ICMP is excluded: until an engine
+  # binds the feed ports, the kernel answers every datagram with a port-unreachable that
+  # quotes the original UDP header and would otherwise be counted twice.
   local counts
   counts="$(compose exec -T capture sh -c \
-    'for f in /artifacts/$RUN_ID/capture/lab_*.pcapng; do tshark -r "$f" -T fields -e udp.dstport -e tcp.dstport 2>/dev/null || true; done' \
+    'for f in /artifacts/$RUN_ID/capture/lab_*.pcapng; do tshark -r "$f" -Y "!icmp" -T fields -e udp.dstport -e tcp.dstport 2>/dev/null || true; done' \
     | awk '{print $1}' | sort | uniq -c | sort -k2n)"
   check_port() { # port label
     local n
