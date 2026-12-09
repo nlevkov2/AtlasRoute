@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "descriptor_max_bytes": 256,
+  "payload_ownership": "Owned value or pool/slot/generation/owner/byte-length handle; explicit receiving-owner release",
+  "lanes": [
+    {"producer":"io-market","consumer":"core","capacity":4096,"full":"RECORD_LOSS_INVALIDATE_CHANNEL_SYNCHRONIZE"},
+    {"producer":"io-private","consumer":"core","capacity":4096,"full":"STOP_DISPATCH_KEEP_RESERVATIONS_BACKPRESSURE_RECONCILE"},
+    {"producer":"api-ordinary","consumer":"core","capacity":1024,"full":"503_BEFORE_ADMISSION"},
+    {"producer":"api-safety","consumer":"core","capacity":256,"full":"LATCH_STOP_NO_NEW_FRAME_RECONCILE"},
+    {"producer":"core","consumer":"worker","capacity":64,"full":"PRESERVE_GRANT_RETRY_FAIRLY"},
+    {"producer":"worker","consumer":"core","capacity":64,"full":"RETAIN_OWNED_RESULT_RETRY"},
+    {"producer":"core-ordinary","consumer":"io","capacity":1024,"full":"RETAIN_UNSENT_AUTHORIZATION_REVALIDATE"},
+    {"producer":"core-safety","consumer":"io","capacity":256,"full":"LATCH_STOP_NO_NEW_FRAME_RECONCILE"},
+    {"producer":"core","consumer":"api","capacity":1024,"full":"DISCONNECT_SLOW_SUBSCRIBER_RESNAPSHOT"},
+    {"producer":"each-journal-or-trace-producer","consumer":"writer","capacity":16384,"full":"FAIL_CAPTURED_QUALIFICATION_REQUEST_STOP_KEEP_HEALTH_EVIDENCE"}
+  ],
+  "safety_control_capacity_each":256,
+  "stop_latch":"Monotone independent flag; new run domain required to reset",
+  "partial_frame":"Finish frame or close connection; never interleave cancel bytes",
+  "stop_commit":"Only after FenceAck with generation, last-started frame, per-connection byte cursors and affected attempt IDs",
+  "private_terminal":"Retain public source holds until every relevant committed complete-event cut or causally covering snapshot",
+  "runtime_status":"FUTURE_REDUCERS_AND_REACTORS"
+}

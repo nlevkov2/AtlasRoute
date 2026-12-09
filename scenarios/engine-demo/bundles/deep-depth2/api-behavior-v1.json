@@ -1,0 +1,23 @@
+{
+  "version":1,
+  "mutation_identity":["run_epoch","authenticated_client_id","operation_resource","idempotency_key"],
+  "semantic_identity":["typed_normalized_body","original_If-Match"],
+  "retry_order":["LOOKUP_COMMITTED_IDENTITY","RETURN_STORED_OUTCOME_IF_EQUAL","409_IF_DIFFERENT","ONLY_NEW_IDENTITY_CHECKS_CURRENT_ETAG_STATE_RISK"],
+  "idempotency_capacity":100000,
+  "ordinary_capacity":98976,
+  "reserved_safety_keys":1024,
+  "eviction":"NEVER_DURING_ACTIVE_RUN",
+  "safety_exhaustion":"EXPLICIT_SERVICE_FAULT_STOP_WITHOUT_UNRECORDED_MUTATION",
+  "pre_admission_queue_full":503,
+  "parent_creation":201,
+  "in_progress_controls":202,
+  "problems":{"400":"SYNTAX_ERROR","409":"IDEMPOTENCY_CONFLICT_OR_STATE_CONFLICT","410":"RESNAPSHOT_REQUIRED_OR_RUN_EXPIRED","412":"CONFIGURATION_ETAG_FAILED","422":"UNSUPPORTED_INSTRUCTION_OR_PRECISION","429":"RATE_LIMITED","503":"PRE_ADMISSION_OVERLOAD"},
+  "patch":{"requires":["PAUSED","NO_UNRESOLVED_CHILD","RECONCILED_PUBLIC_HOLDS","ORIGINAL_CURRENT_STRONG_IF_MATCH","IDEMPOTENCY_KEY"],"immutable":["mandate","direction","exposure_basis","instrument_identity"],"limits":"Cannot undercut confirmed progress or lifetime expenditure; accepted change increments config version and supersedes old jobs"},
+  "cancel":"Monotone; no current ETag requirement; no new grants; unknown quantity remains reserved; late fills valid; timeout never fabricates terminal state",
+  "snapshot_stream":"Immutable core cut and last-public cursor; resume strictly after; deduplicate cursor; cross-run/expired =>410; subscriber overflow disconnects with gap where possible",
+  "parent_disconnect":"Never cancels an admitted parent",
+  "schedule_clock":"UTC mapped once for socket runs; separately named virtual logical ns; never mixed; pause does not stop deadline",
+  "participation_volume_namespace":"<catalog exposure-basis label>:VOLUME; conversion uses that frozen basis and approved substitution progress mappings, never an inferred price/symbol ratio",
+  "secrets":"Authentication tokens remain outside core envelopes, logs and request archives",
+  "scope":"CONTRACT_ONLY_FUTURE_HTTP_AND_REDUCERS"
+}
