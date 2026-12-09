@@ -1,0 +1,11 @@
+PASS engine reached RUNNING through its readiness gates
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS eq-1 accepted by the core (CREATED)
+PASS both gateway sessions READY_NEW and core-ready
+PASS no equity order without an equity candidate
+PASS ES parent ended terminal after cancel
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop sealed the core

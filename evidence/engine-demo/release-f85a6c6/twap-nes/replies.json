@@ -1,0 +1,60 @@
+{
+  "live_checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 60 @ 7000.50 on 01000000000000001d00000000000000",
+      "ok": true
+    }
+  ],
+  "replies": {
+    "submit twap-27 BUY LAB:NES:DEC26 27 twap 8": {
+      "code": "CREATED",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000001d00000000000000"
+        ],
+        "basis": 29,
+        "decision": "COMMITTED",
+        "http_status": 201,
+        "instrument": "01000000000000001d00000000000000",
+        "parent": "01110000000000000100000000000000"
+      },
+      "ok": true
+    },
+    "wait-terminal twap-27 40": {
+      "command": "wait-terminal",
+      "instruction": "twap-27",
+      "ok": true,
+      "outcome": "FILLED"
+    }
+  },
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 156
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 173,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  }
+}

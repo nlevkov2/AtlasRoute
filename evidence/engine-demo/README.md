@@ -109,3 +109,15 @@ Engine hash `3f24f36a…6ba6`.
   zero `child` id. Child attribution is only recoverable through the core's
   `child.report` / `child.fill` events. Exporting the resolved child id would make the
   causal chain direct.
+
+## release-f85a6c6 (lead, 2026-12-09)
+
+Clean-tree Release acceptance pass on `engine/runtime-demo` @ `f85a6c6` (runtime P1–P4,
+OwnerBinding, acceptance bundles, receiver gap fix `311ac10` and B1 fix `39d43eb`), run by
+the runtime worker with `run_demo.py` per scenario; copied unchanged from its
+`build/rt-acc4/`. All 12 scenarios passed, 363/363 checks: first-trade 27, first-trade-t0 27,
+refusal 30, equity-route 11, two-segment 38, denomination 41, twap-cl 34, vwap-cl 34,
+twap-nes 34, vwap-nes 34, deep-depth2 27, deep-depth1 26. No diagnostic patch applied.
+Binaries: atlas-engine `b3b2676f…9779`, atlas-marketlab `502fec03…3f59` (`summary.json`).
+`credential_reference` values are lab reference labels, not credentials.
+Supersedes `release-d43774d` (pre-fix) and `experiment-rptseq-d43774d` (diagnostic only).
