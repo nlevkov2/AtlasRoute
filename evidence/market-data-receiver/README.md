@@ -7,6 +7,51 @@ implementation and evidence both exist.
 This index is a status record, not an acceptance record. **No cross-workstream approval
 has occurred.** The release gates are listed at the end and in `market_data/README.md`.
 
+## Definition-gap fix (engine demo task T9, branch `engine/receiver-definition-gap`)
+
+Base `32078de` (engine/integration). Found by running `atlas-engine` against the real
+simulator. The simulator admitted a t=0 scenario `PLACE` (SELL 5 @ 70 on `LAB:CL:M03`)
+and published its incremental before the receiver had verified M03's definition. The
+receiver discarded the event with `DEFINITION_MISSING` and requested no recovery. A later
+commit then republished M03 VALID/LIVE with an empty book (explicit_version 3, no
+recovered baseline), which is fail-open.
+
+| Commit | Change | Regression tests (`md-native-state`) |
+| --- | --- | --- |
+| `9009290` | Every discarded material event (`DEFINITION_MISSING`, `REPORT_ZERO`, `PRICE_*`, `QUANTITY_DOMAIN`, `TRADE_*`, `BOOK_ROW_UNSUPPORTED`, `STATUS_*`, `SECURITY_TRADING_EVENT`, `EVENT_INDICATOR`, `EVENT_BOUNDS`, staged-book failures) goes through `discard_material`. It invalidates the identifiable scope INVALID/GAP_DETECTED, records an `UnrecoveredGap`, and requests whole-owner recovery with the discarded packet as floor. Gates fail while a gap is held; only a covering installation clears it. The runner summary reports `books[].unrecovered_gaps`. | Pre-fix run of the same test source against the unchanged receiver: the three gap tests fail (no recovery request at the drop); the late-definition negative passes. |
+| `311ac10` | Spec §5 startup buffering. A FROM_PACKET_ONE owner holds incrementals in the bounded successor store until all definitions are verified, then applies them from packet 1. Overflow leads to a channel-wide `DEFINITION_STARTUP_BOUND` gap and recovery. | `late_definition_rows_are_held_and_build_the_t0_book`, `startup_buffer_bound_holds_gap_until_covering_recovery`, `late_definition_without_discarded_rows_is_not_a_gap`, `scoped_discard_holds_gap_and_spares_unrelated_book`, `discarded_material_rows_and_statuses_request_recovery` |
+| `39d43eb` | Engine-demo blocker B1, report sequence (verification worker, first-trade run; unrelated to spec §8.4 B1). `BookStore::stage` checked report continuity over book rows only, but the publisher numbers a fill's trade first (decoded packet 4: TradeSummary RptSeq 2, then book RptSeq 3, after baseline 1). Every public trade event was refused with REPORT_CONTINUITY. `StagedEvent::trade_reports` now joins the contiguity set (§6.4). Each instrument cut must equal baseline + n, every instrument that consumed numbers must advance, and an installation carrying trade rows is refused. This also closes a trade-only fail-open: a trade-only event's numbers were never checked. | `trade_then_book_reports_share_one_sequence`, `combined_report_sequence_gaps_are_refused`, `recovery_replays_trade_rows_in_the_combined_sequence` |
+
+Spec interpretation (recorded in `docs/specs/02-market-data-receiver.md` §6.4):
+definitions are **not** required to precede book data on the channel. They travel on an
+unordered separate stream, and §5 requires the receiver to buffer at startup. The
+simulator's ordering is therefore not a simulator defect. Only ALRC can cover a discard
+gap, because SBE loops cannot anchor past it (§8.2). If the configured mode cannot
+install (V1/B1, or V2 without an admitted manifest), the owner stays INVALID, reports the
+gap, and follows §8.5 to FAILED.
+
+Verification (pinned `atlasroute-task1a`, linux/amd64 under emulation, `--network=none`):
+
+| Revision | Check | Result |
+| --- | --- | --- |
+| `9009290` | Pre-fix: the same test source against the unchanged receiver | The 3 gap tests fail; the late-definition negative passes |
+| `9009290` | `linux-debug` `ctest_emulated -R '^md-\|market'` | 31/31 passed (md-native-live passed on the first run) |
+| `311ac10` | `linux-debug` `ctest_emulated -R '^md-\|market'` | 30/31. `marketlab-faults` aborted: `boost::system::system_error`, `read: End of file`, an asio transport EOF under heavy host load. The simulator suite does not link the receiver. It passed on the tip twice (below) and once more run in isolation |
+| `311ac10` | `linux-release` `ctest_emulated -R '^md-\|market'` | 31/31 passed |
+| `311ac10` | `linux-asan-ubsan` | Not run: build stopped at 222/288 so the matrix could rerun on the final tip |
+| `39d43eb` (tip) | `linux-debug` full build + full `ctest_emulated` (all suites) | **76/76 passed** (`marketlab-faults` 11.1 s, md-native-live 57.0 s) |
+| `39d43eb` | `linux-release` `ctest_emulated -R '^md-\|market'` | **31/31 passed** |
+| `39d43eb` | `linux-asan-ubsan` `ctest_emulated -R '^md-'` | **11/11 passed** (md-native-live 306 s) |
+| `39d43eb` | `marketlab-faults` alone, `linux-debug` | 1/1 passed |
+| `39d43eb` | `tools/format_check.py` (clang-format 18.1.8) | Clean |
+| `39d43eb` | `md-native-state` | 25/25 test cases |
+
+Rewritten tracked `evidence/catalog-contract-v2/native-*` files were restored with
+`git checkout --` after each run.
+
+Not performed here: an `atlas-engine` run against the simulator (engine paths belong to
+the lead), `linux-tsan`, contracts and fuzz checks.
+
 ## Revision 3 (current working tree)
 
 Revision 3 addresses the eleven findings of the second receiver review against
