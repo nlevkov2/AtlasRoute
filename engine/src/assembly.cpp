@@ -5,6 +5,8 @@
 #include <atlas/engine/assembly.hpp>
 #include <atlas/execution/ledger_financial_port.hpp>
 #include <fstream>
+#include <map>
+#include <mutex>
 
 namespace atlas::engine {
 namespace c = atlas::contracts;
@@ -26,15 +28,30 @@ std::optional<ContentHash> artifact(const std::vector<ArtifactReference> &rows,
 }
 } // namespace
 
-// The executing binary's SHA-256 (as the receiver runner measures it).
+// The executing binary's SHA-256 (as the receiver runner measures it). The image of a
+// running process cannot change (/proc/self/exe names the mapped inode even if the path
+// is replaced), so the first successful measurement per path is memoized: hashing a
+// sanitizer build under emulation takes tens of seconds and one process (a test, or a
+// replay followed by another assembly) may assemble more than once.
 std::optional<ContentHash> measure_binary(const std::string &invoked) {
+  static std::mutex mutex;
+  static std::map<std::string, ContentHash> measured;
   for (const auto &path : {std::string("/proc/self/exe"), invoked}) {
+    {
+      std::lock_guard lock(mutex);
+      if (auto hit = measured.find(path); hit != measured.end())
+        return hit->second;
+    }
     std::ifstream file(path, std::ios::binary);
     if (!file)
       continue;
     std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (!file.bad() && !bytes.empty())
-      return sha256(bytes);
+    if (!file.bad() && !bytes.empty()) {
+      const auto hash = sha256(bytes);
+      std::lock_guard lock(mutex);
+      measured.emplace(path, hash);
+      return hash;
+    }
   }
   return std::nullopt;
 }

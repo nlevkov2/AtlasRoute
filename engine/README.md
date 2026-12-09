@@ -70,7 +70,8 @@ live run's by construction. Pass the run's own `engine.json` (it names the run's
 companion under `RUN/publisher/`) and use the same `atlas-engine` binary that recorded the
 run: like the live host, replay admits the receiver companion, which names that binary.
 
-The journal is opened read-only and read once; no other run-directory file is opened (the
+The journal is opened read-only and read once, before the assembly (an unreadable journal
+is refused without it); no other run-directory file is opened (the
 live path that creates `core.atjr`/`receiver.atjr` for writing is never called) and the
 configuration, bundle and companion are only read. One JSON line (`atlas-engine-replay/1`)
 is printed: `verified`, `verdict`, `detail`; `journal` (path, bytes, sha256, header

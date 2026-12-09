@@ -63,7 +63,8 @@ Result<CoreAssembly, std::string> assemble_core(const EngineConfig &config,
                                                 const std::string &invoked);
 
 // This executing binary's SHA-256 as the receiver runner measures it (/proc/self/exe
-// first, then `invoked`); none when neither can be read.
+// first, then `invoked`); none when neither can be read. Memoized per path for the
+// process lifetime (a running image cannot change).
 std::optional<ContentHash> measure_binary(const std::string &invoked);
 
 } // namespace atlas::engine

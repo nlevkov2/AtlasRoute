@@ -171,12 +171,10 @@ ReplayVerdict verify_core_journal(std::span<const std::uint8_t> bytes, const Cor
   return out;
 }
 
-// Assemble, read the journal read-only (one ifstream, never a writer), then verify.
+// Read the journal read-only (one ifstream, never a writer), assemble, then verify. The
+// journal is read first so an unreadable one is refused without the assembly's cost.
 ReplayVerdict replay_core_journal(const EngineConfig &config, const std::filesystem::path &journal,
                                   const std::string &invoked) {
-  auto assembled = assemble_core(config, invoked);
-  if (!assembled)
-    return refused("ASSEMBLY", assembled.error(), journal);
   std::error_code ec;
   if (!std::filesystem::is_regular_file(journal, ec))
     return refused("JOURNAL_UNREADABLE", "not a regular file", journal);
@@ -187,6 +185,9 @@ ReplayVerdict replay_core_journal(const EngineConfig &config, const std::filesys
                                   std::istreambuf_iterator<char>());
   if (file.bad())
     return refused("JOURNAL_UNREADABLE", "read error", journal);
+  auto assembled = assemble_core(config, invoked);
+  if (!assembled)
+    return refused("ASSEMBLY", assembled.error(), journal);
   return verify_core_journal(bytes, assembled.value(), journal.string());
 }
 

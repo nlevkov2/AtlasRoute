@@ -53,6 +53,8 @@ if(BUILD_TESTING)
   set_tests_properties(engine-host PROPERTIES LABELS "engine;isolated")
   # Journal replay of a real EngineHost run: it starts the host, which binds the
   # receiver's loopback unicast sockets from the publisher manifest, so it runs serially.
+  # Every atlas-engine child of the CLI case hashes its own binary (about 50 s for a
+  # sanitizer build under x86 emulation), hence the generous timeout.
   add_executable(engine-replay-tests ${PROJECT_SOURCE_DIR}/tests/engine/engine_replay.cpp)
   target_link_libraries(engine-replay-tests PRIVATE atlas::engine_host)
   target_include_directories(engine-replay-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
@@ -61,5 +63,5 @@ if(BUILD_TESTING)
   add_dependencies(engine-replay-tests atlas-engine)
   atlas_target(engine-replay-tests)
   add_test(NAME engine-replay COMMAND engine-replay-tests)
-  set_tests_properties(engine-replay PROPERTIES LABELS "engine" RUN_SERIAL TRUE TIMEOUT 300)
+  set_tests_properties(engine-replay PROPERTIES LABELS "engine" RUN_SERIAL TRUE TIMEOUT 900)
 endif()
