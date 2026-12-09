@@ -231,9 +231,11 @@ Rational group_debit(const wire::EconomicGroup &group) {
 }
 
 // Lifetime expenditure of a parent per currency: retained charged fees (never refunded) plus,
-// unless fees_only, the cash-debit high-water mark of every execution lineage it owns. The
-// marks fold in every head ever observed, so $100 -> $200 -> $110 consumes $200, a bust
-// consumes the high-water debit, and a refund/credit/downward correction restores nothing.
+// unless fees_only, the consumed cash debits of every execution lineage it owns, summed per
+// lineage. Each lineage's `consumed` is its cumulative positive incremental debit (see
+// update_expenditure), so $100 -> $200 -> $110 consumes $200, $100 -> $200 -> $110 -> $180
+// consumes $270, a bust keeps what was already consumed, and a refund, credit or downward
+// correction restores nothing.
 std::map<CurrencyId, Rational> parent_expenditure(const LedgerState &s, ParentId parent,
                                                   bool fees_only) {
   std::map<CurrencyId, Rational> out;
@@ -256,31 +258,40 @@ std::map<CurrencyId, Rational> parent_expenditure(const LedgerState &s, ParentId
     if (mark.parent != parent)
       continue;
     auto &slot = out[mark.currency];
-    slot = must(add(slot, mark.debit_high_water));
+    slot = must(add(slot, mark.consumed));
   }
   return out;
 }
 
-// Fold the current heads of a partition into the lineage expenditure marks. Called after
-// every staged economic operation, so each head a lineage ever had is observed exactly once
-// at least (one association applies one head transition per operation).
+// Advance the lineage expenditure marks of one partition to its current heads. Called after
+// every staged economic operation; one operation applies at most one head transition per
+// lineage (a second correction cannot queue on a lineage until the first replacement is the
+// active head), so every head the lineage ever had is observed and every step is accounted.
+// Rule: consumed += max(0, new head debit - previous head debit); head_debit = new head debit.
 void update_expenditure(LedgerState &s, c::AccountScope scope) {
   const auto &st = s.wallets.at(scope).state();
   for (const auto &[execution, entry] : st.executions) {
     const auto child = st.children.find(typed<ChildId>(entry.original.child_id));
     if (child == st.children.end())
       throw Quarantine{"CHILD_PARENT_MAPPING", "/expenditure/child"};
-    auto worst = group_debit(entry.original);
-    if (entry.active)
-      worst = std::max(worst, group_debit(*entry.active));
+    // A bust clears the active head (and is terminal), leaving no debit at the head.
+    const auto head = entry.active ? group_debit(*entry.active) : Rational{};
+    // A new lineage starts with its original as the first head: the original debit is
+    // consumed in full, then the transition below accounts for any head already beyond it.
+    const auto first = group_debit(entry.original);
     auto [mark, inserted] = s.expenditure.try_emplace(
-        execution, ExpenditureMark{child->second.parent, st.cash.unit, worst});
-    if (!inserted) {
-      // Owner/currency of a lineage are immutable; a change is an integrity fault.
-      if (mark->second.parent != child->second.parent || mark->second.currency != st.cash.unit)
-        throw Quarantine{"EXECUTION_IDENTITY_CONFLICT", "/expenditure/owner"};
-      mark->second.debit_high_water = std::max(mark->second.debit_high_water, worst);
-    }
+        execution, ExpenditureMark{child->second.parent, st.cash.unit, first, first});
+    // Owner/currency of a lineage are immutable; a change is an integrity fault.
+    if (!inserted &&
+        (mark->second.parent != child->second.parent || mark->second.currency != st.cash.unit))
+      throw Quarantine{"EXECUTION_IDENTITY_CONFLICT", "/expenditure/owner"};
+    // Only an upward step from the CURRENT head consumes budget, and only its increment. A
+    // downward step (or bust) lowers the head without restoring anything, so a later upward
+    // correction consumes again from the lower head. A duplicate leaves the head unchanged.
+    if (mark->second.head_debit < head)
+      mark->second.consumed =
+          must(add(mark->second.consumed, must(subtract(head, mark->second.head_debit))));
+    mark->second.head_debit = head;
   }
 }
 
@@ -1388,7 +1399,7 @@ std::string htext(const wire::Hash &value) { return hash_hex(ContentHash{value})
 // through run/configuration identity rather than re-serialized.
 ContentHash LedgerEngine::digest(const LedgerState &s) {
   std::ostringstream t;
-  t << "atlas-ledger-state/1|" << s.run.hex() << '|' << hash_hex(s.configuration) << '|'
+  t << "atlas-ledger-state/2|" << s.run.hex() << '|' << hash_hex(s.configuration) << '|'
     << s.revision << '|' << s.dispatch_generation << '|' << s.receipt_capacity << '|'
     << s.correction_headroom;
   for (const auto &[scope, wallet] : s.wallets) {
@@ -1452,9 +1463,10 @@ ContentHash LedgerEngine::digest(const LedgerState &s) {
     t << "|o" << id.hex() << ':' << static_cast<int>(o.scope) << ':' << o.child.hex();
   for (const auto &[id, o] : s.correction_owners)
     t << "|c" << id.hex() << ':' << static_cast<int>(o.scope) << ':' << o.child.hex();
+  // Both the monotone consumed total and the current head debit decide future budget use.
   for (const auto &[id, m] : s.expenditure)
     t << "|x" << id.hex() << ':' << m.parent.hex() << ':' << m.currency.value() << ':'
-      << rtext(m.debit_high_water);
+      << rtext(m.consumed) << ':' << rtext(m.head_debit);
   for (const auto &d : s.deficits)
     t << "|d" << d.row.code << ':' << d.row.path << ':' << d.row.scope << ':' << d.row.row << ':'
       << d.row.requested_or_worst << ':' << d.row.available_or_limit << ':' << d.sticky << ':'

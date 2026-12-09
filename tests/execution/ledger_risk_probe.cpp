@@ -230,9 +230,11 @@ json futures_example_a() {
   return out;
 }
 // Correction chain on one four-share broker buy: the oracle supplies the price of each head
-// (first = original) and whether the final head is busted; the probe reports production's
-// wallet cash and the parent's lifetime cash debits after every step. Expectations (the
-// high-water rule) are computed only by the oracle.
+// (first = original), whether the final head is busted, and (optional "duplicates") whether
+// every correction is replayed once more as a duplicate association. The probe reports
+// production's wallet cash and the parent's lifetime cash debits after every step, plus the
+// raw financial-revision movement caused by each duplicate replay. Expectations (cumulative
+// positive incremental debits) are computed only by the oracle.
 json correction_chain(const json &input) {
   Harness h;
   const auto fund = id<InstrumentId>(83);
@@ -274,6 +276,12 @@ json correction_chain(const json &input) {
     h.commit({e::ApplyCorrection{c::AccountScope::broker, fix, next, hash(next)}});
     head = next;
     json row;
+    if (input.value("duplicates", false)) {
+      // Replay the identical association (no replacement carrier); report raw movement only.
+      const auto revision = h.state->revision;
+      h.commit({e::ApplyCorrection{c::AccountScope::broker, fix, std::nullopt, std::nullopt}});
+      row["duplicate_revision_delta"] = h.state->revision - revision;
+    }
     step(row);
   }
   if (input.at("bust").get<bool>()) {

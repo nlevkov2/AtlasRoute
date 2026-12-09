@@ -70,9 +70,12 @@ Existing `CorrectionAccounting` semantics are reused per wallet partition, alway
 ## Fixes recorded in this revision
 
 1. **Seam conflict.** The internal namespace and adapter described above.
-2. **Lifetime cash budget replenishment.** Each original execution lineage now has an `ExpenditureMark` that folds in the debit of every head the lineage ever had, using max.
-   - Parent lifetime cash is retained fees plus the sum of those high-water marks. The old rule was max(original, current head), which let a later downward correction restore capacity.
-   - $100 → $200 → $110 consumes $200 of lifetime cash (plus fees). Busts, downward corrections, credits and duplicates never replenish it.
+2. **Lifetime cash budget replenishment.** Each original execution lineage has an `ExpenditureMark` holding `consumed` (cumulative positive incremental debits) and `head_debit` (the debit of the current head; zero after a bust).
+   - On every head transition: `consumed += max(0, new head debit − head_debit)`, then `head_debit = new head debit`. The original consumes its full debit.
+   - Parent lifetime cash is retained fees plus the sum of `consumed` over the parent's lineages. Two earlier rules were wrong. max(original, current head) let a downward correction restore capacity. A per-lineage debit high-water mark under-counted re-upward chains.
+   - $100 → $200 → $110 consumes $200 of lifetime cash (plus fees). $100 → $200 → $110 → $180 consumes 100 + 100 + 0 + 70 = $270; the high-water rule reported $200. A bust after $100 → $200 keeps $200. Busts, downward corrections, credits and duplicates never replenish it.
+   - Each staged operation applies at most one head transition per lineage, so every step is observed. A second correction cannot queue on a lineage until the first replacement is the active head.
+   - Both fields are in the canonical state digest. Its tag is now `atlas-ledger-state/2`, so no digest recorded under `/1` can match a `/2` state.
    - Amendments cannot lower a budget below consumed expenditure.
    - An authoritative correction that breaches a budget posts in full and is named as a `PARENT_EXPENDITURE_LIMIT` (or `FEE_LIMIT`) deficit.
 3. **Premature liquidity-hold retirement.** A hold now tracks its live remainder and its consumed steps separately. `held_steps` protects both.
@@ -94,7 +97,7 @@ Existing `CorrectionAccounting` semantics are reused per wallet partition, alway
 | `FEES_ONLY_NO_SETTLEMENT_V1`, `RETAIN_CUMULATIVE_CHARGES_V1`, `ECONOMIC_REVERSAL_PAUSE_V1` | Existing and preserved. Original-group cumulative fees are checked against the catalog fee policy |
 | `BROKER_CUMULATIVE_CONSIDERATION_V1` | Validated per original group (`R(T+v)-R(T)`, signed residual) |
 | `INDEPENDENT_FILL_INTERVAL_ENVELOPE_V1` | Proposed decision (§15.1); implemented |
-| Parent lifetime fee/cash budgets (high-water, never replenished), parent margin/gross attribution | Proposed decisions (§9.2); implemented when the mandate carries caps |
+| Parent lifetime fee/cash budgets (cumulative positive incremental debits, never replenished), parent margin/gross attribution | Proposed decisions (§9.2); implemented when the mandate carries caps |
 | Parent target amendment | Implemented only before any wallet partition has bound the parent. After binding it is refused (`UNSUPPORTED_FINANCIAL_POLICY`), because the existing `CorrectionAccounting` treats `admitted` as immutable. Limit-only amendments are supported |
 | CLOSE_INSTRUMENT close rights | Simplified: all same-direction reductions across parents must fit held inventory and cannot reverse direction |
 | `LAB_PREMIUM_UPFRONT_V1` (options), `LAB_FX_CURRENCY_POSTINGS_V1` | **Not implemented.** Refused with `UNSUPPORTED_FINANCIAL_POLICY` before authorization |
