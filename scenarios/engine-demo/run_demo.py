@@ -345,12 +345,27 @@ def reconcile(name, projection, events, checks):
         checks.append((f'{instrument}: child cumulative fees == fee policy 1 on its lots',
                        bool(mine) and all(o['fees']['coefficient'] ==
                                           X.money(X.child_fee(o['historical'])) for o in mine)))
-        # Each child's report stream: at least an acknowledgement and a fill report.
+        # Each child's report stream. Exported gateway report frames carry no child id
+        # (the core resolves it), so the frames are those on the child's endpoint between
+        # its authorization and its terminal core event; the core's own child.report and
+        # child.fill events then attribute an acknowledgement and a fill to the child.
         for order in mine:
-            reports = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
-                       and e['child'] == order['child']]
-            checks.append((f"child {order['child'][:8]}: >= 2 gateway report frames "
-                           f"(got {len(reports)})", len(reports) >= 2))
+            own = [e for e in events if e['kind'] == 'core.event'
+                   and e.get('child') == order['child']]
+            begin = min((e['t_ns'] for e in own if e['event'] == 'child.authorized'),
+                        default=None)
+            end = max((e['t_ns'] for e in own if e['event'] == 'child.terminal'), default=None)
+            frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
+                      and e['endpoint'] == order['endpoint'] and begin is not None
+                      and end is not None and begin <= e['t_ns'] <= end]
+            names = [e['event'] for e in own]
+            checks.append((f"child {order['child'][:8]}: authorized, acknowledged "
+                           f"(child.report), filled (child.fill) and terminal ({names})",
+                           all(n in names for n in ('child.authorized', 'child.report',
+                                                    'child.fill', 'child.terminal'))))
+            checks.append((f"child {order['child'][:8]}: >= 2 gateway report frames on "
+                           f"endpoint {order['endpoint']} within its life (got "
+                           f"{[e['type'] for e in frames]})", len(frames) >= 2))
     if 'releases' in expected:
         parent = parents.get(next(iter(expected['parent'])))
         amounts = grant_amounts(events, parent['parent']) if parent else []
