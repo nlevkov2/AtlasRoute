@@ -67,10 +67,10 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` (sources; d61d8f2 adds only CI/evidence/docs) | Debug: build 705/705, ctest 72/72, format-check + check_contracts PASS. Release/ASan running |
 | T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, two segments, export/projections | engine-runtime worker; branch `engine/runtime-host`; owns `engine/`, `tests/engine/`, `scenarios/engine-demo/`, narrow `execution/` edits | `679253b` | running |
 | T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
-| T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo`; owns `planner/`, `tests/planner/` | `679253b` | running |
+| T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo` | `679253b` | done: `610e7ee` (pushed). planner-denomination 25 cases + schedule-chain 4 cases pass Debug/Release/ASan; E=27 → 2 MES+7 NES $0.95 vs $1.35; E=127 → 1 ES+2 MES+7 NES $3.55 vs $3.95; TWAP [6,7,7,7], VWAP [2,6,10,9]. Core findings P1–P4 routed to runtime. Merge pending (after Release/ASan) |
 | T6 | Real-component acceptance smoke + scenarios + evidence | engine-verification (not started) | after T3 phase A | pending |
 | T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | T7a (d61d8f2) done — findings below; routed |
-| T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) | ledger-fix worker; branch `engine/ledger-lifetime-debit`; owns ledger.hpp/.cpp + ledger tests/oracle | `679253b` | running |
+| T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) + review F3/F4 adapter | ledger-fix worker; branch `engine/ledger-lifetime-debit` | `679253b` | done: `979ac5d` (T8), `7f9f26c` (F3 pending-replacement no longer account-fences; integrity quarantine does; F4 fenced_parents mapped). ledger/correction/adapter 4/4 Debug/Release/ASan. State digest tag → atlas-ledger-state/2 (in-process only). Pushed; merge pending |
 
 ## Review T7a findings (baseline d61d8f2) and routing
 
@@ -98,6 +98,7 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 
 ## Results (source-bound)
 
+- Hosted: run 48231480560 (integration/catalog-ci push @ f124eb8) SUCCESS incl. chown + collector + upload — collector fix confirmed natively. Run 48231261544 (integration/receiver-simulator @ 1d462ca, older 3748628 workflow): Debug 45/45, Release 45/45, ASan build died 'No space left on device' (infrastructure; tree-retention). engine/demo-baseline @ d61d8f2 (new workflow) running: 48231528278; superseded 679253b run cancelled.
 - Integrated Debug (local pinned image, Rosetta, sources = 679253b): build clean 705/705 (12 min, -j2); `tools/ctest_emulated.py --preset linux-debug` 72/72 passed; format-check (now incl. execution/, engine_io/) and `check_contracts` PASS. Evidence files rewritten by live tests restored.
 - Run 48219176717 (PR #4 @ 4deb60c, hosted native): Debug/Release/ASan 31/31 each, native TSan 31/31, fuzz smoke pass; only the log collector failed (root-owned ci-logs). Fixed by f124eb8.
 - Known stale pin (pre-existing, not from this work): `README.md` hash in `evidence/task1a-ci-storage.json` (`aa2ac896…`) differs from engine/integration README.
