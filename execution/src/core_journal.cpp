@@ -1,4 +1,4 @@
-// Proposed atlas-core-journal/1 (ATJR file version 3, file kind 4) codec, in-memory
+// Proposed atlas-core-journal/1 (ATJR file version 4, file kind 4) codec, in-memory
 // writer and verifying reader (core-oms spec §12.1).
 //
 // Purpose: serialize every admitted CoreInput and its CoreDecision in core application
@@ -95,7 +95,7 @@ Result<CoreDecision, std::string> decode_decision(std::span<const std::uint8_t> 
   return std::move(*decoded);
 }
 
-// Write the 92-byte header: magic, version 3, kind 4, run/host/boot, producer, config.
+// Write the 92-byte header: magic, version 4, kind 4, run/host/boot, producer, config.
 MemoryJournal::MemoryJournal(const RunId &run, const HostId &host, const BootId &boot,
                              ContentHash config) {
   const char magic[4] = {'A', 'T', 'J', 'R'};
