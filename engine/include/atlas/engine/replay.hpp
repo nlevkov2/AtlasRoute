@@ -46,7 +46,8 @@ namespace atlas::engine {
 //   JOURNAL_UNSUPPORTED header refused (bad magic, version or kind)
 //   BINDING_MISMATCH    journal run/boot/config differs from the configured binding
 //   DECISION_MISMATCH   at least one replayed decision differs from the recorded one
-//   JOURNAL_INCOMPLETE  truncated/corrupt tail; replayed only to the last verified record
+//   JOURNAL_INCOMPLETE  truncated/corrupt tail (replayed only to the last verified record),
+//                       or an input without its decision before the end of a COMPLETE file
 //   NO_DECISIONS        nothing recorded to compare against
 //   DIGEST_MISMATCH     final replayed digest differs from the last recorded digest
 //   CONFIG / ASSEMBLY / JOURNAL_UNREADABLE  refused before any replay (`replayed` false)

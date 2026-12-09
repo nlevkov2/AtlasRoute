@@ -690,15 +690,21 @@ def replay_checks(engine, run_dir, prior=None):
     `digest_match` true; returns (checks, facts) where facts is the replay's JSON report
     or the reason it could not run. The run directory is only read. Without a binary
     (`--recheck`) the original run's saved report, if any, is re-judged and labelled as
-    not rerun, so a recheck never replaces a recorded replay with nothing.
+    not rerun: a recorded replay that failed or timed out (no exit status), or one made
+    over a journal whose SHA-256 no longer matches the run's core.atjr, stays a failure.
     """
     if engine is None:
-        if not prior or 'exit' not in prior:
+        if not prior or prior.get('verdict') == 'NOT_RUN':
             return [], {'verdict': 'NOT_RUN', 'detail': 'recheck has no engine binary'}
-        ok = (prior['exit'] == 0 and prior.get('verified') is True
+        journal = run_dir / 'engine/core.atjr'
+        current = (hashlib.sha256(journal.read_bytes()).hexdigest()
+                   if journal.exists() else None)
+        same = prior.get('journal', {}).get('sha256') == current
+        ok = (same and prior.get('exit') == 0 and prior.get('verified') is True
               and prior.get('digest_match') is True)
         return [(f"replay: original run's core journal replay (not rerun by --recheck) "
-                 f"verdict {prior.get('verdict')}, exit {prior['exit']}", ok)], \
+                 f"verdict {prior.get('verdict')}, exit {prior.get('exit')}, journal "
+                 f"{'unchanged' if same else 'CHANGED or missing'}", ok)], \
             dict(prior, source='original run (not rerun)')
     command = [str(engine), '--replay', '--config', str(run_dir / 'engine.json'),
                '--journal', str(run_dir / 'engine/core.atjr')]
