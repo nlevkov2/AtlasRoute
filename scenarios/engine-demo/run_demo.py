@@ -61,8 +61,8 @@ agreement of every exported core.decision with the journal), and then replays it
 the real core reducers with the same atlas-engine binary that recorded the run:
 `atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr` must exit 0
 with `verified` and `digest_match` true (every decision deterministic, final state digest
-equal to the last recorded decision's). `--recheck` has no binary, so it records the
-replay as NOT_RUN instead of passing it.
+equal to the last recorded decision's). `--recheck` has no binary: it re-judges the
+original run's saved replay report (labelled not rerun), or records NOT_RUN if none.
 
 Exit status: 0 when every check passed, 1 otherwise.
 """
@@ -682,16 +682,24 @@ def main():
                     summary, checks, engine=engine)
 
 
-def replay_checks(engine, run_dir):
+def replay_checks(engine, run_dir, prior=None):
     """Replay the run's core journal through the real reducers (atlas-engine --replay).
 
     Uses the binary that recorded the run (its receiver companion names that binary, so
     any other build is refused). Passes only on exit 0 with `verified` and
     `digest_match` true; returns (checks, facts) where facts is the replay's JSON report
-    or the reason it could not run. The run directory is only read.
+    or the reason it could not run. The run directory is only read. Without a binary
+    (`--recheck`) the original run's saved report, if any, is re-judged and labelled as
+    not rerun, so a recheck never replaces a recorded replay with nothing.
     """
     if engine is None:
-        return [], {'verdict': 'NOT_RUN', 'detail': 'recheck has no engine binary'}
+        if not prior or 'exit' not in prior:
+            return [], {'verdict': 'NOT_RUN', 'detail': 'recheck has no engine binary'}
+        ok = (prior['exit'] == 0 and prior.get('verified') is True
+              and prior.get('digest_match') is True)
+        return [(f"replay: original run's core journal replay (not rerun by --recheck) "
+                 f"verdict {prior.get('verdict')}, exit {prior['exit']}", ok)], \
+            dict(prior, source='original run (not rerun)')
     command = [str(engine), '--replay', '--config', str(run_dir / 'engine.json'),
                '--journal', str(run_dir / 'engine/core.atjr')]
     try:
@@ -714,7 +722,7 @@ def replay_checks(engine, run_dir):
 
 
 def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary, checks,
-             engine=None):
+             engine=None, prior_replay=None):
     """Post-run checks over the saved artifacts; writes checks.json, returns exit status.
 
     `checks` arrives holding the live-only checks (readiness, awaits); everything added
@@ -756,7 +764,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     # then a reducer replay with the recording binary.
     journal, journal_facts = J.check_run(run_dir)
     checks.extend(journal)
-    replay, journal_facts['replay'] = replay_checks(engine, run_dir)
+    replay, journal_facts['replay'] = replay_checks(engine, run_dir, prior_replay)
     checks.extend(replay)
     # What the engine itself could see: receiver book rows, the plant's copies/gates and
     # any receiver-gap quarantine, recorded either way for diagnosis.
@@ -785,8 +793,11 @@ def recheck(name, run_dir):
     meta = json.loads((run_dir / 'scenario.json').read_text())
     status = json.loads((run_dir / 'status.json').read_text())
     checks = [(c['check'], c['ok']) for c in saved['live_checks']]
+    previous = run_dir / 'checks.json'
+    prior = (json.loads(previous.read_text()).get('journal', {}).get('replay')
+             if previous.exists() else None)
     return evaluate(name, spec, run_dir, Path(meta['bundle']), meta['planner'],
-                    saved['replies'], status, saved['summary'], checks)
+                    saved['replies'], status, saved['summary'], checks, prior_replay=prior)
 
 
 if __name__ == '__main__':

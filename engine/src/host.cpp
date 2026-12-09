@@ -243,7 +243,9 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   const auto &manifest = self.bundle_->configuration;
   const auto &policy = self.policy_;
 
-  // Only an admitted configuration creates the run directory and its journals.
+  // Only a configuration whose bundle, receiver, gateway, policy and ledger were admitted
+  // creates the run directory and its journals. Later refusals below (gateway client,
+  // scenario depth, ticker config, Pref) still happen after the journals are opened.
   std::error_code ec;
   std::filesystem::create_directories(self.options_.run_dir, ec);
   if (ec)

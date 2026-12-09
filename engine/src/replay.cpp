@@ -103,6 +103,17 @@ ReplayVerdict verify_core_journal(std::span<const std::uint8_t> bytes, const Cor
   } else if (report.journal != ex::JournalStatus::complete) {
     verdict = "JOURNAL_INCOMPLETE";
     detail = read.reason;
+  } else if (decisions != read.entries.size() || report.applied != decisions) {
+    // The reader calls a journal COMPLETE when its last input has a decision, but an
+    // input without its decision earlier on (a deleted record, or a decision the writer
+    // failed to encode) stops replay there. Verifying that prefix would hide every later
+    // input, so every recorded input must carry its decision and every one must replay.
+    verdict = "JOURNAL_INCOMPLETE";
+    if (decisions < read.entries.size())
+      detail = "input without decision at admission " +
+               std::to_string(read.entries[decisions].admission) + "; ";
+    detail += std::to_string(decisions) + " of " + std::to_string(read.entries.size()) +
+              " inputs decided, " + std::to_string(report.applied) + " replayed";
   } else if (!last) {
     verdict = "NO_DECISIONS";
   } else if (!digest_match) {

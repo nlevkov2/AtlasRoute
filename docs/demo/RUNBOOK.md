@@ -156,8 +156,8 @@ the same journal through the real core reducers with the binary that recorded th
 passes only on exit 0 with `verified` and `digest_match` true; the full JSON report is kept
 as `journal.replay`. Exit 1 means the replay ran and failed (unsupported version, binding
 or decision mismatch, incomplete journal, digest mismatch); exit 2 means it was refused
-before replay (config, assembly, unreadable journal). `--recheck` has no binary and records
-the replay as NOT_RUN. To verify one run by hand:
+before replay (config, assembly, unreadable journal). `--recheck` has no binary: it re-judges
+the original run's saved replay report (labelled not rerun), or records NOT_RUN. To verify one run by hand:
 
 ```sh
 docker exec atlas-demo-$USER build/linux-release/engine/atlas-engine --replay --config build/demo-runs/first-trade/engine.json --journal build/demo-runs/first-trade/engine/core.atjr

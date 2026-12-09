@@ -83,16 +83,23 @@ is printed: `verified`, `verdict`, `detail`; `journal` (path, bytes, sha256, hea
 revision, state digest); `digest_match`; `would_send` (activations, controls, fences the
 replay would have sent) and `recorded_effects`.
 
-Exit status 0 (`VERIFIED`) only when the journal is COMPLETE, every replayed decision
+Exit status 0 (`VERIFIED`) only when the journal is COMPLETE, every recorded input carries
+its decision and every one replays, every replayed decision
 equals the recorded one (CoreSeqs, classification, code, finance revision, effects, state
 digest), at least one decision exists and the final replayed digest equals the last
 recorded decision's digest. Exit 1 when the replay ran and failed: `JOURNAL_UNSUPPORTED`
-(another file version/kind, e.g. a v4 journal under a v5 reader), `BINDING_MISMATCH`
+(another file version/kind, e.g. a v5 journal under a v6 reader), `BINDING_MISMATCH`
 (journal run/boot/config differs from the configuration), `DECISION_MISMATCH`,
-`JOURNAL_INCOMPLETE` (truncated/corrupt tail, replayed only to the last verified record),
+`JOURNAL_INCOMPLETE` (truncated/corrupt tail, replayed only to the last verified record;
+or an input without its decision before the end),
 `NO_DECISIONS`, `DIGEST_MISMATCH`. Exit 2 when refused before replay: usage, `CONFIG`,
 `ASSEMBLY` (any `assemble_core` refusal, e.g. a companion bound to another binary) or
 `JOURNAL_UNREADABLE`.
+
+COMPLETE is structural: the file ends on a verified decision record. A standalone replay
+cannot tell that the writer stopped early (a latched writer failure right after a
+decision); the demo checks that separately by comparing the journal's record count with
+the run summary (`engine/run.json` `core_journal`, see `scenarios/engine-demo/journal_check.py`).
 
 ## Admission reference prices (Pref)
 

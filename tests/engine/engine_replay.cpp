@@ -263,6 +263,36 @@ BOOST_AUTO_TEST_CASE(truncated_or_corrupted_journal_fails_closed) {
   BOOST_TEST(!corrupt.verified);
   BOOST_TEST(corrupt.report["verdict"] == "JOURNAL_INCOMPLETE");
 
+  // A decision record deleted from the middle: CRCs stay valid and admissions still
+  // increase, so the reader calls the journal COMPLETE (its last input is decided), yet
+  // replay stops at the undecided input. Verifying that prefix would hide every later
+  // input, so it must fail closed.
+  {
+    std::vector<std::size_t> offsets;
+    for (std::size_t at = execution::kCoreJournalHeaderBytes; at + 4 <= bytes.size();) {
+      offsets.push_back(at);
+      const std::size_t total = std::size_t{bytes[at]} | std::size_t{bytes[at + 1]} << 8 |
+                                std::size_t{bytes[at + 2]} << 16 | std::size_t{bytes[at + 3]} << 24;
+      BOOST_REQUIRE(total > 0);
+      at += total;
+    }
+    BOOST_REQUIRE(offsets.size() == run.journal_records);
+    BOOST_REQUIRE(offsets.size() >= 6);
+    // Record 2k+1 is the decision of the (k+1)-th input; pick one in the middle.
+    const std::size_t victim = 2 * (offsets.size() / 4) + 1;
+    BOOST_REQUIRE(victim + 1 < offsets.size());
+    const auto tag = std::uint16_t(bytes[offsets[victim] + 6] | bytes[offsets[victim] + 7] << 8);
+    BOOST_REQUIRE(tag == 15); // core decision record
+    std::vector<std::uint8_t> gapped(bytes.begin(), bytes.begin() + offsets[victim]);
+    gapped.insert(gapped.end(), bytes.begin() + offsets[victim + 1], bytes.end());
+    auto gap = verify_core_journal(gapped, assembly());
+    BOOST_TEST_INFO(gap.report.dump());
+    BOOST_TEST(!gap.verified);
+    BOOST_TEST(gap.report["verdict"] == "JOURNAL_INCOMPLETE");
+    BOOST_TEST(gap.report["journal"]["status"] == "COMPLETE");
+    BOOST_TEST(gap.report["replay"]["applied"] == victim / 2);
+  }
+
   // Another header version is refused, nothing applied.
   auto version = bytes;
   version[4] = static_cast<std::uint8_t>(version[4] + 1);
