@@ -153,6 +153,13 @@ SCENARIOS = {
         'children': [(CL_M03, 'BUY', 1, 1, '70')],
         'account': account([(CL_M03, 1, '70')]),
     },
+    # The publisher bundle's own scenario (scenarios/catalog-contract-v2/publisher,
+    # scenarios/empty.json) rests the same M03 SELL 5 @ 70 at t=0: identical economics.
+    'first-trade-t0': {
+        'parent': {'ft-1': {'outcome': 'FILLED', 'confirmed': 1}},
+        'children': [(CL_M03, 'BUY', 1, 1, '70')],
+        'account': account([(CL_M03, 1, '70')]),
+    },
     'two-segment': {
         'parent': {'cl-1': {'outcome': 'FILLED', 'confirmed': 1},
                    'es-1': {'outcome': 'FILLED', 'confirmed': 1}},
