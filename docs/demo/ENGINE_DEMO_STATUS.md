@@ -130,6 +130,19 @@ native_depth 0 refused, F10 single-member profile via basis path. engine-host 24
 Release/ASan; format PASS; clean Release acceptance 12/12, 367/367 (denomination +4
 exact friction checks). Observation: first planning job sometimes misses the ~10 ms
 deadline under emulation and is re-dispatched once (all scenarios pass).
+T10 DONE `e9370ca` (merged locally → `6dc8adc`): F1 core erases views whose target/
+consumption/sources name an invalidated instrument, supersedes dependent jobs
+(SOURCE_INVALIDATED), gate refuses dirty sources (SOURCE_UNAVAILABLE); F9 composed chain in
+CandidateView/CandidateKey; F7 ClientEvent child_id/request_id filled for report and
+duplicate frames; DEFECT FOUND: terminal OrderReport after a full fill was classified
+STALE_REPORT and its publication fence dropped (wave could stay public-pending holding
+locks) → now TERMINAL_REPORT_CONFIRMED. Debug core/gateway/engine-host/contracts 18/18,
+ASan targeted 14/14, format + check_contracts PASS. Not run by T10: Release, TSan, full
+ctest, live acceptance.
+Next: T3d runtime (branch engine/runtime-wiring from 6dc8adc) fills composed chain on both
+sides, forgets source-dependent signatures, verifies child linkage live, then full Debug/
+Release ctest + ASan targeted + 12-scenario acceptance. T7d independent review of e9370ca
+running. Then one hosted CI checkpoint on engine/integration.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
