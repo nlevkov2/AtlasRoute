@@ -198,6 +198,36 @@ def check_deep():
               bound.get('native_depth', '1') == source.get('native_depth', '1'))
 
 
+def check_fence_bundle():
+    """fence-uncovered: total loss on the CL native incremental and snapshot channels,
+    strictly after the marker offer and the M03 offer, both on that same native owner.
+
+    The channel/kind pairs are read from the bundle's own configuration (native channel
+    whose instrument list includes M01 and M03), not from make_bundles.py constants.
+    """
+    directory = DEMO / 'bundles/fence-uncovered'
+    scenario = json.loads((directory / 'scenarios/fence-uncovered.json').read_bytes())
+    configuration = json.loads((directory / 'configuration.json').read_bytes())
+    owner = next(c for c in configuration['channels'] if 'native' in c
+                 and {X.CL_M01, X.CL_M03} <= set(c['native']['instrument_ids']))
+    kinds = {str(owner['id']): 'INCREMENTAL',
+             str(owner['native']['snapshot_channel_id']): 'SNAPSHOT'}
+    faults = [e for e in scenario['events'] if e['type'] == 'FAULT']
+    places = [e for e in scenario['events'] if e['type'] == 'PLACE']
+    check(f'fence-uncovered: FEED faults on exactly the CL native incremental and snapshot '
+          f'channels {kinds} ({[(f["channel"], f["feed"]) for f in faults]})',
+          sorted((f['channel'], f['feed']) for f in faults) == sorted(kinds.items()))
+    check('fence-uncovered: every fault is total loss on both paths with no delay/jitter',
+          all(f['fault'] == 'FEED' and f['path'] == 'BOTH' and f['loss_bp'] == '10000'
+              and f['delay_ns'] == '0' and f['jitter_ns'] == '0' for f in faults))
+    last_place = max(int(e['time_ns']) for e in places)
+    check('fence-uncovered: silence starts after every offer is published (marker last)',
+          all(int(f['time_ns']) > last_place for f in faults)
+          and max(places, key=lambda e: int(e['time_ns']))['ref'] == 'marker')
+    check('fence-uncovered: the M03 offer and the marker are on that native owner',
+          {e['instrument'] for e in places} <= set(owner['native']['instrument_ids']))
+
+
 def check_expectation_terms():
     """Catalog terms copied into expectations.py equal the committed catalog."""
     foundation = PUBLISHER / 'foundation'
@@ -251,6 +281,7 @@ def main():
     for directory in directories:
         check_bundle(directory, by_id)
     check_deep()
+    check_fence_bundle()
     check_expectation_terms()
     reproducible = subprocess.run([sys.executable, str(DEMO / 'make_bundles.py'), '--check'],
                                   capture_output=True, text=True)

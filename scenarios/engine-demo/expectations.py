@@ -175,6 +175,17 @@ SCENARIOS = {
                      (NES, 'BUY', 2, 7, '7000.50')],
         'account': account([(ES, 1, '7000.25'), (MES, 2, '7000.25'), (NES, 7, '7000.50')]),
     },
+    # Fail-closed reconciliation (bundle fence-uncovered): the private economics of the
+    # one fill are exactly first-trade's (BUY 1 M03 @ 70.00, fee 1 USD), but the CL
+    # native channels are silent from before the order, so the public depletion its
+    # PublicationFence names is never committed by the receiver. The parent therefore
+    # never becomes terminal (outcome None) while the wave is BLOCKED; run_demo.py's
+    # fence checks state the reconciliation expectations.
+    'fence-uncovered': {
+        'parent': {'fence-1': {'outcome': None, 'confirmed': 1}},
+        'children': [(CL_M03, 'BUY', 1, 1, '70')],
+        'account': account([(CL_M03, 1, '70')]),
+    },
     # Recipe 7 over recipe 47 at matcher depth 2: (70.10 + 0.20 + 69.70) / 2 = 70.00 per
     # M01 lot, two lots per bundle; the direct M01 offer (70.40 x1) is never touched.
     'deep-depth2': {
