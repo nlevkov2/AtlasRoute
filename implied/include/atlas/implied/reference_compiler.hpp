@@ -33,10 +33,22 @@
 
 namespace atlas::implied {
 
-// The incremental channel that owns a set of instruments, and its selected allowlist.
+// The receiver owner (incremental publication channel) that owns a set of instruments,
+// its selected allowlist, and the catalog layout channel it publishes.
+//
+// `channel` is the receiver owner channel the plant ingests (`on_receiver` owner, the
+// BookStore channel): 101/102/103 for the native DOCUMENTED_SUBSET streams, or 1..4 for
+// LAB_EXTENSION channels. `layout_channel` is the catalog `InstrumentSpec::layout_channel`
+// group that owner publishes: the native channel's `native.source_channel_id` in the
+// admitted configuration (101 -> 1, 102 -> 2, 103 -> 3). Unset means the two are the
+// same number (LAB_EXTENSION channels). Each layout channel must be bound to exactly one
+// owner, and every allowlisted instrument must belong to its owner's layout channel.
+// The owner epoch is deliberately not bound here: it is carried by every receiver
+// application (OwnerStamp) and may advance on receiver recovery within one run.
 struct OwnerBinding {
   ChannelId channel;
   std::vector<InstrumentId> allowlist;
+  std::optional<ChannelId> layout_channel;
 };
 
 // One explicitly selected depth-two composition: the source of `outer` whose instrument
@@ -223,7 +235,10 @@ struct CompiledInstrument {
 
 // Conservative per-owner liquidity component (§9.1, ORIGIN_SCOPE_OWNER_FALLBACK).
 struct CompiledOwner {
+  // Receiver owner channel, and the catalog layout channel it publishes (equal unless
+  // the binding named a different layout channel).
   ChannelId channel;
+  ChannelId layout_channel;
   contracts::ConflictId conflict;
   std::uint64_t topology_revision = 1;
   ContentHash member_digest;
