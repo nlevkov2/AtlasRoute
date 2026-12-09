@@ -45,6 +45,50 @@ Two additive, explicitly named profiles extend it. The manifest label is the
       constant with one currency.
 * **`demo_selection(catalog, matching_depth)`** is the union of the two profiles.
 
+### Owner binding: receiver owner channel vs catalog layout channel
+
+The receiver owner channel (the `on_receiver` owner, the `BookStore` channel) and the
+catalog `InstrumentSpec::layout_channel` are different numbering spaces. In the native
+DOCUMENTED_SUBSET streams, owner 101 publishes layout channel 1 (CL), 102 publishes
+layout 2 (ES/MES/NES) and 103 publishes layout 3. `OwnerBinding::layout_channel`
+(optional) states that mapping explicitly. Unset means the owner channel is the layout
+channel, which is the LAB_EXTENSION case (channels 1 to 4) and is how every existing
+caller behaves.
+
+The compiler validates the binding:
+
+* Each layout channel is bound to at most one owner.
+* Owner and layout channels are nonzero.
+* Every allowlisted instrument is on its owner's layout channel.
+* Every recipe or direct target is on a bound layout channel. Otherwise the target is
+  refused with `OWNER_MISMATCH` and the detail "layout channel N has no receiver owner
+  binding".
+
+The compiler never compares an owner channel with a layout channel.
+`CompiledOwner::layout_channel` records the mapping. The universe digest includes it
+only when it differs from the owner channel, so identity bindings keep their previous
+digests.
+
+The owner epoch is not bound at compile time. Every receiver application carries it
+(`OwnerStamp`), and it may advance on receiver recovery.
+
+**How the host builds it** (this replaces `owner_mapped_catalog`):
+
+1. Take the receiver's admitted owner, a `configuration.channels[]` entry with format
+   `DOCUMENTED_SUBSET`. Use its `id` (for example 101) as `OwnerBinding::channel`.
+2. Use its `native.source_channel_id` (for example 1) as `OwnerBinding::layout_channel`.
+3. Use the selected subset of its `native.instrument_ids` as `OwnerBinding::allowlist`,
+   sorted. These must all have that `layout_channel` in the catalog.
+4. Push one binding per receiver owner the plant should read: 101 to 1 for CL, 102 to 2
+   for the equity denominations.
+5. Pass the original catalog to `compile` unchanged.
+6. For a LAB_EXTENSION owner, leave `layout_channel` unset.
+
+`tests/implied/deep_equity.cpp` covers the native binding. Its cases are
+`native_owner_binding_maps_layout_channels` (owners 101/102: the same depth-two row
+with 70.00 and 3 bundles, equity rows on owner 102, segment independence) and
+`mismatched_owner_bindings_are_refused`.
+
 ### API additions (all additive)
 
 * `SupportSelection` gains `compositions`, `matching_depth`, `depth_profile`,

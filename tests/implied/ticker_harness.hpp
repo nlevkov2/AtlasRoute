@@ -86,7 +86,7 @@ inline EffectiveSettings settings() {
   s.settings_revision = 7;
   s.producer = ProducerId(3);
   s.conflict_prefix = 0x7100;
-  s.owners.push_back({ChannelId(kChannel), basic_ids()});
+  s.owners.push_back({ChannelId(kChannel), basic_ids(), std::nullopt});
   return s;
 }
 inline CatalogRef catalog_ref(const EffectiveSettings &s) {

@@ -663,17 +663,49 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
   for (const auto &factor : data.factors)
     factors.emplace(factor.dated_instrument, factor.id);
 
-  // Resolve owner bindings: channel -> allowlist set.
-  std::map<std::uint32_t, std::set<InstrumentId>> allowlists;
-  for (const auto &owner : settings.owners) {
-    if (owner.channel.value() == 0 ||
+  // Resolve owner bindings. Receiver owner channels and catalog layout channels are
+  // different numbering spaces (native owner 101 publishes layout channel 1), so every
+  // owner check below goes through `owner_of(layout channel)` and never compares a
+  // layout channel with an owner channel directly.
+  std::map<std::uint32_t, std::set<InstrumentId>> allowlists; // owner channel -> allowlist
+  std::map<std::uint32_t, ChannelId> owner_by_layout;         // layout channel -> owner
+  std::map<std::uint32_t, ChannelId> layout_by_owner;         // owner channel -> layout
+  for (std::size_t o = 0; o < settings.owners.size(); ++o) {
+    const auto &owner = settings.owners[o];
+    const auto path = "/settings/owners/" + std::to_string(o);
+    const auto layout = owner.layout_channel.value_or(owner.channel);
+    if (owner.channel.value() == 0 || layout.value() == 0 ||
         !allowlists
              .emplace(owner.channel.value(),
                       std::set<InstrumentId>(owner.allowlist.begin(), owner.allowlist.end()))
              .second)
-      return Failure::failure(
-          error("OWNER_MISMATCH", "/settings/owners", "duplicate or zero owner"));
+      return Failure::failure(error("OWNER_MISMATCH", path, "duplicate or zero owner"));
+    if (!owner_by_layout.emplace(layout.value(), owner.channel).second)
+      return Failure::failure(error("OWNER_MISMATCH", path,
+                                    "layout channel " + std::to_string(layout.value()) +
+                                        " is bound to more than one receiver owner"));
+    layout_by_owner.emplace(owner.channel.value(), layout);
+    // An owner can only publish instruments of its own layout channel.
+    for (const auto &id : owner.allowlist) {
+      const auto *spec = catalog->find(id);
+      if (!spec)
+        return Failure::failure(
+            error("DEFINITION_MISSING", path + "/allowlist", "allowlisted instrument absent"));
+      if (spec->layout_channel != layout)
+        return Failure::failure(error("OWNER_MISMATCH", path + "/allowlist",
+                                      spec->source_identifier + " is on layout channel " +
+                                          std::to_string(spec->layout_channel.value()) +
+                                          ", not the owner's layout channel " +
+                                          std::to_string(layout.value())));
+    }
   }
+  // The receiver owner bound to one catalog layout channel, if any.
+  const auto owner_of = [&](ChannelId layout) -> std::optional<ChannelId> {
+    const auto found = owner_by_layout.find(layout.value());
+    if (found == owner_by_layout.end())
+      return std::nullopt;
+    return found->second;
+  };
 
   // Recipes are compiled in recipe-ID order; duplicates are an admission error.
   std::vector<RecipeId> requested = selection.recipes;
@@ -812,8 +844,15 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
     out.eligibility_ok = eligibility;
     involved.insert(recipe->target);
 
-    // Owner binding: the owning channel must be selected and allowlist every member.
-    const auto owner = allowlists.find(target->layout_channel.value());
+    // Owner binding: the target's layout channel must be bound to a selected receiver
+    // owner whose allowlist names every member (sources share the layout channel above).
+    const auto bound = owner_of(target->layout_channel);
+    if (!bound)
+      return Failure::failure(error("OWNER_MISMATCH", recipe_path(id, "/owner"),
+                                    "layout channel " +
+                                        std::to_string(target->layout_channel.value()) +
+                                        " has no receiver owner binding"));
+    const auto owner = allowlists.find(bound->value());
     if (owner == allowlists.end() || !owner->second.count(recipe->target) ||
         std::any_of(out.sources.values().begin(), out.sources.values().end(),
                     [&](const auto &s) { return !owner->second.count(s.instrument); }))
@@ -1023,7 +1062,13 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
     if (std::find(spec->order_types.begin(), spec->order_types.end(), OrderType::limit) ==
         spec->order_types.end())
       return Failure::failure(error("UNSUPPORTED_TARGET", path, "LIMIT orders required"));
-    const auto owner = allowlists.find(spec->layout_channel.value());
+    const auto bound = owner_of(spec->layout_channel);
+    if (!bound)
+      return Failure::failure(error("OWNER_MISMATCH", path,
+                                    "layout channel " +
+                                        std::to_string(spec->layout_channel.value()) +
+                                        " has no receiver owner binding"));
+    const auto owner = allowlists.find(bound->value());
     if (owner == allowlists.end() || !owner->second.count(id))
       return Failure::failure(
           error("OWNER_MISMATCH", path, "owning channel not selected or allowlist incomplete"));
@@ -1154,14 +1199,22 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
     universe->instruments.push_back(row);
   }
 
-  // Owners: only channels that own compiled instruments, in channel order.
+  // Owners: only receiver owner channels that own compiled instruments, in owner channel
+  // order. Every compiled instrument passed a recipe or direct owner check, so its
+  // layout channel is bound.
   std::map<std::uint32_t, std::vector<InstrumentId>> members;
-  for (const auto &row : universe->instruments)
-    members[row.spec->layout_channel.value()].push_back(row.id);
+  for (const auto &row : universe->instruments) {
+    const auto bound = owner_of(row.spec->layout_channel);
+    if (!bound)
+      return Failure::failure(error("OWNER_MISMATCH", "/instruments",
+                                    row.spec->source_identifier + " has no receiver owner"));
+    members[bound->value()].push_back(row.id);
+  }
   std::uint64_t counter = 0;
   for (const auto &[channel, ids] : members) {
     CompiledOwner owner;
     owner.channel = ChannelId{channel};
+    owner.layout_channel = layout_by_owner.at(channel);
     auto conflict = contracts::ConflictId::generated(settings.conflict_prefix, ++counter);
     if (!conflict)
       return Failure::failure(
@@ -1178,7 +1231,7 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
   }
   for (auto &row : universe->instruments)
     for (std::size_t i = 0; i < universe->owners.size(); ++i)
-      if (universe->owners[i].channel == row.spec->layout_channel)
+      if (universe->owners[i].layout_channel == row.spec->layout_channel)
         row.owner_index = static_cast<std::uint32_t>(i);
 
   // Recipe slots, source slots and reverse adjacency.
@@ -1444,6 +1497,12 @@ compile(std::shared_ptr<const Catalog> catalog, const CatalogRef &catalog_ref,
     w.unsigned_integer(owner.channel.value());
     w.key("conflict");
     w.id_bytes(owner.conflict.bytes());
+    // Written only for an explicit relabelling binding, so identity bindings keep the
+    // previous universe digest.
+    if (!(owner.layout_channel == owner.channel)) {
+      w.key("layout_channel");
+      w.unsigned_integer(owner.layout_channel.value());
+    }
     w.key("members");
     w.hash(owner.member_digest);
     w.key("topology_revision");
