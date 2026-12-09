@@ -92,7 +92,7 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 
 | Id | Owner | Item |
 |---|---|---|
-| B1 | receiver worker | trade report-number continuity (blocks every fill → FILLED and clean stop) |
+| B1 | receiver worker | FIXED `39d43eb` (+README `302e68d`): spec §6.4 one RptSeq per instrument across trade+book rows; exact r+1..r+n; trade-only jumps and trade rows in recovery snapshots refused. Debug 76/76, Release md/market 31/31, ASan md 11/11, format clean. Pending: end-to-end rerun on runtime branch (merging 302e68d). |
 | P1 | runtime worker | equity ticker/candidates (owner 102, LAB_EQUITY_DIRECT_V1) |
 | P2 | runtime worker | CLI basis-target submit LAB:SP500:NANO → denomination planner (127 → 1 ES+2 MES+7 NES, 26.75 USD) |
 | P3 | runtime worker | load LAB:STATIC_VWAP (1:2:4:3); configurable TWAP bins (4) |
