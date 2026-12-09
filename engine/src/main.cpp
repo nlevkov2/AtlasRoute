@@ -4,6 +4,15 @@
 //   atlas-engine --identity
 //       Print this binary's measured identity (binary and build SHA-256) as JSON, for
 //       binding the receiver companion to the executing engine.
+//   atlas-engine --replay --config FILE --journal RUN/engine/core.atjr
+//       Send-disabled replay of a recorded run's core journal through the real core
+//       reducers and the real LedgerFinancialPort, bound by the same configuration the
+//       run used (replay.hpp). Prints one JSON verdict (`atlas-engine-replay/1`). Opens
+//       the journal read-only and no other run-directory file; opens no socket. Exit 0
+//       only when the journal is complete, every decision replays identically and the
+//       final state digest equals the last recorded decision's digest; 1 when the replay
+//       ran and failed verification; 2 when it was refused before replay (usage,
+//       configuration, assembly or an unreadable journal).
 //   atlas-engine --config FILE --run-dir DIR [--commands FILE]
 //       Assemble the engine (see host.hpp), start it and execute commands read from FILE
 //       (or standard input), one per line. Every command prints exactly one JSON line on
@@ -29,6 +38,7 @@
 // when the stop sealed the run and every artifact writer succeeded, 1 otherwise, 2 for
 // configuration/startup refusals.
 #include <atlas/engine/host.hpp>
+#include <atlas/engine/replay.hpp>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -162,10 +172,44 @@ bool execute(EngineHost &host, const std::string &line, json &summary) {
   }
   return true;
 }
+// `--replay --config FILE --journal FILE` (flag pairs in any order after --replay):
+// assemble, replay read-only, print the verdict; exit 0 verified, 1 failed, 2 refused.
+int replay_main(const std::vector<std::string> &arguments, const char *invoked) {
+  std::string config_path, journal_path;
+  bool usage = arguments.size() % 2 != 0;
+  for (std::size_t i = 0; !usage && i + 1 < arguments.size(); i += 2) {
+    if (arguments[i] == "--config" && config_path.empty())
+      config_path = arguments[i + 1];
+    else if (arguments[i] == "--journal" && journal_path.empty())
+      journal_path = arguments[i + 1];
+    else
+      usage = true;
+  }
+  if (usage || config_path.empty() || journal_path.empty()) {
+    std::cerr << "usage: atlas-engine --replay --config FILE --journal FILE\n";
+    return 2;
+  }
+  auto config = load_engine_config(config_path);
+  if (!config) {
+    say({{"schema", "atlas-engine-replay/1"},
+         {"verified", false},
+         {"verdict", "CONFIG"},
+         {"detail", config.error().path + ": " + config.error().detail},
+         {"journal", {{"path", journal_path}}}});
+    return 2;
+  }
+  const auto verdict = replay_core_journal(config.value(), journal_path, invoked);
+  say(verdict.report);
+  if (verdict.verified)
+    return 0;
+  return verdict.replayed ? 1 : 2;
+}
 } // namespace
 
 int main(int argc, char **argv) {
   std::vector<std::string> arguments(argv + 1, argv + argc);
+  if (!arguments.empty() && arguments[0] == "--replay")
+    return replay_main({arguments.begin() + 1, arguments.end()}, argv[0]);
   if (arguments.size() == 1 && arguments[0] == "--identity") {
     auto binary = binary_hash(argv[0]);
     if (!binary) {
@@ -190,7 +234,8 @@ int main(int argc, char **argv) {
     }
   }
   if (config_path.empty() || run_dir.empty()) {
-    std::cerr << "usage: atlas-engine --identity | --config FILE --run-dir DIR [--commands FILE]\n";
+    std::cerr << "usage: atlas-engine --identity | --config FILE --run-dir DIR [--commands FILE]"
+                 " | --replay --config FILE --journal FILE\n";
     return 2;
   }
   auto config = load_engine_config(config_path);

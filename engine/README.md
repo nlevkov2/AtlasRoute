@@ -21,6 +21,7 @@ and its order-gateway sockets.
 ```
 atlas-engine --identity                      # binary/build hashes for the receiver binding
 atlas-engine --config engine.json --run-dir runs/x [--commands file]
+atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr
 python3 scenarios/engine-demo/run_demo.py --build build/linux-debug --run-dir runs/demo-1 \
     [--scenario first-trade|refusal|equity-route]
 ```
@@ -53,6 +54,44 @@ count or trailing token (`ARGUMENTS`), an unparseable or out-of-range number of 
 (`INVALID_ALGORITHM`) and a malformed or non-positive duration (`INVALID_DURATION`) are
 refused with `ok: false`; an unparseable guard is refused `INVALID_PRICE_GUARD` by the
 spec builder. Nothing falls back to a default once an argument was given.
+
+## Journal replay (`--replay`)
+
+```
+atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr
+```
+
+replays a recorded run's core journal through the real core reducers and the real
+`LedgerFinancialPort`, send-disabled (`execution::replay_journal`: `RuntimeMode::replay`,
+`NullGatewayPort`, no socket, no worker). The core binding is built by `assemble_core`
+(`engine/include/atlas/engine/assembly.hpp`), the same function `EngineHost::create()`
+uses, so the replayed `RuntimePolicyV1` and `LedgerFinancialPort::initial` state are the
+live run's by construction. Pass the run's own `engine.json` (it names the run's bound
+companion under `RUN/publisher/`) and use the same `atlas-engine` binary that recorded the
+run: like the live host, replay admits the receiver companion, which names that binary.
+
+The journal is opened read-only and read once; no other run-directory file is opened (the
+live path that creates `core.atjr`/`receiver.atjr` for writing is never called) and the
+configuration, bundle and companion are only read. One JSON line (`atlas-engine-replay/1`)
+is printed: `verified`, `verdict`, `detail`; `journal` (path, bytes, sha256, header
+`file_version`/`file_kind` next to this binary's `reader_version`/`reader_kind`, reader
+`status` and `reason`, `entries`, `recorded_decisions`, `last_verified_sequence`);
+`binding` (run, host, boot, config/catalog hashes, routes, public channels); `replay`
+(`applied`, `deterministic`, `mismatch_count`, first 16 `mismatches`);
+`final_state_digest`; `last_recorded_decision` (admission, commit, kind, code, finance
+revision, state digest); `digest_match`; `would_send` (activations, controls, fences the
+replay would have sent) and `recorded_effects`.
+
+Exit status 0 (`VERIFIED`) only when the journal is COMPLETE, every replayed decision
+equals the recorded one (CoreSeqs, classification, code, finance revision, effects, state
+digest), at least one decision exists and the final replayed digest equals the last
+recorded decision's digest. Exit 1 when the replay ran and failed: `JOURNAL_UNSUPPORTED`
+(another file version/kind, e.g. a v4 journal under a v5 reader), `BINDING_MISMATCH`
+(journal run/boot/config differs from the configuration), `DECISION_MISMATCH`,
+`JOURNAL_INCOMPLETE` (truncated/corrupt tail, replayed only to the last verified record),
+`NO_DECISIONS`, `DIGEST_MISMATCH`. Exit 2 when refused before replay: usage, `CONFIG`,
+`ASSEMBLY` (any `assemble_core` refusal, e.g. a companion bound to another binary) or
+`JOURNAL_UNREADABLE`.
 
 ## Admission reference prices (Pref)
 

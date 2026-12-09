@@ -202,30 +202,7 @@ c::ClockStamp stamp(const HostId &host, const BootId &boot, std::int64_t value_n
   return s;
 }
 
-std::optional<ContentHash> artifact(const std::vector<ArtifactReference> &rows,
-                                    std::string_view role) {
-  for (const auto &row : rows)
-    if (row.role == role)
-      return row.hash;
-  return std::nullopt;
-}
-
-// The executing binary's SHA-256 (as the receiver runner measures it).
-std::optional<ContentHash> measure_binary(const std::string &invoked) {
-  for (const auto &path : {std::string("/proc/self/exe"), invoked}) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
-      continue;
-    std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    if (!file.bad() && !bytes.empty())
-      return sha256(bytes);
-  }
-  return std::nullopt;
-}
 } // namespace
-
-// The build identity of this engine binary (see engine/CMakeLists.txt).
-ContentHash measure_engine_build();
 
 EngineHost::EngineHost(Options options) : options_(std::move(options)) {}
 
@@ -251,119 +228,32 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   std::unique_ptr<EngineHost> host(new EngineHost(std::move(options)));
   auto &self = *host;
   const auto &config = self.options_.config;
+
+  // Bundle, receiver and gateway admission, core policy and initial ledger state: the
+  // one derivation journal replay also uses (assembly.hpp), so the two cannot drift.
+  auto assembled = assemble_core(config, self.options_.invoked);
+  if (!assembled)
+    return Failure::failure(assembled.error());
+  auto &core = assembled.value();
+  self.bundle_ = core.bundle;
+  self.catalog_ = core.catalog;
+  self.settings_ = core.settings;
+  self.policy_ = core.policy;
+  self.schedule_ = core.schedule;
+  const auto &manifest = self.bundle_->configuration;
+  const auto &policy = self.policy_;
+
+  // Only an admitted configuration creates the run directory and its journals.
   std::error_code ec;
   std::filesystem::create_directories(self.options_.run_dir, ec);
   if (ec)
     return Failure::failure("RUN_DIR: " + ec.message());
-
-  // Shared contract bundle (the simulator's own) and its catalog.
-  auto bundle = load_shared_bundle(config.shared_bundle);
-  if (!bundle)
-    return Failure::failure("SHARED_BUNDLE: " + bundle.error().code + " " + bundle.error().path +
-                            " " + bundle.error().detail);
-  self.bundle_ = bundle.value();
-  self.catalog_ = self.bundle_->foundation->catalog;
-  const auto &manifest = self.bundle_->configuration;
-
-  // Receiver: admission requires the binding to name this executing binary/build.
-  auto binary = measure_binary(self.options_.invoked);
-  if (!binary)
-    return Failure::failure("CAPABILITY_UNAVAILABLE: engine binary identity unmeasurable");
-  md::ReceiverCapabilities caps;
-  caps.engine_native_decoder_tested = false;
-  caps.supported_incremental = {ChannelId(101), ChannelId(102), ChannelId(103)};
-  caps.binary = *binary;
-  caps.build = measure_engine_build();
   auto feed =
-      MarketFeed::create(config.receiver_binding, caps, self.options_.run_dir / "receiver.atjr");
+      MarketFeed::create(std::move(*core.receiver), self.options_.run_dir / "receiver.atjr");
   if (!feed)
     return Failure::failure("RECEIVER: " + feed.error());
   self.feed_ = std::move(feed.value());
   const auto &binding = self.feed_->admission().binding;
-  // The receiver and the gateway must describe the same run and catalog.
-  if (binding.run != manifest.run)
-    return Failure::failure("RUN_MISMATCH: receiver binding run differs from the shared bundle");
-  const auto catalog_hash = artifact(self.bundle_->foundation->artifacts, "CATALOG");
-  if (!catalog_hash || !(*catalog_hash == binding.catalog_sha256))
-    return Failure::failure("CATALOG_MISMATCH: receiver binding catalog differs from the bundle");
-
-  // Gateway admission: one session per configured segment, empty LAB credentials.
-  gw::BindingInput input;
-  auto id_of = [](const std::string &text) { return parse_id_bytes(text); };
-  auto client_id = id_of(config.gateway_client_id);
-  auto host_id = id_of(config.host_id);
-  auto boot_id = id_of(config.boot_id);
-  if (!client_id || !host_id || !boot_id)
-    return Failure::failure("CONFIG: invalid gateway/host/boot id");
-  input.client_id = client_id.value();
-  input.host_id = host_id.value();
-  input.boot_id = boot_id.value();
-  input.id_prefix = config.gateway_id_prefix;
-  for (const auto &segment : config.segments) {
-    gw::SegmentBindingInput row;
-    row.endpoint = segment.endpoint;
-    row.segment = segment.endpoint;
-    auto session = id_of(segment.session_id);
-    auto account = id_of(segment.expected_account);
-    if (!session || !account)
-      return Failure::failure("CONFIG: invalid session or account id");
-    row.session_id = session.value();
-    row.expected_account = account.value();
-    row.expected_epoch = 1;
-    row.capability_descriptor = std::string(gw::kBaselineCapabilityDescriptor);
-    row.expected_capability_hash = sha256(row.capability_descriptor).bytes;
-    row.credential_reference = segment.credential_reference;
-    input.segments.push_back(std::move(row));
-  }
-  auto admitted =
-      gw::admit(*self.bundle_, input, [](std::string_view) -> std::optional<wire::Bytes> {
-        return wire::Bytes{}; // the LAB simulator authenticates no credential
-      });
-  if (!admitted) {
-    const auto &first = admitted.error().front();
-    return Failure::failure("GATEWAY_ADMISSION: " + first.path + " " + first.detail);
-  }
-  self.settings_ = std::make_shared<gw::ClientSettings>(std::move(admitted.value()));
-
-  // Core policy: identities, hashes, routes of every admitted session instrument.
-  auto &policy = self.policy_;
-  policy.run = manifest.run;
-  policy.epoch = manifest.epoch;
-  policy.boot = BootId::parse(config.boot_id).value();
-  policy.host = HostId::parse(config.host_id).value();
-  policy.config_hash.bytes = self.settings_->sessions.front().config_hash;
-  policy.catalog_hash.bytes = self.settings_->sessions.front().catalog_hash;
-  const auto profile = artifact(self.bundle_->foundation->artifacts, "PROFILES");
-  if (!profile)
-    return Failure::failure("BUNDLE: foundation has no PROFILES artifact");
-  policy.profile_hash = *profile;
-  policy.id_prefix = config.core_id_prefix;
-  policy.decision_retention = config.decision_retention;
-  // Waves are reconciled against the native channels the receiver actually owns.
-  for (const auto owner : binding.selected_incremental_channels)
-    policy.public_channels.push_back(owner);
-  for (const auto &session : self.settings_->sessions)
-    for (const auto &raw : session.instruments) {
-      auto id = InstrumentId::parse(id_hex(raw));
-      if (!id)
-        continue;
-      const auto *spec = self.catalog_->find(id.value());
-      if (!spec)
-        continue;
-      policy.routes.push_back({id.value(), session.key, QuantityDomain::contract,
-                               c::AccountScope::futures, session.endpoint,
-                               spec->catalog_epoch.value(), spec->definition_version});
-    }
-
-  // Real financial authority: the canonical ledger adapter over the run configuration.
-  auto initial = ex::LedgerFinancialPort::initial(
-      manifest.run,
-      ex::LedgerPortBinding{policy.config_hash, policy.catalog_hash, policy.profile_hash},
-      self.catalog_, manifest.account_limits, manifest.authoritative.futures_cash,
-      manifest.authoritative.broker_cash, {}, {});
-  if (!initial)
-    return Failure::failure("LEDGER: " + initial.error().code + " " + initial.error().path + " " +
-                            initial.error().detail);
 
   // Gateway client over the shared reactor, permits claimed from the core's table.
   self.permits_ = std::make_unique<ex::PermitTable>();
@@ -383,14 +273,8 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   self.journal_ = std::make_unique<FileCoreJournal>(self.options_.run_dir / "core.atjr", policy.run,
                                                     policy.host, policy.boot, policy.config_hash,
                                                     kJournalQueueBytes);
-  // Configured TWAP bins, the configured and catalog VWAP profiles; the core turns
-  // schedules into grants.
-  auto schedule = resolve_schedule(config.schedule, self.catalog_->definitions());
-  if (!schedule)
-    return Failure::failure(schedule.error());
-  self.schedule_ = std::move(schedule.value());
-  apply_schedule(policy, self.schedule_);
-  ex::RuntimeBinding runtime{policy, initial.value(), {}, true};
+  // The binding takes a copy of the shared, immutable initial ledger handle.
+  ex::RuntimeBinding runtime{policy, core.initial_finance, {}, true};
   self.core_ = std::make_unique<ex::CoreRuntime>(std::move(runtime), self.finance_, *self.port_,
                                                  self.permits_.get(), self.journal_.get(),
                                                  ex::RuntimeMode::live);
