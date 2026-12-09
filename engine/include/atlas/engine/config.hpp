@@ -1,0 +1,81 @@
+// Engine host configuration (`atlas-engine-config/1`).
+//
+// Purpose and responsibilities
+//   Load and validate the one JSON document that tells `atlas-engine` which immutable
+//   shared contract bundle to admit, which receiver companion binding (already bound to
+//   this binary's measured identity) to run, which gateway segment sessions to open with
+//   which pinned identities, which receiver owner feeds the ticker plant, and the engine's
+//   own host/boot/client identities and generated-ID prefixes. Every field is explicit;
+//   unknown fields and missing required fields are refused with a JSON-pointer path, so a
+//   misspelled setting can never silently fall back to a default.
+//
+// What this file does NOT do
+//   It never edits or re-derives the shared bundle, the receiver binding or any catalog
+//   economics. Risk limits, starting cash and positions come from the admitted bundle's
+//   authoritative configuration, not from this file. Credentials never appear here: a
+//   segment names a manifest secret reference only, resolved by the host.
+//
+// Ownership: engine host workstream. Cold supervisor thread only; the result is immutable.
+#pragma once
+#include <atlas/core/result.hpp>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace atlas::engine {
+
+// Schema identity of the engine configuration document.
+inline constexpr const char *kEngineConfigSchema = "atlas-engine-config/1";
+
+// One gateway segment session the host opens (LAB endpoints 1..4; broker excluded).
+struct SegmentConfig {
+  std::uint32_t endpoint = 0;
+  // Wire session identity sent in Connect and the futures account Ready must echo.
+  std::string session_id, expected_account;
+  std::string credential_reference;
+};
+
+// The receiver owner whose committed output feeds the ticker plant, and the catalog
+// layout channel it republishes (equal to `owner_channel` when the owner is itself the
+// layout channel). Instruments empty = every instrument of the support selection.
+struct TickerConfig {
+  std::uint32_t owner_channel = 0;
+  std::uint32_t layout_channel = 0;
+  std::vector<std::string> instruments;
+  std::uint64_t settings_revision = 1;
+  std::uint64_t conflict_prefix = 0;
+};
+
+// Validated engine configuration with paths made absolute.
+struct EngineConfig {
+  std::filesystem::path shared_bundle, receiver_binding;
+  std::string host_id, boot_id;
+  // Gateway client identity (Connect) and the API client identity parent specs carry.
+  std::string gateway_client_id, api_client_id;
+  // Nonzero generated-ID prefixes; each producer domain must be distinct.
+  std::uint64_t core_id_prefix = 0, gateway_id_prefix = 0, command_id_prefix = 0;
+  std::vector<SegmentConfig> segments;
+  std::vector<TickerConfig> tickers;
+  // Planner implementation selected for the worker ("direct" = DirectActionPlanner).
+  std::string planner = "direct";
+  // Core policy bounds the host chooses (all others stay at RuntimePolicyV1 defaults).
+  std::uint32_t decision_retention = 4096;
+  // Bounded lanes.
+  std::uint32_t command_lane = 256, job_lane = 16, result_lane = 64;
+  // Maximum receiver descriptors drained per core turn before other lanes are serviced.
+  std::uint32_t market_batch = 64;
+};
+
+// One configuration refusal with its JSON-pointer path.
+struct ConfigError {
+  std::string path, detail;
+};
+
+// Parse configuration bytes; relative paths resolve against `base`.
+Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
+                                                      const std::filesystem::path &base);
+// Read (bounded to 1 MiB) and parse a configuration file.
+Result<EngineConfig, ConfigError> load_engine_config(const std::filesystem::path &path);
+
+} // namespace atlas::engine

@@ -336,3 +336,7 @@ add_subdirectory(implied)
 # an in-process scripted LAB peer, never the simulator's libraries.
 add_subdirectory(engine_io)
 add_subdirectory(execution/order_gateway)
+
+# Engine host (atlas-engine): composes receiver, ticker, core, ledger adapter, gateway and
+# planner worker. Last, because it consumes every target above.
+add_subdirectory(engine)
