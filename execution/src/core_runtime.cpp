@@ -451,9 +451,14 @@ void CoreRuntime::reduce_timer(CoreTransaction &txn, const TimerFired &fired) {
     }
     break;
   case TimerKind::wave_lifetime:
-    if (auto id = entity_id<WaveId>(fired.entity); id && txn.find_wave(*id))
-      for (const auto &child : txn.find_wave(*id)->children)
+    // Lifetime expiry: cancel anything still live, then apply the reconcile-timeout
+    // backstop (re-arm while unresolved, else BLOCKED with holds kept; spec §5.3).
+    if (auto id = entity_id<WaveId>(fired.entity); id && txn.find_wave(*id)) {
+      const auto children = txn.find_wave(*id)->children;
+      for (const auto &child : children)
         request_cancel(txn, child);
+      expire_wave(txn, *id);
+    }
     break;
   case TimerKind::parent_deadline:
     if (auto id = entity_id<ParentId>(fired.entity); id && txn.find_parent(*id)) {
