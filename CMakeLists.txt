@@ -271,3 +271,7 @@ endif()
 # and strictly independent of marketlab: tests may launch that simulator as a separate
 # process, but no receiver library includes its headers or links its targets.
 add_subdirectory(market_data)
+
+# The ticker plant consumes receiver publications and shared contracts only; it is
+# downstream of market_data and links no simulator, OMS, risk or gateway target.
+add_subdirectory(implied)
