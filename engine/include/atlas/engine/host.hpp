@@ -41,6 +41,7 @@
 //   to its component and communicating through bounded lanes.
 #pragma once
 #include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/export.hpp>
 #include <atlas/engine/market_feed.hpp>
@@ -57,16 +58,6 @@
 namespace atlas::engine {
 
 // One parent submission from the CLI.
-struct SubmitCommand {
-  std::string instruction; // client instruction id (1..128 chars)
-  Side side = Side::buy;
-  std::string instrument; // 32-hex instrument id or catalog alias/source id
-  std::string quantity;   // target in the instrument's exposure basis units
-  contracts::ScheduleAlgorithm algorithm = contracts::ScheduleAlgorithm::immediate;
-  std::int64_t duration_ns = 4'000'000'000;  // schedule end - start
-  std::int64_t deadline_ns = 60'000'000'000; // schedule deadline - start
-  std::optional<std::string> price_guard;    // optional limit guard (quote units, exact)
-};
 
 // Result of one command, printed by the CLI as one JSON line.
 struct CommandReply {

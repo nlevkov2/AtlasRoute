@@ -177,29 +177,6 @@ json cut_json(const c::ChannelCut &cut) {
           {"event", cut.event_ordinal}};
 }
 
-// Exact rational from "n" or "n/d" text.
-std::optional<Rational> parse_exact(const std::string &text) {
-  try {
-    std::size_t used = 0;
-    const auto slash = text.find('/');
-    const auto n = std::stoll(text.substr(0, slash), &used);
-    if (used != text.substr(0, slash).size())
-      return std::nullopt;
-    std::int64_t d = 1;
-    if (slash != std::string::npos) {
-      d = std::stoll(text.substr(slash + 1), &used);
-      if (used != text.size() - slash - 1)
-        return std::nullopt;
-    }
-    auto value = Rational::make(n, d);
-    if (!value)
-      return std::nullopt;
-    return value.value();
-  } catch (...) {
-    return std::nullopt;
-  }
-}
-
 // Engine clock stamp (steady clock, id 3, epoch 1) for schedule fields.
 c::ClockStamp stamp(const HostId &host, const BootId &boot, std::int64_t value_ns) {
   c::ClockStamp s;
@@ -393,6 +370,8 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
   self.journal_ = std::make_unique<FileCoreJournal>(self.options_.run_dir / "core.atjr", policy.run,
                                                     policy.host, policy.boot, policy.config_hash,
                                                     kJournalQueueBytes);
+  // Configured TWAP bins and VWAP profiles; the core turns schedules into grants.
+  apply_schedule(policy, config.schedule);
   ex::RuntimeBinding runtime{policy, initial.value(), {}, true};
   self.core_ = std::make_unique<ex::CoreRuntime>(std::move(runtime), self.finance_, *self.port_,
                                                  self.permits_.get(), self.journal_.get(),
@@ -1014,44 +993,22 @@ CommandReply EngineHost::submit(const SubmitCommand &command) {
     reply.code = "UNKNOWN_INSTRUMENT";
     return reply;
   }
-  const auto quantity = parse_exact(command.quantity);
-  if (!quantity) {
-    reply.code = "INVALID_QUANTITY";
-    return reply;
-  }
   const auto *spec = catalog_->find(*instrument);
   auto client = c::ClientId::parse(options_.config.api_client_id);
   if (!client) {
     reply.code = "INVALID_CLIENT";
     return reply;
   }
-  const auto now = monotonic_ns();
-  c::ParentSpec parent;
-  parent.run = policy_.run;
-  parent.client = client.value();
-  parent.client_instruction_id = command.instruction;
-  parent.mandate = c::Mandate::target_exposure;
-  parent.direction = command.side;
-  parent.exposure_basis = spec->exposure_basis;
-  parent.target = {*quantity, spec->exposure_basis};
-  parent.allowed_instruments = {*instrument};
-  parent.schedule.algorithm = command.algorithm;
-  parent.schedule.start = stamp(policy_.host, policy_.boot, now);
-  parent.schedule.end = stamp(policy_.host, policy_.boot, now + command.duration_ns);
-  parent.schedule.deadline = stamp(policy_.host, policy_.boot, now + command.deadline_ns);
-  parent.schedule.maximum_wave = {*quantity, spec->exposure_basis};
-  if (command.algorithm == c::ScheduleAlgorithm::static_vwap)
-    parent.schedule.volume_profile = "static4";
-  parent.limits.residual_tolerance = {Rational{}, spec->exposure_basis};
-  if (command.price_guard) {
-    try {
-      parent.limits.price_guards.push_back({std::stoll(*command.price_guard), *instrument});
-    } catch (...) {
-      reply.code = "INVALID_PRICE_GUARD";
-      return reply;
-    }
+  ParentInputs inputs{policy_.run,          stamp(policy_.host, policy_.boot, 0),
+                      client.value(),       *instrument,
+                      spec->exposure_basis, monotonic_ns()};
+  auto built = build_parent_spec(command, inputs, options_.config.schedule);
+  if (!built) {
+    reply.code = built.error();
+    return reply;
   }
-  parent.completion = c::CompletionPolicy::cancel_remainder_at_end;
+  const auto &parent = built.value();
+  const auto quantity = std::optional<Rational>(parent.target.amount);
   c::CoreCommand core;
   core.operation = c::CoreOperation::submit_parent;
   core.authenticated_client = parent.client;

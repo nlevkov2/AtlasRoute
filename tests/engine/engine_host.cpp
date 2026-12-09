@@ -16,13 +16,20 @@
 //       1 -> 101 and 2 -> 102), refuses a mismatched configured layout, and the real
 //       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
 //       depth 2 and 1;
-//     * configuration: the multi-owner ticker form, selection and matching depth;
+//     * configuration: the multi-owner ticker form, selection and matching depth, and the
+//       schedule block (TWAP bins, VWAP profiles) with its refusals;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
 //       is released only by a recovery of the owner that withdrew the instrument.
+//     * CLI schedules: a `twap` submission built by the engine's own translation releases
+//       grants bin by bin into separate child waves on a real CoreRuntime (the execution
+//       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
+//       the configured profile's weights (or is refused without one);
 //   The live receiver/gateway/simulator path is covered by the acceptance script
 //   (scenarios/engine-demo/run_demo.py), never by doubles here.
 #define BOOST_TEST_MODULE AtlasEngineHost
+#include "../execution/harness.hpp"
 #include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/planner_worker.hpp>
 #include <atlas/engine/writer.hpp>
@@ -149,6 +156,21 @@ BOOST_AUTO_TEST_CASE(config_parses_multi_owner_ticker) {
   BOOST_TEST(ticker.owners[1].owner_channel == 102u);
 }
 
+// Schedule settings: TWAP bins, named VWAP profiles and the profile `vwap` parents use.
+BOOST_AUTO_TEST_CASE(config_parses_schedule) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers")", R"("schedule": {"twap_bins": 4, "volume_profiles": {"front": [1, 3]},
+                                 "vwap_profile": "front"}, "tickers")"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &schedule = parsed.value().schedule;
+  BOOST_TEST(schedule.twap_bins == 4u);
+  BOOST_TEST((schedule.volume_profiles.at("front") == std::vector<std::uint64_t>{1, 3}));
+  BOOST_TEST(schedule.vwap_profile == "front");
+  // Defaults: the core's 60 TWAP bins and no VWAP profile.
+  BOOST_TEST(parse_engine_config(kValid, "/base").value().schedule.twap_bins == 60u);
+}
+
 BOOST_AUTO_TEST_CASE(config_refusals) {
   auto refused = [](const std::string &text, const std::string &path) {
     auto parsed = parse_engine_config(text, "/base");
@@ -182,6 +204,13 @@ BOOST_AUTO_TEST_CASE(config_refusals) {
       with(
           R"({"conflict_prefix": 77, "owners": [{"owner_channel": 101}, {"owner_channel": 101}]})"),
       "/tickers/0");
+  // Schedule: bins outside 1..60, zero weights, a VWAP profile that is not defined.
+  refused(edited(R"("tickers")", R"("schedule": {"twap_bins": 61}, "tickers")"),
+          "/schedule/twap_bins");
+  refused(edited(R"("tickers")", R"("schedule": {"volume_profiles": {"z": [0]}}, "tickers")"),
+          "/schedule/volume_profiles/z");
+  refused(edited(R"("tickers")", R"("schedule": {"vwap_profile": "none"}, "tickers")"),
+          "/schedule/vwap_profile");
 }
 
 BOOST_AUTO_TEST_CASE(lane_is_bounded_fifo) {
@@ -428,4 +457,101 @@ BOOST_AUTO_TEST_CASE(worker_runs_denomination_planner) {
   BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[3]).kind) ==
              static_cast<int>(ex::WorkerNoticeKind::released));
   worker.stop();
+}
+
+namespace {
+namespace xt = atlas::execution::test;
+
+// A real CoreRuntime (harness doubles for finance/gateway) whose policy carries the
+// engine's configured schedule settings, installed exactly as the host does.
+std::unique_ptr<xt::Harness> scheduled_core(const ScheduleConfig &schedule) {
+  auto h = std::make_unique<xt::Harness>();
+  apply_schedule(h->policy, schedule);
+  h->runtime = std::make_unique<ex::CoreRuntime>(h->binding(), h->finance, h->gateway,
+                                                 h->permits.get(), nullptr, ex::RuntimeMode::live);
+  return h;
+}
+
+// Submission context on the harness's identities and clock.
+ParentInputs harness_inputs(const xt::Harness &h) {
+  return {h.policy.run, h.at(0), h.client, h.instrument, h.basis, h.now};
+}
+
+// Exact amount of a parent's live grant.
+Rational live_amount(const xt::Harness &h, const ParentId &id) {
+  return h.state().grants.at(*h.parent(id).live_grant)->grant.amount.amount;
+}
+
+// Fill `child` completely and publish the cut covering its fence, reconciling the wave.
+void fill_wave(xt::Harness &h, const ChildId &child, std::uint64_t lots, std::uint64_t n) {
+  wire::Fence fence;
+  fence.fence_id = xt::make_id<c::FenceId>(0xF0, n).bytes();
+  fence.watermarks.value.push_back({5, 1, 10 + n, 0, 1});
+  h.report(h.order_report(child, lots, 0, 1));
+  h.report(h.fill(child, n, lots, lots, 0, fence));
+  h.market({h.candidate(30)}, {c::ChannelCut{ChannelId(5), xt::must(ChannelEpoch::make(1)),
+                                             xt::must(PacketSeq::make(10 + n)), 0, 1}});
+}
+
+// Fire every core timer due at the harness clock.
+void fire_due(xt::Harness &h) {
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, ex::Producer::timer);
+}
+} // namespace
+
+// TWAP 8 lots over 4 s in 4 configured bins: cumulative entitlement [2, 4, 6, 8]. The
+// first grant is 2; after its wave fills nothing more is granted inside bin 1; at bin 2 a
+// new grant of 2 becomes a second child wave.
+BOOST_AUTO_TEST_CASE(cli_twap_parent_releases_grants_into_waves) {
+  ScheduleConfig schedule;
+  schedule.twap_bins = 4;
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "twap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::twap;
+  command.duration_ns = 4'000'000'000;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto first = h->authorize(id, 2);
+  fill_wave(*h, first, 2, 1);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(2)));
+  BOOST_TEST(!h->parent(id).live_grant.has_value());
+  h->now += 1'000'000'000; // bin 2
+  fire_due(*h);
+  BOOST_REQUIRE(h->parent(id).live_grant.has_value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto second = h->authorize(id, 2);
+  fill_wave(*h, second, 2, 2);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(4)));
+  BOOST_REQUIRE(h->parent(id).children.size() == 2u);
+  BOOST_TEST(h->child(first).wave != h->child(second).wave);
+}
+
+// Static VWAP with the configured profile {1, 3} over 2 bins: cumulative [2, 8] of 8, so
+// the first grant is 2. Without a configured profile the submission is refused.
+BOOST_AUTO_TEST_CASE(cli_vwap_parent_uses_configured_profile) {
+  ScheduleConfig schedule;
+  schedule.volume_profiles["front"] = {1, 3};
+  schedule.vwap_profile = "front";
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "vwap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::static_vwap;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST(spec.value().schedule.volume_profile.value() == "front");
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  auto refused = build_parent_spec(command, harness_inputs(*h), ScheduleConfig{});
+  BOOST_REQUIRE(!static_cast<bool>(refused));
+  BOOST_TEST(refused.error() == "NO_VOLUME_PROFILE");
 }

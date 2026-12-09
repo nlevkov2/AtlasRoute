@@ -5,6 +5,7 @@
 
 add_library(atlas_engine_host
   src/config.cpp
+  src/commands.cpp
   src/market_feed.cpp
   src/candidates.cpp
   src/planner_worker.cpp

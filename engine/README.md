@@ -36,6 +36,25 @@ Commands (one per line, one JSON reply line each): `connect`, `wait-ready S`,
 `INSTRUMENT` is a 32-hex id or a catalog alias such as `LAB:CL:M01`; `QTY` is exact
 (`n` or `n/d`) in the instrument's exposure basis.
 
+## Schedules (TWAP / static VWAP)
+
+`submit INSTR SIDE INSTRUMENT QTY twap DURATION_S` and `... vwap DURATION_S` create a
+parent whose schedule runs from now to now + DURATION_S (deadline max(2 x duration,
+60 s)); the core releases grants over time from the schedule's cumulative entitlement and
+each grant becomes its own child wave. The optional `schedule` config block sets what the
+core uses:
+
+```
+"schedule": {"twap_bins": 4, "volume_profiles": {"front": [1, 3]}, "vwap_profile": "front"}
+```
+
+`twap_bins` (1..60, default 60) equal TWAP bins; `volume_profiles` named prior-bin weights
+(1..60 positive integers each); `vwap_profile` the profile a `vwap` submission names (it
+must exist; without it `vwap` submissions are refused `NO_VOLUME_PROFILE`). The settings
+are installed into the core policy before the run starts (`apply_schedule`), and the
+translation from a CLI submission to the exact ParentSpec is `build_parent_spec`
+(engine/include/atlas/engine/commands.hpp), shared by the host and the tests.
+
 ## Ticker plants
 
 Each `tickers[]` entry is one plant. Owners are given either as the single-owner fields

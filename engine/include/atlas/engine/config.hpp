@@ -20,6 +20,7 @@
 #include <atlas/core/result.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -60,6 +61,16 @@ struct TickerConfig {
   std::uint64_t conflict_prefix = 0;
 };
 
+// Schedule settings installed into the core policy. `twap_bins` equal TWAP bins
+// (1..60, the core's schedule bin bound); `volume_profiles` named prior-bin weights for
+// static VWAP (1..60 positive weights each); `vwap_profile` the profile a CLI `vwap`
+// parent names (must be one of `volume_profiles`; empty = VWAP submissions refused).
+struct ScheduleConfig {
+  std::uint32_t twap_bins = 60;
+  std::map<std::string, std::vector<std::uint64_t>> volume_profiles;
+  std::string vwap_profile;
+};
+
 // Validated engine configuration with paths made absolute.
 struct EngineConfig {
   std::filesystem::path shared_bundle, receiver_binding;
@@ -73,6 +84,7 @@ struct EngineConfig {
   // Planner implementation selected for the worker ("direct" = DirectActionPlanner).
   // "direct" (core DirectActionPlanner) or "denomination" (planner/ DenominationPlanner).
   std::string planner = "direct";
+  ScheduleConfig schedule;
   // Core policy bounds the host chooses (all others stay at RuntimePolicyV1 defaults).
   std::uint32_t decision_retention = 4096;
   // Bounded lanes.

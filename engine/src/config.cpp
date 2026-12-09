@@ -87,7 +87,7 @@ Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
   Reader r;
   r.closed(document, "",
            {"schema", "shared_bundle", "receiver_binding", "engine", "segments", "tickers",
-            "planner", "lanes"});
+            "planner", "lanes", "schedule"});
   if (r.error)
     return Failure::failure(*r.error);
   if (r.text(document, "", "schema") != kEngineConfigSchema)
@@ -207,6 +207,42 @@ Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
       }
   }
 
+  if (document.contains("schedule")) {
+    const auto &schedule = document.at("schedule");
+    r.closed(schedule, "/schedule", {"twap_bins", "volume_profiles", "vwap_profile"});
+    if (!r.error) {
+      config.schedule.twap_bins =
+          static_cast<std::uint32_t>(r.number_or(schedule, "/schedule", "twap_bins", 60, 1, 60));
+      if (schedule.contains("volume_profiles")) {
+        if (!schedule.at("volume_profiles").is_object())
+          r.fail("/schedule/volume_profiles", "expected an object of weight arrays");
+        else
+          for (const auto &[name, weights] : schedule.at("volume_profiles").items()) {
+            const auto where = "/schedule/volume_profiles/" + name;
+            if (!weights.is_array() || weights.empty() || weights.size() > 60) {
+              r.fail(where, "expected 1..60 weights");
+              continue;
+            }
+            std::vector<std::uint64_t> bins;
+            for (const auto &weight : weights)
+              if (!weight.is_number_unsigned() || weight.get<std::uint64_t>() == 0 ||
+                  weight.get<std::uint64_t>() > 1'000'000'000)
+                r.fail(where, "weights are positive integers up to 1e9");
+              else
+                bins.push_back(weight.get<std::uint64_t>());
+            config.schedule.volume_profiles[name] = std::move(bins);
+          }
+      }
+      if (schedule.contains("vwap_profile")) {
+        if (!schedule.at("vwap_profile").is_string() ||
+            !config.schedule.volume_profiles.contains(
+                schedule.at("vwap_profile").get<std::string>()))
+          r.fail("/schedule/vwap_profile", "must name one of volume_profiles");
+        else
+          config.schedule.vwap_profile = schedule.at("vwap_profile").get<std::string>();
+      }
+    }
+  }
   if (document.contains("planner")) {
     if (!document.at("planner").is_string() ||
         (document.at("planner").get<std::string>() != "direct" &&
