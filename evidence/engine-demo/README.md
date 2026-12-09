@@ -133,3 +133,17 @@ exact planner friction 26.75 vs 37.00 USD). atlas-engine `e678e559…bfa5`, atla
 reconciles only after child 3's PublicationFence (export seq 108-110; previously seq 99,
 before child 3's frames). Supersedes `release-f85a6c6`, whose core journals are ATJR v3 and
 are refused by the v4 replayer.
+
+## release-74f9f12 (lead, 2026-12-09)
+
+Clean-tree Release acceptance on `engine/runtime-followups` @ `74f9f12` (runtime T3e
+`9e854b6`: gateway.event `child` from the core decision for the frame, plus per-input
+`decisions`; core T10c `9e311f0`: wave-lifetime BLOCKED backstop, exact report-fence credit,
+late group fail-closed, state digest layout 3, journal ATJR v5). Copied unchanged from the
+runtime worker's `build/fu-acc2/`. 12/12 scenarios, 367/367 checks. atlas-engine
+`60a020e2…f255`, atlas-marketlab `502fec03…3f59`. No `wave.blocked`, `wave.late_execution`,
+`wave.late_fence`, `execution.quarantined`, `account.fenced` or `candidate.quarantine` in
+any scenario; waves reconcile 0.6–10.2 ms after private resolution (5 s wave lifetime).
+Every report frame (types 9, 10, 14) now carries `child`; `request` stays empty on type-10/14
+frames (no request id in the gateway payload). Supersedes `release-e60307c`, whose core
+journals are ATJR v4 and are refused by the v5 replayer.

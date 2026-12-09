@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-08 (lead session, engine-integration worktree).
+Last updated: 2026-12-09 (lead session, engine-integration worktree; checkpoint c2d0368).
 
 ## Demo scope (agreed, engine side)
 
@@ -31,8 +31,9 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | Item | Value |
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
-| Published tip (origin) | `28851d7` (receiver baseline only) |
-| Local composed tip | `engine/integration` = `c776268` (baseline d61d8f2 + status). Candidate `32078de` (detached worktree `worktrees/int-compose`) = + runtime-host `dc841b4` (incl. ticker `44f969c`, planner `610e7ee`) + ledger fix `7f9f26c`; Debug validation running. Baseline pushed as `origin/engine/demo-baseline`; origin `engine/integration` unchanged until validated + reviewed |
+| Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
+| Local integration tip | `c2d0368` = 9c6e611 + status/evidence docs + merge of `engine/runtime-followups` @ `74f9f12` (T3e + T10c). Source (excluding docs/demo, evidence/engine-demo) identical to 74f9f12 |
+| Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
 ## Preflight (2026-12-08, lead)
@@ -206,6 +207,24 @@ after terminal → wave.late_execution + quarantine LATE_GROUP_AFTER_TERMINAL; d
 contracts PASS. Not verified: replay of a real Release demo journal (mirrored harness used).
 Runtime T3e (engine/runtime-followups from 9c6e611) merges it before the next acceptance.
 (Earlier note, done: T3d extended with chain rule + core-resolved child; merged, accepted.)
+T3e DONE `9e854b6` (engine/runtime-followups from 9c6e611) + merge of T10c `d5aa58e` + docs
+`74f9f12`: gateway.event `child` = the single child the core's own decision for the frame
+resolves (committed or duplicate-applied, known on the frame's session); refused,
+quarantined, no-op and buffered frames export none; new per-input `decisions` (kind, code).
+Validation at 74f9f12: Debug full 76/76, Release full 76/76 (lead), engine-host
+Debug/Release/ASan 29/29, format + contracts PASS; Release acceptance 12/12, 367/367
+(evidence/engine-demo/release-74f9f12): zero wave.blocked / wave.late_* / quarantine /
+account.fenced; waves reconcile 0.6–10.2 ms after private resolution; every report frame
+(types 9/10/14) carries `child`.
+T7f review (9c6e611..74f9f12): NO demo-path blocker; T7e (a) child attribution and (b)
+wave-lifetime backstop both verified fixed; fence credit, late groups, journal v5 refusal,
+digest determinism and purpose comments checked. Follow-ups (not demo path): digest still
+omits CoreState.candidates and SessionRow.applied_hashes (claim "every decision table"
+overstated); wave re-arm re-cancels children whose cancel was rejected every 5 s; expire_wave
+does not refresh first (defensive); stale host.cpp:980 ReplayBatch comment; buffered-then-
+drained frames never export their own child. No end-to-end evidence of BLOCKED/late groups.
+MERGED locally: engine/integration `c2d0368` (merge of 74f9f12). Hosted CI PENDING (budget);
+checkpoint pushed to origin engine/demo-baseline only; origin engine/integration unchanged.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
@@ -258,7 +277,7 @@ pending; never reported as passed.
 - Known stale pin (pre-existing, not from this work): `README.md` hash in `evidence/task1a-ci-storage.json` (`aa2ac896…`) differs from engine/integration README.
 - Budget risk: CI disk/time figures were measured on the 31-test catalog tree; engine/integration is ~85k lines larger — check the first hosted run of `engine/demo-baseline` against the 120-min limit.
 
-_(pending T2)_
+- Checkpoint `c2d0368` (source = `74f9f12`), local Rosetta: Debug full ctest 76/76 (runtime worker), Release full ctest 76/76 (lead, container atlas-lead-rel; atlas-engine sha256 `60a020e2…f255` identical to the acceptance binary), engine-host Debug/Release/ASan 29/29, format-check + check_contracts PASS; Release acceptance 12/12, 367/367 (`evidence/engine-demo/release-74f9f12`). ASan full and TSan not run locally (TSan cannot run under emulation). Hosted: PENDING (not run — budget).
 
 ## Decisions
 
@@ -277,23 +296,29 @@ _(pending T2)_
 | #1 | catalog-simulator-integration → main | draft |
 | #2 | marketlab/review-fixes → catalog-simulator-integration | draft |
 | #3 | marketlab/options-fx → marketlab/review-fixes | draft (7f624aa) |
-| #4 | integration/catalog-ci → marketlab/review-fixes | head `f124eb8` (collector fix); hosted run pending |
-| #5 | engine/core-oms → engine/integration | head `1ca0f58` (pushed) |
-| #6 | engine/ledger-risk → engine/integration | `0086224` |
+| #4 | integration/catalog-ci → marketlab/review-fixes | head `f124eb8` (collector fix); hosted run 48231480560 SUCCESS |
+| #5 | engine/core-oms → engine/integration | MERGED (promotion 9c6e611) |
+| #6 | engine/ledger-risk → engine/integration | MERGED (promotion 9c6e611) |
 
 ## External handoffs
 
-- Richard (simulator): RESOLVED on the engine side — receiver spec §5 requires startup buffering, so the t=0-before-definitions ordering is legal; fixed in receiver `311ac10`. No simulator change needed for that. Depth-2 deep-demo scenarios need a v2 bundle binding (T6 attempting on the fixture side).
-
-- Richard (simulator): V2 recovery needs the admitted run-manifest hash passed to the
-  simulator (receiver refuses V2 with RECOVERY_CONTRACT_UNAVAILABLE; no config-hash
-  substitute). Spec 02 §5 GBI change needs receiver-spec sign-off. Stale `ownership.md`
-  pin in task1a/task1b release evidence needs its owner.
-- Miguel (GCP/analytics): engine export contract — pending T3/T6.
+Maintained in `docs/demo/HANDOFFS.md` (text for Nate to forward; Richard and Miguel are not
+messaged directly). Richard: run-manifest hash for V2 recovery, receiver spec §5 sign-off,
+stale `ownership.md` pin. Miguel: engine export contract, new fields and known gaps.
 
 ## Next commands
 
 ```
-docker exec atlas-int-build sh -c 'ninja -C build/linux-debug -j2'
-docker exec atlas-int-build python3.12 tools/ctest_emulated.py --preset linux-debug --timeout 900
+# integrated local validation (pinned image; one full build at a time)
+docker exec atlas-int-build sh -c 'cmake --build --preset linux-release'
+docker exec atlas-int-build python3.12 tools/ctest_emulated.py --preset linux-release --timeout 900
+git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
+python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
+
+Next work (local only; no hosted runs): T7f follow-ups (digest coverage of candidates and
+applied report hashes or narrowed claim; no re-cancel of rejected cancels on wave re-arm;
+refresh before expire_wave; stale host.cpp:980 comment); receiver T7b test gaps and host
+export of the gap reason; end-to-end evidence of a BLOCKED wave and a late group via marketlab;
+replay of a real Release demo journal (ATJR v5). Promote origin `engine/integration` only
+after hosted CI on the exact revision becomes possible again.
