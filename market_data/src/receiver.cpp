@@ -798,6 +798,19 @@ void ReceiverReducer::consume(Stream &target, const NativeDatagram &datagram,
     else
       request_recovery("FROM_PACKET_ONE_UNAVAILABLE", input.applied_at, output);
   }
+  // A FROM_PACKET_ONE owner holds its incrementals until the startup definitions are
+  // verified, rather than discarding rows it cannot scale yet (§5). The definition loop
+  // is a separate stream with no ordering against this one, so a row may legitimately
+  // arrive first. A midstream owner is already in recovery and retains successors below.
+  if (!needs_recovery_ && policy_ == StartupPolicy::from_packet_one &&
+      !startup_definitions_resolved_) {
+    if (definitions_ready())
+      // Normally the completed loop drained the buffer already; this covers definitions
+      // recorded without a loop notification, keeping sequence order.
+      drain_startup_buffer(input.applied_at, output);
+    else if (hold_for_startup_definitions(packet, input, output))
+      return;
+  }
   if (needs_recovery_) {
     // While recovery is pending, a selected successor is retained rather than applied.
     // The first one of a midstream episode also asks for the baseline.
@@ -885,6 +898,61 @@ bool ReceiverReducer::definitions_ready() const noexcept {
       return false;
   }
   return true;
+}
+
+// Hold one packet for the startup definitions, or fall back to recovery; see the header.
+bool ReceiverReducer::hold_for_startup_definitions(const CachedPacket &packet,
+                                                   const DatagramInput &input,
+                                                   ReducerOutput &output) {
+  const auto size = packet.payload.size();
+  if (successors_.size() < limits_.successor_packets &&
+      successor_bytes_ + size <= limits_.successor_bytes) {
+    successor_bytes_ += size;
+    successors_.emplace(packet.sequence, packet);
+    return true;
+  }
+  // The bound is reached before the definitions resolved. Holding more would be
+  // unbounded, and evicting the oldest held packet loses rows nobody applied, so this is
+  // a discard of material data: a channel-wide gap whose floor is the oldest packet not
+  // yet applied. The recovery successor path below performs the eviction and records the
+  // dropped position, which a candidate must cover as well.
+  const auto floor = successors_.empty() ? packet.sequence : successors_.begin()->first;
+  unrecovered_gaps_.push_back({std::nullopt, floor, "DEFINITION_STARTUP_BOUND"});
+  invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
+             "DEFINITION_STARTUP_BOUND", input.applied_at, output);
+  output.faults.push_back(
+      fault(ReceiverError::bound_exceeded, "/startup_successors", input.channel));
+  request_recovery("DEFINITION_STARTUP_BOUND", input.applied_at, output, floor);
+  return false;
+}
+
+// Apply the packets held for startup definitions; see the header.
+void ReceiverReducer::drain_startup_buffer(const contracts::ClockStamp &stamp,
+                                           ReducerOutput &output) {
+  if (needs_recovery_ || stopped_ || startup_definitions_resolved_ || !definitions_ready())
+    return;
+  startup_definitions_resolved_ = true;
+  // Held packets were selected in contiguous cursor order and are applied in that order,
+  // exactly as if they had been processed on arrival with the definitions known.
+  while (!successors_.empty() && !needs_recovery_ && !stopped_) {
+    auto held = successors_.extract(successors_.begin());
+    successor_bytes_ -= held.mapped().payload.size();
+    DatagramInput synthetic;
+    synthetic.observation = held.mapped().chosen;
+    synthetic.channel = streams_.incremental;
+    synthetic.epoch = streams_.epoch;
+    synthetic.applied_at = stamp;
+    auto decoded = decode_native_datagram(held.mapped().payload, contracts::FeedKind::incremental);
+    if (!decoded) {
+      // The bytes decoded when they were selected; failing now means the retained copy
+      // is not what was selected, so the channel recovers from that position.
+      current_packet_ = held.key();
+      discard_material(std::nullopt, ReceiverError::malformed_observation, "/startup_successors",
+                       "STARTUP_SUCCESSOR_DECODE", synthetic, output);
+      return;
+    }
+    process_incremental(*decoded.datagram, synthetic, output);
+  }
 }
 
 // Publish one availability withdrawal to the store without touching staging.
@@ -1359,6 +1427,8 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   // The cut reached the episode floor and replay re-applied everything after it, so
   // every discarded material event of the episode is now covered.
   unrecovered_gaps_.clear();
+  // Installation required verified definitions, so startup buffering is over.
+  startup_definitions_resolved_ = true;
   recovery_requested_ = false;
   current_packet_.reset();
   // Acknowledge exactly the loss generation this attempt froze.
@@ -2287,6 +2357,11 @@ void ReceiverReducer::loop_completed(ChannelId channel, const contracts::ClockSt
   auto *target = stream(channel);
   if (!target || target->cursors.feed == contracts::FeedKind::incremental || stopped_)
     return;
+  // A completed definition loop is what resolves a FROM_PACKET_ONE owner's startup
+  // definitions: the incrementals held for them are applied now, before availability is
+  // reconsidered below.
+  if (target->cursors.feed == contracts::FeedKind::definition)
+    drain_startup_buffer(stamp, output);
   const auto interval = target->cursors.feed == contracts::FeedKind::definition
                             ? streams_.definition_interval_ns
                             : streams_.snapshot_interval_ns;
