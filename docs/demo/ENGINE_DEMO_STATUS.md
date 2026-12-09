@@ -98,8 +98,28 @@ silent bug: main.cpp always injected the direct planner (denomination ignored) �
 Known: denomination friction convention differs (planner 10.00 vs 19.00 fees-only vs
 expectations 26.75 vs 37.00 vs 7000.00 reference) — choice identical; under review T7c.
 Two late gateway frames (types 9, 14) map to no child. Still one parent per (target, side).
-Pending before promotion: Debug full ctest+format+contracts on merged tree (running),
-review T7c (runtime), then one hosted CI run on engine/integration.
+Local validation of merged tree (code == f85a6c6; later commits docs/evidence only):
+Debug full ctest 76/76, format-check PASS, check_contracts PASS (2026-12-09).
+T7c runtime review (32078de..f85a6c6): integration-safe for the 12 accepted scenarios, no
+demo-path blocker on that path; should-fix before claiming fail-closed/economics beyond
+static books:
+  F1 implied row survives when a *source* (not target) instrument is withdrawn — core
+     erases target views only (oms.cpp:1299/1323) and host republishes after worker
+     results in the same turn; quarantine filters targets only → possible child on a GAP
+     source within one turn.
+  F2 Pref frozen from each instrument's own best quote → price term always 0; spec §538 +
+     catalog FinancialAdmission.reference anchors (7000) give 26.75 vs 37.00 (expectations
+     correct, planner 10.00 vs 19.00 misleading); counterexample picks MES costing 38.50 more.
+  F3 Pref never exported; F4 every source packet withdraws rows/supersedes jobs (liveness);
+  F5 job.dispatched lacks per-action detail; F6 CLI silently defaults (unknown algorithm
+     → IMMEDIATE, bad guard dropped); F7 unresolved gateway frames export empty child,
+     terminal OrderReport classified STALE_REPORT; F8 native_depth 0 still publishes
+     depth-1 rows; F9 core CandidateKey omits composed chain; F10 single-member profile
+     named path uses basis units.
+Decision: fix F1–F10 locally before the one hosted checkpoint (budget: one run per stable
+revision). T3c runtime worker (branch engine/runtime-fixes from 6cb958e): engine-side F1,
+F2–F6, F8, F10, README. T10 core worker (branch engine/core-source-invalidation from
+6cb958e): core F1, F9, F7 adapter child identity + STALE_REPORT check.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
