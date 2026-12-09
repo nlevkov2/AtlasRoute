@@ -6,7 +6,8 @@
     "review_fix_source_commit": "e7564b2",
     "build_tree_cleanup_commit": "3748628",
     "this_change_base": "37486284892ac3e81af0b4eb6e64265554546c73",
-    "collector_ownership_base": "4deb60ca1d0ce37f7f3c721743d640340f067725"
+    "collector_ownership_base": "4deb60ca1d0ce37f7f3c721743d640340f067725",
+    "parallel_jobs_base": "28b3ef5a3f08ee9f5d2a92dc33fbefe5531b01a5"
   },
   "catalog_source_index": {
     "recorded_in": "evidence/catalog-contract-v2-identities.json",
@@ -147,10 +148,16 @@
       "note": "per-step cleanup after checks, retained logs, artifact upload, 120-minute limit"
     },
     {
-      "revision": "ci/collector-ownership (this change)",
+      "revision": "f124eb8",
       "length": "6013",
       "sha256": "44d39bf7e64da25fdda07f64842b8e7048d384ec57c18d0fb6d15e7fe53aaca0",
       "note": "always-run chown of container outputs to the runner user before collection; collection moved to tools/ci-collect-logs.sh"
+    },
+    {
+      "revision": "ci/parallel-jobs (this change)",
+      "length": "6814",
+      "sha256": "a77e966b2df6e0c13c388e9cb170ce9c84e01374bf9e474fc983373341e9bd60",
+      "note": "one fail-fast-off matrix job per preset on fresh runners; per-job provisioning, .cache release after image build, timeouts 75/90/120/120/90, per-preset artifacts"
     }
   ],
   "hosted_runs": [
@@ -234,6 +241,50 @@
       "workflow": "995bfbf1",
       "failed_step": "Collect remaining validation logs (including failures)",
       "cause": "same Permission denied on ci-logs/linux-fuzz and ci-logs/evidence-outputs; all earlier steps passed"
+    },
+    {
+      "run": 48231528278,
+      "event": "push",
+      "branch": "engine/demo-baseline",
+      "head": "d61d8f2",
+      "workflow": "44d39bf7",
+      "tests": 72,
+      "provisioning_minutes": 6.6,
+      "suites": {
+        "linux-debug": {
+          "build_minutes": 15.7,
+          "ctest": "72/72",
+          "ctest_minutes": 5.8,
+          "format_check": "passed",
+          "check_contracts": "passed",
+          "tree_gb": 3.5
+        },
+        "linux-release": {
+          "build_minutes": 26.9,
+          "ctest": "72/72",
+          "ctest_minutes": 1.5,
+          "tree_gb": 3.0
+        },
+        "linux-asan-ubsan": {
+          "build_minutes": 19.9,
+          "ctest": "72/72",
+          "ctest_minutes": 18.2,
+          "tree_gb": 7.0,
+          "free_after_gb": 0.843
+        },
+        "linux-tsan": {
+          "build_minutes": 16.6,
+          "tree_gb": 4.2,
+          "ctest": "cancelled at 34/72; 34 passed before cancellation"
+        },
+        "linux-fuzz": "skipped"
+      },
+      "sanitizer_reports": 0,
+      "debug_release_asan_step_minutes": 88,
+      "conclusion": "cancelled by the 120-minute job limit during TSan CTest",
+      "ownership_step": "passed",
+      "collection": "passed: 22 files, including 3 from the cancelled linux-tsan tree",
+      "artifact": "foundations-logs-48231528278-1, 142298 bytes"
     }
   ],
   "local_validation": {
@@ -311,10 +362,22 @@
     "git_listing": "stubbed: the image has no git; listing commands unchanged from 4deb60c",
     "hosted": "pending"
   },
+  "parallel_jobs_validation": {
+    "environment": "Docker Desktop on macOS ARM64; image atlasroute-task1a:local; --network=none; named Docker volume; simulated runner 1001:1001; stub cmake/ctest/python3.12 and host docker; no builds",
+    "static_checks": "YAML parsed; every run block bash -n; container script sh -n and dash -n; git diff --check",
+    "host_docker_arguments": "--security-opt seccomp=unconfined only when SECCOMP_UNCONFINED=true (linux-tsan)",
+    "passing_presets": "each of the five presets issued exactly its sequential-job commands, retained its log, removed its tree, exit 0; ownership step and collector exit 0; 0 paths not runner-owned",
+    "failing_cases": {
+      "linux-asan-ubsan ctest failure": "suite exit 1, tree kept, collector retained its log",
+      "linux-debug check_contracts failure": "suite exit 1, tree kept, collector retained its log",
+      "linux-fuzz smoke failure": "suite exit 1, tree kept, collector retained its log"
+    },
+    "hosted": "pending"
+  },
   "inputs": {
     ".github/workflows/foundations.yml": {
-      "length": "6013",
-      "sha256": "44d39bf7e64da25fdda07f64842b8e7048d384ec57c18d0fb6d15e7fe53aaca0"
+      "length": "6814",
+      "sha256": "a77e966b2df6e0c13c388e9cb170ce9c84e01374bf9e474fc983373341e9bd60"
     },
     "tools/ci-retain-logs.sh": {
       "length": "2037",
@@ -333,8 +396,8 @@
       "sha256": "6df163435b3bd998ce3aef2695df750ca6142a5255c2c53b6d9719074b2114b1"
     },
     "docs/contracts/catalog-ci-baseline.md": {
-      "length": "10654",
-      "sha256": "345e564b2ca3405c3c30d6ac74f8fac465711d3e5e1b0242d71952a17ef10a7a"
+      "length": "15509",
+      "sha256": "726afa6be4adec3912a57f883b38cf4e581cc199585b8d2e0ae23a3edf5f9082"
     }
   },
   "native_github_actions": "pending: this workflow revision has not run on a hosted runner",

@@ -149,3 +149,76 @@ local tag substituted it exited 0.
 
 Hosted results for this workflow revision are pending until it runs on GitHub; the
 evidence file records them as pending.
+
+## Engine-tree run 48231528278 and the parallel matrix layout
+
+Run 48231528278 (`push`, `engine/demo-baseline` at `d61d8f2`, the 72-test engine tree)
+used the ownership-fixed workflow above (SHA-256 `44d39bf7…`). It was the first hosted
+run of that fix. From its job and step logs:
+
+| Phase | Result |
+|---|---|
+| Provisioning | 6.6 minutes; 7.9 G free after the image build |
+| Debug | Build 15.7 min, CTest 72/72 in 5.8 min; `format-check` and both `check_contracts` subsets passed; tree ~3.5 G |
+| Release | Build 26.9 min, CTest 72/72 in 1.5 min; tree ~3.0 G |
+| ASan/UBSan | Build 19.9 min, CTest 72/72 in 18.2 min; tree ~7.0 G, leaving **843 M** free |
+| Debug+Release+ASan step | 88 minutes in total; no sanitizer report |
+| TSan | Build 16.6 min (tree 4.2 G); CTest reached 34/72, all passed so far, when the 120-minute job limit **cancelled** the job |
+| Fuzz | Skipped |
+| Ownership step, collection, upload | Passed: 22 files collected, including the 3 retained from the cancelled TSan tree; artifact `foundations-logs-48231528278-1`, 142,298 bytes |
+
+The run therefore confirms the ownership fix on a hosted runner, but it is not a
+qualification: TSan did not finish and fuzz did not run. The sequential job cannot fit
+the growing tree (76 tests by now) in 120 minutes, and the ASan tree alone nearly filled
+the runner.
+
+The workflow is now one matrix job per preset (`foundations (<preset>)`), each on its
+own fresh runner, in parallel, with `fail-fast: false` so one failing suite neither
+cancels nor hides the others. Any failing job still fails the run. Each job:
+
+- provisions the pinned caches and image itself, exactly as before, then deletes the
+  job-local `.cache/` (1.3 G archives plus 88 M OS packages). Those files are only
+  image build inputs, nothing later reads them, and the hosted runner is discarded
+  after the job. This raises the free space for the largest tree (ASan, ~7.0 G) from
+  about 0.9 G to about 2.3 G;
+- runs the same commands for its preset as the sequential job, in the same order:
+  `cmake --preset`, `cmake --build --preset`, `ctest --preset <preset> --timeout 900`,
+  with `format-check` and `check_contracts` for `linux-debug`, and
+  `tools/fuzz_smoke.py --build build/linux-fuzz` instead of CTest for `linux-fuzz`.
+  TSan keeps `--security-opt seccomp=unconfined`. Under `sh -e` the tree is retained and
+  deleted only after its checks pass. A failing suite leaves the tree for collection.
+  The fuzz tree is now also retained and deleted in its own step. Its collector would
+  otherwise retain the same files;
+- keeps the always-run ownership step, collection and an upload whose artifact name now
+  includes the preset: `foundations-logs-<preset>-<run>-<attempt>`.
+
+Job timeouts are 25 minutes of provisioning budget (7 to 21 minutes observed) plus about
+twice the measured suite time: Debug 75, Release 90 and ASan/UBSan 120 minutes. TSan
+gets 120 minutes, about 78 for tests after its measured build. That is an estimate,
+because its CTest never finished; each test is still bounded at 900 seconds. Fuzz gets
+90 minutes, also an estimate, because it has not run on this tree.
+
+The built image is not shared between jobs. Sharing it means saving it as an artifact
+or `actions/cache` entry (its layers are 1.78 G uncompressed, per
+`task1a-ci-storage.json`). That would add a serial provisioning job
+and a save/upload/download/load step to the critical path, which is longer than the
+6.6 to 21 minutes each parallel job spends building. Artifact storage on this private
+repository is quota-limited, and a cached image would need its own identity check to be
+as trustworthy as an image built from the verified locked inputs in the same job.
+Rebuilding costs runner minutes instead. Each run now uses five provisionings, roughly
+5 × 7 minutes on top of the suites. The repository is private, so those minutes count
+against the account's Actions allowance, doubled when a push also triggers
+`pull_request`.
+
+Local validation of this layout (no builds): the workflow parsed as YAML and every
+`run` block passed `bash -n`, with the container script also passing `sh -n` and
+`dash -n`. The suite step's host part was run with a stub `docker`; it adds
+`--security-opt seccomp=unconfined` only for TSan. The extracted container script
+ran in the pinned image (`atlasroute-task1a:local`, `--network=none`, named volume,
+simulated runner 1001:1001) with stub `cmake`, `ctest` and `python3.12`. For each preset it issued exactly
+the commands listed above, retained its log, removed its tree and exited 0. The
+ownership step and collector then exited 0 with nothing left root-owned. With a failing
+ASan `ctest`, a failing Debug `check_contracts` or a failing fuzz smoke, the script exited 1
+at that command, kept the tree, and the collector retained its log.
+
+Hosted results for the matrix layout are pending.
