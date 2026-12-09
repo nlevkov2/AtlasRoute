@@ -1797,6 +1797,10 @@ void ReceiverReducer::close_event(const DatagramInput &input, ReducerOutput &out
   // sort restores the logical report order without rejecting a valid contiguous set
   // that arrived out of numeric order across categories.
   event.operations = staging_.operations;
+  // Trade rows consume report numbers in the same per-instrument domain as book rows,
+  // so the store checks continuity over both; they change no depth.
+  for (const auto &trade : staging_.trades)
+    event.trade_reports.push_back({trade.instrument, trade.key.sequence});
   std::stable_sort(event.operations.begin(), event.operations.end(),
                    [](const BookOperation &a, const BookOperation &b) {
                      if (a.instrument != b.instrument)
