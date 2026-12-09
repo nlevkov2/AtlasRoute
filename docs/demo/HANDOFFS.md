@@ -60,8 +60,19 @@ revision: pending (see status file).
    progress and predicted friction (so `planner.decision` ordinals resolve from the export
    alone); `parent.references` exports each parent's frozen admission reference prices
    once (projection keeps them as `parent_references`, terminal parents included).
+   Also new: a `composed` array (outer recipe first, empty below depth 2) on market
+   candidates and withdrawn keys in `core.decision`, on `job.dispatched.action_rows` and in
+   projection candidates; `core.event wave.late_fence` (a fence for an already reconciled
+   wave; LATE_FENCE_DUPLICATE or LATE_FENCE_CONFLICT → session quarantine) and the core
+   decision codes TERMINAL_REPORT_CONFIRMED, DUPLICATE_TERMINAL_REPORT,
+   NOT_SENT_CHILD_REPORTED, TERMINAL_HISTORY_CONFLICT, DUPLICATE_FENCE,
+   FENCE_UNKNOWN_CHILD. A wave now reconciles only when every executed child's fence has
+   arrived; with the simulator that is normally the last child's type-14 PublicationFence
+   frame (its core decision carries `wave.reconciled`), not a later `market.commit`. Core
+   journals are ATJR v4; v3 journals are refused.
 4. **Known gaps:** two late frames in first-trade (report types 9 and 14) resolve to no
-   child and export an empty `child`; `market.commit` reports `availability` but not the
+   child and export an empty `child` (a follow-up makes `child` follow the core decision
+   for refused, no-op and wave-closing frames); `market.commit` reports `availability` but not the
    receiver's unrecovered-gap reason (the standalone `atlas-md-receiver` summary has it as
    `books[].unrecovered_gaps`). Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
