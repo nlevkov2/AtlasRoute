@@ -229,8 +229,9 @@ BOOST_AUTO_TEST_CASE(canonical_futures_lifecycle) {
   BOOST_CHECK(!delta.corrections[0].resume_required);
 }
 
-// Replacement group delivered before its association: posted nothing, flagged quarantined,
-// then completed atomically by the association.
+// Replacement group delivered before its association: posted nothing, flagged quarantined
+// (contract) but NOT an account fence (ordinary sequencing; the parent is fenced by its
+// pending_group correction state), then completed atomically by the association.
 BOOST_AUTO_TEST_CASE(replacement_first_is_quarantined_then_completed) {
   Core core;
   const auto parent = id<ParentId>(1);
@@ -245,8 +246,11 @@ BOOST_AUTO_TEST_CASE(replacement_first_is_quarantined_then_completed) {
   replacement.postings.value[0].allocated_price = r(7001, 100);
   auto delta = core.commit({group_op(child, replacement)});
   BOOST_CHECK(delta.quarantined);
-  BOOST_CHECK(delta.account_fence);
-  BOOST_CHECK(delta.children.empty()); // nothing posted
+  BOOST_CHECK(!delta.account_fence);
+  BOOST_CHECK(delta.deficits.empty());
+  BOOST_CHECK(core.ledger().quarantine.empty());     // no integrity record retained
+  BOOST_CHECK(core.ledger().freeze_reasons.empty()); // no freeze latched
+  BOOST_CHECK(delta.children.empty());               // nothing posted
   BOOST_REQUIRE_EQUAL(delta.corrections.size(), 1U);
   BOOST_CHECK(delta.corrections[0].state == c::CorrectionState::pending_group);
   delta = core.commit({x::ApplyCorrection{
@@ -256,6 +260,131 @@ BOOST_AUTO_TEST_CASE(replacement_first_is_quarantined_then_completed) {
                     0U);
   const auto value = core.ledger().wallets.at(c::AccountScope::futures).valuation({{CL, r(70)}});
   BOOST_CHECK(value.value() == r(-50)); // 5 * 1000 * (70 - 70.01)
+}
+
+namespace {
+// Broker fund instrument (native steps of 1/1000 share).
+const InstrumentId FUND = id<InstrumentId>(83);
+// Parent bind with an explicit lifetime cash budget in whole USD (fees included).
+x::BindParentMapping budgeted_bind(ParentId parent, std::int64_t cash_usd) {
+  auto bind = parent_bind(parent, r(20));
+  bind.limits.cash = Money{cash_usd * 100'000'000, CurrencyId(1)};
+  return bind;
+}
+// Canonical bind + reserve pair for one broker FUND buy of 4,000 steps at a $25.00 limit.
+std::vector<x::FinanceOperation> broker_wave(ParentId parent, ChildId child, std::uint64_t n) {
+  const OrderLimit limit{2500, FUND};
+  const auto domain = bundle().foundation->catalog->find(FUND)->quantity.domain;
+  x::BindChildMapping bind{child,
+                           parent,
+                           id<WaveId>(n),
+                           FUND,
+                           domain,
+                           c::AccountScope::broker,
+                           Side::buy,
+                           4000,
+                           limit,
+                           r(1, 1000),
+                           sha256("accepted:" + child.hex()),
+                           1};
+  x::ReserveWave reserve{id<ReservationId>(n),
+                         parent,
+                         id<WaveId>(n),
+                         {{child, FUND, c::AccountScope::broker, Side::buy, 4000, limit, r(1, 1000),
+                           TimeInForce::day}},
+                         r(4),
+                         {}};
+  return {bind, reserve};
+}
+// Four-share broker buy at `price` with exact = posted settlement debit and the policy fee
+// F(4,000) = USD 0.02 (cumulative).
+w::EconomicGroup broker_group(ChildId child, std::uint64_t execution, Rational price) {
+  const auto debit = subtract(Rational{}, multiply(r(4), price).value()).value();
+  w::EconomicGroup g;
+  g.execution_id = id<ExecutionId>(execution).bytes();
+  g.child_id = child.bytes();
+  g.group_version = 1;
+  g.instrument_id = FUND.bytes();
+  g.target_quantity = 4000;
+  g.cumulative_target_quantity = 4000;
+  g.target_price = price;
+  g.postings.value.push_back({FUND.bytes(), 4000, price, 166});
+  g.settlements.value.push_back({1, debit, {1, to_scaled_exact(debit, 8).value()}, Rational{}});
+  g.cumulative_fees.value.push_back({1, 2'000'000});
+  return g;
+}
+// Whether a parent is listed in a delta's fenced parents.
+bool fenced(const x::FinancialDelta &delta, ParentId parent) {
+  return std::find(delta.fenced_parents.begin(), delta.fenced_parents.end(), parent) !=
+         delta.fenced_parents.end();
+}
+} // namespace
+
+// A group whose cumulative fee disagrees with the catalog policy (USD 1 per lot: 2 lots must
+// carry 2.00, not 3.00) is a real integrity fault: rolled back, quarantined, account fenced.
+BOOST_AUTO_TEST_CASE(wrong_cumulative_fee_is_integrity_quarantine_and_fences_account) {
+  Core core;
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  core.commit({parent_bind(parent, r(5))});
+  core.commit(wave_ops(parent, child, 1, 5));
+  auto bad = fill(child, 300, 2, r(70), 2);
+  bad.cumulative_fees.value[0].amount = 300'000'000;
+  const auto delta = core.commit({group_op(child, bad)});
+  BOOST_CHECK(delta.quarantined);
+  BOOST_CHECK(delta.account_fence);
+  BOOST_CHECK(delta.children.empty()); // nothing posted
+  BOOST_REQUIRE_EQUAL(core.ledger().quarantine.size(), 1U);
+  BOOST_CHECK_EQUAL(core.ledger().quarantine[0].code, "FEE_POLICY_MISMATCH");
+  BOOST_CHECK(core.ledger().freeze_reasons.contains("FEE_POLICY_MISMATCH"));
+  BOOST_CHECK(core.ledger().wallets.at(c::AccountScope::futures).state().executions.empty());
+}
+
+// Broker parent with a $150 lifetime cash budget: the $100 original (+0.02 fee) fits; a
+// replacement repricing it to $200 first waits for its association (quarantined, no
+// fence); the association then posts it in full, the 200.02 breach is a named deficit,
+// the account is fenced and the parent is listed in fenced_parents.
+BOOST_AUTO_TEST_CASE(parent_budget_breach_fences_parent) {
+  Core core;
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  core.commit({budgeted_bind(parent, 150)});
+  core.commit(broker_wave(parent, child, 1));
+  const auto g100 = broker_group(child, 300, r(25));
+  auto delta =
+      core.commit({x::ApplyOriginalGroup{child, g100, content(g100), c::AccountScope::broker}});
+  BOOST_CHECK(!delta.account_fence);
+  BOOST_CHECK(delta.fenced_parents.empty());
+  const auto g200 = broker_group(child, 301, r(50));
+  delta = core.commit({x::ApplyOriginalGroup{child, g200, content(g200), c::AccountScope::broker}});
+  BOOST_CHECK(delta.quarantined);
+  BOOST_CHECK(!delta.account_fence);
+  BOOST_CHECK(delta.deficits.empty());
+  delta = core.commit({x::ApplyCorrection{child, association(child, g100, 400, g200.execution_id),
+                                          c::AccountScope::broker}});
+  BOOST_CHECK(!delta.quarantined);
+  BOOST_REQUIRE_EQUAL(delta.deficits.size(), 1U);
+  BOOST_CHECK_EQUAL(delta.deficits[0], "PARENT_EXPENDITURE_LIMIT");
+  BOOST_CHECK(delta.account_fence);
+  BOOST_CHECK(fenced(delta, parent));
+  BOOST_CHECK_EQUAL(delta.fenced_parents.size(), 1U); // listed once
+}
+
+// A parent-scoped fault deficit fences exactly that parent with no correction involved; an
+// account-scoped one fences the account but names no parent.
+BOOST_AUTO_TEST_CASE(parent_scoped_deficit_fences_only_that_parent) {
+  Core core;
+  const auto a = id<ParentId>(1);
+  const auto b = id<ParentId>(2);
+  core.commit({parent_bind(a, r(5)), parent_bind(b, r(5))});
+  auto delta = core.commit({x::RecordFaultDeficit{a, "EXTERNAL_OVERFILL"}});
+  BOOST_CHECK(delta.account_fence);
+  BOOST_REQUIRE_EQUAL(delta.fenced_parents.size(), 1U);
+  BOOST_CHECK(delta.fenced_parents[0] == a);
+  BOOST_CHECK(delta.corrections.empty()); // fenced by deficit, not by a correction
+  delta = core.commit({x::RecordFaultDeficit{std::nullopt, "EXTERNAL_OVERFILL"}});
+  BOOST_CHECK(delta.account_fence);
+  BOOST_CHECK(delta.fenced_parents.empty());
 }
 
 // Seam cross-checks fail closed before anything is authorized.

@@ -1114,7 +1114,9 @@ ContentHash digest_of(const LedgerTxnKey &key, const LedgerDelta &delta) {
   return sha256(text.str());
 }
 
-// Derive positions/cash/child/parent changes between base and next for describe().
+// Derive positions/cash/child/parent changes between base and next for describe(). A parent
+// is fenced (its uncommitted authority withdrawn) when a correction newly requires explicit
+// resume or when this transition names a new or repeated PARENT-scoped deficit for it.
 void fill_delta(const LedgerState &base, const LedgerState &next, LedgerDelta &delta) {
   for (const auto &[scope, wallet] : next.wallets) {
     const auto &before = base.wallets.at(scope).state();
@@ -1158,6 +1160,23 @@ void fill_delta(const LedgerState &base, const LedgerState &next, LedgerDelta &d
                                must(add(venue, unposted)), state, resume});
     if (resume && !old_resume)
       delta.fenced_parents.push_back(id);
+  }
+  // Parent budget/progress breaches and parent-scoped fault deficits name the parent by its
+  // hex identity in the row. Only rows this transition introduced (or re-counted) fence, so
+  // a breach that merely persists does not re-fence on every later transition.
+  for (const auto &row : next.deficits) {
+    if (row.row.scope != "PARENT")
+      continue;
+    const auto old = std::find(base.deficits.begin(), base.deficits.end(), row);
+    if (old != base.deficits.end() && old->occurrences == row.occurrences)
+      continue;
+    for (const auto &[id, parent] : next.parents) {
+      (void)parent;
+      if (id.hex() == row.row.row &&
+          std::find(delta.fenced_parents.begin(), delta.fenced_parents.end(), id) ==
+              delta.fenced_parents.end())
+        delta.fenced_parents.push_back(id);
+    }
   }
   delta.deficits = next.deficits;
   delta.freeze_reasons.assign(next.freeze_reasons.begin(), next.freeze_reasons.end());
