@@ -177,7 +177,6 @@ struct EquityOwner {
     owner.segment = publisher_catalog()->find(allowlist.front())->segment;
     owner.allowlist = allowlist;
     owner.explicit_depth = 10;
-    owner.scenario_implied_depth = 1;
     auto resolver = NativeReferenceResolver::create(publisher_catalog(), CatalogRef{}, {owner}, {});
     BOOST_REQUIRE_MESSAGE(bool(resolver), "equity resolver refused");
     BookStore::Settings settings;

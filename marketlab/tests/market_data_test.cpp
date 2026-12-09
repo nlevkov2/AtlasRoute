@@ -48,7 +48,7 @@ std::vector<std::uint8_t> request(std::uint32_t channel, wire::SnapshotRequest r
 
 // Reassemble and validate a recovery reply exactly as an engine would; returns the snapshot JSON.
 Json snapshot(const Packets &frames) {
-  wire::ChunkAssembly assembly(1'024, 32u << 20);
+  wire::ChunkAssembly assembly(wire::kRecoverySnapshotChunks, wire::kRecoverySnapshotBytes);
   wire::ChannelCut cut;
   for (const auto &bytes : frames) {
     const auto f = wire::decode_recovery(bytes);

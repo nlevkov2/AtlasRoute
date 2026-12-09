@@ -41,7 +41,10 @@ jobs:
       - name: Separate offline TSan suite
         # Clang's TSan must be able to disable ASLR for its shadow-memory reservation.
         run: |
+          # The runner ends with well under 1 GiB free. Finished build trees are removed before
+          # the next one is built, so a larger tree does not fail on a full disk.
           docker run --rm --platform linux/amd64 --network=none --security-opt seccomp=unconfined -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            rm -rf build/linux-debug build/linux-release build/linux-asan-ubsan
             cmake --preset linux-tsan
             cmake --build --preset linux-tsan
             ctest --preset linux-tsan --timeout 900
@@ -50,6 +53,7 @@ jobs:
       - name: Offline fixed-seed parser fuzz smoke
         run: |
           docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            rm -rf build/linux-tsan
             cmake --preset linux-fuzz
             cmake --build --preset linux-fuzz
             python3.12 tools/fuzz_smoke.py --build build/linux-fuzz

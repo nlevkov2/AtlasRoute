@@ -4,6 +4,7 @@
 #pragma once
 #include "marketlab/account.hpp"
 #include "marketlab/event_kernel.hpp"
+#include "marketlab/option_activation.hpp"
 #include "marketlab/segment_engine.hpp"
 #include "marketlab/stage_trace.hpp"
 
@@ -26,7 +27,8 @@ struct GatewayConfig {
   std::uint32_t endpoint = 0;
   std::uint64_t producer_prefix = 2; // "market" producer in the run manifest
   atlas::wire::Hash config_hash{}, catalog_hash{};
-  std::size_t recovery_bytes = 1048576;
+  // Largest account snapshot served; v2 runs use the admitted recovery bytes.
+  std::size_t recovery_bytes = atlas::wire::kRecoverySnapshotBytes;
   atlas::wire::Bytes credential; // expected Connect credential; never logged or echoed
   atlas::wire::SessionLimits limits{1'000'000'000, 3,      1'000, 200,   100, 20,
                                     4'096,         65'536, 1'024, 65'536};
@@ -44,7 +46,8 @@ using Frames = std::vector<std::vector<std::uint8_t>>;
 // and nothing past it is admitted. One session per endpoint and run: reconnects must resume it.
 //
 // Orders and cancels are the subclass's: SegmentGateway for futures, BrokerGateway for the fund.
-// shortcut: no UDS or RFQ yet; they are rejected explicitly.
+// RFQ starts option activation on a segment that trades options, and CreateUDS resolves a
+// recognized option shape to its listed definition there; elsewhere both are rejected.
 class Gateway {
 public:
   // Pin session identities, retained account ownership and bounded command credits.
@@ -133,6 +136,7 @@ protected:
                                          std::optional<std::uint64_t> command_seq,
                                          std::optional<atlas::wire::Id> request);
   // Post an execution to the account and report it.
+  atlas::wire::EconomicGroup cash_view(atlas::wire::EconomicGroup g) const;
   std::vector<std::uint8_t> post(const atlas::wire::EconomicGroup &group, std::int64_t fee_change);
   // The catalog instrument of a new order, or null after refusing it for a reason that holds on
   // every endpoint: unknown, elsewhere, stale or with a time in force it does not permit.
@@ -159,6 +163,9 @@ protected:
   virtual void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out) = 0;
   // Validate and reduce this typed gateway command within its session/account boundary.
   virtual void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out) = 0;
+  // RFQ and CreateUDS: refused unless the endpoint trades options.
+  virtual void handle(std::uint64_t seq, const atlas::wire::RFQ &m, Frames &out);
+  virtual void handle(std::uint64_t seq, const atlas::wire::CreateUDS &m, Frames &out);
   // Validate and reduce this typed gateway command within its session/account boundary.
   void handle(std::uint64_t seq, const atlas::wire::OrderStatus &m, Frames &out);
   // Validate and reduce this typed gateway command within its session/account boundary.
@@ -208,6 +215,8 @@ public:
                       const EngineResult &result) const;
   // Simulator truth: every client order with what the engine did, hidden sources included.
   std::function<void(const ClientOrder &, const EngineResult &, SimTime)> on_match;
+  // The segment's option activation; set by its owner. Unset: RFQs are refused.
+  OptionActivation *activation = nullptr;
 
 private:
   using Gateway::handle;
@@ -215,6 +224,8 @@ private:
   void handle(std::uint64_t seq, const atlas::wire::NewOrder &m, Frames &out) override;
   // Validate and reduce this typed gateway command within its session/account boundary.
   void handle(std::uint64_t seq, const atlas::wire::CancelOrder &m, Frames &out) override;
+  void handle(std::uint64_t seq, const atlas::wire::RFQ &m, Frames &out) override;
+  void handle(std::uint64_t seq, const atlas::wire::CreateUDS &m, Frames &out) override;
   // Build and post one validated private economic group with its historical fee delta.
   std::vector<std::uint8_t> execution(const ClientOrder &order, const atlas::InstrumentSpec &spec,
                                       const Execution &e, std::int64_t fee_change);
@@ -223,6 +234,9 @@ private:
                                              const atlas::InstrumentSpec &spec,
                                              const Execution &execution,
                                              atlas::wire::Id execution_id) const;
+  // Append the base and quote settlement amounts of one FX spot fill.
+  void fx_settlements(atlas::wire::EconomicGroup &g, const atlas::InstrumentSpec &spec,
+                      const Execution &e, bool sell, const atlas::Rational &price) const;
   // Validate supported prices, private precision, exposure and exact quote conservation.
   void validate_execution_group(const atlas::wire::EconomicGroup &group,
                                 const atlas::InstrumentSpec &spec) const;
@@ -234,6 +248,7 @@ private:
 
   SegmentEngine &engine_;
   std::shared_ptr<FuturesAccount> futures_;
+  std::map<std::uint32_t, atlas::wire::Id> uds_; // created definitions: instrument, definition ID
 };
 
 } // namespace marketlab

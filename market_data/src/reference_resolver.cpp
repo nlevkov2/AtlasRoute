@@ -290,15 +290,18 @@ NativeReferenceResolver::create(std::shared_ptr<const Catalog> catalog, CatalogR
 
       row.explicit_depth = owner.explicit_depth;
       // Expected GBI depth is the maximum implied level count across the instrument's
-      // catalog-associated profiles, clamped by the bound native scenario depth. GBI
-      // may be absent until the instrument has published implied state; its absence
-      // does not promise zero locally calculable liquidity.
+      // catalog-associated profiles, exactly as the publisher declares it. It is not
+      // clamped by the scenario's native route depth: the LAB source publishes the
+      // profile's implied levels whatever depth the routes compose at (profile 8
+      // composes at depth 1 yet publishes two levels), and this value also sizes the
+      // implied book, so a clamp would refuse levels the feed really carries. GBI may be
+      // absent until the instrument has published implied state; its absence does not
+      // promise zero locally calculable liquidity.
       unsigned implied = 0;
       for (const auto &profile : definitions.profiles)
         if (std::find(spec->profiles.begin(), spec->profiles.end(), profile.id) !=
             spec->profiles.end())
           implied = std::max(implied, profile.implied_levels);
-      implied = std::min<unsigned>(implied, owner.scenario_implied_depth);
       if (implied > 0)
         row.implied_depth = static_cast<std::uint16_t>(implied);
 

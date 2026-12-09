@@ -40,7 +40,7 @@
                   "run_id": "5a000000000000000100000000000000",
                   "run_epoch": "1",
                   "clock_mode": "VIRTUAL",
-                  "catalog_hash": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb",
+                  "catalog_hash": "307d9e2ffdb19794a50d1f77d418a9d93107665b04e8674c7bc5d767d741688b",
                   "profile_hash": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375",
                   "environment": "SYNTHETIC_MARKET",
                   "readiness": {

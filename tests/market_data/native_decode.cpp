@@ -464,7 +464,6 @@ std::shared_ptr<const NativeReferenceResolver> energy_resolver() {
   owner.allowlist = {second, m03, spread};
   std::sort(owner.allowlist.begin(), owner.allowlist.end());
   owner.explicit_depth = 10;
-  owner.scenario_implied_depth = 1;
   CatalogRef reference{};
   auto resolver = NativeReferenceResolver::create(catalog, reference, {owner}, {});
   if (!resolver)
@@ -540,9 +539,16 @@ BOOST_AUTO_TEST_CASE(future_definition_projection) {
   // GBI may be absent until the instrument has published implied state; absence does
   // not promise zero locally calculable liquidity.
   BOOST_CHECK(!verified.value().implied_depth.has_value());
+  // The expected GBI ceiling is the catalog profile's implied level count exactly as
+  // the publisher declares it, not clamped to the native route depth of one: profile 1
+  // declares two implied levels, so both the outright and the calendar spread (one of
+  // the instruments the live publisher run refused under the old clamp) expect two.
   BOOST_CHECK_EQUAL(*resolver->expected_implied_depth(
                         InstrumentId::parse("01000000000000000300000000000000").value()),
-                    1u);
+                    2u);
+  BOOST_CHECK_EQUAL(*resolver->expected_implied_depth(
+                        InstrumentId::parse("01000000000000003000000000000000").value()),
+                    2u);
 
   // An equivalent repeated Add refreshes provenance with the same fingerprint, so the
   // reducer can tell a refresh from a conflicting economic change.
@@ -654,10 +660,15 @@ BOOST_AUTO_TEST_CASE(future_definition_projection) {
     refuses(d, ReferenceError::depth_mismatch, "/NoMDFeedTypes/GBX");
   }
   {
-    // CL:M03's profile allows two implied levels, clamped to one by the bound scenario
-    // depth, so a declared GBI of two exceeds the expected ceiling.
+    // CL:M03's profile declares two implied levels and the publisher advertises exactly
+    // that, unclamped by the native route depth: a declared GBI of two is accepted, while
+    // one (the old clamped value) and three both differ from the expected ceiling.
     FutureDefinition d;
     d.gbi_depth = std::int8_t{2};
+    BOOST_CHECK(bool(verify(d)));
+    d.gbi_depth = std::int8_t{1};
+    refuses(d, ReferenceError::depth_mismatch, "/NoMDFeedTypes/GBI");
+    d.gbi_depth = std::int8_t{3};
     refuses(d, ReferenceError::depth_mismatch, "/NoMDFeedTypes/GBI");
   }
   {
@@ -695,13 +706,13 @@ BOOST_AUTO_TEST_CASE(spread_definition_legs) {
                             source);
   };
   // The committed LAB:SP:LAB strategy is a +1 / -1 calendar on CL:M02 and CL:M03, with
-  // one implied level under the bound scenario depth.
+  // its profile's two implied levels, as the publisher declares them.
   const auto verified = verify({});
   if (!verified)
     BOOST_FAIL(std::string("verification refused: ") +
                reference_error_name(verified.error().error) + " " + verified.error().field);
   BOOST_REQUIRE(verified.value().implied_depth.has_value());
-  BOOST_CHECK_EQUAL(*verified.value().implied_depth, 1u);
+  BOOST_CHECK_EQUAL(*verified.value().implied_depth, 2u);
 
   const auto refuses = [&](SpreadDefinition definition, ReferenceError error, const char *field) {
     const auto result = verify(definition);
@@ -758,7 +769,6 @@ BOOST_AUTO_TEST_CASE(effective_matching_policy_override) {
   owner.segment = SegmentId(3);
   owner.allowlist = {rates};
   owner.explicit_depth = 10;
-  owner.scenario_implied_depth = 1;
   // Without the override the instrument keeps its catalog policy.
   const auto plain = NativeReferenceResolver::create(catalog, CatalogRef{}, {owner}, {});
   BOOST_REQUIRE(bool(plain));
@@ -798,7 +808,6 @@ BOOST_AUTO_TEST_CASE(instrument_price_and_quantity_projection) {
   equity_owner.segment = SegmentId(2);
   equity_owner.allowlist = {equity};
   equity_owner.explicit_depth = 10;
-  equity_owner.scenario_implied_depth = 1;
   const auto equity_resolver =
       NativeReferenceResolver::create(publisher_catalog(), CatalogRef{}, {equity_owner}, {});
   BOOST_REQUIRE(bool(equity_resolver));

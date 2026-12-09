@@ -307,6 +307,8 @@ std::string transport_reason(std::uint8_t reason, TransportEvent event) {
     return "ADDRESS_INVALID";
   case kTransportReasonDeadline:
     return "TRANSPORT_DEADLINE";
+  case kTransportReasonShutdown:
+    return "LOCAL_SHUTDOWN";
   default:
     return transport_event_name(event);
   }
@@ -458,7 +460,10 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       IngressFault fault;
       fault.all_selected = latch.all_selected;
       fault.channel = latch.channel;
-      fault.epoch = ChannelEpoch::make(1).value();
+      // The losing socket's own epoch, never an assumed one: the reducer ignores a
+      // STREAM fault from another epoch, so a guessed epoch would silently drop a real
+      // loss on any channel not at that epoch.
+      fault.epoch = latch.epoch;
       fault.loss_generation = latch.generation;
       fault.receive_ordinal = latch.receive_ordinal;
       fault.lost_observations = latch.lost_observations;

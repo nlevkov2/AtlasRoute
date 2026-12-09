@@ -182,7 +182,7 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     fail("not valid JSON");
   keys(j, {"schema_version", "events"},
        {"background", "description", "native_depth", "matching", "public_feeds",
-        "implied_tie_order"},
+        "implied_tie_order", "options", "fx"},
        "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
@@ -201,6 +201,19 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     if (depth > 2)
       fail("native_depth is above 2");
     s.native.depth = static_cast<unsigned>(depth);
+  }
+
+  if (j.contains("fx")) {
+    const std::string fx = text(j, "fx", "scenario");
+    if (fx != "TRUE" && fx != "FALSE")
+      fail("fx is not TRUE or FALSE");
+    s.native.fx = fx == "TRUE";
+  }
+  if (j.contains("options")) {
+    const std::string options = text(j, "options", "scenario");
+    if (options != "TRUE" && options != "FALSE")
+      fail("options is not TRUE or FALSE");
+    s.native.options = options == "TRUE";
   }
 
   if (j.contains("implied_tie_order")) {
@@ -246,7 +259,7 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
       const auto &spec = find_instrument(m.key(), "matching");
       if (spec.kind == atlas::InstrumentKind::fund)
         fail("matching does not apply to a fund");
-      const auto loaded = engine_instruments(catalog, spec.endpoint.value());
+      const auto loaded = engine_instruments(catalog, spec.endpoint.value(), s.native);
       if (std::none_of(loaded.begin(), loaded.end(),
                        [&](const auto &i) { return i.id == local_id(spec.id); }))
         fail("matching names an instrument this build does not match");
@@ -303,6 +316,8 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
            {"display", "lmm"}, where);
     else if (type == "STATE")
       keys(e, {"time_ns", "type", "instrument", "state"}, {}, where);
+    else if (type == "RFQ")
+      keys(e, {"time_ns", "type", "instrument"}, {}, where);
     else
       fail(where + " has unknown type " + type);
 
@@ -311,12 +326,17 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     out.instrument = local_id(spec->id);
     auto [engine, added] = engines.try_emplace(out.endpoint);
     if (added)
-      engine->second = engine_instruments(catalog, out.endpoint);
+      engine->second = engine_instruments(catalog, out.endpoint, s.native);
     const auto loaded = std::find_if(engine->second.begin(), engine->second.end(),
                                      [&](const auto &i) { return i.id == out.instrument; });
     if (loaded == engine->second.end())
       fail(where + " names an instrument this build does not match");
 
+    if (type == "RFQ") {
+      out.kind = ScenarioEvent::Kind::Rfq;
+      s.events.push_back(std::move(out));
+      continue;
+    }
     if (!place) {
       static const std::map<std::string, atlas::TradingState> kStates{
           {"CLOSED", atlas::TradingState::closed},

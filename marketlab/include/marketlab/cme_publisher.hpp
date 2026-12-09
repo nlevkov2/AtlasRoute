@@ -52,9 +52,17 @@ public:
     std::vector<atlas::InstrumentId> allowlist;
     std::map<std::uint32_t, atlas::MatchingPolicyId> matching_policies;
     unsigned implied_depth = 1;
+    // The incremental channel's epoch from the run manifest. It seeds the native cut in
+    // both modes; mode V2 additionally requires it to equal `owner->channel_epoch`, so
+    // the cut can never disagree with the admitted owner context. Every committed
+    // manifest binds epoch 1, which keeps mode V1's released bytes unchanged.
+    std::uint64_t epoch = 1;
     // Mode V1 is the released legacy output and stays byte identical. Mode V2 emits the
     // versioned native aggregate in which a report baseline of zero is NEVER_UPDATED,
     // and requires `owner` to be supplied.
+    //
+    // Field order matters to aggregate initialization: callers use designated
+    // initializers, so reordering these fields fails to compile instead of shifting values.
     atlas::contracts::NativeRecoveryMode recovery_mode =
         atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v1;
     std::optional<OwnerContext> owner;

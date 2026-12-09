@@ -192,15 +192,18 @@ CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel)
 CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel, Options options)
     : channel_(channel), options_(std::move(options)) {
   cut_.channel_id = options_.incremental_channel ? options_.incremental_channel : channel;
-  // Mode V1's committed epoch-one path stays byte identical. Mode V2 takes the epoch
-  // from the admitted native owner, and refuses to run without that owner context.
-  cut_.channel_epoch = 1;
+  // Both modes take the incremental channel's manifest epoch. Every committed manifest
+  // binds epoch 1, so mode V1's released epoch-one bytes stay identical. Mode V2 also
+  // requires the admitted owner context, and its owner epoch must be the same manifest
+  // fact: the two arrive by separate paths, so a disagreement means a miswired caller
+  // and is refused here rather than producing a cut the aggregate would contradict.
+  cut_.channel_epoch = options_.epoch;
   if (options_.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2) {
     if (!options_.owner || options_.owner->channel_epoch == 0 ||
-        options_.owner->owner_channel_id != cut_.channel_id)
+        options_.owner->owner_channel_id != cut_.channel_id ||
+        options_.owner->channel_epoch != options_.epoch)
       throw std::invalid_argument(
           "RECOVERY_CONTRACT_UNAVAILABLE: mode V2 requires the admitted native owner context");
-    cut_.channel_epoch = options_.owner->channel_epoch;
   }
   const auto &data = catalog.definitions();
   for (const auto &s : data.instruments) {
@@ -227,8 +230,8 @@ CmePublisher::CmePublisher(const atlas::Catalog &catalog, std::uint32_t channel,
     for (const auto &profile : data.profiles)
       if (std::find(s.profiles.begin(), s.profiles.end(), profile.id) != s.profiles.end())
         i.implied_levels = std::max(i.implied_levels, static_cast<int>(profile.implied_levels));
-    if (options_.incremental_channel)
-      i.implied_levels = std::min(i.implied_levels, static_cast<int>(options_.implied_depth));
+    // GBI advertises the implied price levels the LAB source publishes (the profile's), not the
+    // route depth `native_depth`: profile 8 composes at depth 1 yet publishes two levels.
     instruments_.emplace(s.id.bytes(), std::move(i));
   }
   if (options_.incremental_channel && instruments_.size() != options_.allowlist.size())
@@ -701,10 +704,6 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
     return {};
   const bool mode_v2 =
       options_.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2;
-  // Mode V2 validates the request's run against the admitted owner as well as its
-  // channel and epoch, which the frame check above already compared.
-  if (mode_v2 && decoded.frame->run_id != options_.owner->run_id)
-    return {};
   auto output = [&](wire::RecoveryPayload payload) {
     auto frame =
         wire::encode(wire::RecoveryFrame{decoded.frame->run_id, cut_.channel_id, cut_.channel_epoch,
@@ -713,6 +712,15 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
       throw std::logic_error("invalid native recovery frame");
     return frame.value();
   };
+  // A request on another channel or epoch is not addressed to this owner and gets no
+  // reply (the server then closes the connection). A request on this channel and epoch
+  // but naming another run gets an explicit reject in both modes, so a client can tell
+  // a wrong run from a lost reply. Mode V2 compares the admitted owner's run here; mode
+  // V1 forwards the run and lets the LAB source's silence produce the same reject below.
+  if (mode_v2 && decoded.frame->run_id != options_.owner->run_id)
+    return {output(
+        wire::RecoveryReject{static_cast<std::uint16_t>(wire::ReasonCode::config_mismatch_value),
+                             {"request outside this run"}})};
   if (cut_.event_ordinal == 0 ||
       (request->after_cut && request->after_cut->event_ordinal > cut_.event_ordinal))
     return {output(
@@ -731,11 +739,22 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
           static_cast<std::uint16_t>(wire::ReasonCode::unsupported_definition_value),
           {"instrument outside native allowlist"}})};
   scope.after_cut.reset();
-  // The LAB source and the native owner have independent epoch domains, so mode V2
-  // remaps both halves of the source identity rather than only the channel. The native
-  // cut is restored afterwards, below, when the aggregate is rewritten.
+  // The LAB source and the native owner have independent epoch domains, so both halves
+  // of the source identity are remapped rather than only the channel; the native cut is
+  // restored afterwards, below, when the aggregate is rewritten. Mode V1 addresses the
+  // source by its own live identity. Mode V2 addresses it by the admitted owner context,
+  // and first checks that context against the live source: both sides of that check
+  // are in the source LAB domain, so no native epoch is compared with a LAB epoch. A
+  // mismatch is a run-configuration fault and is refused explicitly, instead of
+  // surfacing as the source's silence.
   query.channel_id = channel_;
+  query.channel_epoch = source.cut().channel_epoch;
   if (mode_v2) {
+    if (options_.owner->source_lab_channel_id != source.cut().channel_id ||
+        options_.owner->source_lab_epoch != source.cut().channel_epoch)
+      return {output(
+          wire::RecoveryReject{static_cast<std::uint16_t>(wire::ReasonCode::config_mismatch_value),
+                               {"source LAB identity differs from the admitted owner"}})};
     query.channel_id = options_.owner->source_lab_channel_id;
     query.channel_epoch = options_.owner->source_lab_epoch;
   }
@@ -756,6 +775,13 @@ Packets CmePublisher::recover(std::span<const std::uint8_t> bytes, MarketDataPub
                   chunk->content.value.size());
     }
   }
+  // The source answers nothing to a request it does not own (another run). Refuse that
+  // here, ahead of both mode paths: either path would otherwise parse an empty document
+  // and throw, ending the live run instead of rejecting one client.
+  if (json.empty())
+    return {output(
+        wire::RecoveryReject{static_cast<std::uint16_t>(wire::ReasonCode::config_mismatch_value),
+                             {"request outside this run"}})};
   if (mode_v2) {
     // Mode V2 rewrites the whole aggregate: the native cut, the frozen owner context,
     // the cut packet's message count and explicitly named report baselines in which

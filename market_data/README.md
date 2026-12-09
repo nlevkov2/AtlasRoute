@@ -227,6 +227,13 @@ otherwise.
   live run cannot exercise a V2 ALRC installation end to end. The receiver side is
   implemented and tested through the owner runtime and a recorded journal fixture; the
   live path waits on the two owner reviews above.
+- **Simulator V2 refusal**: the simulator is given only the shared bundle, which does not
+  carry the admitted source run-manifest bytes, so it cannot stamp the aggregate's
+  `run_manifest_sha256`. A run binding `LAB_ALRC_NATIVE_CUT_V2` is therefore refused at
+  construction with `RECOVERY_CONTRACT_UNAVAILABLE` rather than publishing a stand-in hash
+  every receiver would reject. Lifting this needs the simulator owner to pass the manifest
+  hash as an admitted input; the V2 producer path is otherwise exercised directly by
+  `marketlab-native-v2-capture` against the receiver's own aggregate validator.
 - **Acceptance evidence**: the committed capability evidence is in the IMPLEMENTED state.
   Promotion to an accepted state needs a recorded acceptance run, which no test here
   performs.

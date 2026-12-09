@@ -85,7 +85,6 @@ struct FakeCore {
     owner.segment = SegmentId(1);
     owner.allowlist = allowlist;
     owner.explicit_depth = 10;
-    owner.scenario_implied_depth = 1;
     auto created = NativeReferenceResolver::create(publisher_catalog(), CatalogRef{}, {owner}, {});
     if (!created)
       BOOST_FAIL(std::string("resolver refused: ") + reference_error_name(created.error().error) +
@@ -550,10 +549,17 @@ BOOST_AUTO_TEST_CASE(domain_separation_and_crossing) {
   // No local-derived row exists: that domain has no side in the fixed four-side table.
   for (const auto &side : state->sides)
     BOOST_CHECK(side.domain != c::BookDomain::local_derived);
-  // The implied side's ceiling is the clamped scenario depth, so a second implied
-  // level is refused rather than retained.
-  const auto refused = core.deliver(
+  // The implied side's ceiling is the profile's implied level count as the publisher
+  // declares it (two), not the native route depth: a second implied level is retained
+  // and a third, beyond the declared GBI ceiling, is refused rather than retained.
+  const auto second = core.deliver(
       datagram(12, 50, {book_message(0x84, {{mantissa(6989), 1, kWireM01, 4, {}, 2, 0, 'E'}})}),
+      kIncremental);
+  BOOST_CHECK(second.invalidations.empty());
+  expect_levels(core.side(kM01, c::BookDomain::disseminated_implied, Side::buy),
+                {{6990, 2}, {6989, 1}}, true);
+  const auto refused = core.deliver(
+      datagram(13, 50, {book_message(0x84, {{mantissa(6988), 1, kWireM01, 5, {}, 3, 0, 'E'}})}),
       kIncremental);
   BOOST_CHECK(!refused.invalidations.empty());
 }

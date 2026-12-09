@@ -1,0 +1,10 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "A USD/CAD spot bid that trades against CAD futures bids and link bids: 1/0.74 less a 0.00100 basis, 1.3504 rounded, two contracts as USD 148,110.",
+  "fx": "TRUE",
+  "events": [
+    {"time_ns": "0", "type": "PLACE", "ref": "cad", "instrument": "LAB:USD_CAD:FUTURE", "side": "BUY", "price": "0.7400", "quantity": "2", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "basis", "instrument": "LAB:USD_CAD:LINK", "side": "BUY", "price": "0.00100", "quantity": "2", "tif": "DAY"},
+    {"time_ns": "1000000", "type": "PLACE", "ref": "usd", "instrument": "LAB:USD_CAD:SPOT", "side": "BUY", "price": "1.3504", "quantity": "150000", "tif": "DAY"}
+  ]
+}

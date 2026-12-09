@@ -123,7 +123,18 @@ void BackgroundGenerator::prune(State &s) {
       s.live, [&](OrderHandle h) { return !s.spec.engine->book(s.spec.instrument).remaining(h); });
 }
 
+// A price stepped across a tick band goes on the grid of the band it lands in, rounded `up` or
+// down. Instruments with one tick are left alone.
+Price BackgroundGenerator::on_band_grid(const State &s, Price price, bool up) const {
+  const auto &rules = s.spec.engine->book(s.spec.instrument).rules();
+  if (rules.bands.empty())
+    return price;
+  const Price tick = rules.tick_at(price);
+  return floor_div(price + (up ? tick - 1 : 0), tick) * tick;
+}
+
 void BackgroundGenerator::add_passive(State &s, Side side, Price price, SimTime now) {
+  price = on_band_grid(s, price, side == Side::Sell); // away from the market: stays passive
   check_capacity();
   const Qty qty = draw_qty(s);
   const auto r =
@@ -136,7 +147,7 @@ void BackgroundGenerator::add_passive(State &s, Side side, Price price, SimTime 
 // Passive means it must not cross: stay one tick off the best executable price on the other side,
 // direct or implied.
 void BackgroundGenerator::place_passive(State &s, Side side, Price price, SimTime now) {
-  const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
+  const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick_at(s.factor);
   if (const auto touch = s.spec.engine->best_executable(s.spec.instrument, side))
     price = side == Side::Buy ? std::min(price, *touch - tick) : std::max(price, *touch + tick);
   add_passive(s, side, price, now);
@@ -155,12 +166,13 @@ void BackgroundGenerator::cancel_random(State &s, SimTime now) {
 void BackgroundGenerator::marketable(State &s, SimTime now) {
   const Side side = s.draws.below(2) ? Side::Sell : Side::Buy;
   const Qty qty = draw_qty(s);
-  const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
+  const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick_at(s.factor);
   const Price through = (draw_ticks(s) - 1) * tick;
   const auto touch = s.spec.engine->best_executable(s.spec.instrument, side); // direct or implied
   if (!touch)
     return; // nothing to hit
-  const Price price = side == Side::Buy ? *touch + through : *touch - through;
+  const Price price = on_band_grid(s, side == Side::Buy ? *touch + through : *touch - through,
+                                   side == Side::Buy); // through the market
   const auto r =
       s.spec.engine->submit(s.spec.instrument, {config_.owner, side, price, qty, Tif::Ioc});
   emit({now, s.spec.instrument, GeneratorAction::Kind::Marketable, side, price, qty, r.handle,
@@ -169,7 +181,7 @@ void BackgroundGenerator::marketable(State &s, SimTime now) {
 
 void BackgroundGenerator::initialize(SimTime now) {
   for (auto &s : states_) {
-    const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
+    const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick_at(s.factor);
     const Price mid = snap_to_tick(s.factor, tick);
     for (std::uint32_t level = 1; level <= config_.initial_levels; ++level)
       for (std::uint32_t k = 0; k < config_.orders_per_level; ++k) {
@@ -209,7 +221,7 @@ void BackgroundGenerator::step(SimTime now) {
       if (s.live.size() + s.additions.size() >= config_.target_live)
         cancel_random(s, now); // cancel-then-replace
       const Side side = s.draws.below(2) ? Side::Sell : Side::Buy;
-      const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick;
+      const Price tick = s.spec.engine->book(s.spec.instrument).rules().tick_at(s.factor);
       const Price away = draw_ticks(s) * tick;
       const Price mid = snap_to_tick(s.factor, tick);
       const Price price = side == Side::Buy ? mid - away : mid + away;

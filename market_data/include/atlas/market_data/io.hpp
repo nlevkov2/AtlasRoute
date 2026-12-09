@@ -164,7 +164,10 @@ inline constexpr std::uint8_t kTransportConnected = 1, kTransportSendComplete = 
 inline constexpr std::uint8_t kTransportReasonNone = 0, kTransportReasonConnectFailed = 1,
                               kTransportReasonWriteFailed = 2, kTransportReasonEof = 3,
                               kTransportReasonReadError = 4, kTransportReasonFrameLength = 5,
-                              kTransportReasonAddress = 6, kTransportReasonDeadline = 7;
+                              kTransportReasonAddress = 6, kTransportReasonDeadline = 7,
+                              // This receiver closed the connection because it is shutting
+                              // down; any partial frame it held is carried as the span.
+    kTransportReasonShutdown = 8;
 
 // The monotone ingress-loss latch the core observes even when no descriptor fits.
 struct IngressLatch {
@@ -173,6 +176,11 @@ struct IngressLatch {
   // True when the loss scope is unknown, which fences every selected native group.
   bool all_selected = false;
   std::optional<ChannelId> channel;
+  // The epoch of the socket that lost the observation, attributed exactly as that
+  // socket's datagrams are. The core's reducer ignores a STREAM fault whose epoch is not
+  // its owner's, so an assumed epoch would silently drop a real loss on any channel not
+  // at that epoch. Absent only when the channel is absent.
+  std::optional<ChannelEpoch> epoch;
   std::uint64_t lost_observations = 0;
   std::uint64_t receive_ordinal = 0;
   // Highest readable but unverified packet header seen on the affected stream. It is
@@ -184,6 +192,19 @@ struct IngressLatch {
   // took to notice.
   std::int64_t observed_at_ns = 0;
 };
+
+// Fold one dropped observation into the latch, without its generation or counters.
+//
+// The latch keeps a single STREAM scope only while every loss since the run began
+// came from one delivery stream in one epoch. A loss on a different channel, or on the
+// same channel in a different epoch, widens the scope to ALL_SELECTED, because a
+// single (channel, epoch) pair can no longer name everything that was lost. An unknown
+// channel widens it immediately. The caller holds the latch's lock and advances the
+// generation; this function is pure so the scope rule can be tested without sockets.
+void merge_ingress_loss(IngressLatch &latch, std::optional<ChannelId> channel,
+                        std::optional<ChannelEpoch> epoch, std::string reason,
+                        std::optional<std::uint32_t> header, std::uint64_t receive_ordinal,
+                        std::int64_t observed_at_ns);
 
 // The result of sealing the reactor.
 struct SealResult {

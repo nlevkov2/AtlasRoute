@@ -64,6 +64,9 @@ std::uint32_t crc32c(std::span<const std::uint8_t> bytes) noexcept;
 // A codec alone cannot know segment, quantity steps, tick or TIF capabilities.
 Result<bool, Error> validate_order(const NewOrder &order, std::uint32_t endpoint,
                                    const Catalog &catalog);
+// ALRC recovery snapshot bounds (lab-v1 RecoverySnapshotChunk): the whole assembled snapshot,
+// and its chunk count. Senders and receivers share them; frame limits are separate.
+inline constexpr std::size_t kRecoverySnapshotBytes = 33'554'432, kRecoverySnapshotChunks = 1'024;
 // Bounded staging for one execution/definition/snapshot group. Metadata contains
 // canonical cut/epoch/version bytes, so equal IDs cannot mix different cuts.
 class ChunkAssembly {
