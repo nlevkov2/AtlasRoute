@@ -178,6 +178,11 @@ Rational unspent_grant(const CoreState &state, const ParentRow &parent) {
 ContentHash digest(const CoreState &state) {
   archive::Writer w;
   using archive::io;
+  // Digest layout tag: bumped with every change of the hashed fields so digests of
+  // different layouts never compare equal by accident (2 = T10b: candidate install
+  // generations, source withdrawals, per-child fence coverage and terminal-report flag).
+  std::uint16_t layout = kStateDigestLayout;
+  io(w, layout);
   auto lifecycle = state.lifecycle;
   io(w, lifecycle);
   auto seq = state.last_core_seq;
@@ -263,9 +268,19 @@ ContentHash digest(const CoreState &state) {
   io(w, lease_generation);
   auto correction = state.correction_generation;
   io(w, correction);
-  // Source invalidation generations decide later gate outcomes, so replay compares them.
+  // Source invalidation and view install generations decide later gate outcomes, so
+  // replay compares them (the install map also pins the set of current view keys).
+  auto withdrawals = static_cast<std::uint64_t>(state.source_withdrawals.size());
+  io(w, withdrawals);
   for (const auto &[instrument, generation] : state.source_withdrawals) {
     archive::put(w, instrument);
+    auto value = generation;
+    io(w, value);
+  }
+  auto installs = static_cast<std::uint64_t>(state.candidate_generations.size());
+  io(w, installs);
+  for (const auto &[key, generation] : state.candidate_generations) {
+    archive::put(w, key);
     auto value = generation;
     io(w, value);
   }

@@ -142,8 +142,10 @@ they linearize.
 
 ### Journal — `core_journal.hpp`
 
-Proposed **atlas-core-journal/1**: ATJR file version 3, kind 4, tags 14/15 (16
-reserved), schemas 10/11. These numbers are proposed, **not registered**.
+Proposed **atlas-core-journal/1**: ATJR file version 4, kind 4, tags 14/15 (16
+reserved), schemas 13 (input) / 11 (decision). These numbers are proposed, **not
+registered**. Version 3 / input schema 10 journals predate the composed-chain candidate
+fields and are refused with `UNSUPPORTED_VERSION`.
 
 * Header: the same 92-byte shape as ATJR.
 * Records: 40-byte record envelope, 65,536-byte physical ceiling, CRC32C.
