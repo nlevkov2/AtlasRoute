@@ -105,6 +105,7 @@ are integer coefficients at the instrument's catalog scale; money is
 | `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
 | `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth), invalidated targets and withdrawn construction keys |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
+| `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
 | `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, actions, lease generation; result status, selected bundles |
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request and child ids, reason |
 | `ticker.holds` | owner, hold overlay revision, hold count, plant reason |
@@ -167,8 +168,8 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
   are sequenced independently), but candidates exist only where the ticker compiles direct
   coverage; the basic selection covers CL only.
 * **Planner.** `"planner": "direct"` (core DirectActionPlanner, default) or
-  `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics);
-  `run_demo.py --planner` selects it. Its retained alternatives are not exported yet.
+  `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics,
+  whose diagnostics are exported as `planner.decision`).
 * **Lifecycle clock.** The plant's cutoff gates use host CLOCK_REALTIME (labelled in
   `run.start`), not a journaled exchange calendar clock.
 * **Single run.** No restart/recovery of a prior run: a fresh run barrier is required and

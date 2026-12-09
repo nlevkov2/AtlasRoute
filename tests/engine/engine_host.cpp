@@ -10,7 +10,8 @@
 //       records, and readable by the core's own journal reader;
 //     * PlannerWorker: started -> result -> released for a computed job, released only
 //       for a job superseded before it started, the core DirectActionPlanner's choice, and
-//       the DenominationPlanner factory bound to catalog economics;
+//       the DenominationPlanner factory bound to catalog economics, whose diagnostics are
+//       published before the result (one note per action, the same choice);
 //     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout groups
 //       1 -> 101 and 2 -> 102), refuses a mismatched configured layout, and the real
 //       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
@@ -409,14 +410,22 @@ BOOST_AUTO_TEST_CASE(worker_runs_denomination_planner) {
   PlannerWorker worker(factory.value(), 4, 16);
   worker.start();
   BOOST_REQUIRE(worker.submit(job(1, 3, 5)));
-  auto outputs = drain(worker, 3);
-  BOOST_REQUIRE(outputs.size() == 3u);
+  // started -> planner decision -> result -> released.
+  auto outputs = drain(worker, 4);
+  BOOST_REQUIRE(outputs.size() == 4u);
   BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[0]).kind) ==
              static_cast<int>(ex::WorkerNoticeKind::started));
-  // The synthetic job's fee policy has no catalog binding, so whatever the planner
-  // decides, it answers with a result envelope for this lease.
-  BOOST_TEST(std::get<ex::PlanningResultEnvelopeV1>(outputs[1]).lease_generation == 1u);
-  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[2]).kind) ==
+  const auto &decision = std::get<PlannerDecision>(outputs[1]);
+  const auto &envelope = std::get<ex::PlanningResultEnvelopeV1>(outputs[2]);
+  BOOST_TEST(decision.lease_generation == 1u);
+  BOOST_TEST((decision.job == envelope.job));
+  // One note per job action, and the explained choice is exactly the submitted result.
+  BOOST_TEST(decision.diagnostics.actions.size() == 1u);
+  BOOST_TEST(static_cast<int>(decision.diagnostics.result.status) ==
+             static_cast<int>(envelope.result.status));
+  BOOST_TEST(decision.diagnostics.result.selected.size() == envelope.result.selected.size());
+  BOOST_TEST(envelope.lease_generation == 1u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[3]).kind) ==
              static_cast<int>(ex::WorkerNoticeKind::released));
   worker.stop();
 }

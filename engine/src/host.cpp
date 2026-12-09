@@ -25,6 +25,8 @@ constexpr std::size_t kExportQueueBytes = 256u << 20;
 constexpr std::size_t kGatewayEventsPerTurn = 256;
 constexpr std::size_t kTimersPerTurn = 64;
 constexpr std::size_t kWorkerOutputsPerTurn = 16;
+// Planner decisions retained for the projection (the export keeps every one).
+constexpr std::size_t kRetainedPlannerDecisions = 64;
 constexpr std::uint32_t kRefreshSlicesPerTurn = 64;
 // The plant's lifecycle clock advances at most this often.
 constexpr std::int64_t kLifecycleIntervalNs = 100'000'000;
@@ -714,6 +716,44 @@ void EngineHost::on_market(const OwnerApplication &application) {
   export_->emit("market.commit", linkage.applied_ns, std::move(body));
 }
 
+// Export one planner explanation and retain it (bounded) for the projection: the chosen
+// plan, every retained alternative in objective order with exact progress (rational in
+// the parent basis) and exact Money friction, each action's note and the deferred inputs.
+void EngineHost::on_planner_decision(const PlannerDecision &decision) {
+  const auto selected = [](const std::vector<c::SelectedAction> &actions) {
+    json out = json::array();
+    for (const auto &action : actions)
+      out.push_back({{"ordinal", action.action_ordinal}, {"bundles", action.bundles.value()}});
+    return out;
+  };
+  const auto &diagnostics = decision.diagnostics;
+  json alternatives = json::array();
+  for (std::size_t rank = 0; rank < diagnostics.alternatives.size(); ++rank) {
+    const auto &alternative = diagnostics.alternatives[rank];
+    alternatives.push_back({{"rank", rank},
+                            {"selected", selected(alternative.selected)},
+                            {"progress", exact(alternative.progress)},
+                            {"friction", money(alternative.friction)}});
+  }
+  json notes = json::array();
+  for (const auto &note : diagnostics.actions)
+    notes.push_back(
+        {{"ordinal", note.ordinal}, {"code", note.code}, {"upper_bundles", note.upper_bundles}});
+  json body = {{"job", decision.job.hex()},
+               {"lease_generation", decision.lease_generation},
+               {"status", static_cast<int>(diagnostics.result.status)},
+               {"selected", selected(diagnostics.result.selected)},
+               {"progress", exact(diagnostics.result.predicted_progress.amount)},
+               {"friction", money(diagnostics.result.predicted_friction)},
+               {"alternatives", alternatives},
+               {"actions", notes},
+               {"deferred", diagnostics.deferred}};
+  planner_decisions_.push_back(body);
+  if (planner_decisions_.size() > kRetainedPlannerDecisions)
+    planner_decisions_.pop_front();
+  export_->emit("planner.decision", monotonic_ns(), std::move(body));
+}
+
 // Project parents through the plants; withdrawals and installations as separate inputs.
 void EngineHost::publish_candidates() {
   std::vector<TickerService *> plants;
@@ -911,15 +951,21 @@ bool EngineHost::turn() {
     std::visit(
         [&](auto &value) {
           using T = std::decay_t<decltype(value)>;
-          if constexpr (std::is_same_v<T, ex::PlanningResultEnvelopeV1>)
-            export_->emit("job.result", monotonic_ns(),
-                          {{"job", value.job.hex()},
-                           {"status", static_cast<int>(value.result.status)},
-                           {"selected", value.result.selected.size()},
-                           {"bundles", value.result.selected.empty()
-                                           ? 0
-                                           : value.result.selected.front().bundles.value()}});
-          apply(std::move(value), ex::Producer::worker);
+          // A planner explanation is engine observability only; notices and results
+          // are core inputs.
+          if constexpr (std::is_same_v<T, PlannerDecision>) {
+            on_planner_decision(value);
+          } else {
+            if constexpr (std::is_same_v<T, ex::PlanningResultEnvelopeV1>)
+              export_->emit("job.result", monotonic_ns(),
+                            {{"job", value.job.hex()},
+                             {"status", static_cast<int>(value.result.status)},
+                             {"selected", value.result.selected.size()},
+                             {"bundles", value.result.selected.empty()
+                                             ? 0
+                                             : value.result.selected.front().bundles.value()}});
+            apply(std::move(value), ex::Producer::worker);
+          }
         },
         *output);
   }
@@ -1192,7 +1238,11 @@ json EngineHost::projection() const {
                           {"limit", candidate.view.limit.coefficient},
                           {"maximum_bundles", candidate.view.maximum_bundles.value()},
                           {"publication_revision", candidate.publication_revision}});
-  return {{"core_lifecycle", run_lifecycle_name(root.lifecycle)},
+  json decisions = json::array();
+  for (const auto &decision : planner_decisions_)
+    decisions.push_back(decision);
+  return {{"planner_decisions", decisions},
+          {"core_lifecycle", run_lifecycle_name(root.lifecycle)},
           {"core_seq", root.last_core_seq},
           {"finance_revision", root.finance ? root.finance->revision() : 0},
           {"account_fenced", root.account_fenced},

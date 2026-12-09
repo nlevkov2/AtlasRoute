@@ -132,6 +132,8 @@ private:
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
   nlohmann::json books() const;
+  // Export and retain one planner explanation (worker output).
+  void on_planner_decision(const PlannerDecision &decision);
   // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).
   nlohmann::json ticker_inputs() const;
   const execution::CoreState &state() const;
@@ -168,6 +170,8 @@ private:
   bool started_ = false, connected_ = false, running_ = false, stopped_ = false;
   bool candidates_dirty_ = false, plants_dirty_ = true, holds_dirty_ = true;
   std::int64_t last_gate_check_ns_ = 0;
+  // Most recent planner explanations, oldest first (bounded).
+  std::deque<nlohmann::json> planner_decisions_;
   std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
   std::uint64_t gateway_events_ = 0;
   std::string last_gate_signature_;
