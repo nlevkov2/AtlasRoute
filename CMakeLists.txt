@@ -324,3 +324,7 @@ add_subdirectory(market_data)
 # The engine core runtime/OMS consumes finance and gateway interfaces only; it links no
 # marketlab target and creates no ledger or socket authority.
 add_subdirectory(execution)
+
+# The ticker plant consumes receiver publications and shared contracts only; it is
+# downstream of market_data and links no simulator, OMS, risk or gateway target.
+add_subdirectory(implied)

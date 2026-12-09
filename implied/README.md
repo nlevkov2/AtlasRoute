@@ -1,0 +1,97 @@
+# atlas_implied — ticker plant and basic implied computation
+
+Implements `docs/specs/ticker-plant.md` chunks T1–T7 for the `BASIC_CL_DEPTH1_V1`
+support set: exactly the 13 depth-one recipe records 1–7, 27, 28, 47–50 of profile 1
+(`FUTURES_BASE`) over the 11 CL instruments of the committed v2 catalog. Everything
+else (EA, strips, AI, mixed-tick, options, baskets, BF-from-calendars, depth two) is
+named in the support manifest as an exclusion and is not executable.
+
+## Ownership and boundaries
+
+* **Receiver** (`atlas::market_data`) remains the only MBP reconstruction owner. The
+  plant reads committed `MarketGeneration`s, `BookStore::available()/fenced()`,
+  `ReducerOutput` invalidations/faults/definitions/trades and `RecoveryResult`
+  installation evidence. It never mutates receiver state and links no marketlab target.
+* **Core thread** owns the plant: every mutator (`on_receiver`, `on_holds`,
+  `on_lifecycle_time`, `invalidate`, `refresh`) runs where receiver effects are applied.
+  Gate changes and synchronous withdrawal always precede publication.
+* **Risk/core** own reservations. The plant only reads committed `HoldOverlay`
+  revisions (holds, component locks, old-lineage bridges); it never releases or
+  mutates a reservation. `check_release_proof` is a pure decision helper for risk.
+* **Planner workers** receive owned `PlanningMarketInputs` from `project_for_parent`;
+  selections come back through core-side `revalidate`. Neither authorizes anything.
+* **Gateway/session** availability is not modelled here; it belongs to the gateway
+  workstream and enters only through core.
+
+## Files
+
+| File | Responsibility |
+|---|---|
+| `types.hpp` | Bounded records, reasons, stamps, overlays, planner inputs (§4.3). |
+| `canonical.{hpp,cpp}` | `ATLAS_TICKER_CANONICAL_V1` sorted-key JSON + SHA-256 digests. |
+| `reference_compiler.{hpp,cpp}` | Cold, atomic universe compilation and every static proof (§5). |
+| `resource_model.{hpp,cpp}` | Primitive keys, normalization, holds, capacity, portfolio and release proofs (§§7, 9). |
+| `receiver_adapter.{hpp,cpp}` | Owner stamps and per-instrument copies from receiver applications (§4.2). |
+| `basic_valuation.{hpp,cpp}` | Labels, tuple evaluation, direct/disseminated rows, gates (§§6, 7.3, 8.1). |
+| `ticker_plant.{hpp,cpp}` | Dirty reducer, bounded refresh, crossed policy, publications, snapshot broker (§§8, 11). |
+| `planner_projection.{hpp,cpp}` | Parent projection, exact friction, revalidation (§10). |
+| `trace_adapter.{hpp,cpp}` | Bounded stage records, counters, stable symbolic names (§13). |
+
+## Exact rules preserved
+
+* `Q = (c + Σ w·Pbar)/D`; weights are quote coefficients, never lot counts. Recipe 7 is
+  the compiled inverse `(P_R + P_B)/2` with q = 2, consuming one R and one B.
+* Resource keys name the **resting** side; repeated keys are summed before capacity;
+  capacity is `min floor((B−H)/c)` with an explicit depletion-deficit flag, child cap
+  `floor(max/q)` and minimum `ceil(min/q)`.
+* Display rounds BUY by ceiling and SELL by floor; a limit exists only when the theory
+  is exact on the target grid and private scale. Off-grid recipe 7 is analytical with
+  `OFF_GRID_OUT_ALLOCATION_UNSUPPORTED`; nothing is snapped.
+* Friction = Σ signed leaf lots · multiplier · (price − Pref), exact in the companion
+  and ceiling-rounded to 10⁻⁸ in `CandidateView.predicted_friction`. Fees use target
+  contracts `q·x`.
+* Crossed policy: an explicit-crossed source or a native envelope with bid ≥ ask blocks
+  local use; a combined envelope crossed/locked across direct, disseminated and local
+  rows withholds every new action on that target, keeping rows as diagnostics.
+* Conflict scope is one component per owner (`ORIGIN_SCOPE_OWNER_FALLBACK`); an opaque
+  disseminated row is exclusive with known-origin rows of the same component.
+
+## Memory, work budgets and hold revisions
+
+* **One ledger.** `compile` fixes row counts; `TickerPlant::account` prices every table
+  `TickerPlant::create` reserves (publication slots, working rows, one shared local-row
+  table capped at the candidate bound left after native rows, one recipe's staging,
+  per-recipe records, hold/lock/bridge tables and their canonical copies, handles, trace
+  queue, bitmaps, receiver-adapter tables, plant/adapter objects, digest buffer), plus the
+  compiled universe tables and the admitted maximum of live planner job copies
+  (`parents × native_choices`). Admission refuses `MEMORY_ADMISSION` when that total
+  exceeds the byte budget; `create` refuses if its actual capacities exceed the plant
+  subtotal, and the tests require equality. Job copies are accounted, not reserved:
+  `project_for_parent` still allocates them (and a temporary candidate list) per call.
+* **Work units.** Refresh is resumable at unit granularity: one check per residual
+  level, one label per pushed label, one tuple per examination start, one check per
+  gathered slice and per capacity key, one push per staged row. Each unit is admitted
+  against the remaining per-call allowance (caller budget ∧ admitted slice ∧ core
+  fairness) before it runs, so charged work never exceeds it, and any call with one unit
+  of the needed kind progresses. Results and total charged work do not depend on slicing.
+* **Hold revisions.** An overlay repeating the installed revision is an idempotent no-op
+  only if its complete payload (holds, locks, bridges as canonical sets) is identical;
+  otherwise `HOLD_REVISION_CONFLICT` (proposed internal code) and the installed overlay
+  stays in force.
+
+## Determinism
+
+Publication order is target, side, side-adjusted exact quote, normalized resources,
+recipe, rank, tuple ordinal. `PlantSnapshot.content_digest` covers rows and coverage
+only (no revisions, serials or bounds), so incremental state, a fresh full recompute and
+plants with different refresh budgets compare equal; `digest` adds core order, owner
+stamps, revisions and the universe digest.
+
+## Tests
+
+`implied-reference-compiler`, `implied-basic`, `ticker-state`, `ticker-holds`,
+`ticker-planner-contract`, `ticker-replay`, `ticker-consumer`, `ticker-python-reference`,
+plus one standalone compile target per public header (`header-implied-*`). The shared
+known-answer vectors live in `scenarios/ticker-plant/vectors/` and are checked both by
+the Python `Fraction` oracle and by the C++ replay test through the real plant. Results
+actually obtained are recorded in `evidence/ticker-plant/README.md`.
