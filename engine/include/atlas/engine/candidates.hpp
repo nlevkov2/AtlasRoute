@@ -54,13 +54,22 @@ struct TickerRunIdentity {
   CatalogRef catalog;
 };
 
-// One receiver owner of a plant with its admitted allowlist (from the receiver binding)
-// and the catalog layout channel it republishes (0 = derive from the allowlist).
+// One receiver owner of a plant: its admitted allowlist (from the receiver binding) and
+// the catalog layout channel it publishes. For a native DOCUMENTED_SUBSET owner the layout
+// channel is the owner's native `source` channel (101 -> 1, 102 -> 2); unset means the
+// owner channel is itself the layout channel (LAB_EXTENSION). It becomes the plant's
+// explicit `implied::OwnerBinding::layout_channel`; the owner epoch is deliberately not
+// bound (it may advance on receiver recovery).
 struct TickerOwnerScope {
   ChannelId owner;
-  std::uint32_t layout_channel = 0;
+  std::optional<ChannelId> layout_channel;
   std::vector<InstrumentId> allowlist;
 };
+
+// The catalog layout channel a receiver owner publishes, from the bundle's native
+// bindings: the `source` channel of the native binding whose incremental channel is
+// `owner`, or nullopt when the owner has no native binding (LAB_EXTENSION channel).
+std::optional<ChannelId> native_layout_channel(const SharedContractBundle &bundle, ChannelId owner);
 
 // The named support selection of a ticker config at the run's matcher depth.
 Result<implied::SupportSelection, std::string>
@@ -69,7 +78,8 @@ support_selection(const std::string &name, const Catalog &catalog, unsigned matc
 class TickerService {
 public:
   // Compile the configured support selection over the owners' allowlists (each narrowed
-  // to the config's instruments when given) and create one plant serving every owner.
+  // to the config's instruments when given), each bound to its layout channel, against
+  // the original catalog, and create one plant serving every owner.
   // `matching_depth` is the run's matcher composition depth (scenario `native_depth`).
   static Result<std::unique_ptr<TickerService>, std::string>
   create(std::shared_ptr<const Catalog> catalog, const TickerRunIdentity &identity,
@@ -157,19 +167,5 @@ private:
 
 // Stable signature of a candidate's decision-relevant fields (change detection).
 std::string candidate_signature(const contracts::CandidateView &view);
-
-// Interim owner-channel shim (engine side, pending an implied/ change): the reference
-// compiler groups instruments by catalog `layout_channel` (1 for CL), while the receiver
-// owns them on native channel `owner` (101) and the plant's receiver adapter requires the
-// two to be equal. This returns a validated catalog copy in which the one layout channel
-// of the allowlisted instruments (every instrument on it) carries `layout_channel = owner`;
-// every economic field is unchanged. The core, ledger and
-// receiver keep the original catalog. Removed once OwnerBinding gains `layout_channel`.
-//
-// This is the ONE place the shim lives: TickerService::create calls it and nothing else
-// does, so adopting the explicit OwnerBinding layout mapping (branch engine/ticker-owner)
-// replaces this call with setting the binding's layout channel.
-Result<std::shared_ptr<const Catalog>, std::string>
-owner_mapped_catalog(const Catalog &catalog, std::span<const TickerOwnerScope> owners);
 
 } // namespace atlas::engine

@@ -406,8 +406,16 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
       if (!served.insert(owner.owner_channel).second)
         return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
                                 " is bound to two plants");
-      scopes.push_back({ChannelId(owner.owner_channel), owner.layout_channel,
-                        std::vector<InstrumentId>(scope.begin(), scope.end())});
+      // The layout channel this owner publishes comes from the receiver's admitted
+      // native binding; a configured layout_channel is only a cross-check of it.
+      const ChannelId channel(owner.owner_channel);
+      const auto layout = native_layout_channel(*self.feed_->admission().source, channel);
+      const auto effective = layout.value_or(channel).value();
+      if (owner.layout_channel != 0 && owner.layout_channel != effective)
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " publishes layout channel " + std::to_string(effective) +
+                                ", configured " + std::to_string(owner.layout_channel));
+      scopes.push_back({channel, layout, std::vector<InstrumentId>(scope.begin(), scope.end())});
     }
     auto service =
         TickerService::create(self.catalog_, identity, ticker, scopes, scenario_depth.value());

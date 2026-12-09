@@ -64,15 +64,12 @@ TickerService::create(std::shared_ptr<const Catalog> catalog, const TickerRunIde
       }
     }
     std::sort(bound.allowlist.begin(), bound.allowlist.end());
-    settings.owners.push_back({bound.owner, bound.allowlist});
+    // The explicit owner -> layout channel binding; the compiler validates it (one owner
+    // per layout channel, every allowlisted instrument on its owner's layout channel).
+    settings.owners.push_back({bound.owner, bound.allowlist, bound.layout_channel});
     narrowed.push_back(std::move(bound));
   }
-  // Interim shim (the one call site): a catalog view whose owning channels are the
-  // receiver's. See owner_mapped_catalog.
-  auto mapped = owner_mapped_catalog(*catalog, narrowed);
-  if (!mapped)
-    return Failure::failure("TICKER_OWNER_MAP: " + mapped.error());
-  catalog = mapped.value();
+  // The plant compiles against the original catalog (the receiver's and the core's).
   auto selection = support_selection(config.selection, *catalog, matching_depth);
   if (!selection)
     return Failure::failure(selection.error());
@@ -91,6 +88,17 @@ TickerService::create(std::shared_ptr<const Catalog> catalog, const TickerRunIde
   service->selection_ = config.selection;
   service->plant_ = std::move(plant.value());
   return service;
+}
+
+// The `source` channel of the owner's native binding (its catalog layout channel).
+std::optional<ChannelId> native_layout_channel(const SharedContractBundle &bundle,
+                                               ChannelId owner) {
+  if (!bundle.configuration.v2)
+    return std::nullopt;
+  for (const auto &native : bundle.configuration.v2->native)
+    if (native.incremental == owner)
+      return native.source;
+  return std::nullopt;
 }
 
 // Ingest one committed owner application (withdrawal precedes publication in the plant).
@@ -304,43 +312,6 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
   if (!install.candidates.empty())
     updates.push_back(std::move(install));
   return updates;
-}
-
-// Copy the catalog with each owner's layout channel group relabelled to the owner: every
-// instrument sharing a layout channel with one of the owner's allowlisted instruments
-// moves with it, so recipe targets and sources stay on one owning channel as the
-// compiler requires. Economic fields are untouched.
-Result<std::shared_ptr<const Catalog>, std::string>
-owner_mapped_catalog(const Catalog &catalog, std::span<const TickerOwnerScope> owners) {
-  using R = Result<std::shared_ptr<const Catalog>, std::string>;
-  auto data = catalog.definitions();
-  std::map<std::uint32_t, ChannelId> relabel; // layout channel -> owner channel
-  for (const auto &scope : owners) {
-    std::set<std::uint32_t> layouts;
-    for (const auto &instrument : data.instruments)
-      if (std::find(scope.allowlist.begin(), scope.allowlist.end(), instrument.id) !=
-          scope.allowlist.end())
-        layouts.insert(instrument.layout_channel.value());
-    // One owner maps exactly one layout channel; anything else is not a simple relabel.
-    if (layouts.size() != 1)
-      return R::failure("owner " + std::to_string(scope.owner.value()) + " allowlist spans " +
-                        std::to_string(layouts.size()) + " layout channels");
-    const auto layout = *layouts.begin();
-    if (scope.layout_channel != 0 && scope.layout_channel != layout)
-      return R::failure("owner " + std::to_string(scope.owner.value()) +
-                        " publishes layout channel " + std::to_string(layout) + ", configured " +
-                        std::to_string(scope.layout_channel));
-    if (!relabel.emplace(layout, scope.owner).second)
-      return R::failure("two owners publish layout channel " + std::to_string(layout));
-  }
-  for (auto &instrument : data.instruments)
-    if (auto found = relabel.find(instrument.layout_channel.value()); found != relabel.end())
-      instrument.layout_channel = found->second;
-  auto mapped = Catalog::create(std::move(data));
-  if (!mapped)
-    return R::failure(mapped.error().code + " " + mapped.error().path + " " +
-                      mapped.error().detail);
-  return mapped.value();
 }
 
 } // namespace atlas::engine

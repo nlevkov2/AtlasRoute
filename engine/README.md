@@ -69,6 +69,14 @@ selection: `basic_cl` (default, BASIC_CL_DEPTH1_V1), `deep_cl` (+ DEEP_CL_DEPTH2
              "owners": [{"owner_channel": 101}, {"owner_channel": 102}]}]
 ```
 
+Each owner is bound to the catalog layout channel it publishes through the plant's
+explicit `implied::OwnerBinding`: `channel` is the receiver owner (101 CL, 102 equity; not
+the CL definition channel 201), `layout_channel` is that owner's native binding `source`
+channel in the bound bundle (1, 2; unset for a LAB_EXTENSION owner), and `allowlist` is
+the sorted selected subset of its admitted native instruments. The plant compiles against
+the original catalog. A configured `layout_channel` only cross-checks the bundle's value
+(mismatch refuses startup). The owner epoch is not bound; it may advance on recovery.
+
 The matcher depth passed to the selection is the bound scenario's `native_depth`, read
 through the same contracts loader the simulator uses; an explicit `matching_depth` must
 equal it or the engine refuses to start. Below depth two the composed rows stay
@@ -172,13 +180,6 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
 
 ## Known limitations (current revision)
 
-* **Owner-channel shim.** The ticker compiler groups instruments by catalog
-  `layout_channel` (1 for CL, 2 for equity) but the receiver owns them on native channels
-  101 and 102, and the plant's receiver adapter requires equality. Until
-  `implied::OwnerBinding` gains a layout-channel mapping (branch engine/ticker-owner),
-  `owner_mapped_catalog` hands the plant a validated catalog copy with each owner's layout
-  group relabelled to the owner (no economic field changes). It has exactly one call site,
-  in `TickerService::create`. The core, ledger and receiver keep the original catalog.
 * **One parent per (target, side).** The core keys candidates by construction (target,
   side, kind, recipe, composition depth), and the host publishes the ticker's best row of
   each construction (`best_per_construction`) for the oldest live parent of each (target,

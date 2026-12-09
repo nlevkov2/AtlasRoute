@@ -38,8 +38,9 @@ struct SegmentConfig {
   std::string credential_reference;
 };
 
-// One receiver owner bound into a ticker plant. `layout_channel` (0 = derive) names the
-// catalog layout channel the owner publishes; `instruments` (empty = the owner's whole
+// One receiver owner bound into a ticker plant. `layout_channel` (0 = unchecked) is an
+// optional cross-check of the catalog layout channel the owner publishes, which itself
+// always comes from the bundle's native binding; `instruments` (empty = the owner's whole
 // admitted allowlist) restricts the plant to a subset.
 struct TickerOwnerConfig {
   std::uint32_t owner_channel = 0;

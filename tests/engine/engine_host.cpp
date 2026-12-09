@@ -12,10 +12,10 @@
 //       for a job superseded before it started, the core DirectActionPlanner's choice, and
 //       the DenominationPlanner factory bound to catalog economics, whose diagnostics are
 //       published before the result (one note per action, the same choice);
-//     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout groups
-//       1 -> 101 and 2 -> 102), refuses a mismatched configured layout, and the real
+//     * owner bindings: the bundle's native bindings map receiver owners to catalog
+//       layout channels (101 -> 1, 102 -> 2, none for a non-native channel); the real
 //       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
-//       depth 2 and 1;
+//       depth 2 and 1 against the original catalog, and refuses a wrong layout binding;
 //     * configuration: the multi-owner ticker form, selection and matching depth, and the
 //       schedule block (TWAP bins, VWAP profiles) with its refusals;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
@@ -335,36 +335,20 @@ TickerRunIdentity test_identity() {
 }
 } // namespace
 
-// The shim relabels exactly the owners' layout groups (1 -> 101, 2 -> 102) and nothing
-// else, and refuses a configured layout channel the allowlist does not publish.
-BOOST_AUTO_TEST_CASE(owner_shim_changes_only_layout_channel) {
-  const auto &catalog = *publisher_bundle().foundation->catalog;
-  const std::vector<TickerOwnerScope> owners{{ChannelId(101), 1, companion_allowlist(101)},
-                                             {ChannelId(102), 0, companion_allowlist(102)}};
-  BOOST_REQUIRE(!owners[0].allowlist.empty());
-  BOOST_REQUIRE(!owners[1].allowlist.empty());
-  auto mapped = owner_mapped_catalog(catalog, owners);
-  if (!mapped)
-    BOOST_FAIL(mapped.error());
-  const auto &before = catalog.definitions().instruments;
-  const auto &after = mapped.value()->definitions().instruments;
-  BOOST_REQUIRE(before.size() == after.size());
-  for (std::size_t i = 0; i < before.size(); ++i) {
-    const auto layout = before[i].layout_channel.value();
-    const auto expected = layout == 1 ? 101u : layout == 2 ? 102u : layout;
-    BOOST_TEST(after[i].layout_channel.value() == expected);
-    BOOST_TEST(after[i].definition_version == before[i].definition_version);
-    BOOST_TEST((after[i].multiplier == before[i].multiplier));
-    BOOST_TEST(after[i].exposure_basis.value() == before[i].exposure_basis.value());
-  }
-  const std::vector<TickerOwnerScope> wrong{{ChannelId(101), 2, companion_allowlist(101)}};
-  BOOST_TEST(!static_cast<bool>(owner_mapped_catalog(catalog, wrong)));
+// The committed bundle's native bindings: owner 101 publishes catalog layout channel 1
+// (CL), 102 publishes 2 (equity); the CL definition channel 201 is not an owner.
+BOOST_AUTO_TEST_CASE(native_layout_channels_from_bundle) {
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(101)).value().value() == 1u);
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(102)).value().value() == 2u);
+  BOOST_TEST(!native_layout_channel(publisher_bundle(), ChannelId(201)).has_value());
 }
 
-// The real compiler accepts the basic CL plant through the shim, and the demo selection
-// over both owners (CL and the equity segment) at matcher depth 2 and 1.
+// The real compiler accepts the basic CL plant and the demo selection over both owners
+// (CL and the equity segment) at matcher depth 2 and 1, with explicit layout bindings
+// against the original catalog; binding 101 to the equity layout is refused.
 BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
-  const std::vector<TickerOwnerScope> energy{{ChannelId(101), 0, companion_allowlist(101)}};
+  const std::vector<TickerOwnerScope> energy{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)}};
   TickerConfig basic;
   basic.owners = {{101, 0, {}}};
   basic.conflict_prefix = 77;
@@ -379,8 +363,14 @@ BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
     direct += row.direct_supported;
   BOOST_TEST(direct > 0u);
 
-  const std::vector<TickerOwnerScope> both{{ChannelId(101), 0, companion_allowlist(101)},
-                                           {ChannelId(102), 0, companion_allowlist(102)}};
+  const std::vector<TickerOwnerScope> wrong{
+      {ChannelId(101), ChannelId(2), companion_allowlist(101)}};
+  BOOST_TEST(!static_cast<bool>(TickerService::create(publisher_bundle().foundation->catalog,
+                                                      test_identity(), basic, wrong, 1)));
+
+  const std::vector<TickerOwnerScope> both{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)},
+      {ChannelId(102), ChannelId(2), companion_allowlist(102)}};
   TickerConfig demo;
   demo.owners = {{101, 0, {}}, {102, 0, {}}};
   demo.selection = "demo";
@@ -393,14 +383,16 @@ BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
     BOOST_TEST(plant.value()->serves(ChannelId(102)));
     BOOST_TEST(plant.value()->matching_depth() == depth);
     BOOST_TEST(plant.value()->plant().universe().owners.size() == 2u);
-    // The equity targets (catalog layout channel 2) are compiled on owner 102.
+    // The equity targets (catalog layout channel 2) are compiled on owner 102, which
+    // records layout channel 2.
     const auto &catalog = *publisher_bundle().foundation->catalog;
     std::size_t equity = 0;
     for (const auto &row : plant.value()->plant().universe().instruments)
       if (catalog.find(row.id)->layout_channel.value() == 2) {
         ++equity;
-        BOOST_TEST(plant.value()->plant().universe().owners[row.owner_index].channel.value() ==
-                   102u);
+        const auto &owner = plant.value()->plant().universe().owners[row.owner_index];
+        BOOST_TEST(owner.channel.value() == 102u);
+        BOOST_TEST(owner.layout_channel.value() == 2u);
       }
     BOOST_TEST(equity == 3u);
   }
