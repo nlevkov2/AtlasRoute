@@ -91,6 +91,20 @@ std::optional<ChildId> core_input_child(const execution::CoreState &state,
 // Export `child` of one gateway event: the single child its inputs resolved to, else "".
 std::string resolved_child_hex(std::span<const std::optional<ChildId>> children);
 
+// One discarded material receiver event no installed recovery has covered yet (read-only
+// view of the receiver's own record; see market_data/receiver.hpp).
+using UnrecoveredGap = market_data::ReceiverReducer::UnrecoveredGap;
+// Export form of one receiver owner's unrecovered gaps, in the receiver's discard order:
+// `[{instrument: hex | null, packet, reason}]`, a null instrument naming the whole
+// channel. An empty array means the receiver holds no gap. Observability only: the
+// owner's availability is decided by the receiver, never by this list.
+nlohmann::json unrecovered_gaps_json(std::span<const UnrecoveredGap> gaps);
+// Reason code of the gap that makes `instrument`'s book unproven: its own gap, else a
+// channel-wide gap; none when neither exists. The first matching gap in discard order
+// wins, which is the earliest loss a covering recovery must reach.
+std::optional<std::string> unrecovered_gap_reason(std::span<const UnrecoveredGap> gaps,
+                                                  const InstrumentId &instrument);
+
 class EngineHost {
 public:
   struct Options {
