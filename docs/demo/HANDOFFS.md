@@ -46,6 +46,19 @@ pending because the Actions allowance is exhausted.
    hash as the run-manifest hash, so V2 recovery stays unavailable until a manifest is
    admitted); spec 02 §5 sign-off for the buffering reading above; the stale pin in
    `ownership.md`.
+5. **Request: two marketlab faults for fail-closed engine evidence** (from verification
+   T6b, branch `engine/verify-t6b`; not yet integrated). The engine's wave-lifetime
+   backstop and late-group quarantine are unit-tested only, because no existing fault can
+   drive them end to end. `FEED` loss already gives a real FENCE_NOT_COVERED run
+   (scenario `fence-uncovered`), but:
+   - **Missing fence:** `REPORT_DROP` drops whole report writes and the gateway recovers
+     them by replay (probes with count 1 and 2 both reconciled normally). Needed: a fault
+     that suppresses the type-14 PublicationFence of the next N executions on an
+     endpoint, including in status replies and replays → expected engine result
+     `wave.blocked` FENCE_MISSING.
+   - **Late execution group:** `CORRECT` changes price, not cumulative quantity. Needed: a
+     fault that sends one extra execution group for a client child after its terminal
+     report → expected `wave.late_execution` + quarantine LATE_GROUP_AFTER_TERMINAL.
 
 ## For Miguel (observability export / capture)
 

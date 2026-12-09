@@ -236,6 +236,20 @@ Running from 3370144 (local only, no pushes; containers atlas-t10d / atlas-t3f /
 - T6b verification (`engine/verify-t6b`, owns scenarios/engine-demo/, tests/acceptance/):
   real Release journal replay check; end-to-end wave.blocked / late-group scenarios with
   real marketlab, or exact owner-routed gap if marketlab cannot produce them.
+T6b DONE `71d5301`+`aa69680` (not merged): journal_check.py (independent ATJR v5 reader:
+header, CRC32C, fragments, input/decision pairing, record count, exported core.decision vs
+journal) on every scenario; new real-component scenario `fence-uncovered` (FEED loss on CL
+101/301 after a marker): one `wave.blocked` FENCE_NOT_COVERED ≥5 s after authorization, no
+reconcile, holds [1,1,1] kept, parent ACTIVE, core stop SHUTDOWN_DRAIN_TIMEOUT (no false
+seal). Acceptance 13/13, 508/508 (binaries identical to release-74f9f12). `journal.replay`
+marked NOT_RUN: atlas-engine has no replay entry point → T3g. FENCE_MISSING and late-group
+end-to-end need two new marketlab faults → Richard (HANDOFFS item 5).
+T3f DONE `0a03974` (not merged): market.commit `unrecovered_gaps` (always present, [] when
+healthy), per-owner gaps in readiness.gates/status, `unrecovered_gap` on gapped book rows;
+stale host.cpp comment fixed (closes T7b gap-reason item and T7f nit 4). Debug full 76/76,
+engine-host Release/ASan pass, format + contracts PASS, acceptance 12/12 367/367.
+T3g running (`engine/runtime-t3g` from 0a03974; owns engine/): `atlas-engine --replay` over
+real run journals through the real reducers, fail closed. T7g review of T3f + T6b running.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
