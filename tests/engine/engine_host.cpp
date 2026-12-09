@@ -23,6 +23,12 @@
 //       is released only by a recovery of the owner that withdrew the instrument.
 //     * submission targets: instrument aliases and the LAB:SP500:NANO basis label with its
 //       substitution-profile denominations;
+//     * review T7c: catalog admission references as Pref (ES/MES/NES 7000) and the
+//       reviewer's denomination counterexample (10 NES at 12.50 USD, not 1 MES at 51.00);
+//       recipe and composed rows withdrawn when a SOURCE instrument is quarantined;
+//       capacity/cut-only refreshes installed in place without superseding a dispatched
+//       job on a real CoreRuntime, decision changes withdrawn; basis-target routing of a
+//       single-member profile; matcher depth 0 refused; fail-closed CLI parsing;
 //     * CLI schedules: a `twap` submission built by the engine's own translation releases
 //       grants bin by bin into separate child waves on a real CoreRuntime (the execution
 //       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
@@ -36,6 +42,7 @@
 #include <atlas/engine/config.hpp>
 #include <atlas/engine/planner_worker.hpp>
 #include <atlas/engine/writer.hpp>
+#include <atlas/planner/denomination_planner.hpp>
 #include <boost/test/included/unit_test.hpp>
 #include <fstream>
 
@@ -628,4 +635,327 @@ BOOST_AUTO_TEST_CASE(cli_vwap_parent_uses_configured_profile) {
   auto refused = build_parent_spec(command, harness_inputs(*h), ScheduleConfig{});
   BOOST_REQUIRE(!static_cast<bool>(refused));
   BOOST_TEST(refused.error() == "NO_VOLUME_PROFILE");
+}
+
+namespace {
+// Instruments of the committed catalog used below.
+const InstrumentId kM01 = InstrumentId::parse("01000000000000000100000000000000").value();
+const InstrumentId kM02 = InstrumentId::parse("01000000000000000200000000000000").value();
+const InstrumentId kM03 = InstrumentId::parse("01000000000000000300000000000000").value();
+const InstrumentId kM04 = InstrumentId::parse("01000000000000000400000000000000").value();
+const InstrumentId kEs = InstrumentId::parse("01000000000000001b00000000000000").value();
+const InstrumentId kMes = InstrumentId::parse("01000000000000001c00000000000000").value();
+const InstrumentId kNes = InstrumentId::parse("01000000000000001d00000000000000").value();
+
+// A BUY view of `target` consuming one lot per bundle at `price` on each instrument of
+// `uses`, with a source book per consumed instrument (version 1, packet 10).
+c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, std::int64_t price,
+                           std::uint32_t recipe, std::uint32_t depth) {
+  c::CandidateView v;
+  v.target = target;
+  v.side = Side::buy;
+  v.limit = {price, target};
+  v.target_quantum = ContractQty::make(1).value();
+  v.maximum_bundles = BundleCount::make(5).value();
+  v.delivered_progress = {Rational::make(1).value(), BasisId(1)};
+  v.kind = recipe ? c::OpportunityKind::local_derived : c::OpportunityKind::direct;
+  if (recipe)
+    v.recipe = RecipeId(recipe);
+  v.composition_depth = depth;
+  v.conflict = c::ConflictId::generated(0x4d, 2).value();
+  v.actionability = c::Actionability::lab_native;
+  for (const auto &instrument : uses) {
+    c::ResourceConsumption use;
+    use.key = {instrument, 1, Side::buy, {price, instrument}, 1};
+    use.lots_per_bundle = ContractQty::make(1).value();
+    v.consumption.push_back(use);
+    c::BookViewRef source;
+    source.instrument = instrument;
+    source.lineage_epoch = 1;
+    source.version = 1;
+    source.cut.packet = PacketSeq::make(10).value();
+    v.sources.push_back(source);
+  }
+  return v;
+}
+
+// A candidate set keyed exactly as the core keys it.
+std::map<ex::CandidateKey, PublishedCandidate> keyed(std::vector<c::CandidateView> views) {
+  std::map<ex::CandidateKey, PublishedCandidate> next;
+  for (auto &view : views)
+    next[ex::candidate_key(view)] = {ParentId::generated(9, 1).value(), view, 1, {}};
+  return next;
+}
+
+// Keys withdrawn and views installed by a publication.
+std::pair<std::vector<ex::CandidateKey>, std::vector<c::CandidateView>>
+changes(const std::vector<ex::MarketUpdate> &updates) {
+  std::pair<std::vector<ex::CandidateKey>, std::vector<c::CandidateView>> out;
+  for (const auto &update : updates) {
+    out.first.insert(out.first.end(), update.withdrawn.begin(), update.withdrawn.end());
+    out.second.insert(out.second.end(), update.candidates.begin(), update.candidates.end());
+  }
+  return out;
+}
+
+// Exact Money coefficient (10^-8 USD) of a rational USD amount.
+std::int64_t usd(const Rational &amount) {
+  const auto scaled = multiply(amount, Rational::make(100'000'000).value()).value();
+  return scaled.numerator() / scaled.denominator();
+}
+} // namespace
+
+// Pref is each instrument's catalog admission reference anchor: ES/MES/NES 7000, CL 70;
+// an instrument outside the catalog refuses.
+BOOST_AUTO_TEST_CASE(admission_references_are_catalog_anchors) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const std::vector<InstrumentId> ids{kNes, kEs, kM03, kMes};
+  auto prices = admission_references(catalog, ids);
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(prices), "references refused");
+  BOOST_REQUIRE(prices.value().size() == 4u);
+  std::map<InstrumentId, Rational> by_id;
+  for (const auto &price : prices.value())
+    by_id.emplace(price.instrument, price.quote_units);
+  BOOST_TEST((by_id.at(kEs) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kMes) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kNes) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kM03) == Rational::make(70).value()));
+  BOOST_TEST((prices.value().front().instrument == kM03)); // sorted by instrument
+  const std::vector<InstrumentId> unknown{InstrumentId::generated(0x7e, 1).value()};
+  BOOST_TEST(!static_cast<bool>(admission_references(catalog, unknown)));
+}
+
+// Reviewer counterexample: MES ask 7010.00, NES ask 7000.50, BUY 10 nano. With the catalog
+// Pref (7000) the frictions are MES 10.00 x 5 = 50.00 per bundle and NES 0.50 x 0.5 =
+// 0.25, so the planner takes 10 NES (2.50 + 10 x 1.00 fee = 12.50 USD) over 1 MES (50.00 +
+// 1.00 = 51.00). Pref taken from each instrument's own ask (the old convention) would make
+// both price frictions zero and pick 1 MES on fees alone.
+BOOST_AUTO_TEST_CASE(catalog_pref_counterexample_prefers_nes) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const std::vector<InstrumentId> ids{kMes, kNes};
+  const auto prices = admission_references(catalog, ids).value();
+  auto factory = denomination_planner_factory(catalog);
+  BOOST_REQUIRE(static_cast<bool>(factory));
+  const auto planner = factory.value()();
+  const auto *denomination = dynamic_cast<const planner::DenominationPlanner *>(planner.get());
+  BOOST_REQUIRE(denomination != nullptr);
+  struct Leg {
+    InstrumentId id;
+    std::int64_t limit, progress, capacity;
+    Rational ask;
+  };
+  const Leg legs[] = {{kMes, 701000, 10, 5, Rational::make(7010).value()},
+                      {kNes, 700050, 1, 20, Rational::make(14001, 2).value()}};
+  // Plan one 10-nano grant with per-bundle friction (ask - reference) x multiplier.
+  const auto plan_with = [&](const std::map<InstrumentId, Rational> &reference) {
+    c::PlanningJob job;
+    job.id = JobId::generated(0x77, 1).value();
+    job.parent = ParentId::generated(0x78, 1).value();
+    job.parent_version = 1;
+    job.grant.id = GrantId::generated(0x79, 1).value();
+    job.grant.parent = job.parent;
+    job.grant.config_version = 1;
+    job.grant.state = c::GrantState::in_planning;
+    job.grant.amount = {Rational::make(10).value(), BasisId(201)};
+    job.grant.consumed = {Rational{}, BasisId(201)};
+    job.grant.returned = {Rational{}, BasisId(201)};
+    job.budget.nodes = 10000;
+    for (const auto &leg : legs) {
+      const auto *spec = &*std::find_if(catalog.instruments.begin(), catalog.instruments.end(),
+                                        [&](const auto &row) { return row.id == leg.id; });
+      const auto friction =
+          multiply(subtract(leg.ask, reference.at(leg.id)).value(), spec->multiplier).value();
+      c::CandidateView v;
+      v.target = leg.id;
+      v.side = Side::buy;
+      v.limit = {leg.limit, leg.id};
+      v.target_quantum = ContractQty::make(1).value();
+      v.maximum_bundles = BundleCount::make(leg.capacity).value();
+      v.delivered_exposure = {{Rational::make(leg.progress).value(), BasisId(201)}};
+      v.delivered_progress = {Rational::make(leg.progress).value(), BasisId(201)};
+      v.fee_policy = spec->admission.fee_policy;
+      v.predicted_friction = {usd(friction), CurrencyId(1)};
+      c::PrimitiveResourceKey key{leg.id, 1, Side::buy, {leg.limit, leg.id}, 1};
+      c::ResourceConsumption use;
+      use.key = key;
+      use.lots_per_bundle = ContractQty::make(1).value();
+      v.consumption = {use};
+      v.conflict = c::ConflictId::generated(0x66, static_cast<std::uint64_t>(leg.progress)).value();
+      v.kind = c::OpportunityKind::direct;
+      v.actionability = c::Actionability::lab_native;
+      job.actions.push_back(v);
+      job.resources.push_back({key, {}, ContractQty::make(leg.capacity).value()});
+    }
+    std::atomic<bool> cancelled{false};
+    return denomination->plan(job, cancelled);
+  };
+  std::map<InstrumentId, Rational> catalog_pref;
+  for (const auto &price : prices)
+    catalog_pref.emplace(price.instrument, price.quote_units);
+  const auto chosen = plan_with(catalog_pref);
+  BOOST_REQUIRE(chosen.result.selected.size() == 1u);
+  BOOST_TEST(chosen.result.selected[0].action_ordinal == 1u); // NES
+  BOOST_TEST(chosen.result.selected[0].bundles.value() == 10);
+  BOOST_REQUIRE(chosen.alternatives.size() >= 2u);
+  BOOST_TEST(chosen.alternatives[0].friction.coefficient == usd(Rational::make(25, 2).value()));
+  bool mes_alternative = false;
+  for (const auto &alternative : chosen.alternatives)
+    if (alternative.selected.size() == 1u && alternative.selected[0].action_ordinal == 0u) {
+      mes_alternative = true;
+      BOOST_TEST(alternative.friction.coefficient == usd(Rational::make(51).value()));
+    }
+  BOOST_TEST(mes_alternative);
+  // Own-ask references: both price frictions vanish and fees alone pick 1 MES.
+  const auto biased = plan_with({{kMes, legs[0].ask}, {kNes, legs[1].ask}});
+  BOOST_REQUIRE(biased.result.selected.size() == 1u);
+  BOOST_TEST(biased.result.selected[0].action_ordinal == 0u);
+}
+
+// F1: a recipe row (M01 from M02/M03) and a composed row (M01 from M03/M04) are withdrawn
+// when their SOURCE M03 is quarantined, while the direct M01 row (target M01, consuming
+// only M01) stays; the recovery of the owner reinstalls both. A receiver withdrawal of a
+// source instrument forgets exactly the rows that depend on it.
+BOOST_AUTO_TEST_CASE(source_quarantine_withdraws_recipe_and_composed_rows) {
+  CandidatePublisher publisher(23);
+  const auto direct = view_over(kM01, {kM01}, 7040, 0, 0);
+  const auto recipe = view_over(kM01, {kM02, kM03}, 7020, 7, 1);
+  const auto composed = view_over(kM01, {kM03, kM04}, 7000, 7, 2);
+  const auto all = keyed({direct, recipe, composed});
+  auto first = changes(publisher.publish(all));
+  BOOST_TEST(first.first.empty());
+  BOOST_TEST(first.second.size() == 3u);
+  const std::vector<InstrumentId> source{kM03};
+  publisher.quarantine(ChannelId(101), source);
+  BOOST_TEST(publisher.blocked(recipe));
+  BOOST_TEST(publisher.blocked(composed));
+  BOOST_TEST(!publisher.blocked(direct));
+  auto gap = changes(publisher.publish(all));
+  const std::set<ex::CandidateKey> withdrawn(gap.first.begin(), gap.first.end());
+  BOOST_TEST(withdrawn ==
+             (std::set<ex::CandidateKey>{ex::candidate_key(recipe), ex::candidate_key(composed)}));
+  BOOST_TEST(gap.second.empty());
+  BOOST_TEST(publisher.published().size() == 1u);
+  publisher.release_owner(ChannelId(101));
+  auto recovered = changes(publisher.publish(all));
+  BOOST_TEST(recovered.first.empty());
+  BOOST_TEST(recovered.second.size() == 2u);
+  // The core dropped the rows over withdrawn M02 (receiver invalidation): only the recipe
+  // row depends on it, so only it is installed again by the next publication.
+  const std::vector<InstrumentId> invalidated{kM02};
+  publisher.forget(invalidated);
+  auto again = changes(publisher.publish(all));
+  BOOST_TEST(again.first.empty());
+  BOOST_REQUIRE(again.second.size() == 1u);
+  BOOST_TEST((ex::candidate_key(again.second[0]) == ex::candidate_key(recipe)));
+}
+
+// F4: a source tick that changes only cuts/versions and capacity is installed in place;
+// the job dispatched over the older view is not superseded on a real CoreRuntime and its
+// plan passes the gate against the newer view. A limit change is decision-relevant and
+// withdraws the row by key first.
+BOOST_AUTO_TEST_CASE(capacity_tick_refreshes_in_place_without_superseding) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto row = h.candidate(10);
+  c::BookViewRef source;
+  source.instrument = h.instrument;
+  source.lineage_epoch = 1;
+  source.version = 1;
+  source.cut.packet = PacketSeq::make(10).value();
+  row.sources = {source};
+  for (auto &update : publisher.publish(keyed({row})))
+    h.apply(update, ex::Producer::market);
+  const auto parent = h.submit(h.spec(5));
+  const auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  // Tick: newer source version and cut, capacity 10 -> 8; nothing a plan depends on.
+  auto ticked = row;
+  ticked.sources[0].version = 2;
+  ticked.sources[0].cut.packet = PacketSeq::make(11).value();
+  ticked.maximum_bundles = BundleCount::make(8).value();
+  const auto tick = publisher.publish(keyed({ticked}));
+  const auto [withdrawn, installed] = changes(tick);
+  BOOST_TEST(withdrawn.empty());
+  BOOST_REQUIRE(installed.size() == 1u);
+  for (auto &update : tick)
+    h.apply(update, ex::Producer::market);
+  const auto &dispatched = *h.state().jobs.at(job->job.id);
+  BOOST_TEST((dispatched.state == c::JobState::queued || dispatched.state == c::JobState::running));
+  BOOST_TEST(h.plan(*job, 5).code == "AUTHORIZED");
+  BOOST_TEST(h.parent(parent).children.size() == 1u);
+  // A worse limit is decision-relevant: withdraw by key, then install.
+  auto repriced = ticked;
+  repriced.limit = {101, h.instrument};
+  const auto [gone, fresh] = changes(publisher.publish(keyed({repriced})));
+  BOOST_REQUIRE(gone.size() == 1u);
+  BOOST_TEST((gone[0] == ex::candidate_key(row)));
+  BOOST_TEST(fresh.size() == 1u);
+}
+
+// F10/F8: a single named target in a basis other than its own (single-member profile) is
+// a basis target; in its own basis it is not; several allowed instruments always are. A
+// recipe selection against matcher depth 0 refuses; equity_direct is recipe-free.
+BOOST_AUTO_TEST_CASE(basis_routing_and_depth_zero_refusal) {
+  const std::vector<TickerOwnerScope> both{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)},
+      {ChannelId(102), ChannelId(2), companion_allowlist(102)}};
+  TickerConfig demo;
+  demo.owners = {{101, 0, {}}, {102, 0, {}}};
+  demo.selection = "demo";
+  demo.conflict_prefix = 77;
+  auto service =
+      TickerService::create(publisher_bundle().foundation->catalog, test_identity(), demo, both, 1);
+  BOOST_REQUIRE(static_cast<bool>(service));
+  std::vector<TickerService *> plants{service.value().get()};
+  c::ParentSpec spec;
+  spec.allowed_instruments = {kNes};
+  spec.exposure_basis = BasisId(201);
+  BOOST_TEST(is_basis_target(plants, spec));
+  spec.exposure_basis = BasisId(29); // NES's own basis
+  BOOST_TEST(!is_basis_target(plants, spec));
+  spec.allowed_instruments = {kEs, kMes};
+  BOOST_TEST(is_basis_target(plants, spec));
+  // The Pref table covers every compiled instrument.
+  BOOST_TEST(static_cast<bool>(admission_references(
+      publisher_bundle().foundation->catalog->definitions(), compiled_instruments(plants))));
+
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  BOOST_TEST(!static_cast<bool>(support_selection("demo", catalog, 0)));
+  BOOST_TEST(!static_cast<bool>(support_selection("basic_cl", catalog, 0)));
+  BOOST_TEST(static_cast<bool>(support_selection("equity_direct", catalog, 0)));
+}
+
+// F6: CLI arguments are parsed fail closed.
+BOOST_AUTO_TEST_CASE(cli_parsing_fails_closed) {
+  const auto submit = [](const std::string &line) { return parse_submit(command_words(line)); };
+  auto ok = submit("ft-1 BUY LAB:CL:M03 1 immediate 4 7000");
+  BOOST_REQUIRE(static_cast<bool>(ok));
+  BOOST_TEST(ok.value().duration_ns == 4'000'000'000);
+  BOOST_TEST(ok.value().deadline_ns == 60'000'000'000);
+  BOOST_TEST(ok.value().price_guard.value() == "7000");
+  BOOST_TEST(static_cast<int>(submit("t BUY X 10 twap 8").value().algorithm) ==
+             static_cast<int>(c::ScheduleAlgorithm::twap));
+  BOOST_TEST(submit("t BUY X 10 twapp 8").error() == "INVALID_ALGORITHM");
+  BOOST_TEST(submit("t BUY X 10 twap 8s").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 twap 0").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 twap nan").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 immediate 4 7000 extra").error() == "ARGUMENTS");
+  BOOST_TEST(submit("t BUY X").error() == "ARGUMENTS");
+  BOOST_TEST(submit("t buy X 1").error() == "INVALID_SIDE");
+  BOOST_TEST(parse_seconds("90").value() == 90.0);
+  BOOST_TEST(!parse_seconds("90x").has_value());
+  BOOST_TEST(!parse_seconds("-1").has_value());
+  BOOST_TEST(!parse_seconds("").has_value());
+  BOOST_TEST(!parse_seconds("inf").has_value());
+  // An unparseable guard reaches the spec builder, which refuses it.
+  auto guarded = submit("g BUY X 1 immediate 4 69.99").value();
+  ParentInputs inputs{publisher_bundle().configuration.run,
+                      {},
+                      c::ClientId::generated(4, 4).value(),
+                      kM03,
+                      BasisId(3),
+                      0,
+                      {}};
+  BOOST_TEST(build_parent_spec(guarded, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
 }

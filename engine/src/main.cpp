@@ -13,12 +13,16 @@
 //   connect                                   enqueue gateway connects for every session
 //   wait-ready TIMEOUT_S                      wait until every readiness gate held
 //   submit INSTR BUY|SELL INSTRUMENT QTY [immediate|twap|vwap] [DURATION_S] [GUARD]
+//                                             (INSTRUMENT may be a basis label)
 //   cancel INSTR
 //   wait-terminal INSTR TIMEOUT_S             wait until the parent is terminal
 //   status                                    full projection and gates
 //   sleep SECONDS                             keep the engine running
 //   stop [DRAIN_S]                            bounded shutdown, artifacts written, exit
-//   End of input without `stop` performs `stop 10`.
+//   End of input without `stop` performs `stop 10`. A malformed line (wrong argument
+//   count, unparseable number, unknown word) is refused with `ok: false` and a code
+//   (ARGUMENTS, INVALID_SECONDS, INVALID_SIDE, INVALID_ALGORITHM, INVALID_DURATION,
+//   UNKNOWN_COMMAND); nothing falls back to a default once an argument was given.
 //
 // Threads: the main thread is the core thread; a reader thread feeds command lines into a
 // bounded SPSC lane so that waiting for input never stalls the engine. Exit status is 0
@@ -82,72 +86,79 @@ bool run_until(EngineHost &host, double seconds, const std::function<bool()> &do
   return done && done();
 }
 
-// Execute one command line; returns false when the engine stopped.
+// Refuse one malformed command line with a stable code (the engine keeps running).
+void refuse(const std::string &verb, const std::string &code) {
+  say({{"command", verb}, {"ok", false}, {"code", code}});
+}
+
+// Execute one command line; returns false when the engine stopped. Every argument is
+// parsed fail closed: a wrong count, an unparseable number or an unknown word refuses the
+// command instead of falling back to a default.
 bool execute(EngineHost &host, const std::string &line, json &summary) {
-  std::istringstream words(line);
-  std::string verb;
-  words >> verb;
-  if (verb.empty() || verb[0] == '#')
+  auto words = command_words(line);
+  if (words.empty() || words[0][0] == '#')
     return true;
+  const auto verb = words[0];
+  const std::vector<std::string> args(words.begin() + 1, words.end());
+  // Optional seconds argument at position 0 with a default.
+  const auto seconds_or = [&](double fallback) -> std::optional<double> {
+    if (args.empty())
+      return fallback;
+    return parse_seconds(args[0]);
+  };
   if (verb == "connect") {
+    if (!args.empty())
+      return refuse(verb, "ARGUMENTS"), true;
     say({{"command", verb}, {"ok", host.connect()}});
   } else if (verb == "wait-ready") {
-    double timeout = 30;
-    words >> timeout;
-    const bool ok = run_until(host, timeout, [&] { return host.trading_ready(); });
+    const auto timeout = seconds_or(30);
+    if (args.size() > 1 || !timeout)
+      return refuse(verb, args.size() > 1 ? "ARGUMENTS" : "INVALID_SECONDS"), true;
+    const bool ok = run_until(host, *timeout, [&] { return host.trading_ready(); });
     say({{"command", verb}, {"ok", ok}, {"gates", host.gates()}});
   } else if (verb == "submit") {
-    SubmitCommand command;
-    std::string side, algorithm = "immediate";
-    double duration = 4;
-    words >> command.instruction >> side >> command.instrument >> command.quantity;
-    if (words >> algorithm)
-      words >> duration;
-    std::string guard;
-    if (words >> guard)
-      command.price_guard = guard;
-    command.side = side == "SELL" ? Side::sell : Side::buy;
-    command.algorithm = algorithm == "twap"   ? contracts::ScheduleAlgorithm::twap
-                        : algorithm == "vwap" ? contracts::ScheduleAlgorithm::static_vwap
-                                              : contracts::ScheduleAlgorithm::immediate;
-    command.duration_ns = static_cast<std::int64_t>(duration * 1e9);
-    command.deadline_ns = std::max<std::int64_t>(command.duration_ns * 2, 60'000'000'000);
-    if (side != "BUY" && side != "SELL") {
-      say({{"command", verb}, {"ok", false}, {"code", "INVALID_SIDE"}});
-      return true;
-    }
-    auto reply = host.submit(command);
+    auto command = parse_submit(args);
+    if (!command)
+      return refuse(verb, command.error()), true;
+    auto reply = host.submit(command.value());
     say({{"command", verb}, {"ok", reply.ok}, {"code", reply.code}, {"detail", reply.detail}});
   } else if (verb == "cancel") {
-    std::string instruction;
-    words >> instruction;
-    auto reply = host.cancel(instruction);
+    if (args.size() != 1)
+      return refuse(verb, "ARGUMENTS"), true;
+    auto reply = host.cancel(args[0]);
     say({{"command", verb}, {"ok", reply.ok}, {"code", reply.code}});
   } else if (verb == "wait-terminal") {
-    std::string instruction;
-    double timeout = 30;
-    words >> instruction >> timeout;
+    if (args.empty() || args.size() > 2)
+      return refuse(verb, "ARGUMENTS"), true;
+    const auto timeout = args.size() == 2 ? parse_seconds(args[1]) : std::optional<double>(30);
+    if (!timeout)
+      return refuse(verb, "INVALID_SECONDS"), true;
+    const auto &instruction = args[0];
     const bool ok =
-        run_until(host, timeout, [&] { return host.terminal_outcome(instruction).has_value(); });
+        run_until(host, *timeout, [&] { return host.terminal_outcome(instruction).has_value(); });
     say({{"command", verb},
          {"ok", ok},
          {"instruction", instruction},
          {"outcome", host.terminal_outcome(instruction).value_or("")}});
   } else if (verb == "status") {
+    if (!args.empty())
+      return refuse(verb, "ARGUMENTS"), true;
     say({{"command", verb}, {"status", host.status()}});
   } else if (verb == "sleep") {
-    double seconds = 1;
-    words >> seconds;
-    run_until(host, seconds, {});
+    const auto seconds = seconds_or(1);
+    if (args.size() > 1 || !seconds)
+      return refuse(verb, args.size() > 1 ? "ARGUMENTS" : "INVALID_SECONDS"), true;
+    run_until(host, *seconds, {});
     say({{"command", verb}, {"ok", true}});
   } else if (verb == "stop") {
-    double drain = 10;
-    words >> drain;
-    summary = host.stop(static_cast<std::int64_t>(drain * 1e9));
+    const auto drain = seconds_or(10);
+    if (args.size() > 1 || !drain)
+      return refuse(verb, args.size() > 1 ? "ARGUMENTS" : "INVALID_SECONDS"), true;
+    summary = host.stop(static_cast<std::int64_t>(*drain * 1e9));
     say({{"command", verb}, {"summary", summary}});
     return false;
   } else {
-    say({{"command", verb}, {"ok", false}, {"code", "UNKNOWN_COMMAND"}});
+    refuse(verb, "UNKNOWN_COMMAND");
   }
   return true;
 }

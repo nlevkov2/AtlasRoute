@@ -121,6 +121,8 @@ private:
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
   nlohmann::json books() const;
+  // Export rows of a dispatched job's actions (see host.cpp).
+  nlohmann::json dispatched_actions(const contracts::PlanningJob &job) const;
   // Hex id of the child a gateway event resolved to (see host.cpp).
   std::string resolved_child(const order_gateway::ClientEvent &event,
                              std::uint64_t events_before) const;
@@ -168,6 +170,8 @@ private:
   std::int64_t last_gate_check_ns_ = 0;
   // Most recent planner explanations, oldest first (bounded).
   std::deque<nlohmann::json> planner_decisions_;
+  // Exported `parent.references` bodies (frozen Pref per parent), bounded.
+  std::deque<nlohmann::json> parent_references_;
   std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
   std::uint64_t gateway_events_ = 0;
   std::string last_gate_signature_;
