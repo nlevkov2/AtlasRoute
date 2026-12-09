@@ -1,0 +1,46 @@
+[demo     0.7s] starting engine
+[demo     1.6s] starting simulator
+[demo     1.8s] > connect
+[demo     1.8s] < {"command": "connect", "ok": true}
+[demo     1.8s] > wait-ready 90
+[demo     1.9s] < {"command": "wait-ready", "ok": true}
+[demo     1.9s] > status
+[demo     1.9s] < {"command": "status"}
+[demo     1.9s] > sleep 0.25
+[demo     2.1s] < {"command": "sleep", "ok": true}
+[demo     2.1s] > status
+[demo     2.1s] < {"command": "status"}
+[demo     2.1s] > sleep 0.25
+[demo     2.4s] < {"command": "sleep", "ok": true}
+[demo     2.4s] > status
+[demo     2.4s] < {"command": "status"}
+[demo     2.4s] > sleep 0.25
+[demo     2.6s] < {"command": "sleep", "ok": true}
+[demo     2.6s] > status
+[demo     2.6s] < {"command": "status"}
+[demo     2.6s] > sleep 0.25
+[demo     2.9s] < {"command": "sleep", "ok": true}
+[demo     2.9s] > status
+[demo     2.9s] < {"command": "status"}
+[demo     2.9s] > sleep 0.25
+[demo     3.1s] < {"command": "sleep", "ok": true}
+[demo     3.1s] > status
+[demo     3.1s] < {"command": "status"}
+[demo     3.1s] > sleep 0.25
+[demo     3.4s] < {"command": "sleep", "ok": true}
+[demo     3.4s] > status
+[demo     3.4s] < {"command": "status"}
+[demo     3.4s] > status
+[demo     3.4s] < {"command": "status"}
+[demo     3.4s] > submit cl-1 BUY LAB:CL:M03 1 immediate 4
+[demo     3.4s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     3.4s] > submit es-1 BUY LAB:ES:DEC26 1 immediate 4
+[demo     3.4s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000001b00000000000000"], "basis": 27, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000001b00000000000000", "parent": "01110000000000000200000000000000"}, "ok": true}
+[demo     3.4s] > wait-terminal cl-1 30
+[demo     3.5s] < {"command": "wait-terminal", "instruction": "cl-1", "ok": true, "outcome": "FILLED"}
+[demo     3.5s] > wait-terminal es-1 30
+[demo     3.5s] < {"command": "wait-terminal", "instruction": "es-1", "ok": true, "outcome": "FILLED"}
+[demo     3.5s] > status
+[demo     3.5s] < {"command": "status"}
+[demo     3.5s] > stop 10
+[demo     4.1s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 98}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 115, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdow

@@ -159,7 +159,18 @@ required at depth ≥2, empty ≤1. Debug full 74/76 — expected dependents: ti
 (depth-2 views lack chain until T3d) and engine-host fixture (BookViewRef default validity →
 SOURCE_UNAVAILABLE, test from 34d79d8). ASan targeted 9/10 (same engine-host), format +
 contracts PASS. Note: prior v3 core journals in evidence no longer replay (refused, not
-misdecoded). Runtime worker merging cac9fa9 into engine/runtime-wiring and closing both. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
+misdecoded). Runtime worker merging cac9fa9 into engine/runtime-wiring and closing both.
+T3d DONE `752b516`+`85fc1ad`(merge cac9fa9)+`e60307c`: chain filled at depth ≥2 (deep-depth2
+exports composed [7,47]), source-dependent forget, core-resolved `child`, fixture fix,
+README ATJR v4. Merged into engine/integration. Validation at e60307c: Debug full 76/76,
+Release full 76/76, ASan/UBSan targeted 19/19, format + check_contracts PASS; Release
+acceptance 12/12, 367/367 (evidence/engine-demo/release-e60307c); no wave.late_fence; the
+3-child wave now reconciles after child 3's fence. Remaining empty: `request` on type-10/14
+frames (no request id in payload); `child` on the wave-closing fence frame (core events name
+the parent).
+Promotion plan: push to origin engine/demo-baseline (no push trigger) + ONE workflow_dispatch
+run; independent review T7e of cac9fa9/752b516/e60307c in parallel; on both green, push
+origin engine/integration and cancel the duplicate push run of the identical SHA. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
 acceptance + full ctest on the merged tip, then one hosted CI checkpoint.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"

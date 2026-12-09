@@ -1,0 +1,6 @@
+{
+  "scenario": "deep-depth1",
+  "bundle": "scenarios/engine-demo/bundles/deep-depth1",
+  "planner": "direct",
+  "bundle_root": "1aadb618c68e98006708391ec8f28c70f0eab9af99a6a5e00530f7ceed4c515e"
+}

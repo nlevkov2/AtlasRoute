@@ -121,3 +121,15 @@ twap-nes 34, vwap-nes 34, deep-depth2 27, deep-depth1 26. No diagnostic patch ap
 Binaries: atlas-engine `b3b2676f…9779`, atlas-marketlab `502fec03…3f59` (`summary.json`).
 `credential_reference` values are lab reference labels, not credentials.
 Supersedes `release-d43774d` (pre-fix) and `experiment-rptseq-d43774d` (diagnostic only).
+
+## release-e60307c (lead, 2026-12-09)
+
+Clean-tree Release acceptance on `engine/runtime-wiring` @ `e60307c` (runtime review fixes
+T3c/T3d, core fixes T10 `e9370ca` and T10b `cac9fa9`: source-dependent invalidation,
+catalog-reference friction, per-child wave fences, journal v4). Copied unchanged from the
+runtime worker's `build/wf-acc2/`. 12/12 scenarios, 367/367 checks (denomination 45 incl.
+exact planner friction 26.75 vs 37.00 USD). atlas-engine `e678e559…bfa5`, atlas-marketlab
+`502fec03…3f59`. No `wave.late_fence` in any scenario; the denomination 3-child wave now
+reconciles only after child 3's PublicationFence (export seq 108-110; previously seq 99,
+before child 3's frames). Supersedes `release-f85a6c6`, whose core journals are ATJR v3 and
+are refused by the v4 replayer.

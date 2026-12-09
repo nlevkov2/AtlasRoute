@@ -1,0 +1,382 @@
+{
+  "scenario": "two-segment",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/two-segment",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 2 @ 7000.25 on 01000000000000001b00000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "cl-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "es-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "cl-1: parent exists",
+      "ok": true
+    },
+    {
+      "check": "cl-1: outcome FILLED (got FILLED)",
+      "ok": true
+    },
+    {
+      "check": "cl-1: confirmed 1 (got 1)",
+      "ok": true
+    },
+    {
+      "check": "es-1: parent exists",
+      "ok": true
+    },
+    {
+      "check": "es-1: outcome FILLED (got FILLED)",
+      "ok": true
+    },
+    {
+      "check": "es-1: confirmed 1 (got 1)",
+      "ok": true
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: children filled 1 (got 1 in 1 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child BUY on endpoint 1",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001b00000000000000: children filled 1 (got 1 in 1 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001b00000000000000: every child BUY on endpoint 2",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [700025])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000000300000000000000': 1, '01000000000000001b00000000000000': 1} (got {'01000000000000000300000000000000': 1, '01000000000000001b00000000000000': 1}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 2 USD (coefficient 200000000; got 200000000)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 999998 USD (coefficient 99999800000000; got 99999800000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 15000 USD (coefficient 1500000000000; got 1500000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 420000 USD (coefficient 42000000000000; got 42000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop sealed the core",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 98
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 115,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 3,
+          "message": 1,
+          "packet": 4
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 4
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 6,
+          "message": 1,
+          "packet": 6
+        },
+        "instrument": "01000000000000001b00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700025,
+                "quantity": 1
+              },
+              {
+                "price": 700050,
+                "quantity": 3
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 6,
+          "message": 1,
+          "packet": 6
+        },
+        "instrument": "01000000000000001c00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700025,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 6,
+          "message": 1,
+          "packet": 6
+        },
+        "instrument": "01000000000000001d00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700050,
+                "quantity": 20
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 4,
+          "report_baseline": 3,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      },
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000001b00000000000000",
+        "levels": [
+          0,
+          2,
+          0,
+          0
+        ],
+        "owner": 102,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 4,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      },
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000001c00000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 102,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      },
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000001d00000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 102,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}
