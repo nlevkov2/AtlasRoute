@@ -88,7 +88,20 @@ Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT read
 | Host | ack_applied after every commit; adapter clock == core txn clock domain. | runtime |
 | Docs | Stale claims in execution/INTEGRATION.md and execution/README.md after merge. | runtime |
 
-## Acceptance blockers (from T6, 2026-12-09)
+## Demo acceptance milestone (2026-12-09)
+
+Runtime branch `engine/runtime-demo` @ `f85a6c6` (merges OwnerBinding 027346e, acceptance
+55beecd, receiver 302e68d) — clean-tree Release acceptance: 12/12 scenarios, 363/363 checks
+(evidence/engine-demo/release-f85a6c6). Merged into local engine/integration (merge commit
+after b0a42de; tree differs from f85a6c6 only in CI/docs/evidence). Runtime also fixed a
+silent bug: main.cpp always injected the direct planner (denomination ignored) — 1d1c5a2.
+Known: denomination friction convention differs (planner 10.00 vs 19.00 fees-only vs
+expectations 26.75 vs 37.00 vs 7000.00 reference) — choice identical; under review T7c.
+Two late gateway frames (types 9, 14) map to no child. Still one parent per (target, side).
+Pending before promotion: Debug full ctest+format+contracts on merged tree (running),
+reviews T7b (receiver) and T7c (runtime), then one hosted CI run on engine/integration.
+
+## Acceptance blockers (from T6, 2026-12-09) — all resolved at f85a6c6
 
 | Id | Owner | Item |
 |---|---|---|
