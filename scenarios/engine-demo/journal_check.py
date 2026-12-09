@@ -28,10 +28,9 @@ What this is NOT
     It is not a replay. A replay re-applies every journaled input through the core's
     reducers (`atlas::execution::replay_journal`, execution/src/replay.cpp) with the
     same RuntimeBinding and financial port and compares the replayed decisions/digests
-    with the recorded ones. No built binary exposes that entry point for an engine run
-    directory (only the C++ unit suites call it, over their own in-memory journals), so
-    a reducer replay of a demo journal cannot be run from here. `replay_entry_point()`
-    records that fact in every result instead of silently passing it.
+    with the recorded ones. That is done separately by `atlas-engine --replay` (T3g), which
+    run_demo.py invokes after this reader; this module never claims a replay, and
+    `replay_entry_point()` labels its own standalone result accordingly.
 
 Usage
     journal_check.py RUN_DIR            prints a JSON result; exit 0 iff every check passed
@@ -188,11 +187,9 @@ def read_journal(data):
 
 
 def replay_entry_point():
-    """Why no reducer replay runs here (kept in every result, never a pass)."""
-    return ('NOT_RUN: no built binary exposes atlas::execution::replay_journal for an '
-            'engine run directory; atlas-engine has no replay option and only the C++ '
-            'unit suites (core-recovery-replay, core-cow-sources-bounds) call it on '
-            'in-memory journals')
+    """Where the reducer replay runs (this reader never performs or passes one)."""
+    return ('NOT_RUN by this reader: the reducer replay is `atlas-engine --replay --config '
+            'RUN/engine.json --journal RUN/engine/core.atjr`, run by run_demo.py')
 
 
 def check_run(run_dir):

@@ -19,8 +19,8 @@ Inputs and assumptions
       run directory only; evidence keeps text artifacts that can be reviewed in a diff.
       Each summary row carries the core journal's SHA-256, size, final decision digest
       and the independent journal verifier's facts (`journal_check.py`, which checks
-      integrity and journal/export agreement; it is not a reducer replay, and the row's
-      `journal.replay` says why no replay ran).
+      integrity and journal/export agreement) plus `journal.replay`, the JSON report of
+      `atlas-engine --replay` over the same journal (reducer replay, must be VERIFIED).
     * A failing scenario is recorded as failed with its checks; nothing is retried or
       relabelled here.
 

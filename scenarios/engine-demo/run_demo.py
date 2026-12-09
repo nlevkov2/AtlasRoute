@@ -57,8 +57,12 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
 
 Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
-agreement of every exported core.decision with the journal). That is not a reducer
-replay: no built binary exposes `replay_journal` for a run directory (see journal_check).
+agreement of every exported core.decision with the journal), and then replays it through
+the real core reducers with the same atlas-engine binary that recorded the run:
+`atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr` must exit 0
+with `verified` and `digest_match` true (every decision deterministic, final state digest
+equal to the last recorded decision's). `--recheck` has no binary, so it records the
+replay as NOT_RUN instead of passing it.
 
 Exit status: 0 when every check passed, 1 otherwise.
 """
@@ -675,10 +679,42 @@ def main():
         {'live_checks': [{'check': c, 'ok': bool(ok)} for c, ok in checks],
          'replies': results, 'summary': summary}, indent=2))
     return evaluate(args.scenario, spec, run_dir, bundle_dir, planner, results, status,
-                    summary, checks)
+                    summary, checks, engine=engine)
 
 
-def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary, checks):
+def replay_checks(engine, run_dir):
+    """Replay the run's core journal through the real reducers (atlas-engine --replay).
+
+    Uses the binary that recorded the run (its receiver companion names that binary, so
+    any other build is refused). Passes only on exit 0 with `verified` and
+    `digest_match` true; returns (checks, facts) where facts is the replay's JSON report
+    or the reason it could not run. The run directory is only read.
+    """
+    if engine is None:
+        return [], {'verdict': 'NOT_RUN', 'detail': 'recheck has no engine binary'}
+    command = [str(engine), '--replay', '--config', str(run_dir / 'engine.json'),
+               '--journal', str(run_dir / 'engine/core.atjr')]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        return [('replay: atlas-engine --replay finished within 900 s', False)], \
+            {'verdict': 'TIMEOUT'}
+    try:
+        report = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        report = {'verdict': 'NO_REPORT', 'stderr': done.stderr[-2000:]}
+    report['exit'] = done.returncode
+    ok = (done.returncode == 0 and report.get('verified') is True
+          and report.get('digest_match') is True)
+    replay = report.get('replay', {})
+    return [(f"replay: core journal replays VERIFIED through the real reducers (exit "
+             f"{done.returncode}, verdict {report.get('verdict')}, applied "
+             f"{replay.get('applied')}, mismatches {replay.get('mismatch_count')}, "
+             f"digest_match {report.get('digest_match')})", ok)], report
+
+
+def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary, checks,
+             engine=None):
     """Post-run checks over the saved artifacts; writes checks.json, returns exit status.
 
     `checks` arrives holding the live-only checks (readiness, awaits); everything added
@@ -716,10 +752,12 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
                    summary.get('core_lifecycle') == lifecycle))
-    # Core journal (ATJR v6) integrity and agreement with the export. Not a replay; the
-    # reason is recorded beside the checks (journal_check.replay_entry_point).
+    # Core journal (ATJR v6) integrity and agreement with the export (independent reader),
+    # then a reducer replay with the recording binary.
     journal, journal_facts = J.check_run(run_dir)
     checks.extend(journal)
+    replay, journal_facts['replay'] = replay_checks(engine, run_dir)
+    checks.extend(replay)
     # What the engine itself could see: receiver book rows, the plant's copies/gates and
     # any receiver-gap quarantine, recorded either way for diagnosis.
     diagnostics = {

@@ -149,11 +149,18 @@ Every scenario also runs `scenarios/engine-demo/journal_check.py` on
   count.
 
 Its facts (journal SHA-256, final state digest) go into `checks.json` and the
-acceptance `summary.json`. This is not a reducer replay. `atlas::execution::replay_journal`
-has no entry point in any built binary for a run directory, and each result records that
-in `journal.replay`. To verify one run by hand:
+acceptance `summary.json`. The reader is not a replay. After it, `run_demo.py` replays
+the same journal through the real core reducers with the binary that recorded the run
+(its receiver companion names that binary, so another build is refused):
+`atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr`. The check
+passes only on exit 0 with `verified` and `digest_match` true; the full JSON report is kept
+as `journal.replay`. Exit 1 means the replay ran and failed (unsupported version, binding
+or decision mismatch, incomplete journal, digest mismatch); exit 2 means it was refused
+before replay (config, assembly, unreadable journal). `--recheck` has no binary and records
+the replay as NOT_RUN. To verify one run by hand:
 
 ```sh
+docker exec atlas-demo-$USER build/linux-release/engine/atlas-engine --replay --config build/demo-runs/first-trade/engine.json --journal build/demo-runs/first-trade/engine/core.atjr
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/journal_check.py build/demo-runs/first-trade
 docker exec atlas-demo-$USER python3.12 tests/acceptance/test_journal_check.py build/demo-runs/first-trade
 ```
