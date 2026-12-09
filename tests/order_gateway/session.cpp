@@ -428,3 +428,41 @@ BOOST_AUTO_TEST_CASE(undeliverable_recovery_control_blocks_reconciliation) {
   BOOST_TEST(!f.reducer.resume_permitted());
   BOOST_TEST(!f.take(OutputKind::fault).empty());
 }
+
+// Review T7c F7: every delivered original and every verified duplicate names the child
+// (and originating request) its payload carries, for all report types, so the host can
+// attribute frames the core later classifies as stale (terminal OrderReport after a fill)
+// and type-14 PublicationFence frames, which produce no core child event.
+BOOST_AUTO_TEST_CASE(report_outputs_carry_payload_identity) {
+  Fixture f;
+  f.establish();
+  const auto child = test::id(60);
+  const auto request = test::id(61);
+  auto terminal = test::report(1, child, Lifecycle::terminal_value);
+  terminal.originating_request = request;
+  wire::PublicationFence fence;
+  fence.child_id = child;
+  fence.terminal_report_seq = 1;
+  fence.fence.fence_id = test::id(62);
+  fence.fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  f.frame(1, terminal);
+  f.frame(2, fence);
+  const auto reports = f.take(OutputKind::report);
+  BOOST_TEST_REQUIRE(reports.size() == 2u);
+  BOOST_TEST((reports[0].child_id == child));
+  BOOST_TEST((reports[0].request_id == request));
+  BOOST_TEST(reports[0].has_child);
+  BOOST_TEST((reports[1].child_id == child));
+  BOOST_TEST((reports[1].request_id == wire::Id{})); // a fence names no request
+  // A physical duplicate of the fence frame names the same child.
+  f.frame(2, fence);
+  const auto duplicates = f.take(OutputKind::duplicate_observed);
+  BOOST_TEST_REQUIRE(duplicates.size() == 1u);
+  BOOST_TEST((duplicates[0].child_id == child));
+  // The free function covers the remaining alternatives.
+  wire::Reject reject;
+  reject.request_id = request;
+  BOOST_TEST((report_identity(reject).request == request));
+  BOOST_TEST((report_identity(reject).child == wire::Id{}));
+  BOOST_TEST((report_identity(wire::Heartbeat{}).child == wire::Id{}));
+}

@@ -40,6 +40,14 @@ wire::Hash identity_key(std::uint8_t kind, std::span<const std::uint8_t> fields)
   return atlas::sha256(text).bytes;
 }
 
+// Copy the child/request identity a report payload names into a report output.
+void set_identity(SessionOutput &out, const wire::GatewayPayload &payload) {
+  const auto identity = report_identity(payload);
+  out.child_id = identity.child;
+  out.request_id = identity.request;
+  out.has_child = identity.child != wire::Id{};
+}
+
 // Concatenate identity fields into a byte vector.
 wire::Bytes fields(std::initializer_list<std::span<const std::uint8_t>> parts) {
   wire::Bytes out;
@@ -49,6 +57,31 @@ wire::Bytes fields(std::initializer_list<std::span<const std::uint8_t>> parts) {
 }
 
 } // namespace
+
+// Identity fields of the report payload alternatives that name a child or request.
+ReportIdentity report_identity(const wire::GatewayPayload &payload) noexcept {
+  ReportIdentity out;
+  std::visit(
+      [&out](const auto &m) {
+        using M = std::decay_t<decltype(m)>;
+        if constexpr (std::is_same_v<M, wire::OrderReport>) {
+          out.child = m.child_id;
+          if (m.originating_request)
+            out.request = *m.originating_request;
+        } else if constexpr (std::is_same_v<M, wire::ExecutionFragment> ||
+                             std::is_same_v<M, wire::Correction> ||
+                             std::is_same_v<M, wire::PublicationFence>) {
+          out.child = m.child_id;
+        } else if constexpr (std::is_same_v<M, wire::Reject>) {
+          if (m.child_id)
+            out.child = *m.child_id;
+          if (m.request_id)
+            out.request = *m.request_id;
+        }
+      },
+      payload);
+  return out;
+}
 
 // Retained report types: Reject, OrderReport, ExecutionFragment, Correction,
 // RecoveryRequired, PublicationFence, UDSAcknowledgement, RFQAcknowledgement.
@@ -238,6 +271,9 @@ bool SessionReducer::accept_original(std::uint64_t sequence, std::uint16_t type,
     out.original_sequence = sequence;
     out.type = type;
     out.via_replay = via_replay;
+    // Same verified content as the delivered original, so it names the same child.
+    if (const auto payload = decode_original(sequence, type, body))
+      set_identity(out, *payload);
     emit(std::move(out));
     return true;
   }
@@ -323,6 +359,8 @@ void SessionReducer::deliver_ready_reports() {
     out.type = report.type;
     out.via_replay = report.via_replay;
     out.payload = decode_original(node.key(), report.type, report.body);
+    if (out.payload)
+      set_identity(out, *out.payload);
     // Accepted originals were strictly decoded from exactly this frame, so it fits.
     out.frame = original_frame(node.key(), report.type, report.body).value_or(wire::Bytes{});
     out.body = std::move(report.body);

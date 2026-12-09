@@ -202,6 +202,17 @@ Check validate(const CandidateView &v, const AdmittedBounds &b) {
     return invalid("CANDIDATE_RECIPE", "/candidate",
                    "derived recipes require explicit registered identity/version; direct/opaque "
                    "absence is optional");
+  // A stated composition chain is construction identity: it names exactly one registered
+  // recipe per composition level with the outer recipe first. An empty chain is the
+  // pre-chain identity and stays accepted for producers that do not state it.
+  if (!v.composed_recipes.empty() &&
+      (v.kind != OpportunityKind::local_derived || !v.recipe ||
+       v.composed_recipes.size() != v.composition_depth ||
+       v.composed_recipes.front() != *v.recipe ||
+       std::any_of(v.composed_recipes.begin(), v.composed_recipes.end(),
+                   [](const RecipeId &recipe) { return !recipe.value(); })))
+    return invalid("CANDIDATE_COMPOSITION", "/candidate/composed_recipes",
+                   "composition chain must list one registered recipe per level, outer first");
   if (v.opaque_origins &&
       (v.kind != OpportunityKind::disseminated_implied || !v.consumption.empty()))
     return invalid("OPAQUE_MODE", "/candidate", "opaque liquidity is a conflict alternative");

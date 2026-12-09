@@ -432,7 +432,8 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
                   snap.target) == parent->spec.allowed_instruments.end())
       return "INSTRUMENT_NOT_ALLOWED";
     // The same construction must still be current (key = target, side, kind, recipe,
-    // composition depth); another construction of the target is a different view.
+    // composition depth and chain); another construction of the target is a different
+    // view.
     auto current = state.candidates.find(candidate_key(snap));
     if (current == state.candidates.end())
       return "VIEW_REVALIDATION_FAILED";
@@ -459,6 +460,20 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
     // Per-resource capacity is checked once for the whole wave below (aggregate gate).
     if (bundles > now.maximum_bundles.value())
       return "VIEW_REVALIDATION_FAILED";
+    // Public sources: nothing the action depends on (target, consumed resources, source
+    // books) may have been invalidated since the job froze its snapshot or since the
+    // current view was installed, and no source book may be dirty or unavailable. This
+    // holds even if erasure/supersession missed a stale view.
+    if (auto code = source_refusal(state, snap, job.context.eligibility_generation, std::nullopt);
+        !code.empty())
+      return code;
+    // A view without a recorded install generation counts as older than any withdrawal.
+    const auto installed = state.candidate_generations.find(current->first);
+    const std::uint64_t installed_at =
+        installed == state.candidate_generations.end() ? 0 : installed->second;
+    if (auto code = source_refusal(state, now, job.context.eligibility_generation, installed_at);
+        !code.empty())
+      return code;
     auto route = route_for(txn.policy(), snap.target);
     if (!route)
       return "UNROUTED_INSTRUMENT";

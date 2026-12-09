@@ -41,6 +41,12 @@ struct CandidateView {
   std::optional<std::uint64_t> recipe_version;
   std::uint64_t policy_version{};
   std::uint32_t composition_depth{};
+  // Component recipe chain of a composed local construction, outer recipe first (equal
+  // to `recipe`), then the inner recipe that supplies one of its sources. Empty for
+  // direct, disseminated and depth-one rows. It is construction identity: two depth-two
+  // compositions sharing an outer recipe differ only here. Producers that do not fill it
+  // keep the pre-chain identity (target, side, kind, recipe, depth).
+  std::vector<RecipeId> composed_recipes;
   ConflictId conflict;
   std::vector<EvidenceId> evidence;
   OpportunityKind kind{};

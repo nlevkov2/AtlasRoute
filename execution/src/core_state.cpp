@@ -3,6 +3,7 @@
 // The digest covers every decision-relevant table in deterministic key order plus the
 // finance-supplied digest; outbox/events are included so replay compares effects too.
 #include "archive_types.hpp"
+#include <algorithm>
 #include <atlas/execution/grants.hpp>
 
 namespace atlas::execution {
@@ -23,11 +24,54 @@ bool child_unresolved(const ChildRow &child) noexcept {
   return child.lifecycle != c::ChildLifecycle::terminal || child.unresolved != 0;
 }
 
-// U = sum over the parent's children of U_child * progress_per_native (exact).
-// The key of a view from its construction fields.
+// The key of a view from its construction fields, including the composition chain.
 CandidateKey candidate_key(const c::CandidateView &view) {
-  return {view.target, view.side, view.kind, view.recipe ? view.recipe->value() : 0u,
-          view.composition_depth};
+  CandidateKey key{view.target, view.side, view.kind, view.recipe ? view.recipe->value() : 0u,
+                   view.composition_depth};
+  key.composed.reserve(view.composed_recipes.size());
+  for (const auto &recipe : view.composed_recipes)
+    key.composed.push_back(recipe.value());
+  return key;
+}
+
+// 64-bit FNV-1a over every key field in declaration order (the chain length first, so
+// chains of different lengths never share a prefix encoding).
+std::size_t CandidateKeyHash::operator()(const CandidateKey &key) const noexcept {
+  std::uint64_t h = 1469598103934665603ull;
+  const auto mix = [&h](std::uint64_t value, int bytes) {
+    for (int i = 0; i < bytes; ++i) {
+      h ^= (value >> (8 * i)) & 0xFFu;
+      h *= 1099511628211ull;
+    }
+  };
+  for (auto byte : key.target.bytes())
+    mix(byte, 1);
+  mix(static_cast<std::uint64_t>(key.side), 1);
+  mix(static_cast<std::uint64_t>(key.kind), 1);
+  mix(key.recipe, 4);
+  mix(key.composition_depth, 4);
+  mix(key.composed.size(), 8);
+  for (auto recipe : key.composed)
+    mix(recipe, 4);
+  return static_cast<std::size_t>(h);
+}
+
+// Whether `view` names any instrument of the sorted, unique `instruments` as its target,
+// a consumed primitive resource or a source book. Recipe and composed rows consume
+// instruments other than their target.
+bool view_references_any(const c::CandidateView &view, std::span<const InstrumentId> instruments) {
+  const auto named = [&](const InstrumentId &id) {
+    return std::binary_search(instruments.begin(), instruments.end(), id);
+  };
+  if (named(view.target))
+    return true;
+  for (const auto &use : view.consumption)
+    if (named(use.key.instrument))
+      return true;
+  for (const auto &source : view.sources)
+    if (named(source.instrument))
+      return true;
+  return false;
 }
 
 namespace {
@@ -54,12 +98,53 @@ bool has_target_view(const CoreState &state, const InstrumentId &target) {
   return it != state.candidates.end() && it->first.target == target;
 }
 
-void erase_target_views(CoreState &state, const InstrumentId &target) {
-  auto it = state.candidates.lower_bound(first_key(target));
-  while (it != state.candidates.end() && it->first.target == target)
-    it = state.candidates.erase(it);
+// Drop every view that depends on an invalidated instrument (as target, consumed
+// resource or source book) together with its install generation. A full scan: views are
+// keyed by target, and a recipe/composed row's sources are not part of its key.
+std::vector<CandidateKey> erase_dependent_views(CoreState &state,
+                                                std::span<const InstrumentId> instruments) {
+  std::vector<CandidateKey> erased;
+  for (auto it = state.candidates.begin(); it != state.candidates.end();)
+    if (view_references_any(*it->second, instruments)) {
+      erased.push_back(it->first);
+      state.candidate_generations.erase(it->first);
+      it = state.candidates.erase(it);
+    } else
+      ++it;
+  return erased;
 }
 
+// The public-source reason an action may not be authorized, or empty. Defense in depth
+// behind view erasure and job supersession: it holds even if a stale view survived.
+std::string source_refusal(const CoreState &state, const c::CandidateView &view,
+                           std::uint64_t captured_generation,
+                           std::optional<std::uint64_t> installed_generation) {
+  const auto withdrawn_after = [&](const InstrumentId &instrument) {
+    auto found = state.source_withdrawals.find(instrument);
+    if (found == state.source_withdrawals.end())
+      return false;
+    // Invalidated after the job froze its snapshot, or after this view was installed
+    // (an install in the invalidating update itself follows the invalidation, so equal
+    // generations are fresh).
+    return found->second > captured_generation ||
+           (installed_generation && found->second > *installed_generation);
+  };
+  if (withdrawn_after(view.target))
+    return "SOURCE_INVALIDATED";
+  for (const auto &use : view.consumption)
+    if (withdrawn_after(use.key.instrument))
+      return "SOURCE_INVALIDATED";
+  for (const auto &source : view.sources) {
+    if (withdrawn_after(source.instrument))
+      return "SOURCE_INVALIDATED";
+    // A dirty or unavailable source book can never back an actionable child.
+    if (source.validity != c::Validity::valid || source.coverage.status == c::Coverage::unavailable)
+      return "SOURCE_UNAVAILABLE";
+  }
+  return {};
+}
+
+// U = sum over the parent's children of U_child * progress_per_native (exact).
 Rational unresolved_progress(const CoreState &state, const ParentRow &parent) {
   Rational total;
   for (const auto &id : parent.children) {
@@ -178,6 +263,12 @@ ContentHash digest(const CoreState &state) {
   io(w, lease_generation);
   auto correction = state.correction_generation;
   io(w, correction);
+  // Source invalidation generations decide later gate outcomes, so replay compares them.
+  for (const auto &[instrument, generation] : state.source_withdrawals) {
+    archive::put(w, instrument);
+    auto value = generation;
+    io(w, value);
+  }
   return sha256({reinterpret_cast<const char *>(w.out.data()), w.out.size()});
 }
 } // namespace atlas::execution

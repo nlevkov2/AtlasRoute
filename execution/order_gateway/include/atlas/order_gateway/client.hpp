@@ -125,6 +125,9 @@ struct ClientEvent {
   SessionState state{}, previous{};
   FrameRole role{};
   ControlKind control{};
+  // Request/child of the action. For `report` and `duplicate` events: the identity the
+  // original payload names (session.hpp report_identity), for every report type and
+  // whatever the core classifies the frame as (stale, duplicate); zero when unnamed.
   wire::Id request_id{}, child_id{};
   // Transport
   std::optional<contracts::SendAttempt> attempt;

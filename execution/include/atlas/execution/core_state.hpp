@@ -26,6 +26,8 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
+#include <string>
 
 namespace atlas::execution {
 
@@ -257,7 +259,14 @@ struct CoreState {
   std::map<std::pair<ClientId, std::string>, ParentId> instructions;
   // Current views by construction (target first, so one target's views are contiguous).
   std::map<CandidateKey, std::shared_ptr<const c::CandidateView>> candidates;
+  // Market generation at which the current view of each key was installed (same keys
+  // as `candidates`).
+  std::map<CandidateKey, std::uint64_t> candidate_generations;
   std::uint64_t market_generation{};
+  // Market generation of the latest receiver invalidation of each instrument. A view or
+  // job snapshot older than it may not authorize a child that depends on the instrument.
+  // Bounded by the routed/received instrument universe (one entry per instrument).
+  std::map<InstrumentId, std::uint64_t> source_withdrawals;
   std::map<std::pair<std::uint32_t, std::uint64_t>, c::ChannelCut> public_cuts;
   std::map<ExecutionId, FragmentState> fragments;
   TimerRegistry timers;
@@ -281,8 +290,19 @@ std::vector<std::shared_ptr<const c::CandidateView>> target_views(const CoreStat
                                                                   const InstrumentId &target);
 // Whether any current candidate view names `target`.
 bool has_target_view(const CoreState &state, const InstrumentId &target);
-// Drop every candidate view of `target`.
-void erase_target_views(CoreState &state, const InstrumentId &target);
+// Whether `view` names any of the sorted, unique `instruments` as target, consumed
+// primitive resource or source book.
+bool view_references_any(const c::CandidateView &view, std::span<const InstrumentId> instruments);
+// Drop every candidate view depending on any of the sorted, unique `instruments`;
+// returns the erased keys in key order.
+std::vector<CandidateKey> erase_dependent_views(CoreState &state,
+                                                std::span<const InstrumentId> instruments);
+// Public-source refusal of one action view ("SOURCE_INVALIDATED" when an instrument it
+// depends on was invalidated after `captured_generation` or after `installed_generation`,
+// "SOURCE_UNAVAILABLE" for a dirty/unavailable source book), or empty when usable.
+std::string source_refusal(const CoreState &state, const c::CandidateView &view,
+                           std::uint64_t captured_generation,
+                           std::optional<std::uint64_t> installed_generation);
 // Exact unresolved progress U of a parent: sum of child U times frozen progress/step.
 Rational unresolved_progress(const CoreState &state, const ParentRow &parent);
 // Live unspent grant authority G of a parent.
