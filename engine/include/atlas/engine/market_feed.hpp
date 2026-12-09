@@ -101,6 +101,10 @@ public:
   static Result<std::unique_ptr<MarketFeed>, std::string>
   create(const std::filesystem::path &binding, const market_data::ReceiverCapabilities &caps,
          const std::filesystem::path &journal);
+  // The same over an already admitted companion (assemble_core admits it once for the
+  // core policy and the feed). `journal` empty = no receiver journal.
+  static Result<std::unique_ptr<MarketFeed>, std::string>
+  create(market_data::ReceiverAdmission admitted, const std::filesystem::path &journal);
   ~MarketFeed();
 
   // Apply the START barrier to every owner (arming freshness deadlines), then bind the

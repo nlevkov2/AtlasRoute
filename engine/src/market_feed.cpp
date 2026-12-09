@@ -227,8 +227,16 @@ MarketFeed::create(const std::filesystem::path &binding, const md::ReceiverCapab
   if (!admitted)
     return Failure::failure(std::string(md::receiver_config_error_name(admitted.error().error)) +
                             ":" + admitted.error().path + ": " + admitted.error().detail);
+  return create(std::move(admitted.value()), journal);
+}
+
+// Build every selected owner, the reactor and the journal over an admitted companion;
+// opens no socket (the journal file is opened only when `journal` is non-empty).
+Result<std::unique_ptr<MarketFeed>, std::string>
+MarketFeed::create(md::ReceiverAdmission admitted, const std::filesystem::path &journal) {
+  using Failure = Result<std::unique_ptr<MarketFeed>, std::string>;
   std::unique_ptr<MarketFeed> feed(new MarketFeed());
-  feed->admission_ = std::make_unique<md::ReceiverAdmission>(std::move(admitted.value()));
+  feed->admission_ = std::make_unique<md::ReceiverAdmission>(std::move(admitted));
   const auto &admission = *feed->admission_;
   for (const auto channel : admission.binding.selected_incremental_channels) {
     auto owner = build_owner(admission, channel);

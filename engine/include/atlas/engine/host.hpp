@@ -2,7 +2,8 @@
 //
 // Purpose and responsibilities
 //   EngineHost assembles the real engine components for one run and drives them from a
-//   single core thread:
+//   single core thread (the core policy and initial ledger state come from
+//   assemble_core, assembly.hpp, shared with journal replay):
 //     * configuration: the engine config (config.hpp), the shared contract bundle the
 //       simulator publishes under, and the receiver run binding (which must name this
 //       executing binary/build);
@@ -40,6 +41,7 @@
 //   reactor (gateway), the planner worker and the bounded file writers -- each internal
 //   to its component and communicating through bounded lanes.
 #pragma once
+#include <atlas/engine/assembly.hpp>
 #include <atlas/engine/candidates.hpp>
 #include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
