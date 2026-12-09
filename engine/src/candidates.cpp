@@ -251,22 +251,18 @@ void CandidatePublisher::release_owner(ChannelId owner) {
 
 // Drop the signatures of every published row that depends on a withdrawn instrument.
 void CandidatePublisher::forget(std::span<const InstrumentId> instruments) {
-  const std::set<InstrumentId> gone(instruments.begin(), instruments.end());
-  const auto depends = [&](const c::CandidateView &view) {
-    if (gone.contains(view.target))
-      return true;
-    for (const auto &use : view.consumption)
-      if (gone.contains(use.key.instrument))
-        return true;
-    for (const auto &source : view.sources)
-      if (gone.contains(source.instrument))
-        return true;
-    return false;
-  };
+  // The core erased every view naming one of them (target, consumption or source); the
+  // same test on our published views keeps both sides in step, so an unchanged row is
+  // installed again after the owner recovers.
+  std::vector<InstrumentId> gone(instruments.begin(), instruments.end());
+  std::sort(gone.begin(), gone.end());
+  gone.erase(std::unique(gone.begin(), gone.end()), gone.end());
   for (const auto &[key, candidate] : published_)
-    if (depends(candidate.view))
+    if (ex::view_references_any(candidate.view, gone))
       signatures_.erase(key);
-  std::erase_if(signatures_, [&](const auto &entry) { return gone.contains(entry.first.target); });
+  std::erase_if(signatures_, [&](const auto &entry) {
+    return std::binary_search(gone.begin(), gone.end(), entry.first.target);
+  });
 }
 
 // One TARGET_EXPOSURE projection per plant over the parent's allowed instruments that

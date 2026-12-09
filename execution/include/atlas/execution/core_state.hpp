@@ -118,6 +118,12 @@ struct ChildRow {
   std::uint32_t status_attempts{};
   std::int64_t authorized_ns{}, last_private_ns{};
   std::uint32_t transport_revision{}; // highest applied gateway outcome revision
+  // Native cumulative covered by the latest publication fence received for this child
+  // (on its economic group, an OrderReport or a standalone PublicationFence). Its wave
+  // reconciles only when every executed child's accounted history is covered.
+  std::optional<std::int64_t> fenced_through;
+  // A terminal OrderReport has been applied (later identical ones are duplicates).
+  bool terminal_reported = false;
 };
 
 struct WaveRow {
@@ -283,6 +289,8 @@ struct CoreState {
   std::uint64_t correction_generation{};
 };
 
+// Layout version of `digest` (see its first hashed field).
+inline constexpr std::uint16_t kStateDigestLayout = 2;
 // Canonical decision digest of a committed root (finance contributes its own digest).
 ContentHash digest(const CoreState &state);
 // Every current candidate view of `target` (all constructions), in key order.

@@ -5,12 +5,16 @@
 // in recorded application order. The same closed input codec also serializes owned
 // payloads into pool slots for SPSC lane transfer (engine_host).
 // Format (proposed, NOT a released registry fact): 92-byte file header shaped like
-// ATJR (magic "ATJR", file version 3, file kind 4, run/host/boot ids, producer,
+// ATJR (magic "ATJR", file version 4, file kind 4, run/host/boot ids, producer,
 // config hash, 16 reserved bytes) followed by records:
 //   u32 length | u16 tag (14 CoreInput, 15 CoreDecision, 16 CoreCheckpoint reserved)
-//   | u16 schema (10, 11, 12) | u64 core sequence | payload | u32 CRC32C(tag..payload)
+//   | u16 schema (13 input, 11 decision; 12 reserved for the checkpoint) | u64 core sequence |
+//   payload | u32 CRC32C(tag..payload)
 // Physical record ceiling 32 MiB logical; ordinary transitions are far smaller. Old
-// ATJR v1/v2 readers refuse version 3; this reader refuses every other version.
+// ATJR v1/v2 readers refuse version 3+; this reader refuses every other version.
+// Version history: v3 / input schema 10 predates the T10 payload changes
+// (CandidateView.composed_recipes, CandidateKey.composed); v4 / input schema 13
+// carries them. A v3 journal is refused with UNSUPPORTED_VERSION, never misdecoded.
 // Ownership: core owner with shared/API-data owners for registry reservation.
 // Thread/role: encode/decode are pure; the writer is owned by one producer.
 // Failure: a truncated/corrupt/unsupported journal returns the last verified complete
@@ -21,9 +25,9 @@
 
 namespace atlas::execution {
 
-inline constexpr std::uint16_t kCoreJournalVersion = 3, kCoreJournalKind = 4;
+inline constexpr std::uint16_t kCoreJournalVersion = 4, kCoreJournalKind = 4;
 inline constexpr std::uint16_t kTagCoreInput = 14, kTagCoreDecision = 15, kTagCoreCheckpoint = 16;
-inline constexpr std::uint16_t kSchemaCoreInput = 10, kSchemaCoreDecision = 11;
+inline constexpr std::uint16_t kSchemaCoreInput = 13, kSchemaCoreDecision = 11;
 inline constexpr std::size_t kCoreJournalHeaderBytes = 92;
 inline constexpr std::uint32_t kMaxJournalRecordBytes = 32u << 20;
 

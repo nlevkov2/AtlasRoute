@@ -168,6 +168,66 @@ BOOST_AUTO_TEST_CASE(journal_fragments_large_records) {
   BOOST_TEST(partial.entries.empty());
 }
 
+// T10b item 2: the composed-chain payload fields round-trip exactly through the
+// journal codec (CandidateView.composed_recipes inside MarketUpdate.candidates and
+// CandidateKey.composed inside MarketUpdate.withdrawn), and a run that uses them plus
+// per-child fence coverage (fenced_through, terminal_reported) replays to identical
+// digests. A journal with the previous file version 3 is refused explicitly.
+BOOST_AUTO_TEST_CASE(journal_v4_carries_chain_and_refuses_v3) {
+  Harness h;
+  auto composed = h.candidate(10, 98);
+  composed.kind = c::OpportunityKind::local_derived;
+  composed.recipe = RecipeId(7);
+  composed.recipe_version = 1;
+  composed.composition_depth = 2;
+  composed.composed_recipes = {RecipeId(7), RecipeId(47)};
+  composed.conflict = make_id<ConflictId>(0x66, 8);
+  CoreInput input;
+  input.id = make_id<CommandId>(0xE7, 1);
+  input.producer = Producer::market;
+  input.owner_sequence = 1;
+  input.body = MarketUpdate{{composed}, {}, {}, {candidate_key(composed)}};
+  auto bytes = encode_input(input).value();
+  auto decoded = decode_input(bytes).value();
+  const auto &update = std::get<MarketUpdate>(decoded.body);
+  BOOST_REQUIRE(update.candidates.size() == 1u);
+  BOOST_TEST(update.candidates[0].composed_recipes.size() == 2u);
+  BOOST_TEST(update.candidates[0].composed_recipes[1].value() == 47u);
+  BOOST_REQUIRE(update.withdrawn.size() == 1u);
+  BOOST_TEST((update.withdrawn[0].composed == std::vector<std::uint32_t>{7, 47}));
+  BOOST_TEST((update.withdrawn[0] == candidate_key(composed)));
+
+  // A live run over the composed row with a fenced fill and a terminal confirmation.
+  h.start();
+  h.market({composed});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 2);
+  h.report(h.fill(child, 1, 2, 2, 0));
+  h.report(h.order_report(child, 2, 2, 3));
+  wire::PublicationFence fence;
+  fence.child_id = child.bytes();
+  fence.terminal_report_seq = 2;
+  fence.fence = fence_at(10);
+  h.report(fence);
+  h.market({composed}, {cut_at(10)});
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+  BOOST_TEST(h.child(child).terminal_reported);
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+
+  // The previous file version is refused, never decoded with the new layout.
+  auto journal = h.journal->bytes();
+  BOOST_REQUIRE(journal[4] == kCoreJournalVersion && kCoreJournalVersion == 4);
+  journal[4] = 3;
+  auto refused = read_journal(journal);
+  BOOST_TEST(static_cast<int>(refused.status) == static_cast<int>(JournalStatus::unsupported));
+  BOOST_TEST(refused.reason == "UNSUPPORTED_VERSION");
+  BOOST_TEST(refused.entries.empty());
+}
+
 // A gap buffers later reports, fences the session and requests replay; the missing
 // report drains the buffer in original order.
 BOOST_AUTO_TEST_CASE(report_gap_buffers_and_drains) {

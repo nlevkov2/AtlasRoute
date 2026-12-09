@@ -66,6 +66,13 @@ struct CommandReply {
   nlohmann::json detail;
 };
 
+// The child one gateway frame is exported under (`gateway.event.child`): the single child
+// named by the core events the frame produced (sequence above `events_before`), empty for
+// none or several; `payload_child` (lowercase hex, all zeros when absent) only when the
+// frame produced no core event at all.
+std::string core_resolved_child(const std::deque<execution::PublicEvent> &events,
+                                std::uint64_t events_before, const std::string &payload_child);
+
 class EngineHost {
 public:
   struct Options {

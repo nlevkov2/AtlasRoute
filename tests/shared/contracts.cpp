@@ -473,10 +473,15 @@ BOOST_AUTO_TEST_CASE(direct_candidates_have_no_fabricated_recipe_identity) {
   candidate.consumption[0].key.instrument = {};
   BOOST_CHECK(!c::validate(candidate, {}));
   candidate.consumption[0].key.instrument = candidate.target;
-  // A stated composition chain is construction identity: one registered recipe per
-  // level, outer recipe first. An empty chain stays the accepted pre-chain identity.
-  candidate.composition_depth = 2;
+  // The composition chain: none at depth <= 1; at depth 2 one registered recipe per
+  // level, outer recipe first, and only on local rows.
+  candidate.composition_depth = 1;
   BOOST_CHECK(c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(1)}; // a depth-one row carries no chain
+  BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.composed_recipes.clear();
+  candidate.composition_depth = 2;
+  BOOST_CHECK(!c::validate(candidate, {})); // a composed row must state its chain
   candidate.composed_recipes = {RecipeId(1), RecipeId(47)};
   BOOST_CHECK(c::validate(candidate, {}));
   candidate.composed_recipes = {RecipeId(47), RecipeId(1)}; // outer recipe not first

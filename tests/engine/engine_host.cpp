@@ -40,6 +40,7 @@
 #include <atlas/engine/candidates.hpp>
 #include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
+#include <atlas/engine/host.hpp>
 #include <atlas/engine/planner_worker.hpp>
 #include <atlas/engine/writer.hpp>
 #include <atlas/planner/denomination_planner.hpp>
@@ -647,8 +648,22 @@ const InstrumentId kEs = InstrumentId::parse("01000000000000001b00000000000000")
 const InstrumentId kMes = InstrumentId::parse("01000000000000001c00000000000000").value();
 const InstrumentId kNes = InstrumentId::parse("01000000000000001d00000000000000").value();
 
+// A valid, complete source book of `instrument` at version 1, packet 10: the core gate
+// refuses a dirty or unavailable source (SOURCE_UNAVAILABLE).
+c::BookViewRef live_source(const InstrumentId &instrument) {
+  c::BookViewRef source;
+  source.instrument = instrument;
+  source.lineage_epoch = 1;
+  source.version = 1;
+  source.cut.packet = PacketSeq::make(10).value();
+  source.validity = c::Validity::valid;
+  source.coverage.status = c::Coverage::complete;
+  return source;
+}
+
 // A BUY view of `target` consuming one lot per bundle at `price` on each instrument of
-// `uses`, with a source book per consumed instrument (version 1, packet 10).
+// `uses`, with a source book per consumed instrument (version 1, packet 10). A composed
+// view (depth two or more) states its chain: the outer recipe, then inner recipe 47.
 c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, std::int64_t price,
                            std::uint32_t recipe, std::uint32_t depth) {
   c::CandidateView v;
@@ -659,9 +674,16 @@ c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, 
   v.maximum_bundles = BundleCount::make(5).value();
   v.delivered_progress = {Rational::make(1).value(), BasisId(1)};
   v.kind = recipe ? c::OpportunityKind::local_derived : c::OpportunityKind::direct;
-  if (recipe)
+  if (recipe) {
     v.recipe = RecipeId(recipe);
+    v.recipe_version = 1;
+  }
   v.composition_depth = depth;
+  if (recipe && depth >= 2) {
+    v.composed_recipes.push_back(RecipeId(recipe));
+    while (v.composed_recipes.size() < depth)
+      v.composed_recipes.push_back(RecipeId(47));
+  }
   v.conflict = c::ConflictId::generated(0x4d, 2).value();
   v.actionability = c::Actionability::lab_native;
   for (const auto &instrument : uses) {
@@ -669,12 +691,7 @@ c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, 
     use.key = {instrument, 1, Side::buy, {price, instrument}, 1};
     use.lots_per_bundle = ContractQty::make(1).value();
     v.consumption.push_back(use);
-    c::BookViewRef source;
-    source.instrument = instrument;
-    source.lineage_epoch = 1;
-    source.version = 1;
-    source.cut.packet = PacketSeq::make(10).value();
-    v.sources.push_back(source);
+    v.sources.push_back(live_source(instrument));
   }
   return v;
 }
@@ -858,12 +875,7 @@ BOOST_AUTO_TEST_CASE(capacity_tick_refreshes_in_place_without_superseding) {
   h.start();
   CandidatePublisher publisher(23);
   auto row = h.candidate(10);
-  c::BookViewRef source;
-  source.instrument = h.instrument;
-  source.lineage_epoch = 1;
-  source.version = 1;
-  source.cut.packet = PacketSeq::make(10).value();
-  row.sources = {source};
+  row.sources = {live_source(h.instrument)};
   for (auto &update : publisher.publish(keyed({row})))
     h.apply(update, ex::Producer::market);
   const auto parent = h.submit(h.spec(5));
@@ -891,6 +903,130 @@ BOOST_AUTO_TEST_CASE(capacity_tick_refreshes_in_place_without_superseding) {
   BOOST_REQUIRE(gone.size() == 1u);
   BOOST_TEST((gone[0] == ex::candidate_key(row)));
   BOOST_TEST(fresh.size() == 1u);
+}
+
+// T3d: a depth-two row's composition chain (outer recipe first) is part of its key, so it
+// coexists with the depth-one row of the same outer recipe on a real core. The publisher
+// installs and later retracts it under exactly the key the core stored.
+BOOST_AUTO_TEST_CASE(composed_chain_keys_install_and_retraction) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto shallow = h.candidate(10, 101);
+  shallow.kind = c::OpportunityKind::local_derived;
+  shallow.recipe = RecipeId(7);
+  shallow.recipe_version = 1;
+  shallow.composition_depth = 1;
+  auto deep = shallow;
+  deep.limit = {100, h.instrument};
+  deep.composition_depth = 2;
+  deep.composed_recipes = {RecipeId(7), RecipeId(47)};
+  const auto deep_key = ex::candidate_key(deep);
+  const auto shallow_key = ex::candidate_key(shallow);
+  BOOST_TEST((deep_key.composed == std::vector<std::uint32_t>{7u, 47u}));
+  BOOST_TEST(shallow_key.composed.empty());
+  const auto first = publisher.publish(keyed({shallow, deep}));
+  const auto [none, installed] = changes(first);
+  BOOST_TEST(none.empty());
+  BOOST_REQUIRE(installed.size() == 2u);
+  for (auto &update : first)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(publisher.published().contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(shallow_key));
+  BOOST_TEST((h.state().candidates.at(deep_key)->composed_recipes == deep.composed_recipes));
+  // The composed row disappears: one withdrawal under its chained key, which the core
+  // matches; the depth-one row is untouched.
+  const auto drop = publisher.publish(keyed({shallow}));
+  const auto [gone, fresh] = changes(drop);
+  BOOST_REQUIRE(gone.size() == 1u);
+  BOOST_TEST((gone[0] == deep_key));
+  BOOST_TEST(fresh.empty());
+  for (auto &update : drop)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(!h.state().candidates.contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(shallow_key));
+}
+
+// T3d: the core erases a recipe row when one of its SOURCE books (neither its target nor a
+// consumed resource) is invalidated. forget() applies the core's own predicate, so the
+// unchanged row is installed again: at once without a quarantine, and after the owner's
+// recovery when the receiver also quarantined the source. An unrelated row never churns.
+BOOST_AUTO_TEST_CASE(unchanged_row_returns_after_source_owner_recovers) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto row = h.candidate(10);
+  row.kind = c::OpportunityKind::local_derived;
+  row.recipe = RecipeId(7);
+  row.recipe_version = 1;
+  row.composition_depth = 1;
+  row.sources = {live_source(h.instrument2)};
+  auto direct = h.candidate(10, 102);
+  direct.sources = {live_source(h.instrument)};
+  const auto key = ex::candidate_key(row);
+  const auto rows = keyed({row, direct});
+  for (auto &update : publisher.publish(rows))
+    h.apply(update, ex::Producer::market);
+  BOOST_REQUIRE(h.state().candidates.contains(key));
+  const std::vector<InstrumentId> withdrawn{h.instrument2};
+  const auto invalidate = [&] {
+    h.apply(ex::MarketUpdate{{}, {}, withdrawn, {}}, ex::Producer::market);
+  };
+  // Invalidation only (host order: forget, then the core update).
+  publisher.forget(withdrawn);
+  invalidate();
+  BOOST_TEST(!h.state().candidates.contains(key));
+  BOOST_TEST(h.state().candidates.contains(ex::candidate_key(direct)));
+  const auto back = publisher.publish(rows);
+  const auto [kept, reinstalled] = changes(back);
+  BOOST_TEST(kept.empty());
+  BOOST_REQUIRE(reinstalled.size() == 1u);
+  BOOST_TEST((ex::candidate_key(reinstalled[0]) == key));
+  for (auto &update : back)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(h.state().candidates.contains(key));
+  // Receiver gap: quarantine, forget, invalidate. Nothing moves while the owner is
+  // quarantined (the core already dropped the row); recovery installs it unchanged.
+  publisher.quarantine(ChannelId(101), withdrawn);
+  publisher.forget(withdrawn);
+  invalidate();
+  const auto [gap_out, gap_in] = changes(publisher.publish(rows));
+  BOOST_TEST(gap_out.empty());
+  BOOST_TEST(gap_in.empty());
+  publisher.release_owner(ChannelId(101));
+  const auto recovered = publisher.publish(rows);
+  const auto [rec_out, rec_in] = changes(recovered);
+  BOOST_TEST(rec_out.empty());
+  BOOST_REQUIRE(rec_in.size() == 1u);
+  BOOST_TEST((ex::candidate_key(rec_in[0]) == key));
+  for (auto &update : recovered)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(h.state().candidates.contains(key));
+}
+
+// T3d/T7d: gateway.event `child` is the core's resolution. A frame whose core events
+// name one child exports it even against a different payload id; a frame the core
+// refused (event without a child) exports none, never the payload claim; several children
+// export none; the payload id is used only when the frame produced no core event.
+BOOST_AUTO_TEST_CASE(gateway_event_child_is_core_resolved) {
+  const auto child = ChildId::generated(0x43, 1).value();
+  const auto other = ChildId::generated(0x43, 2).value();
+  const std::string payload = other.hex();
+  const std::string none(payload.size(), '0');
+  std::deque<ex::PublicEvent> events;
+  events.push_back({4, 0, "ORDER_ACKED", std::nullopt, child, ""});
+  // Nothing after sequence 4: payload claim when present, else empty.
+  BOOST_TEST(core_resolved_child(events, 4, payload) == payload);
+  BOOST_TEST(core_resolved_child(events, 4, none).empty());
+  // One core child wins over a foreign payload id.
+  BOOST_TEST(core_resolved_child(events, 3, payload) == child.hex());
+  // A refused frame: a core event without a child, never the payload id.
+  events.push_back({5, 0, "GATEWAY_QUARANTINED", std::nullopt, std::nullopt, "UNKNOWN_CHILD"});
+  BOOST_TEST(core_resolved_child(events, 4, payload).empty());
+  // Two children named by one frame: ambiguous, empty.
+  events.push_back({6, 0, "FILLED", std::nullopt, other, ""});
+  BOOST_TEST(core_resolved_child(events, 3, payload).empty());
 }
 
 // F10/F8: a single named target in a basis other than its own (single-member profile) is

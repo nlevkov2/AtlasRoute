@@ -134,6 +134,16 @@ implies nothing) refuses startup for every selection with recipes (`basic_cl`,
   source book versions/cuts changed: the core gate revalidates the newer view exactly
   (same resources, limit not worse, enough capacity) when the plan returns.
 
+Rows are keyed exactly as the core keys them (`candidate_key(view)`): target, side,
+kind, recipe, composition depth and the composition chain (`composed_recipes`, outer
+recipe first; empty at depth one or less, one recipe per level from depth two). A
+depth-two row and the depth-one row of its outer recipe therefore coexist, and a
+retraction names the chained key the core stored. When a receiver invalidation reaches
+the core it erases every view naming an invalidated instrument as target, consumed
+resource or source book; the publisher forgets the same rows by the core's own predicate
+(`view_references_any`), so an unchanged row is installed again at the next publication
+(after the owner's recovery when it was also quarantined).
+
 Market-driven changes are published in the same turn, right after the receiver input and
 plant refresh and before any gateway event or planner result of that turn is applied.
 
@@ -151,7 +161,7 @@ lines whenever they change.
 | File | Content |
 |---|---|
 | `events.jsonl` | engine export (schema below) |
-| `core.atjr` | core journal, ATJR v3 kind 4 (`atlas-core-journal/1`), byte-identical to `MemoryJournal` |
+| `core.atjr` | core journal, ATJR v4 kind 4 (`atlas-core-journal/1`; state digest layout tag 2), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
 | `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books |
 | `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
@@ -182,12 +192,12 @@ are integer coefficients at the instrument's catalog scale; money is
 |---|---|
 | `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, the planner actually running (`direct`, `denomination` or `injected`), public channels, sessions, tickers, lifecycle clock label |
 | `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
-| `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth), invalidated targets and withdrawn construction keys |
+| `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth, `composed` chain), invalidated targets and withdrawn construction keys (with `composed`) |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
 | `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
-| `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, action count, `action_rows` (per job ordinal: target, side, kind, recipe, composition depth, limit, quantum, maximum bundles, exact progress, predicted friction Money) so `planner.decision` ordinals resolve, lease generation; result status, selected bundles |
+| `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, action count, `action_rows` (per job ordinal: target, side, kind, recipe, composition depth, `composed` chain, limit, quantum, maximum bundles, exact progress, predicted friction Money) so `planner.decision` ordinals resolve, lease generation; result status, selected bundles |
 | `parent.references` | parent, `source` = `CATALOG_ADMISSION_REFERENCE`, the frozen Pref table (`instrument`, exact `quote`); once per parent at its first projection |
-| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the frame belongs to (the gateway's own child id when it carries one, else the single child named by the core events the frame produced, i.e. the order report or fill the core resolved; empty when none or several), `gateway_child` = the raw gateway child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
+| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core resolved the frame to (the single child named by the core events the frame produced, i.e. the order report or fill the core matched by order identity; empty when they name none or several, so a frame the core refused such as UNKNOWN_CHILD or a wrong session never carries a foreign payload id; the payload child id only when the frame produced no core event at all), `gateway_child` = the raw gateway payload child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
 | `readiness.gates` / `readiness.running` | every gate's state (receiver owners, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |

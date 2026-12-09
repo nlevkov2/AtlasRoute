@@ -414,6 +414,12 @@ Result<PlanningMarketInputs, Reason> project_for_parent(TickerPlant &plant,
       view.recipe_version = row.recipe_version;
     view.policy_version = universe.settings.settings_revision;
     view.composition_depth = row.composition_depth;
+    // The composed chain (outer recipe first) is construction identity: the core keys the
+    // view by it (CandidateKey::composed). The chain is empty at depth one or less and
+    // names one recipe per level from depth two; validate() below refuses any other shape.
+    if (row.composition_depth >= 2)
+      for (const auto &recipe : row.composed.values())
+        view.composed_recipes.push_back(recipe);
     view.conflict = row.conflict;
     view.evidence = target.spec->evidence;
     view.kind = row.kind;

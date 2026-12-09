@@ -427,6 +427,12 @@ BOOST_AUTO_TEST_CASE(depth_two_price_quantity_and_provenance) {
   BOOST_TEST(in.constraints[0].exact_friction.amount == q(1000));
   BOOST_TEST(in.constraints[0].composition_depth == 2u);
   BOOST_TEST(in.constraints[0].composed_recipes.size() == 2u);
+  // The projected view states the chain the core keys it by, outer recipe first; the
+  // direct row states none.
+  BOOST_REQUIRE(in.actions[0].composed_recipes.size() == 2u);
+  BOOST_TEST(in.actions[0].composed_recipes[0].value() == 7u);
+  BOOST_TEST(in.actions[0].composed_recipes[1].value() == 47u);
+  BOOST_TEST(in.actions[1].composed_recipes.empty());
   BOOST_TEST(in.constraints[0].progress_per_bundle == q(2));
   BOOST_TEST(in.actions[0].delivered_progress.amount == q(2));
   BOOST_TEST((in.actions[1].kind == c::OpportunityKind::direct));
@@ -458,6 +464,9 @@ BOOST_AUTO_TEST_CASE(shared_source_double_use_is_joint) {
   BOOST_REQUIRE(in.actions.size() == 3u); // 70.00 composed, 70.30 depth one, 70.40 direct
   BOOST_TEST(in.constraints[0].composition_depth == 2u);
   BOOST_TEST(in.constraints[1].composition_depth == 1u);
+  // A depth-one row states no chain (validate() accepts empty); the composed row its two.
+  BOOST_TEST(in.actions[0].composed_recipes.size() == 2u);
+  BOOST_TEST(in.actions[1].composed_recipes.empty());
   // The planner sees RATIO once with its raw 3 lots, not once per row.
   std::size_t ratio_rows = 0;
   for (const auto &r : in.resources)
