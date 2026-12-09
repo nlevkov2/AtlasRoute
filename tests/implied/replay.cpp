@@ -194,15 +194,26 @@ BOOST_AUTO_TEST_CASE(replay_reproduces_every_publication) {
   BOOST_TEST(first == second, boost::test_tools::per_element());
 }
 
-BOOST_AUTO_TEST_CASE(shared_vectors_through_the_plant) {
-  std::ifstream in(std::string(ATLAS_SOURCE_DIR) + "/scenarios/ticker-plant/vectors/basic.json");
+// Run one shared vector file through a plant compiled with `selection`. An expectation's
+// optional "depth" (default 1) selects the construction: a DEEP_CL_DEPTH2_V1 row shares
+// its outer recipe ID with the depth-one row. Returns the number of checked rows.
+static std::size_t replay_vectors(const char *file, const SupportSelection &selection) {
+  std::ifstream in(std::string(ATLAS_SOURCE_DIR) + "/scenarios/ticker-plant/vectors/" + file);
   BOOST_REQUIRE(in.good());
   const auto data = nlohmann::json::parse(in);
   BOOST_REQUIRE(data.at("kind") == "ATLAS_TICKER_VECTORS_V1");
+  // Local rows of one (recipe, depth) construction.
+  const auto local_at = [](const PlantSnapshot &s, std::uint32_t recipe, std::uint32_t depth) {
+    auto out = local(s, recipe);
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [&](const auto &r) { return r.composition_depth != depth; }),
+              out.end());
+    return out;
+  };
   std::size_t checked = 0;
   for (const auto &vector : data.at("vectors")) {
-    BOOST_TEST_CONTEXT("vector " << vector.at("id").get<std::string>()) {
-      Harness h;
+    BOOST_TEST_CONTEXT(file << " vector " << vector.at("id").get<std::string>()) {
+      Harness h(compile_basic({}, selection), 2);
       h.open_all();
       std::map<std::pair<InstrumentId, Side>, std::vector<Lv>> books;
       for (const auto &b : vector.at("books")) {
@@ -221,8 +232,9 @@ BOOST_AUTO_TEST_CASE(shared_vectors_through_the_plant) {
       h.settle();
       for (const auto &e : vector.at("expect")) {
         const auto recipe = e.at("recipe").get<std::uint32_t>();
+        const auto depth = e.value("depth", 1u);
         const auto quote = decimal(e.at("quote").get<std::string>());
-        const auto all = local(h.plant->current(), recipe);
+        const auto all = local_at(h.plant->current(), recipe, depth);
         std::vector<OpportunityRecord> match;
         for (const auto &row : all)
           if (row.theoretical == quote)
@@ -261,14 +273,24 @@ BOOST_AUTO_TEST_CASE(shared_vectors_through_the_plant) {
         // No unlisted row of this recipe exists.
         std::size_t listed = 0;
         for (const auto &other : vector.at("expect"))
-          listed += other.at("recipe").get<std::uint32_t>() == recipe ? 1u : 0u;
+          listed +=
+              other.at("recipe").get<std::uint32_t>() == recipe && other.value("depth", 1u) == depth
+                  ? 1u
+                  : 0u;
         BOOST_TEST(all.size() == listed);
         ++checked;
       }
       if (vector.contains("absent_recipes"))
         for (const auto &r : vector.at("absent_recipes"))
-          BOOST_TEST(local(h.plant->current(), r.get<std::uint32_t>()).empty());
+          BOOST_TEST(local_at(h.plant->current(), r.get<std::uint32_t>(), 1).empty());
     }
   }
-  BOOST_TEST(checked >= 9u);
+  return checked;
+}
+
+BOOST_AUTO_TEST_CASE(shared_vectors_through_the_plant) {
+  BOOST_TEST(replay_vectors("basic.json", basic_cl_selection()) >= 9u);
+  // Depth-two vectors through the DEEP_CL_DEPTH2_V1 universe (matcher depth two):
+  // D01 two rows, D02 two, D03 three.
+  BOOST_TEST(replay_vectors("deep.json", deep_cl_selection()) == 7u);
 }

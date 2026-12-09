@@ -102,8 +102,13 @@ public:
   const ReceiverAdapter &adapter() const noexcept { return *adapter_; }
   const HoldTable &holds() const noexcept { return holds_; }
   const GateContext &gates() const noexcept { return gates_; }
+  // By recipe ID these return the first (depth-one) construction with that ID; a composed
+  // DEEP_CL_DEPTH2_V1 construction shares its outer recipe's ID, so use the overloads
+  // taking the composition depth to reach it.
   RecipeState recipe_state(RecipeId id) const noexcept;
   const RecipeCoverage *coverage(RecipeId id) const noexcept;
+  RecipeState recipe_state(RecipeId id, std::uint32_t composition_depth) const noexcept;
+  const RecipeCoverage *coverage(RecipeId id, std::uint32_t composition_depth) const noexcept;
   const PlantCounters &counters() const noexcept { return counters_; }
   PlantTrace &trace() noexcept { return trace_; }
   std::uint64_t gate_serial() const noexcept { return gate_serial_; }
