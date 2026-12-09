@@ -1,0 +1,477 @@
+// core-recovery-replay: proposed atlas-core-journal/1 round trip and integrity
+// (truncation, CRC corruption, unsupported version, fragmented records), deterministic
+// send-disabled replay, private report gaps/window bounds, ReplayBatch expansion by
+// original numbers, restart barrier, shutdown/drain/seal, journal loss and snapshot
+// coherence (core-oms spec §3.3, §8.1, §10, §11.2, §12), plus the gateway coverage
+// contract (GatewayInputV1.previous_report_seq) and the session resume effect.
+// Test-only doubles.
+#define BOOST_TEST_MODULE core_recovery_replay
+#include <boost/test/included/unit_test.hpp>
+
+#include "harness.hpp"
+
+using namespace atlas;
+using namespace atlas::execution;
+using namespace atlas::execution::test;
+namespace c = atlas::contracts;
+
+namespace {
+wire::Fence fence_at(std::uint64_t packet) {
+  wire::Fence f;
+  f.fence_id = make_id<c::FenceId>(0xF0, packet).bytes();
+  f.watermarks.value.push_back({5, 1, packet, 0, 1});
+  return f;
+}
+c::ChannelCut cut_at(std::uint64_t packet) {
+  return {ChannelId(5), must(ChannelEpoch::make(1)), must(PacketSeq::make(packet)), 0, 1};
+}
+// A representative live run: admission, authorization, delivery receipts, reports,
+// fills, a refused command, timers and public reconciliation.
+ParentId scenario(Harness &h) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 2, 2, 3));
+  h.control(c::CoreOperation::resume_parent, id); // refused: not paused
+  h.report(h.fill(child, 2, 3, 5, 0, fence_at(10)));
+  h.market({h.candidate()}, {cut_at(10)});
+  h.now += 1'000'000'000;
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, Producer::timer);
+  return id;
+}
+// Body bytes and type of a gateway frame (header is 44 bytes).
+wire::OriginalReport original(const wire::Bytes &frame, std::uint64_t seq) {
+  wire::OriginalReport r;
+  r.wire_sequence = seq;
+  r.type = static_cast<std::uint16_t>(frame[6] | (frame[7] << 8));
+  r.body.value.assign(frame.begin() + 44, frame.end());
+  return r;
+}
+// A sink that reports material loss after `good` records.
+struct LossyJournal final : JournalSink {
+  std::size_t good, written = 0;
+  explicit LossyJournal(std::size_t g) : good(g) {}
+  bool input(std::uint64_t, const CoreInput &) override { return ++written <= good; }
+  bool decision(const CoreDecision &) override { return ++written <= good; }
+};
+} // namespace
+
+// Every admitted input and decision round-trips exactly through the journal.
+BOOST_AUTO_TEST_CASE(journal_round_trip) {
+  Harness h;
+  scenario(h);
+  auto read = read_journal(h.journal->bytes());
+  BOOST_TEST(static_cast<int>(read.status) == static_cast<int>(JournalStatus::complete));
+  BOOST_TEST(read.reason.empty());
+  BOOST_TEST(read.run == h.policy.run);
+  BOOST_TEST(read.config == h.policy.config_hash);
+  const auto &decisions = h.runtime->decisions();
+  BOOST_REQUIRE(read.entries.size() == decisions.size());
+  for (std::size_t i = 0; i < decisions.size(); ++i) {
+    BOOST_REQUIRE(read.entries[i].decision.has_value());
+    const auto &r = *read.entries[i].decision;
+    BOOST_TEST(r.admission == decisions[i].admission);
+    BOOST_TEST(r.commit == decisions[i].commit);
+    BOOST_TEST(r.code == decisions[i].code);
+    BOOST_TEST(r.state_digest == decisions[i].state_digest);
+    BOOST_TEST(r.effects == decisions[i].effects, boost::test_tools::per_element());
+  }
+  // Re-encoding a decoded input reproduces identical canonical bytes.
+  for (const auto &entry : read.entries) {
+    auto bytes = encode_input(entry.input).value();
+    auto again = decode_input(bytes).value();
+    BOOST_TEST(encode_input(again).value() == bytes, boost::test_tools::per_element());
+  }
+}
+
+// Replay reproduces every decision, CoreSeq, effect list, finance revision and digest
+// without sending, and records the activations live mode handed to transport.
+BOOST_AUTO_TEST_CASE(replay_is_deterministic) {
+  Harness h;
+  scenario(h);
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  for (const auto &m : report.mismatches)
+    BOOST_TEST_MESSAGE("mismatch at " << m.admission << " " << m.field << ": " << m.recorded
+                                      << " vs " << m.replayed);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.applied == h.runtime->decisions().size());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+  BOOST_TEST(report.would_send.activations.size() == h.gateway.activations.size());
+}
+
+// A different finance outcome during replay is detected as a mismatch.
+BOOST_AUTO_TEST_CASE(replay_detects_divergence) {
+  Harness h;
+  scenario(h);
+  FakeFinance finance;
+  finance.refuse_next[FinanceOpKind::reserve_wave] = 1;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  BOOST_TEST(!report.deterministic());
+  BOOST_TEST(!report.mismatches.empty());
+}
+
+// Truncation anywhere yields INCOMPLETE at the last whole verified record.
+BOOST_AUTO_TEST_CASE(journal_truncation_and_corruption) {
+  Harness h;
+  scenario(h);
+  const auto &bytes = h.journal->bytes();
+  auto full = read_journal(bytes);
+  // A cut inside the header cannot even bind the run: incomplete, never replayable.
+  auto header_cut = read_journal(std::span(bytes).first(50));
+  BOOST_TEST(static_cast<int>(header_cut.status) == static_cast<int>(JournalStatus::incomplete));
+  BOOST_TEST(header_cut.entries.empty());
+  // Exactly the header is a valid empty journal (a reader cannot see a missing future).
+  BOOST_TEST(static_cast<int>(read_journal(std::span(bytes).first(92)).status) ==
+             static_cast<int>(JournalStatus::complete));
+  // Cuts inside records stop at the last whole verified record.
+  for (std::size_t cut : {bytes.size() / 3 + 1, bytes.size() / 2 + 3, bytes.size() - 1}) {
+    auto read = read_journal(std::span(bytes).first(cut));
+    BOOST_TEST(static_cast<int>(read.status) == static_cast<int>(JournalStatus::incomplete));
+    BOOST_TEST(read.last_verified_offset < cut);
+    BOOST_TEST(read.entries.size() <= full.entries.size());
+    FakeFinance finance;
+    auto report = replay_journal(std::span(bytes).first(cut), h.binding(), finance);
+    BOOST_TEST(!report.deterministic());
+    BOOST_TEST(report.mismatches.empty()); // the verified prefix still replays exactly
+    BOOST_TEST(report.applied < h.runtime->decisions().size());
+  }
+  auto corrupt = bytes;
+  corrupt[bytes.size() / 2] ^= 0x5A;
+  auto read = read_journal(corrupt);
+  BOOST_TEST(static_cast<int>(read.status) == static_cast<int>(JournalStatus::incomplete));
+  BOOST_TEST(read.entries.size() < full.entries.size());
+  auto versioned = bytes;
+  versioned[4] = 2; // ATJR v2 header: refused, never reinterpreted
+  BOOST_TEST(static_cast<int>(read_journal(versioned).status) ==
+             static_cast<int>(JournalStatus::unsupported));
+}
+
+// Logical records above the physical ceiling are fragmented and reassembled exactly.
+BOOST_AUTO_TEST_CASE(journal_fragments_large_records) {
+  Harness h;
+  h.apply(AdminInput{AdminKind::prior_child_resolved, {}, 0, std::string(150000, 'x')},
+          Producer::admin);
+  auto read = read_journal(h.journal->bytes());
+  BOOST_TEST(static_cast<int>(read.status) == static_cast<int>(JournalStatus::complete));
+  BOOST_REQUIRE(read.entries.size() == 1u);
+  BOOST_TEST(std::get<AdminInput>(read.entries[0].input.body).reason.size() == 150000u);
+  // Dropping the last fragment leaves an incomplete group, never a partial record.
+  auto bytes = h.journal->bytes();
+  auto shortened = std::span(bytes).first(bytes.size() - 200);
+  auto partial = read_journal(shortened);
+  BOOST_TEST(static_cast<int>(partial.status) == static_cast<int>(JournalStatus::incomplete));
+  BOOST_TEST(partial.entries.empty());
+}
+
+// A gap buffers later reports, fences the session and requests replay; the missing
+// report drains the buffer in original order.
+BOOST_AUTO_TEST_CASE(report_gap_buffers_and_drains) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  auto first = h.frame(1, h.order_report(child, 5, 0, 1));
+  auto second = h.frame(2, h.fill(child, 1, 2, 2, 3));
+  auto third = h.frame(3, h.fill(child, 2, 1, 3, 2));
+  BOOST_TEST(h.apply(h.gateway_input(3, third), Producer::io_private).code == "BUFFERED");
+  BOOST_TEST(h.apply(h.gateway_input(2, second), Producer::io_private).code == "BUFFERED");
+  BOOST_TEST(h.state().sessions.at(h.session)->gap);
+  BOOST_TEST(h.parent(id).confirmed == q(0));
+  auto replay = std::find_if(h.gateway.controls.begin(), h.gateway.controls.end(),
+                             [](const ControlIntent &c) { return c.kind == ControlKind::replay; });
+  BOOST_REQUIRE(replay != h.gateway.controls.end());
+  BOOST_TEST(replay->first_report == 1u);
+  BOOST_TEST(replay->last_report == 2u);
+  h.apply(h.gateway_input(1, first), Producer::io_private);
+  const auto &session = *h.state().sessions.at(h.session);
+  BOOST_TEST(session.applied == 3u);
+  BOOST_TEST(!session.gap);
+  BOOST_TEST(session.window.empty());
+  BOOST_TEST(h.parent(id).confirmed == q(3));
+}
+
+// The out-of-order window is bounded: exhaustion freezes the session and fences.
+BOOST_AUTO_TEST_CASE(report_window_exhaustion) {
+  Harness h;
+  h.policy.report_window_frames = 2;
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            nullptr, RuntimeMode::live);
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  for (std::uint64_t seq = 2; seq <= 3; ++seq)
+    h.apply(h.gateway_input(seq, h.frame(seq, h.order_report(child, 5, 0, 1))),
+            Producer::io_private);
+  auto d =
+      h.apply(h.gateway_input(4, h.frame(4, h.order_report(child, 5, 0, 1))), Producer::io_private);
+  BOOST_TEST(d.code == "REPORT_WINDOW_EXHAUSTED");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(h.state().account_fenced);
+}
+
+// A replay batch applies records by their ORIGINAL numbers: already-applied originals
+// are observations and old fills never become new activity.
+BOOST_AUTO_TEST_CASE(replay_batch_uses_original_numbers) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  auto f1 = h.frame(1, h.order_report(child, 5, 0, 1));
+  auto f2 = h.frame(2, h.fill(child, 1, 2, 2, 3));
+  auto f3 = h.frame(3, h.fill(child, 2, 1, 3, 2));
+  h.apply(h.gateway_input(1, f1), Producer::io_private);
+  h.apply(h.gateway_input(2, f2), Producer::io_private);
+  wire::ReplayBatch batch;
+  batch.request_id = make_id<CommandId>(0xBB, 1).bytes();
+  batch.first_original_seq = 2;
+  batch.last_original_seq = 3;
+  batch.records.value = {original(f2, 2), original(f3, 3)};
+  batch.complete = true;
+  h.apply(h.gateway_input(4, h.frame(4, batch)), Producer::io_private);
+  BOOST_TEST(h.parent(id).confirmed == q(3));
+  BOOST_TEST(h.child(child).historical == 3);
+  BOOST_TEST(h.state().sessions.at(h.session)->applied == 3u);
+}
+
+// Stop-and-reconcile restart: READY waits for prior-run children and the barrier.
+BOOST_AUTO_TEST_CASE(restart_barrier) {
+  Harness h;
+  auto prior = make_id<ChildId>(0x7F, 9);
+  auto binding = h.binding();
+  binding.prior_run_unresolved = {prior};
+  binding.new_run_barrier = false;
+  h.runtime = std::make_unique<CoreRuntime>(binding, h.finance, h.gateway, h.permits.get(), nullptr,
+                                            RuntimeMode::live);
+  BOOST_TEST(h.apply(AdminInput{AdminKind::ready, {}, 0, ""}, Producer::admin).code == "NOT_READY");
+  BOOST_TEST(h.apply(AdminInput{AdminKind::new_run_barrier, {}, 0, ""}, Producer::admin).code ==
+             "PRIOR_RUN_UNRESOLVED");
+  h.apply(AdminInput{AdminKind::prior_child_resolved, {prior.bytes()}, 0, ""}, Producer::admin);
+  h.apply(AdminInput{AdminKind::new_run_barrier, {}, 0, ""}, Producer::admin);
+  h.apply(AdminInput{AdminKind::ready, {}, 0, ""}, Producer::admin);
+  BOOST_TEST(static_cast<int>(h.state().lifecycle) == static_cast<int>(RunLifecycle::ready));
+}
+
+// Shutdown revokes authority, cancels live orders, drains only on resolution, and
+// seals only on confirmation; timeout fails with unresolved state visible.
+BOOST_AUTO_TEST_CASE(shutdown_drain_and_seal) {
+  {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.report(h.order_report(child, 5, 0, 1));
+    h.apply(AdminInput{AdminKind::shutdown, {}, 0, "operator"}, Producer::admin);
+    BOOST_TEST(static_cast<int>(h.state().lifecycle) == static_cast<int>(RunLifecycle::stopping));
+    BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+               static_cast<int>(c::Cancellation::requested));
+    BOOST_TEST(h.apply(AdminInput{AdminKind::seal_confirmed, {}, 0, ""}, Producer::admin).code ==
+               "NOT_DRAINED");
+    h.report(h.order_report(child, 5, 0, 3, 4)); // cancel confirmed, nothing filled
+    // Stop latched fences were ACKed? The run fence covered a delivered activation.
+    for (const auto &[generation, row] : h.state().fences)
+      if (row.state == FenceState::requested) {
+        FenceAckV1 a;
+        a.base.run = row.request.run;
+        a.base.boot = row.request.boot;
+        a.base.generation = generation;
+        for (const auto &aid : row.request.affected)
+          a.dispositions.push_back({aid, SendDisposition::full});
+        h.apply(a, Producer::io_safety);
+      }
+    BOOST_TEST(static_cast<int>(h.state().lifecycle) == static_cast<int>(RunLifecycle::draining));
+    h.apply(AdminInput{AdminKind::seal_confirmed, {}, 0, ""}, Producer::admin);
+    BOOST_TEST(static_cast<int>(h.state().lifecycle) == static_cast<int>(RunLifecycle::sealed));
+  }
+  {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.report(h.order_report(child, 5, 0, 1));
+    h.apply(AdminInput{AdminKind::shutdown, {}, h.now + 5, "operator"}, Producer::admin);
+    h.now += 5;
+    for (const auto &fired : h.runtime->due_timers(h.now, 64))
+      h.apply(fired, Producer::timer);
+    BOOST_TEST(static_cast<int>(h.state().lifecycle) == static_cast<int>(RunLifecycle::failed));
+    BOOST_TEST(h.child(child).unresolved == 5); // nothing force-released
+  }
+}
+
+// Material journal loss fences new admission/dispatch on the next input.
+BOOST_AUTO_TEST_CASE(journal_loss_fences_account) {
+  Harness h;
+  LossyJournal lossy(4);
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            &lossy, RuntimeMode::live);
+  h.start();
+  h.market({h.candidate()});
+  BOOST_TEST(h.state().account_fenced);
+  BOOST_TEST(h.state().account_fence_reasons.contains("JOURNAL_LOSS"));
+  BOOST_TEST(
+      h.apply(ApiCommandInput{h.command(c::CoreOperation::submit_parent, std::nullopt, h.spec(5))})
+          .code == "ACCOUNT_FENCED");
+}
+
+// A snapshot is one coherent cut: rows, finance revision and cut come from one root.
+BOOST_AUTO_TEST_CASE(snapshot_is_coherent) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.fill(child, 1, 2, 2, 3));
+  auto snap = h.runtime->snapshot();
+  BOOST_TEST(snap.cut == h.state().last_core_seq);
+  BOOST_TEST(snap.finance_revision == h.state().finance->revision());
+  BOOST_TEST(snap.account.revision == snap.finance_revision);
+  BOOST_REQUIRE(snap.parents.size() == 1u);
+  const auto &p = snap.parents[0];
+  BOOST_TEST(p.confirmed.amount == q(2));
+  BOOST_TEST(p.maximum_still_fillable.amount == q(3));
+  BOOST_TEST(p.residual.amount == q(3));
+  BOOST_REQUIRE(snap.unresolved_children.size() == 1u);
+  BOOST_TEST(snap.unresolved_children[0].historical_filled == 2);
+  BOOST_TEST(snap.unresolved_children[0].maximum_still_fillable == 3);
+  BOOST_TEST(snap.waves.size() == 1u);
+  // Rows satisfy the shared v2 projection validators.
+  auto checked_parent = c::validate(p);
+  BOOST_TEST(bool(checked_parent), (checked_parent ? "" : checked_parent.error().code));
+  auto checked_child = c::validate(snap.unresolved_children[0]);
+  BOOST_TEST(bool(checked_child), (checked_child ? "" : checked_child.error().code));
+}
+
+// ---------------------------------------------------------------------------------------
+// Gateway coverage contract and resume (runtime_types.hpp GatewayInputV1 / ControlKind)
+// ---------------------------------------------------------------------------------------
+namespace {
+// A frame at `seq` carrying the gateway's coverage proof `previous`.
+GatewayInputV1 proven(const Harness &h, std::uint64_t seq, wire::GatewayPayload payload,
+                      std::optional<std::uint64_t> previous) {
+  auto input = h.gateway_input(seq, h.frame(seq, std::move(payload)));
+  input.previous_report_seq = previous;
+  return input;
+}
+// Number of resume controls the core has emitted.
+std::size_t resumes(const Harness &h) {
+  return static_cast<std::size_t>(
+      std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(),
+                    [](const ControlIntent &c) { return c.kind == ControlKind::resume; }));
+}
+} // namespace
+
+// A heartbeat at position 2 is never forwarded; report 3 arrives with the proof that
+// (1, 3) is non-material and applies in order without renumbering or a replay request.
+BOOST_AUTO_TEST_CASE(coverage_proof_spans_nonmaterial_positions) {
+  Harness h;
+  h.start();
+  BOOST_TEST(resumes(h) == 1u); // ready at cut 0 with nothing pending: resume at once
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  BOOST_TEST(h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private).code !=
+             "BUFFERED");
+  h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+  const auto &session = *h.state().sessions.at(h.session);
+  BOOST_TEST(session.applied == 3u);
+  BOOST_TEST(!session.gap);
+  BOOST_TEST(session.window.empty());
+  BOOST_TEST(h.child(child).historical == 2);
+  BOOST_TEST(std::none_of(h.gateway.controls.begin(), h.gateway.controls.end(),
+                          [](const ControlIntent &c) { return c.kind == ControlKind::replay; }));
+}
+
+// Without a proof the strict rule holds: report 3 after 1 is a gap, buffered and fenced.
+BOOST_AUTO_TEST_CASE(unproven_sparse_report_is_a_gap) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), std::nullopt), Producer::io_private);
+  BOOST_TEST(
+      h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), std::nullopt), Producer::io_private).code ==
+      "BUFFERED");
+  BOOST_TEST(h.state().sessions.at(h.session)->gap);
+  BOOST_TEST(h.child(child).historical == 0);
+}
+
+// A proof that starts beyond the applied cursor cannot establish coverage: the frame is
+// buffered and the interval requested; nothing economic applies
+// until a frame chains from the cursor, after which the buffer drains in order.
+BOOST_AUTO_TEST_CASE(unestablished_coverage_buffers_and_chains) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private);
+  BOOST_TEST(h.apply(proven(h, 6, h.fill(child, 2, 1, 3, 2), 4), Producer::io_private).code ==
+             "BUFFERED");
+  BOOST_TEST(h.state().sessions.at(h.session)->gap);
+  BOOST_TEST(h.child(child).historical == 0);
+  // The uncovered interval is requested (a session fence is emitted only while delivered
+  // activations remain; this child's activation retired with its accepted report).
+  auto replay = std::find_if(h.gateway.controls.begin(), h.gateway.controls.end(),
+                             [](const ControlIntent &c) { return c.kind == ControlKind::replay; });
+  BOOST_REQUIRE(replay != h.gateway.controls.end());
+  BOOST_TEST(replay->first_report == 2u);
+  BOOST_TEST(replay->last_report == 5u);
+  BOOST_TEST(resumes(h) == 1u); // the gap never earns a resume of its own
+  h.apply(proven(h, 4, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+  const auto &session = *h.state().sessions.at(h.session);
+  BOOST_TEST(session.applied == 6u);
+  BOOST_TEST(session.window.empty());
+  BOOST_TEST(!session.gap);
+  BOOST_TEST(h.child(child).historical == 3);
+}
+
+// A proof that contradicts applied history, or names no earlier position, freezes.
+BOOST_AUTO_TEST_CASE(contradicting_or_invalid_proof_freezes) {
+  for (const auto &[previous, code] : std::vector<std::pair<std::uint64_t, std::string>>{
+           {1, "COVERAGE_CONTRADICTION"}, {5, "COVERAGE_PROOF_INVALID"}}) {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private);
+    h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+    h.apply(proven(h, 5, h.fill(child, 2, 1, 3, 2), previous), Producer::io_private);
+    const auto &session = *h.state().sessions.at(h.session);
+    BOOST_TEST(session.frozen, code);
+    BOOST_TEST(session.applied == 3u);
+    BOOST_TEST(h.child(child).historical == 2);
+  }
+}
+
+// Resume is owed by a ready fact and emitted only when the applied cursor covers the
+// gateway's cut; a disconnect cancels the debt and a new ready fact earns a new resume.
+BOOST_AUTO_TEST_CASE(resume_waits_for_coverage_and_is_per_ready_fact) {
+  Harness h;
+  h.apply(AdminInput{AdminKind::ready, {}, 0, ""}, Producer::admin);
+  h.apply(AdminInput{AdminKind::start_running, {}, 0, ""}, Producer::admin);
+  auto incarnation = must(ConnectionIncarnation::make(1));
+  h.apply(SessionFactV1{h.session, incarnation, SessionFactKind::ready, 2}, Producer::io_safety);
+  BOOST_TEST(resumes(h) == 0u); // the gateway delivered through 2; the core applied 0
+  BOOST_TEST(h.state().sessions.at(h.session)->resume_owed);
+  h.apply(proven(h, 2, wire::Heartbeat{}, 0), Producer::io_private);
+  BOOST_TEST(h.state().sessions.at(h.session)->applied == 2u);
+  BOOST_TEST(resumes(h) == 1u);
+  BOOST_TEST(h.gateway.controls.back().first_report == 2u);
+  h.apply(SessionFactV1{h.session, incarnation, SessionFactKind::disconnect, 2},
+          Producer::io_safety);
+  BOOST_TEST(!h.state().sessions.at(h.session)->resume_owed);
+  h.apply(SessionFactV1{h.session, must(ConnectionIncarnation::make(2)), SessionFactKind::ready, 2},
+          Producer::io_safety);
+  BOOST_TEST(resumes(h) == 2u);
+}

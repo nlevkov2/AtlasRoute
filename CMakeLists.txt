@@ -271,3 +271,7 @@ endif()
 # and strictly independent of marketlab: tests may launch that simulator as a separate
 # process, but no receiver library includes its headers or links its targets.
 add_subdirectory(market_data)
+
+# The engine core runtime/OMS consumes finance and gateway interfaces only; it links no
+# marketlab target and creates no ledger or socket authority.
+add_subdirectory(execution)
