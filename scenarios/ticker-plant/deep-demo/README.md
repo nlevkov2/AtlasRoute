@@ -20,6 +20,26 @@ The engine's ticker selection must declare the same matching depth as the scenar
 The plant cannot learn it from the feed: the publisher displays depth one in both
 runs.
 
+### Loading status (checked 2026-12-08 with a linux-debug `atlas-marketlab --virtual`)
+
+- **Legacy form refused.** The legacy files load only against the default v1 bundle
+  `scenarios/shared/bundle.json`. That bundle refuses them with
+  `event 1 names unknown instrument LAB:CL:CAL:M02_M03`, because the CAL:M02_M03
+  instrument exists only in catalog contract v2.
+- **v2 bundle refused.** `scenarios/catalog-contract-v2/bundle.json` refuses a CLI
+  scenario with `HASH_MISMATCH:/artifacts/SCENARIO`, because v2 runs accept only the
+  exact scenario bytes their bundle binds.
+- **Migrated copies.** `v2/depth2.scenario.json` and `v2/depth1.scenario.json` are the
+  `atlas-scenario/1` forms produced by
+  `python3.12 tools/shared/migrate_scenario.py --source deep-demo/depthN.json --catalog
+  scenarios/catalog-contract-v2/foundation/catalog.json --manifest
+  scenarios/catalog-contract-v2/run-manifest.json --output DIR`. They have canonical
+  instrument IDs and `native_depth` preserved. The tool's reports are kept beside them.
+- **Remaining step.** A live run still needs a fixture bundle that binds one of these
+  files as its SCENARIO artifact, as `scenarios/catalog-contract-v2/publisher` does
+  for its own scenario. That bundle belongs to the fixture/simulator owners and was not
+  produced here, so no live run of this fixture has been made.
+
 ## Events and expected plant output (depth2.json)
 
 At t = 0 the script places only resting offers, so nothing trades:
