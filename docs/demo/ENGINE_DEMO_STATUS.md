@@ -279,6 +279,18 @@ Validation (container atlas-stage, pinned image, Rosetta):
   (A first acceptance at d3c157d is discarded: a test compile error stopped the build, so
   binaries were stale.) Recheck exercised: intact PASS, altered journal FAIL, timed-out
   prior FAIL. TSan not run locally (emulation). Hosted: PENDING (not run — budget).
+Checkpoint push: origin engine/demo-baseline 3370144 → 8ffa61f; no hosted run created.
+Running from 8ffa61f (local only, no pushes; containers atlas-t10e / atlas-t9c / atlas-t6c):
+- T10e core (`engine/core-t10e`, owns execution/, tests/execution/): bounded lifetime
+  re-cancel of rejected-cancel children; stuck rejected child made visible (child_status
+  re-arm and/or explicit parent reason); T7h test nit.
+- T9c receiver (`engine/receiver-t9c`, owns tests/market_data/ and, only for a real defect,
+  market_data/): T7b coverage gaps (drain fails midway, holes while held, consume-triggered
+  drain, mixed trade/book RptSeq, baseline-0 trade-only, remaining discard reasons,
+  unrecovered_gaps contents) and receiver nits.
+- T6c verification (`engine/verify-t6c`, owns scenarios/engine-demo/, tests/acceptance/):
+  live scenario with a non-empty unrecovered receiver gap (fail closed), journal mutation
+  self-test wired into run_acceptance.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
