@@ -7,10 +7,14 @@ compares each one with the sibling implementations as they exist today:
 - gateway: `worktrees/gateway/execution/order_gateway/`
 - ticker plant: `worktrees/ticker/implied/`
 
-Those trees were inspected read-only. **None of them is compiled, linked or copied
-into this module.** Every test labelled `isolated` runs against `FakeFinance` and
-`RecordingGateway`, which are test doubles, not adapters. No integrated behaviour is
-claimed.
+None of those trees is compiled, linked or copied into this module. Every test labelled
+`isolated` runs against `FakeFinance` and `RecordingGateway`, which are test doubles, not
+adapters.
+
+The one exception is the gateway seam. The gateway worktree's
+`order-gateway-core-integration` suite compiles this runtime from a core-oms checkout and
+drives it through the real gateway Client and adapter (§2.7, §2.8). Finance in that suite
+is still `FakeFinance`. No integrated finance or receiver behaviour is claimed.
 
 ## 1. Financial seam
 
@@ -158,19 +162,81 @@ then latches the `FENCE_ACK_TIMEOUT` account fence. Before this review the core 
 1 s, which would have account-fenced ordinary fences the gateway was still entitled to
 complete.
 
-### 2.7 Session facts and readiness
+### 2.7 Report sequencing: the coverage contract
 
-- `session_transition` to `ready_new` maps to `SessionFactV1{ready, incarnation, latest_report_seq}`.
-- `disconnected` / `backoff` / `failed` map to `disconnect`.
-- Reports become `GatewayInputV1{session, incarnation, original_sequence, exact frame bytes, hash}`. The gateway must deliver the raw frame for report events, because the core decodes `wire::GatewayFrame` itself.
-- After each commit the adapter calls `Client::ack_applied(slot, root.sessions[k].applied)`.
+The LAB server numbers every outbound frame from one wire counter: reports, heartbeats,
+replay wrappers and snapshot chunks. It retains and replays only material reports, so
+original report numbers are legitimately sparse. A strict "next = applied + 1" rule can
+never close a hole that a heartbeat occupied, and renumbering or fabricating filler
+reports is forbidden.
 
-### 2.8 Missing core effect: resume authorization
+The ownership split:
 
-The gateway requires `Client::authorize_resume(slot)` after reconciliation. The core
-emits no resume-authorization effect today. This needs a new core effect, emitted
-when a ready session has no gap or pending replay, before a live gateway can carry new
-orders after a reconnect.
+- **The gateway session reducer owns transport completeness.** A position is covered when
+  its frame was observed directly, or when it lies inside a complete `ReplayBatch`
+  interval. The reducer delivers each material original exactly once, in original order,
+  and only when every position before it is covered.
+- **The core owns economic application.**
+
+`GatewayInputV1` carries:
+
+- `report_seq`: the original sequence. It is never renumbered.
+- `frame`: the complete canonical original frame. That is the 44-byte header with the
+  original wire sequence, run, epoch and endpoint, followed by the exact body bytes.
+  - For a direct report, these are byte-for-byte the received frame.
+  - For a replayed original, they are the frame first emitted, which is also exactly what
+    `original_frame()` reconstructs.
+- `frame_hash`: SHA-256 over exactly `frame`.
+- `previous_report_seq`: the reducer's coverage proof. Every position in
+  `(previous, report_seq)` is covered and holds no material report.
+
+The core applies a frame in order only when `previous == applied`.
+
+| Condition | Core action |
+|---|---|
+| `previous >= report_seq` | Freeze the session: `COVERAGE_PROOF_INVALID` |
+| `previous < applied < report_seq` | Freeze the session: `COVERAGE_CONTRADICTION` (history disagrees) |
+| `previous > applied` | Buffer within the window, `REPORT_GAP` session fence, replay request, no economics. Buffered frames drain when their proof chains from the advanced cursor. |
+| `previous` absent | Legacy strict rule: `previous = report_seq - 1` |
+
+The gateway never redelivers an original it has already delivered. The adapter therefore
+refuses a core `replay` control (`invalid`), and a core-side gap stays fail-closed: the
+missing-range timer, no resume, and finally the account fence. After a snapshot install
+the reducer's cursor jumps to the cut, so the first proof names the cut. A core without
+account recovery sees `previous > applied` and refuses, which keeps shared-account and
+snapshot recovery explicitly unsupported.
+
+### 2.8 Session facts, readiness and resume (implemented)
+
+- `reconciliation_complete` maps to `SessionFactV1{ready, incarnation, latest_report_seq = delivered cursor}`.
+  The gateway is still RECONCILING at this point and carries no new orders.
+- The core sets `ready` and owes a resume. It emits `ControlIntent{resume}` once:
+  - its applied cursor covers `latest_report_seq`, and
+  - there is no gap, no buffered window and no freeze.
+
+  In the normal case that is at once, in the same commit.
+- The adapter executes `resume` as `Client::authorize_resume(slot)`, which moves the
+  gateway to READY_NEW.
+  - A full safety lane returns `full`. The core keeps the control in its outbox and
+    retries it.
+  - A session that is no longer waiting for resume returns `stale`.
+- The READY_NEW transition itself produces no further core input.
+- Mapping of other gateway events:
+  - `attempt_closed` maps to `disconnect`. The core clears ready and the owed resume.
+  - `failed` maps to `reset`.
+  - Every reconnect therefore has to reconcile again and earn a new resume.
+- After each commit the host calls `Client::ack_applied(slot, applied)`.
+  Connect's `last_report_applied` carries this cursor.
+
+Transport outcome mapping (§2.4):
+
+- `transport_outcome` maps to `TransportObserved{outcome_revision, provisional = !final}`.
+- `unsent` maps to a final `REJECTED_BEFORE_SEND`.
+
+The boundary is exercised end to end by `order-gateway-core-integration` in the gateway
+worktree. It runs this runtime and these reducers with the real Client, the real adapter
+and `integration/core_gateway_port.hpp`, over loopback to a scripted peer, with
+`FakeFinance` as the finance port.
 
 ### 2.9 Descriptor limits
 
@@ -207,5 +273,5 @@ Still missing:
 | Account-recovery reducer | **Absent.** The core emits `account_recovery` control intents and fences the account. Nothing consumes a `RecoveryCandidate`, and `FinancialPort::recover` is never called. The ledger has no `recover` either. |
 | Journal registration | **Absent.** atlas-core-journal/1 (ATJR v3, kind 4, tags 14/15/16, schemas 10/11) is proposed, not registered. `TransportObserved` and `ChildRow` gained fields, so any journal written before this review is not compatible. |
 | Production finance adapter | **In progress in the ledger worktree** (`LedgerFinancialPort`). Not built or verified here. Its `recover()` is documented as fail-closed. |
-| Production gateway adapter | **Absent.** §2 lists its obligations, including the missing resume effect. |
+| Production gateway adapter | **Implemented in the gateway worktree** (`core_port` + `integration/core_gateway_port.hpp`). It is exercised against this runtime by the gateway's `order-gateway-core-integration` suite, with FakeFinance as the finance port. The engine host that wires it to a real ledger adapter is still absent. |
 | Candidate producer, HTTP/SSE API adapter, adaptive VWAP | **Absent.** These belong to other workstreams. |

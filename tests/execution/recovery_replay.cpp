@@ -2,7 +2,9 @@
 // (truncation, CRC corruption, unsupported version, fragmented records), deterministic
 // send-disabled replay, private report gaps/window bounds, ReplayBatch expansion by
 // original numbers, restart barrier, shutdown/drain/seal, journal loss and snapshot
-// coherence (core-oms spec §3.3, §8.1, §10, §11.2, §12). Test-only doubles.
+// coherence (core-oms spec §3.3, §8.1, §10, §11.2, §12), plus the gateway coverage
+// contract (GatewayInputV1.previous_report_seq) and the session resume effect.
+// Test-only doubles.
 #define BOOST_TEST_MODULE core_recovery_replay
 #include <boost/test/included/unit_test.hpp>
 
@@ -346,4 +348,130 @@ BOOST_AUTO_TEST_CASE(snapshot_is_coherent) {
   BOOST_TEST(bool(checked_parent), (checked_parent ? "" : checked_parent.error().code));
   auto checked_child = c::validate(snap.unresolved_children[0]);
   BOOST_TEST(bool(checked_child), (checked_child ? "" : checked_child.error().code));
+}
+
+// ---------------------------------------------------------------------------------------
+// Gateway coverage contract and resume (runtime_types.hpp GatewayInputV1 / ControlKind)
+// ---------------------------------------------------------------------------------------
+namespace {
+// A frame at `seq` carrying the gateway's coverage proof `previous`.
+GatewayInputV1 proven(const Harness &h, std::uint64_t seq, wire::GatewayPayload payload,
+                      std::optional<std::uint64_t> previous) {
+  auto input = h.gateway_input(seq, h.frame(seq, std::move(payload)));
+  input.previous_report_seq = previous;
+  return input;
+}
+// Number of resume controls the core has emitted.
+std::size_t resumes(const Harness &h) {
+  return static_cast<std::size_t>(
+      std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(),
+                    [](const ControlIntent &c) { return c.kind == ControlKind::resume; }));
+}
+} // namespace
+
+// A heartbeat at position 2 is never forwarded; report 3 arrives with the proof that
+// (1, 3) is non-material and applies in order without renumbering or a replay request.
+BOOST_AUTO_TEST_CASE(coverage_proof_spans_nonmaterial_positions) {
+  Harness h;
+  h.start();
+  BOOST_TEST(resumes(h) == 1u); // ready at cut 0 with nothing pending: resume at once
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  BOOST_TEST(h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private).code !=
+             "BUFFERED");
+  h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+  const auto &session = *h.state().sessions.at(h.session);
+  BOOST_TEST(session.applied == 3u);
+  BOOST_TEST(!session.gap);
+  BOOST_TEST(session.window.empty());
+  BOOST_TEST(h.child(child).historical == 2);
+  BOOST_TEST(std::none_of(h.gateway.controls.begin(), h.gateway.controls.end(),
+                          [](const ControlIntent &c) { return c.kind == ControlKind::replay; }));
+}
+
+// Without a proof the strict rule holds: report 3 after 1 is a gap, buffered and fenced.
+BOOST_AUTO_TEST_CASE(unproven_sparse_report_is_a_gap) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), std::nullopt), Producer::io_private);
+  BOOST_TEST(
+      h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), std::nullopt), Producer::io_private).code ==
+      "BUFFERED");
+  BOOST_TEST(h.state().sessions.at(h.session)->gap);
+  BOOST_TEST(h.child(child).historical == 0);
+}
+
+// A proof that starts beyond the applied cursor cannot establish coverage: the frame is
+// buffered and the interval requested; nothing economic applies
+// until a frame chains from the cursor, after which the buffer drains in order.
+BOOST_AUTO_TEST_CASE(unestablished_coverage_buffers_and_chains) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private);
+  BOOST_TEST(h.apply(proven(h, 6, h.fill(child, 2, 1, 3, 2), 4), Producer::io_private).code ==
+             "BUFFERED");
+  BOOST_TEST(h.state().sessions.at(h.session)->gap);
+  BOOST_TEST(h.child(child).historical == 0);
+  // The uncovered interval is requested (a session fence is emitted only while delivered
+  // activations remain; this child's activation retired with its accepted report).
+  auto replay = std::find_if(h.gateway.controls.begin(), h.gateway.controls.end(),
+                             [](const ControlIntent &c) { return c.kind == ControlKind::replay; });
+  BOOST_REQUIRE(replay != h.gateway.controls.end());
+  BOOST_TEST(replay->first_report == 2u);
+  BOOST_TEST(replay->last_report == 5u);
+  BOOST_TEST(resumes(h) == 1u); // the gap never earns a resume of its own
+  h.apply(proven(h, 4, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+  const auto &session = *h.state().sessions.at(h.session);
+  BOOST_TEST(session.applied == 6u);
+  BOOST_TEST(session.window.empty());
+  BOOST_TEST(!session.gap);
+  BOOST_TEST(h.child(child).historical == 3);
+}
+
+// A proof that contradicts applied history, or names no earlier position, freezes.
+BOOST_AUTO_TEST_CASE(contradicting_or_invalid_proof_freezes) {
+  for (const auto &[previous, code] : std::vector<std::pair<std::uint64_t, std::string>>{
+           {1, "COVERAGE_CONTRADICTION"}, {5, "COVERAGE_PROOF_INVALID"}}) {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 5);
+    h.apply(proven(h, 1, h.order_report(child, 5, 0, 1), 0), Producer::io_private);
+    h.apply(proven(h, 3, h.fill(child, 1, 2, 2, 3), 1), Producer::io_private);
+    h.apply(proven(h, 5, h.fill(child, 2, 1, 3, 2), previous), Producer::io_private);
+    const auto &session = *h.state().sessions.at(h.session);
+    BOOST_TEST(session.frozen, code);
+    BOOST_TEST(session.applied == 3u);
+    BOOST_TEST(h.child(child).historical == 2);
+  }
+}
+
+// Resume is owed by a ready fact and emitted only when the applied cursor covers the
+// gateway's cut; a disconnect cancels the debt and a new ready fact earns a new resume.
+BOOST_AUTO_TEST_CASE(resume_waits_for_coverage_and_is_per_ready_fact) {
+  Harness h;
+  h.apply(AdminInput{AdminKind::ready, {}, 0, ""}, Producer::admin);
+  h.apply(AdminInput{AdminKind::start_running, {}, 0, ""}, Producer::admin);
+  auto incarnation = must(ConnectionIncarnation::make(1));
+  h.apply(SessionFactV1{h.session, incarnation, SessionFactKind::ready, 2}, Producer::io_safety);
+  BOOST_TEST(resumes(h) == 0u); // the gateway delivered through 2; the core applied 0
+  BOOST_TEST(h.state().sessions.at(h.session)->resume_owed);
+  h.apply(proven(h, 2, wire::Heartbeat{}, 0), Producer::io_private);
+  BOOST_TEST(h.state().sessions.at(h.session)->applied == 2u);
+  BOOST_TEST(resumes(h) == 1u);
+  BOOST_TEST(h.gateway.controls.back().first_report == 2u);
+  h.apply(SessionFactV1{h.session, incarnation, SessionFactKind::disconnect, 2},
+          Producer::io_safety);
+  BOOST_TEST(!h.state().sessions.at(h.session)->resume_owed);
+  h.apply(SessionFactV1{h.session, must(ConnectionIncarnation::make(2)), SessionFactKind::ready, 2},
+          Producer::io_safety);
+  BOOST_TEST(resumes(h) == 2u);
 }

@@ -875,6 +875,22 @@ void apply_payload(CoreTransaction &txn, const SessionKey &key, const wire::Gate
       },
       frame.payload);
 }
+// Emit the owed resume control once the applied cursor covers the gateway's
+// reconciliation cut with nothing pending: no gap, no buffered window, not frozen.
+// The control is the core's acknowledgement of complete reconciliation (gateway
+// RECONCILING -> READY_NEW); it is emitted at most once per ready fact.
+void maybe_resume(CoreTransaction &txn, const SessionKey &key) {
+  const auto *s = txn.find_session(key);
+  if (!s || !s->resume_owed || !s->ready || s->frozen || s->gap || !s->window.empty() ||
+      s->applied < s->resume_through)
+    return;
+  auto &session = txn.session(key);
+  session.resume_owed = false;
+  txn.effect(ControlIntent{ControlKind::resume, txn.new_command(), key, std::nullopt,
+                           session.applied, session.applied});
+  txn.event("session.resume_authorized", std::nullopt, std::nullopt,
+            std::to_string(key.session.value()));
+}
 // Request missing original reports and arm the bounded missing-range timer.
 void request_replay(CoreTransaction &txn, const SessionKey &key, std::uint64_t first,
                     std::uint64_t last) {
@@ -928,12 +944,20 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       }
       auto bytes = wire::encode(*frame);
       require(bool(bytes), "REPLAY_ORIGINAL_ENCODE");
-      GatewayInputV1 expanded{key, input.incarnation, original.wire_sequence, bytes.value(),
-                              hash_bytes(bytes.value())};
+      // Embedded originals carry no coverage proof: the strict consecutive rule applies.
+      GatewayInputV1 expanded{key,           input.incarnation,         original.wire_sequence,
+                              bytes.value(), hash_bytes(bytes.value()), std::nullopt};
       apply_gateway_input(txn, expanded);
       if (txn.find_session(key)->frozen)
         return;
     }
+    return;
+  }
+  // The position this frame may follow: the gateway's coverage proof, or (no proof)
+  // strictly the previous number. A proof must name an earlier position.
+  const auto previous = input.previous_report_seq.value_or(input.report_seq - 1);
+  if (previous >= input.report_seq) {
+    freeze_session(txn, key, "COVERAGE_PROOF_INVALID", computed);
     return;
   }
   auto &session = txn.session(key);
@@ -947,7 +971,15 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
     txn.code = "DUPLICATE_REPORT";
     return;
   }
-  if (input.report_seq > session.applied + 1) {
+  // The proof says (previous, report_seq) holds no material report, yet the core applied
+  // one there: the two sides disagree about history. Never guess which is right.
+  if (previous < session.applied) {
+    freeze_session(txn, key, "COVERAGE_CONTRADICTION", computed);
+    return;
+  }
+  if (previous > session.applied) {
+    // Coverage between the applied cursor and `previous` is not established: buffer
+    // (bounded), fence new children on the session and request the missing interval.
     auto buffered = session.window.find(input.report_seq);
     if (buffered != session.window.end()) {
       if (buffered->second.hash != computed)
@@ -964,7 +996,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       fence_account(txn, "REPORT_WINDOW_EXHAUSTED");
       return;
     }
-    session.window.emplace(input.report_seq, PendingReport{computed, input.frame});
+    session.window.emplace(input.report_seq, PendingReport{computed, input.frame, previous});
     session.window_bytes += input.frame.size();
     if (!session.gap) {
       request_fence(txn, FenceScope::session, std::nullopt, key, "REPORT_GAP");
@@ -973,7 +1005,8 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
     txn.code = "BUFFERED";
     return;
   }
-  // In-order: apply, then drain consecutive buffered reports.
+  // In order (previous == applied): apply, then drain buffered frames whose proof now
+  // chains from the advanced cursor.
   apply_frame(txn, key, input.report_seq, input.frame);
   if (txn.find_session(key)->frozen)
     return;
@@ -985,9 +1018,15 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
   }
   while (true) {
     const auto *s = txn.find_session(key);
-    auto next = s->window.find(s->applied + 1);
-    if (next == s->window.end())
+    // Buffered frames are keyed by report_seq; the lowest one is the only candidate
+    // successor because proofs are strictly increasing along the chain.
+    auto next = s->window.begin();
+    if (next == s->window.end() || next->second.previous > s->applied)
       break;
+    if (next->second.previous < s->applied) {
+      freeze_session(txn, key, "COVERAGE_CONTRADICTION", next->second.hash);
+      return;
+    }
     auto pending = next->second;
     auto seq = next->first;
     {
@@ -1008,6 +1047,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
     m.gap = false;
     m.replay_attempts = 0;
   }
+  maybe_resume(txn, key);
 }
 
 // Interpret one observed transport outcome; only proof of zero bytes releases risk.
@@ -1161,13 +1201,19 @@ void apply_session_fact(CoreTransaction &txn, const SessionFactV1 &fact) {
   if (fact.kind == SessionFactKind::ready) {
     session.ready = true;
     session.incarnation = fact.incarnation;
+    // Resume is owed for this reconciled incarnation; it is emitted only once the applied
+    // cursor covers everything the gateway delivered (immediately in the normal case).
+    session.resume_owed = true;
+    session.resume_through = fact.latest_report_seq;
     if (fact.latest_report_seq > session.applied)
       request_replay(txn, fact.session, session.applied + 1, fact.latest_report_seq);
     txn.event("session.ready", std::nullopt, std::nullopt,
               std::to_string(fact.session.session.value()));
+    maybe_resume(txn, fact.session);
     return;
   }
   session.ready = false;
+  session.resume_owed = false; // a new incarnation must reconcile and earn its own resume
   request_fence(txn, FenceScope::session, std::nullopt, fact.session, "DISCONNECT");
   std::vector<ChildId> affected;
   for (const auto &[id, row] : txn.next().children)

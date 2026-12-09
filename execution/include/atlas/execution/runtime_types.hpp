@@ -163,7 +163,18 @@ struct ActivationEnvelopeV1 {
   std::uint32_t permit_slot{};
   std::uint64_t permit_generation{};
 };
-enum class ControlKind : std::uint8_t { cancel = 1, status = 2, replay = 3, account_recovery = 4 };
+// `resume` is the core's explicit permission for a reconciled session incarnation to
+// carry new orders again (the gateway's READY_NEW). The core emits it only for a ready
+// session with no report gap, no buffered window and no frozen state, at a coverage
+// point at or beyond the gateway's reconciliation cut. It is a safety control: it
+// carries no risk permission of its own; activations still need their permits.
+enum class ControlKind : std::uint8_t {
+  cancel = 1,
+  status = 2,
+  replay = 3,
+  account_recovery = 4,
+  resume = 5
+};
 // Safety control intent; carries no new risk permission (spec §9.1).
 struct ControlIntent {
   ControlKind kind{};
@@ -212,7 +223,10 @@ struct FenceAckV1 {
 
 // ---------------------------------------------------------------- inputs
 enum class SessionFactKind : std::uint8_t { ready = 1, disconnect = 2, reset = 3 };
-// Session readiness/disconnect fact; never by itself releases commitments.
+// Session readiness/disconnect fact; never by itself releases commitments. `ready` is
+// sent when the gateway reports a reconciled incarnation (coverage complete through
+// `latest_report_seq`, the last original it delivered); the core answers with a
+// `resume` control once its own applied cursor covers that point.
 struct SessionFactV1 {
   SessionKey session;
   ConnectionIncarnation incarnation;
@@ -220,12 +234,28 @@ struct SessionFactV1 {
   std::uint64_t latest_report_seq{};
 };
 // Complete gateway frame with original directional report sequence (spec §8.1).
+//
+// Coverage contract (gateway/core report sequencing). The LAB server numbers every
+// outbound frame (reports, heartbeats, replay wrappers, snapshot chunks) from one wire
+// counter but retains and replays only material reports, so original report numbers are
+// legitimately sparse. The gateway's session reducer is the authority on transport
+// completeness: it delivers each material original exactly once, in original order, and
+// only when every position before it is covered (directly observed, or inside a complete
+// ReplayBatch interval). `previous_report_seq` states that proof: every position in
+// (previous_report_seq, report_seq) is covered and carries no material report. The core
+// remains the authority on economic application and applies a frame in order only when
+// `previous_report_seq` equals its applied cursor; it never renumbers a report and never
+// advances over a position without either a frame or this proof.
+// nullopt = no proof (legacy/direct feeds): only report_seq - 1 is accepted as previous.
+// `frame` is the complete frame (44-byte header + body) whose wire sequence is
+// report_seq, and `frame_hash` is SHA-256 over exactly those bytes.
 struct GatewayInputV1 {
   SessionKey session;
   ConnectionIncarnation incarnation;
   std::uint64_t report_seq{};
   wire::Bytes frame;
   ContentHash frame_hash;
+  std::optional<std::uint64_t> previous_report_seq;
 };
 // Observed transport outcome for one activation attempt. The gateway publishes
 // outcomes in revisions: a close with a write pending first yields a PROVISIONAL

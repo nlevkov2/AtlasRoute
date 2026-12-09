@@ -66,7 +66,8 @@ ATLAS_FIELDS(c::FenceAck, v.run, v.boot, v.generation, v.last_started, v.connect
 ATLAS_FIELDS(ActivationDisposition, v.activation, v.disposition)
 ATLAS_FIELDS(FenceAckV1, v.base, v.scope, v.dispositions)
 ATLAS_FIELDS(SessionFactV1, v.session, v.incarnation, v.kind, v.latest_report_seq)
-ATLAS_FIELDS(GatewayInputV1, v.session, v.incarnation, v.report_seq, v.frame, v.frame_hash)
+ATLAS_FIELDS(GatewayInputV1, v.session, v.incarnation, v.report_seq, v.frame, v.frame_hash,
+             v.previous_report_seq)
 ATLAS_FIELDS(TransportObserved, v.activation, v.attempt, v.outcome, v.outcome_revision,
              v.provisional)
 ATLAS_FIELDS(ApiCommandInput, v.command)

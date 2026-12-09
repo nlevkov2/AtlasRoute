@@ -87,9 +87,11 @@ ContentHash digest(const CoreState &state) {
     io(w, k);
     auto applied = row->applied;
     io(w, applied);
-    std::uint8_t flags =
-        static_cast<std::uint8_t>(row->ready | (row->frozen << 1) | (row->gap << 2));
+    std::uint8_t flags = static_cast<std::uint8_t>(row->ready | (row->frozen << 1) |
+                                                   (row->gap << 2) | (row->resume_owed << 3));
     io(w, flags);
+    auto resume_through = row->resume_through;
+    io(w, resume_through);
     auto window = static_cast<std::uint64_t>(row->window.size());
     io(w, window);
   }

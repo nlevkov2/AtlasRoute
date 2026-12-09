@@ -149,15 +149,22 @@ struct JobRow {
   ContentHash result_digest;
 };
 
+// A frame buffered beyond the applied cursor, with the coverage proof it arrived with
+// (`previous` = the position it may follow; report_seq - 1 for unproven input).
 struct PendingReport {
   ContentHash hash;
   wire::Bytes frame;
+  std::uint64_t previous{};
 };
 
 struct SessionRow {
   SessionKey key;
   std::optional<ConnectionIncarnation> incarnation;
   bool ready = false, frozen = false, gap = false;
+  // A ready fact arrived and its resume control has not been emitted yet (waiting for
+  // the applied cursor to reach `resume_through` with no gap/window/freeze).
+  bool resume_owed = false;
+  std::uint64_t resume_through{};
   std::uint64_t applied{};
   std::map<std::uint64_t, PendingReport> window;
   std::uint64_t window_bytes{};

@@ -582,7 +582,8 @@ struct Harness {
   // Gateway input for raw frame bytes at a report sequence.
   GatewayInputV1 gateway_input(std::uint64_t seq, wire::Bytes bytes) const {
     auto hash = sha256({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
-    return {session, must(ConnectionIncarnation::make(1)), seq, std::move(bytes), hash};
+    return {session,     must(ConnectionIncarnation::make(1)), seq, std::move(bytes), hash,
+            std::nullopt};
   }
   // Deliver a payload as the next report in sequence.
   CoreDecision report(wire::GatewayPayload payload) {
