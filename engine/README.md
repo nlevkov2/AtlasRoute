@@ -142,6 +142,13 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
 * **Second segment.** The host admits any configured endpoints in one Client (sessions
   are sequenced independently), but candidates exist only where the ticker compiles direct
   coverage; the basic selection covers CL only.
+* **Planner.** `"planner": "direct"` (core DirectActionPlanner, default) or
+  `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics);
+  `run_demo.py --planner` selects it. Its retained alternatives are not exported yet.
+* **Ticker selection.** The host compiles `basic_cl_selection()` only. The merged ticker's
+  `demo_selection` (deep CL depth 2, equity direct), `best_per_target` and
+  `withdrawn_actions` are not wired yet; equity also needs an owner-102 plant and the
+  run's matcher depth passed into the selection.
 * **Lifecycle clock.** The plant's cutoff gates use host CLOCK_REALTIME (labelled in
   `run.start`), not a journaled exchange calendar clock.
 * **Single run.** No restart/recovery of a prior run: a fresh run barrier is required and

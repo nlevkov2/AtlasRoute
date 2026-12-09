@@ -14,8 +14,9 @@
 //
 // Pluggability
 //   The planner is created by a factory supplied to the host. The default factory makes
-//   the core's `DirectActionPlanner`; the planning workstream's denomination planner (or
-//   any other PlannerPort) plugs in without host changes.
+//   the core's `DirectActionPlanner`; `"planner": "denomination"` selects the planning
+//   workstream's DenominationPlanner (planner/), and any other PlannerPort plugs in the
+//   same way.
 //
 // Threads and bounds
 //   One worker thread. Lanes are SPSC: core -> worker (jobs, supersessions) and worker ->
@@ -24,6 +25,7 @@
 //   drains the output lane every turn. Planner work itself is bounded by the planner's
 //   counted nodes (`RuntimePolicyV1::search_nodes`).
 #pragma once
+#include <atlas/core/catalog.hpp>
 #include <atlas/engine/lanes.hpp>
 #include <atlas/execution/planner_port.hpp>
 #include <atlas/execution/runtime_types.hpp>
@@ -38,6 +40,11 @@ namespace atlas::engine {
 using PlannerFactory = std::function<std::unique_ptr<execution::PlannerPort>()>;
 // Factory for the core's deterministic C1 one-direct-action planner.
 PlannerFactory direct_planner_factory();
+// Factory for the planning workstream's DenominationPlanner, bound to the fee and guard
+// economics of every catalog instrument that has them (an action on an instrument
+// without a binding is excluded by the planner) and to the catalog's exposure bases.
+// Fails when no instrument yields economics.
+Result<PlannerFactory, std::string> denomination_planner_factory(const CatalogData &catalog);
 
 // One worker output in publication order.
 using WorkerOutput = std::variant<execution::WorkerNotice, execution::PlanningResultEnvelopeV1>;

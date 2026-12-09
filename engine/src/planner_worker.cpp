@@ -2,6 +2,7 @@
 // Ownership: engine host workstream. Worker thread for run(); core thread for the rest.
 #include <algorithm>
 #include <atlas/engine/planner_worker.hpp>
+#include <atlas/planner/denomination_planner.hpp>
 #include <chrono>
 
 namespace atlas::engine {
@@ -10,6 +11,20 @@ namespace ex = atlas::execution;
 // Default factory: the core's deterministic one-direct-action planner.
 PlannerFactory direct_planner_factory() {
   return [] { return std::make_unique<ex::DirectActionPlanner>(); };
+}
+
+// The configuration is built once; each worker start gets its own planner instance.
+Result<PlannerFactory, std::string> denomination_planner_factory(const CatalogData &catalog) {
+  using R = Result<PlannerFactory, std::string>;
+  auto config = std::make_shared<planner::DenominationPlannerConfig>();
+  for (const auto &instrument : catalog.instruments)
+    if (auto economics = planner::economics_from_catalog(catalog, instrument.id))
+      config->instruments.push_back(std::move(economics.value()));
+  if (config->instruments.empty())
+    return R::failure("PLANNER_CONFIG: no catalog instrument has planner economics");
+  config->bases = catalog.bases;
+  return R(
+      PlannerFactory([config] { return std::make_unique<planner::DenominationPlanner>(*config); }));
 }
 
 PlannerWorker::PlannerWorker(PlannerFactory factory, std::size_t job_capacity,

@@ -370,8 +370,15 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
     self.tickers_.push_back(std::move(service.value()));
   }
   self.publisher_ = std::make_unique<CandidatePublisher>(config.command_id_prefix + 1);
-  self.worker_ = std::make_unique<PlannerWorker>(self.options_.planner ? self.options_.planner
-                                                                       : direct_planner_factory(),
+  // An injected factory (tests) wins; otherwise the configured planner.
+  PlannerFactory factory = self.options_.planner;
+  if (!factory && config.planner == "denomination") {
+    auto made = denomination_planner_factory(self.catalog_->definitions());
+    if (!made)
+      return Failure::failure(made.error());
+    factory = std::move(made.value());
+  }
+  self.worker_ = std::make_unique<PlannerWorker>(factory ? factory : direct_planner_factory(),
                                                  config.job_lane, config.result_lane);
   self.export_ = std::make_unique<Exporter>(self.options_.run_dir / "events.jsonl",
                                             kExportQueueBytes, config.host_id, config.boot_id);

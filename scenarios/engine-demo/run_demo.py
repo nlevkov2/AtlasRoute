@@ -25,7 +25,7 @@ Purpose
 
 Usage
     run_demo.py --build build/linux-debug --run-dir runs/demo-1
-                [--scenario first-trade|refusal|equity-route]
+                [--scenario first-trade|refusal|equity-route] [--planner direct|denomination]
 
 Scenarios (built in)
     first-trade : one immediate BUY of 1 LAB:CL:M03 on endpoint 1 (the bound scenario rests
@@ -143,6 +143,7 @@ def main():
     parser.add_argument('--build', default='build/linux-debug')
     parser.add_argument('--run-dir', required=True)
     parser.add_argument('--scenario', default='first-trade')
+    parser.add_argument('--planner', choices=('direct', 'denomination'), default='direct')
     args = parser.parse_args()
     build = (ROOT / args.build).resolve()
     engine, marketlab = build / 'engine/atlas-engine', build / 'marketlab/atlas-marketlab'
@@ -152,6 +153,10 @@ def main():
     companion = bind_companion(engine, run_dir)
     config = TEMPLATE.read_text().replace('@SHARED_BUNDLE@', str(companion / 'bundle.json'))
     config = config.replace('@RECEIVER_BINDING@', str(companion / 'receiver-binding.json'))
+    # The template's planner is replaced by the selected one (same closed schema).
+    document = json.loads(config)
+    document['planner'] = args.planner
+    config = json.dumps(document, indent=2)
     (run_dir / 'engine.json').write_text(config)
     before, after = scenario_commands(args.scenario)
 

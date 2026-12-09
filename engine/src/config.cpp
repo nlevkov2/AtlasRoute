@@ -171,8 +171,9 @@ Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
 
   if (document.contains("planner")) {
     if (!document.at("planner").is_string() ||
-        document.at("planner").get<std::string>() != "direct")
-      r.fail("/planner", "supported planners: direct");
+        (document.at("planner").get<std::string>() != "direct" &&
+         document.at("planner").get<std::string>() != "denomination"))
+      r.fail("/planner", "supported planners: direct, denomination");
     else
       config.planner = document.at("planner").get<std::string>();
   }

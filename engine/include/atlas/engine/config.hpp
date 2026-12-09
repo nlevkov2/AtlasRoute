@@ -58,6 +58,7 @@ struct EngineConfig {
   std::vector<SegmentConfig> segments;
   std::vector<TickerConfig> tickers;
   // Planner implementation selected for the worker ("direct" = DirectActionPlanner).
+  // "direct" (core DirectActionPlanner) or "denomination" (planner/ DenominationPlanner).
   std::string planner = "direct";
   // Core policy bounds the host chooses (all others stay at RuntimePolicyV1 defaults).
   std::uint32_t decision_retention = 4096;

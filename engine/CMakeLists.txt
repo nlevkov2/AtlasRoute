@@ -19,7 +19,7 @@ target_include_directories(atlas_engine_host PUBLIC include
 target_include_directories(atlas_engine_host SYSTEM PUBLIC "${ATLAS_TOOLCHAIN}/json/include")
 target_link_libraries(atlas_engine_host PUBLIC
   atlas::core_runtime atlas::core_receiver_bridge atlas::ledger_financial_port
-  atlas::order_gateway_io atlas::engine_io atlas::market_data_io atlas::implied)
+  atlas::order_gateway_io atlas::engine_io atlas::market_data_io atlas::implied atlas::planner)
 
 # The engine's build identity names the configuration that produced it (the receiver
 # binding binds it next to the measured binary hash); generated into a header so the

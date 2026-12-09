@@ -9,7 +9,8 @@
 //     * FileCoreJournal: byte-identical to one in-memory MemoryJournal over the same
 //       records, and readable by the core's own journal reader;
 //     * PlannerWorker: started -> result -> released for a computed job, released only
-//       for a job superseded before it started, and the core DirectActionPlanner's choice;
+//       for a job superseded before it started, the core DirectActionPlanner's choice, and
+//       the DenominationPlanner factory bound to catalog economics;
 //     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout channel
 //       1 -> owner 101), and the real ticker compiler accepts the CL owner 101;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
@@ -311,4 +312,25 @@ BOOST_AUTO_TEST_CASE(publisher_quarantine_released_only_by_owner_recovery) {
   BOOST_TEST(publisher.quarantined().contains(m03));
   publisher.release_owner(ChannelId(101));
   BOOST_TEST(publisher.quarantined().empty());
+}
+
+// The denomination planner factory binds catalog economics and runs a job through the
+// worker exactly like the direct planner: started -> result -> released.
+BOOST_AUTO_TEST_CASE(worker_runs_denomination_planner) {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  auto factory = denomination_planner_factory(catalog.definitions());
+  BOOST_REQUIRE(static_cast<bool>(factory));
+  PlannerWorker worker(factory.value(), 4, 16);
+  worker.start();
+  BOOST_REQUIRE(worker.submit(job(1, 3, 5)));
+  auto outputs = drain(worker, 3);
+  BOOST_REQUIRE(outputs.size() == 3u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[0]).kind) ==
+             static_cast<int>(ex::WorkerNoticeKind::started));
+  // The synthetic job's fee policy has no catalog binding, so whatever the planner
+  // decides, it answers with a result envelope for this lease.
+  BOOST_TEST(std::get<ex::PlanningResultEnvelopeV1>(outputs[1]).lease_generation == 1u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[2]).kind) ==
+             static_cast<int>(ex::WorkerNoticeKind::released));
+  worker.stop();
 }
