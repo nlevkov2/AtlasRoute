@@ -150,8 +150,16 @@ Release ctest + ASan targeted + 12-scenario acceptance. T7d review of e9370ca: S
   W3 journal/digest format changed without version bump; W4 TERMINAL_REPORT_CONFIRMED too
      broad (NOT_SENT child, repeated status events); W5 INTEGRATION.md overstates F7 demo
      impact; host `child` should stay core-resolved (T3d); depth-1 chain rule (empty).
-T10b core worker (branch engine/core-wave-fences from 6dc8adc): W1, W3, W4, chain rule,
-docs. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
+T10b DONE `cac9fa9` (branch engine/core-wave-fences from 6dc8adc): W1 per-child
+`fenced_through`, wave reconciles only when every executed child is fenced; late fence →
+`wave.late_fence` (DUPLICATE or CONFLICT→quarantine); W3 journal v4 (v3 refused
+UNSUPPORTED_VERSION), schema core input 13, digest layout tag 2 incl. candidate_generations;
+W4 NOT_SENT_CHILD_REPORTED, DUPLICATE_TERMINAL_REPORT, TERMINAL_HISTORY_CONFLICT; chain
+required at depth ≥2, empty ≤1. Debug full 74/76 — expected dependents: ticker-deep-equity
+(depth-2 views lack chain until T3d) and engine-host fixture (BookViewRef default validity →
+SOURCE_UNAVAILABLE, test from 34d79d8). ASan targeted 9/10 (same engine-host), format +
+contracts PASS. Note: prior v3 core journals in evidence no longer replay (refused, not
+misdecoded). Runtime worker merging cac9fa9 into engine/runtime-wiring and closing both. T3d extended with chain rule + core-resolved child. Then: merge both, one 12-scenario
 acceptance + full ctest on the merged tip, then one hosted CI checkpoint.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
