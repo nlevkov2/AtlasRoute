@@ -11,8 +11,11 @@
 //     * PlannerWorker: started -> result -> released for a computed job, released only
 //       for a job superseded before it started, the core DirectActionPlanner's choice, and
 //       the DenominationPlanner factory bound to catalog economics;
-//     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout channel
-//       1 -> owner 101), and the real ticker compiler accepts the CL owner 101;
+//     * owner-channel shim: the mapped catalog changes only `layout_channel` (layout groups
+//       1 -> 101 and 2 -> 102), refuses a mismatched configured layout, and the real
+//       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
+//       depth 2 and 1;
+//     * configuration: the multi-owner ticker form, selection and matching depth;
 //     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
 //       is released only by a recovery of the owner that withdrew the instrument.
 //   The live receiver/gateway/simulator path is covered by the acceptance script
@@ -118,10 +121,31 @@ BOOST_AUTO_TEST_CASE(config_parses_and_resolves_paths) {
   BOOST_TEST(config.receiver_binding == std::filesystem::path("/base/binding.json"));
   BOOST_TEST(config.segments.size() == 1u);
   BOOST_TEST(config.segments[0].endpoint == 1u);
-  BOOST_TEST(config.tickers.at(0).owner_channel == 101u);
-  BOOST_TEST(config.tickers.at(0).layout_channel == 101u); // defaults to the owner
+  // The single-owner form is one owner binding; layout 0 means "derive".
+  BOOST_REQUIRE(config.tickers.at(0).owners.size() == 1u);
+  BOOST_TEST(config.tickers.at(0).owners[0].owner_channel == 101u);
+  BOOST_TEST(config.tickers.at(0).owners[0].layout_channel == 0u);
+  BOOST_TEST(config.tickers.at(0).selection == "basic_cl");
+  BOOST_TEST(!config.tickers.at(0).matching_depth.has_value());
   BOOST_TEST(config.planner == "direct");
   BOOST_TEST(config.market_batch == 64u);
+}
+
+// A two-owner demo plant: owners array, named selection and a declared matcher depth.
+BOOST_AUTO_TEST_CASE(config_parses_multi_owner_ticker) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers": [{"owner_channel": 101, "conflict_prefix": 77}])",
+             R"("tickers": [{"selection": "demo", "matching_depth": 2, "conflict_prefix": 77,
+                 "owners": [{"owner_channel": 101, "layout_channel": 1},
+                            {"owner_channel": 102}]}])"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &ticker = parsed.value().tickers.at(0);
+  BOOST_TEST(ticker.selection == "demo");
+  BOOST_TEST(ticker.matching_depth.value() == 2u);
+  BOOST_REQUIRE(ticker.owners.size() == 2u);
+  BOOST_TEST(ticker.owners[0].layout_channel == 1u);
+  BOOST_TEST(ticker.owners[1].owner_channel == 102u);
 }
 
 BOOST_AUTO_TEST_CASE(config_refusals) {
@@ -143,6 +167,20 @@ BOOST_AUTO_TEST_CASE(config_refusals) {
                 "expected_account": "02000000000000000000000000000100",
                 "credential_reference": "secret://lab/run-account"})";
   refused(edited("\"segments\": [", "\"segments\": [" + segment + ","), "/segments/1/endpoint");
+  // Ticker: unknown selection, depth outside 1..2, both owner forms, duplicate owners.
+  const std::string ticker = R"({"owner_channel": 101, "conflict_prefix": 77})";
+  const auto with = [&](const std::string &row) { return edited(ticker, row); };
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "selection": "x"})"),
+          "/tickers/0/selection");
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "matching_depth": 3})"),
+          "/tickers/0/matching_depth");
+  refused(
+      with(R"({"owner_channel": 101, "conflict_prefix": 77, "owners": [{"owner_channel": 102}]})"),
+      "/tickers/0");
+  refused(
+      with(
+          R"({"conflict_prefix": 77, "owners": [{"owner_channel": 101}, {"owner_channel": 101}]})"),
+      "/tickers/0");
 }
 
 BOOST_AUTO_TEST_CASE(lane_is_bounded_fifo) {
@@ -240,54 +278,102 @@ BOOST_AUTO_TEST_CASE(worker_skips_job_superseded_before_start) {
   worker.stop();
 }
 
-BOOST_AUTO_TEST_CASE(owner_shim_changes_only_layout_channel) {
-  const auto &catalog = *publisher_bundle().foundation->catalog;
-  // The energy owner's admitted allowlist: the companion's canonical sources on 101.
+namespace {
+// The companion's admitted allowlist of one receiver owner (its canonical sources).
+std::vector<InstrumentId> companion_allowlist(std::uint32_t owner) {
   std::vector<InstrumentId> allowlist;
   std::ifstream companion(std::filesystem::path(ATLAS_SOURCE_DIR) /
                           "scenarios/catalog-contract-v2/publisher/receiver-binding.json");
   const std::string text((std::istreambuf_iterator<char>(companion)),
                          std::istreambuf_iterator<char>());
-  for (std::size_t at = text.find("\"channel_id\":101,\"instrument_id\":\"");
-       at != std::string::npos; at = text.find("\"channel_id\":101,\"instrument_id\":\"", at + 1)) {
-    const auto start = text.find("instrument_id", at) + 16;
-    allowlist.push_back(InstrumentId::parse(text.substr(start, 32)).value());
-  }
-  BOOST_REQUIRE(!allowlist.empty());
-  auto mapped = owner_mapped_catalog(catalog, ChannelId(101), allowlist);
-  BOOST_REQUIRE_MESSAGE(static_cast<bool>(mapped), "owner map refused");
+  const auto needle = "\"channel_id\":" + std::to_string(owner) + ",\"instrument_id\":\"";
+  for (auto at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1))
+    allowlist.push_back(InstrumentId::parse(text.substr(at + needle.size(), 32)).value());
+  return allowlist;
+}
+
+// Run identity of a plant compiled in a test (receiver catalog reference of the bundle).
+TickerRunIdentity test_identity() {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  return {publisher_bundle().configuration.run,
+          BootId::generated(3, 3).value(),
+          publisher_bundle().configuration.config,
+          config_hash(),
+          ProducerId(2),
+          CatalogRef{publisher_bundle().configuration.run, publisher_bundle().configuration.config,
+                     catalog.definitions().epoch, sha256("catalog")}};
+}
+} // namespace
+
+// The shim relabels exactly the owners' layout groups (1 -> 101, 2 -> 102) and nothing
+// else, and refuses a configured layout channel the allowlist does not publish.
+BOOST_AUTO_TEST_CASE(owner_shim_changes_only_layout_channel) {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  const std::vector<TickerOwnerScope> owners{{ChannelId(101), 1, companion_allowlist(101)},
+                                             {ChannelId(102), 0, companion_allowlist(102)}};
+  BOOST_REQUIRE(!owners[0].allowlist.empty());
+  BOOST_REQUIRE(!owners[1].allowlist.empty());
+  auto mapped = owner_mapped_catalog(catalog, owners);
+  if (!mapped)
+    BOOST_FAIL(mapped.error());
   const auto &before = catalog.definitions().instruments;
   const auto &after = mapped.value()->definitions().instruments;
   BOOST_REQUIRE(before.size() == after.size());
   for (std::size_t i = 0; i < before.size(); ++i) {
-    const bool moved = before[i].layout_channel.value() == 1;
-    BOOST_TEST(after[i].layout_channel.value() ==
-               (moved ? 101u : before[i].layout_channel.value()));
+    const auto layout = before[i].layout_channel.value();
+    const auto expected = layout == 1 ? 101u : layout == 2 ? 102u : layout;
+    BOOST_TEST(after[i].layout_channel.value() == expected);
     BOOST_TEST(after[i].definition_version == before[i].definition_version);
     BOOST_TEST((after[i].multiplier == before[i].multiplier));
     BOOST_TEST(after[i].exposure_basis.value() == before[i].exposure_basis.value());
   }
-  // The real ticker compiler accepts the receiver's owner channel through the shim.
-  TickerRunIdentity identity{publisher_bundle().configuration.run,
-                             BootId::generated(3, 3).value(),
-                             publisher_bundle().configuration.config,
-                             config_hash(),
-                             ProducerId(2),
-                             CatalogRef{publisher_bundle().configuration.run,
-                                        publisher_bundle().configuration.config,
-                                        catalog.definitions().epoch, sha256("catalog")}};
-  TickerConfig ticker;
-  ticker.owner_channel = 101;
-  ticker.conflict_prefix = 77;
-  auto service =
-      TickerService::create(publisher_bundle().foundation->catalog, identity, ticker, allowlist);
+  const std::vector<TickerOwnerScope> wrong{{ChannelId(101), 2, companion_allowlist(101)}};
+  BOOST_TEST(!static_cast<bool>(owner_mapped_catalog(catalog, wrong)));
+}
+
+// The real compiler accepts the basic CL plant through the shim, and the demo selection
+// over both owners (CL and the equity segment) at matcher depth 2 and 1.
+BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
+  const std::vector<TickerOwnerScope> energy{{ChannelId(101), 0, companion_allowlist(101)}};
+  TickerConfig basic;
+  basic.owners = {{101, 0, {}}};
+  basic.conflict_prefix = 77;
+  auto service = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       basic, energy, 1);
   if (!service)
     BOOST_FAIL(service.error());
-  BOOST_TEST(service.value()->owner().value() == 101u);
+  BOOST_TEST(service.value()->serves(ChannelId(101)));
+  BOOST_TEST(!service.value()->serves(ChannelId(102)));
   std::size_t direct = 0;
   for (const auto &row : service.value()->plant().universe().instruments)
     direct += row.direct_supported;
   BOOST_TEST(direct > 0u);
+
+  const std::vector<TickerOwnerScope> both{{ChannelId(101), 0, companion_allowlist(101)},
+                                           {ChannelId(102), 0, companion_allowlist(102)}};
+  TickerConfig demo;
+  demo.owners = {{101, 0, {}}, {102, 0, {}}};
+  demo.selection = "demo";
+  demo.conflict_prefix = 77;
+  for (const unsigned depth : {2u, 1u}) {
+    auto plant = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       demo, both, depth);
+    if (!plant)
+      BOOST_FAIL(plant.error());
+    BOOST_TEST(plant.value()->serves(ChannelId(102)));
+    BOOST_TEST(plant.value()->matching_depth() == depth);
+    BOOST_TEST(plant.value()->plant().universe().owners.size() == 2u);
+    // The equity targets (catalog layout channel 2) are compiled on owner 102.
+    const auto &catalog = *publisher_bundle().foundation->catalog;
+    std::size_t equity = 0;
+    for (const auto &row : plant.value()->plant().universe().instruments)
+      if (catalog.find(row.id)->layout_channel.value() == 2) {
+        ++equity;
+        BOOST_TEST(plant.value()->plant().universe().owners[row.owner_index].channel.value() ==
+                   102u);
+      }
+    BOOST_TEST(equity == 3u);
+  }
 }
 
 BOOST_AUTO_TEST_CASE(publisher_without_parents_publishes_nothing) {

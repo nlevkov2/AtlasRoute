@@ -146,25 +146,63 @@ Result<EngineConfig, ConfigError> parse_engine_config(std::string_view bytes,
         const auto path = "/tickers/" + std::to_string(i);
         const auto &row = document.at("tickers").at(i);
         r.closed(row, path,
-                 {"owner_channel", "layout_channel", "instruments", "settings_revision",
-                  "conflict_prefix"});
+                 {"owner_channel", "layout_channel", "instruments", "owners", "selection",
+                  "matching_depth", "settings_revision", "conflict_prefix"});
         TickerConfig ticker;
-        ticker.owner_channel =
-            static_cast<std::uint32_t>(r.number(row, path, "owner_channel", 1, 0xFFFFFFFF));
-        ticker.layout_channel = static_cast<std::uint32_t>(
-            r.number_or(row, path, "layout_channel", ticker.owner_channel, 1, 0xFFFFFFFF));
         ticker.settings_revision = r.number_or(row, path, "settings_revision", 1, 1, UINT32_MAX);
         ticker.conflict_prefix = r.number(row, path, "conflict_prefix", 1, 0xFFFFFFFF);
-        if (row.contains("instruments")) {
-          if (!row.at("instruments").is_array())
-            r.fail(path + "/instruments", "expected an array of ids");
+        if (row.contains("selection")) {
+          static const std::set<std::string> kSelections{"basic_cl", "deep_cl", "equity_direct",
+                                                         "demo"};
+          if (!row.at("selection").is_string() ||
+              !kSelections.contains(row.at("selection").get<std::string>()))
+            r.fail(path + "/selection", "supported: basic_cl, deep_cl, equity_direct, demo");
           else
-            for (const auto &value : row.at("instruments"))
-              if (!value.is_string() || value.get<std::string>().size() != 32)
-                r.fail(path + "/instruments", "expected 32-character instrument ids");
-              else
-                ticker.instruments.push_back(value.get<std::string>());
+            ticker.selection = row.at("selection").get<std::string>();
         }
+        if (row.contains("matching_depth"))
+          ticker.matching_depth =
+              static_cast<unsigned>(r.number(row, path, "matching_depth", 1, 2));
+        // One owner binding: the single-owner form (fields on the ticker itself) or the
+        // `owners` array, never both.
+        const auto owner = [&](const json &binding, const std::string &where) {
+          TickerOwnerConfig out;
+          out.owner_channel =
+              static_cast<std::uint32_t>(r.number(binding, where, "owner_channel", 1, 0xFFFFFFFF));
+          out.layout_channel = static_cast<std::uint32_t>(
+              r.number_or(binding, where, "layout_channel", 0, 0, 0xFFFFFFFF));
+          if (binding.contains("instruments")) {
+            if (!binding.at("instruments").is_array())
+              r.fail(where + "/instruments", "expected an array of ids");
+            else
+              for (const auto &value : binding.at("instruments"))
+                if (!value.is_string() || value.get<std::string>().size() != 32)
+                  r.fail(where + "/instruments", "expected 32-character instrument ids");
+                else
+                  out.instruments.push_back(value.get<std::string>());
+          }
+          return out;
+        };
+        if (row.contains("owners")) {
+          if (row.contains("owner_channel") || row.contains("layout_channel") ||
+              row.contains("instruments"))
+            r.fail(path, "owner fields and `owners` are mutually exclusive");
+          else if (!row.at("owners").is_array() || row.at("owners").empty())
+            r.fail(path + "/owners", "expected a non-empty array");
+          else
+            for (std::size_t k = 0; k < row.at("owners").size() && !r.error; ++k) {
+              const auto where = path + "/owners/" + std::to_string(k);
+              r.closed(row.at("owners").at(k), where,
+                       {"owner_channel", "layout_channel", "instruments"});
+              if (!r.error)
+                ticker.owners.push_back(owner(row.at("owners").at(k), where));
+            }
+        } else
+          ticker.owners.push_back(owner(row, path));
+        std::set<std::uint32_t> channels;
+        for (const auto &binding : ticker.owners)
+          if (!channels.insert(binding.owner_channel).second)
+            r.fail(path, "duplicate owner channel " + std::to_string(binding.owner_channel));
         config.tickers.push_back(std::move(ticker));
       }
   }

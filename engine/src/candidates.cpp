@@ -2,6 +2,8 @@
 // Ownership: engine host workstream; core thread only.
 #include <algorithm>
 #include <atlas/engine/candidates.hpp>
+#include <atlas/implied/reference_compiler.hpp>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -10,10 +12,27 @@ namespace c = atlas::contracts;
 namespace im = atlas::implied;
 namespace ex = atlas::execution;
 
-// Compile the basic support selection over the owner's admitted allowlist.
+// The named selection. Depth-two composed rows are executable only at matcher depth two;
+// below that the ticker marks them ANALYTICAL_ONLY itself.
+Result<im::SupportSelection, std::string>
+support_selection(const std::string &name, const Catalog &catalog, unsigned matching_depth) {
+  using R = Result<im::SupportSelection, std::string>;
+  if (name == "basic_cl")
+    return im::basic_cl_selection();
+  if (name == "deep_cl")
+    return im::deep_cl_selection(matching_depth);
+  if (name == "equity_direct")
+    return im::equity_direct_selection(catalog);
+  if (name == "demo")
+    return im::demo_selection(catalog, matching_depth);
+  return R::failure("TICKER_CONFIG: unknown selection " + name);
+}
+
+// Compile the configured selection over every owner and create the plant.
 Result<std::unique_ptr<TickerService>, std::string>
 TickerService::create(std::shared_ptr<const Catalog> catalog, const TickerRunIdentity &identity,
-                      const TickerConfig &config, std::span<const InstrumentId> owner_allowlist) {
+                      const TickerConfig &config, std::span<const TickerOwnerScope> owners,
+                      unsigned matching_depth) {
   using Failure = Result<std::unique_ptr<TickerService>, std::string>;
   im::EffectiveSettings settings;
   settings.run = identity.run;
@@ -23,32 +42,42 @@ TickerService::create(std::shared_ptr<const Catalog> catalog, const TickerRunIde
   settings.settings_revision = config.settings_revision;
   settings.producer = identity.producer;
   settings.conflict_prefix = config.conflict_prefix;
-  // The owner binding names the receiver owner channel whose store the plant reads, and
-  // its allowlist: either the configured subset or the owner's whole admitted allowlist.
-  im::OwnerBinding owner;
-  owner.channel = ChannelId(config.owner_channel);
-  if (config.instruments.empty())
-    owner.allowlist.assign(owner_allowlist.begin(), owner_allowlist.end());
-  else
-    for (const auto &hex : config.instruments) {
-      auto id = InstrumentId::parse(hex);
-      if (!id)
-        return Failure::failure("TICKER_CONFIG: invalid instrument id " + hex);
-      if (std::find(owner_allowlist.begin(), owner_allowlist.end(), id.value()) ==
-          owner_allowlist.end())
-        return Failure::failure("TICKER_CONFIG: instrument " + hex +
-                                " is not in the receiver owner's admitted allowlist");
-      owner.allowlist.push_back(id.value());
+  // Each owner binding names the receiver owner channel whose store the plant reads and
+  // its allowlist: the configured subset or the owner's whole admitted allowlist.
+  std::vector<TickerOwnerScope> narrowed;
+  for (const auto &scope : owners) {
+    const auto configured =
+        std::find_if(config.owners.begin(), config.owners.end(),
+                     [&](const auto &o) { return o.owner_channel == scope.owner.value(); });
+    TickerOwnerScope bound = scope;
+    if (configured != config.owners.end() && !configured->instruments.empty()) {
+      bound.allowlist.clear();
+      for (const auto &hex : configured->instruments) {
+        auto id = InstrumentId::parse(hex);
+        if (!id)
+          return Failure::failure("TICKER_CONFIG: invalid instrument id " + hex);
+        if (std::find(scope.allowlist.begin(), scope.allowlist.end(), id.value()) ==
+            scope.allowlist.end())
+          return Failure::failure("TICKER_CONFIG: instrument " + hex +
+                                  " is not in the receiver owner's admitted allowlist");
+        bound.allowlist.push_back(id.value());
+      }
     }
-  std::sort(owner.allowlist.begin(), owner.allowlist.end());
-  settings.owners.push_back(owner);
-  // Interim shim: give the plant a catalog view whose owning channel is the receiver's.
-  auto mapped = owner_mapped_catalog(*catalog, owner.channel, owner.allowlist);
+    std::sort(bound.allowlist.begin(), bound.allowlist.end());
+    settings.owners.push_back({bound.owner, bound.allowlist});
+    narrowed.push_back(std::move(bound));
+  }
+  // Interim shim (the one call site): a catalog view whose owning channels are the
+  // receiver's. See owner_mapped_catalog.
+  auto mapped = owner_mapped_catalog(*catalog, narrowed);
   if (!mapped)
     return Failure::failure("TICKER_OWNER_MAP: " + mapped.error());
   catalog = mapped.value();
+  auto selection = support_selection(config.selection, *catalog, matching_depth);
+  if (!selection)
+    return Failure::failure(selection.error());
   auto compiled =
-      im::compile(catalog, identity.catalog, settings, im::basic_cl_selection(), im::PlantBounds{});
+      im::compile(catalog, identity.catalog, settings, selection.value(), im::PlantBounds{});
   if (!compiled)
     return Failure::failure("TICKER_COMPILE: " + compiled.error().code + " " +
                             compiled.error().path + " " + compiled.error().detail);
@@ -56,7 +85,10 @@ TickerService::create(std::shared_ptr<const Catalog> catalog, const TickerRunIde
   if (!plant)
     return Failure::failure("TICKER_CREATE: " + plant.error().code + " " + plant.error().detail);
   std::unique_ptr<TickerService> service(new TickerService());
-  service->owner_ = owner.channel;
+  for (const auto &scope : narrowed)
+    service->owners_.push_back(scope.owner);
+  service->matching_depth_ = matching_depth;
+  service->selection_ = config.selection;
   service->plant_ = std::move(plant.value());
   return service;
 }
@@ -149,12 +181,6 @@ void CandidatePublisher::forget(std::span<const InstrumentId> targets) {
     signatures_.erase(target);
 }
 
-// True when `a` is a better limit than `b` for `side` (buy: lower, sell: higher).
-static bool better_limit(const c::CandidateView &a, const c::CandidateView &b, Side side) {
-  return side == Side::buy ? a.limit.coefficient < b.limit.coefficient
-                           : a.limit.coefficient > b.limit.coefficient;
-}
-
 // Project every live parent and diff against the last publication.
 std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerService *> plants,
                                                          const ex::CoreState &state) {
@@ -182,7 +208,8 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
       for (auto *service : plants) {
         auto &plant = service->plant();
         const auto slot = plant.universe().slot(target);
-        if (!slot || !plant.universe().instruments[*slot].direct_supported)
+        // Any compiled target: direct, recipe and composed coverage all project.
+        if (!slot)
           continue;
         const auto &snapshot = plant.current();
         if (!references_.contains(id))
@@ -203,26 +230,46 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
         auto projected = im::project_for_parent(plant, snapshot, context);
         if (!projected)
           continue;
-        // Exactly one DIRECT executable row per (target, side): the best limit.
-        const c::CandidateView *best = nullptr;
-        for (const auto &action : projected.value().actions)
-          if (action.kind == c::OpportunityKind::direct &&
-              action.actionability != c::Actionability::analytical_only &&
-              action.target == target && action.side == parent.spec.direction &&
-              (!best || better_limit(action, *best, parent.spec.direction)))
-            best = &action;
-        if (best)
-          next[target] = {id, *best, snapshot.publication_revision, projected.value().digest};
+        // One row per (target, side) while the core keys candidates by target: the
+        // ticker's own best (`best_per_target`, projected actions are best-first), of any
+        // construction (direct, recipe, composed). An ANALYTICAL_ONLY best is not
+        // executable and is never published in place of a worse executable row.
+        const auto &actions = projected.value().actions;
+        for (const auto ordinal : im::best_per_target(projected.value())) {
+          const auto &action = actions[ordinal];
+          if (action.target == target && action.side == parent.spec.direction &&
+              action.actionability != c::Actionability::analytical_only) {
+            next[target] = {id, action, snapshot.publication_revision, projected.value().digest};
+            break;
+          }
+        }
         break;
       }
     }
   }
   ex::MarketUpdate withdraw, install;
+  // Rows the plant offered as executable in its previous publication and no longer does
+  // (F5): every published target they name is withdrawn, so no capacity outlives the
+  // view that advertised it. The previous snapshot is an owned copy per plant.
+  std::set<InstrumentId> retracted;
+  for (auto *service : plants) {
+    const auto &current = service->plant().current();
+    auto previous = previous_.find(service);
+    if (previous != previous_.end() &&
+        previous->second.publication_revision != current.publication_revision)
+      for (const auto &gone : im::withdrawn_actions(previous->second, current))
+        if (signatures_.contains(gone.construction.target))
+          retracted.insert(gone.construction.target);
+    if (previous == previous_.end() ||
+        previous->second.publication_revision != current.publication_revision)
+      previous_.insert_or_assign(service, current);
+  }
   for (const auto &[target, signature] : signatures_) {
     auto fresh = next.find(target);
     // A changed row is withdrawn first (separate input), then installed again, so the
     // core supersedes jobs that captured the old view and never keeps a stale capacity.
-    if (fresh == next.end() || candidate_signature(fresh->second.view) != signature)
+    if (fresh == next.end() || candidate_signature(fresh->second.view) != signature ||
+        retracted.contains(target))
       withdraw.invalidated.push_back(target);
   }
   for (const auto &target : withdraw.invalidated)
@@ -249,24 +296,36 @@ std::vector<ex::MarketUpdate> CandidatePublisher::update(std::vector<TickerServi
   return updates;
 }
 
-// Copy the catalog with the allowlisted instruments' layout channel group mapped to
-// `owner`: every instrument sharing a layout channel with an allowlisted one moves with
-// it, so recipe targets and sources stay on one owning channel as the compiler requires.
+// Copy the catalog with each owner's layout channel group relabelled to the owner: every
+// instrument sharing a layout channel with one of the owner's allowlisted instruments
+// moves with it, so recipe targets and sources stay on one owning channel as the
+// compiler requires. Economic fields are untouched.
 Result<std::shared_ptr<const Catalog>, std::string>
-owner_mapped_catalog(const Catalog &catalog, ChannelId owner,
-                     std::span<const InstrumentId> allowlist) {
+owner_mapped_catalog(const Catalog &catalog, std::span<const TickerOwnerScope> owners) {
   using R = Result<std::shared_ptr<const Catalog>, std::string>;
   auto data = catalog.definitions();
-  std::set<std::uint32_t> layouts;
-  for (const auto &instrument : data.instruments)
-    if (std::find(allowlist.begin(), allowlist.end(), instrument.id) != allowlist.end())
-      layouts.insert(instrument.layout_channel.value());
-  // One owner maps exactly one layout channel; anything else is not a simple relabel.
-  if (layouts.size() != 1)
-    return R::failure("allowlist spans " + std::to_string(layouts.size()) + " layout channels");
+  std::map<std::uint32_t, ChannelId> relabel; // layout channel -> owner channel
+  for (const auto &scope : owners) {
+    std::set<std::uint32_t> layouts;
+    for (const auto &instrument : data.instruments)
+      if (std::find(scope.allowlist.begin(), scope.allowlist.end(), instrument.id) !=
+          scope.allowlist.end())
+        layouts.insert(instrument.layout_channel.value());
+    // One owner maps exactly one layout channel; anything else is not a simple relabel.
+    if (layouts.size() != 1)
+      return R::failure("owner " + std::to_string(scope.owner.value()) + " allowlist spans " +
+                        std::to_string(layouts.size()) + " layout channels");
+    const auto layout = *layouts.begin();
+    if (scope.layout_channel != 0 && scope.layout_channel != layout)
+      return R::failure("owner " + std::to_string(scope.owner.value()) +
+                        " publishes layout channel " + std::to_string(layout) + ", configured " +
+                        std::to_string(scope.layout_channel));
+    if (!relabel.emplace(layout, scope.owner).second)
+      return R::failure("two owners publish layout channel " + std::to_string(layout));
+  }
   for (auto &instrument : data.instruments)
-    if (instrument.layout_channel.value() == *layouts.begin())
-      instrument.layout_channel = owner;
+    if (auto found = relabel.find(instrument.layout_channel.value()); found != relabel.end())
+      instrument.layout_channel = found->second;
   auto mapped = Catalog::create(std::move(data));
   if (!mapped)
     return R::failure(mapped.error().code + " " + mapped.error().path + " " +

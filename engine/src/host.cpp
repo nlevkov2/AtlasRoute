@@ -1,6 +1,7 @@
 // AtlasRoute engine host. See host.hpp for the composition, readiness and clock rules.
 // Ownership: engine host workstream. Core thread for every method below.
 #include <algorithm>
+#include <atlas/contracts/scenario.hpp>
 #include <atlas/engine/host.hpp>
 #include <atlas/execution/receiver_bridge.hpp>
 #include <atlas/implied/basic_valuation.hpp>
@@ -32,6 +33,49 @@ constexpr std::uint32_t kMarketRoundsPerTurn = 16;
 constexpr std::int64_t kGateIntervalNs = 20'000'000;
 // Event pumping around the gateway IO host's stop at shutdown.
 constexpr std::int64_t kGatewayGraceNs = 500'000'000;
+
+// Channel numbers of a plant's owners, for the export.
+json owner_list(const std::vector<ChannelId> &owners) {
+  json out = json::array();
+  for (const auto &owner : owners)
+    out.push_back(owner.value());
+  return out;
+}
+
+// The run's matcher composition depth: the bound scenario's `native_depth`, loaded and
+// validated through the same contracts loader (and support) the simulator uses.
+Result<unsigned, std::string> scenario_matching_depth(const std::filesystem::path &bundle_path,
+                                                      const SharedContractBundle &shared) {
+  using R = Result<unsigned, std::string>;
+  const auto &run = shared.configuration;
+  if (!run.v2)
+    return R::failure("SCENARIO_BINDING: v2 configuration required");
+  const auto ref = std::find_if(run.artifacts.begin(), run.artifacts.end(),
+                                [](const auto &a) { return a.role == "SCENARIO"; });
+  if (ref == run.artifacts.end())
+    return R::failure("SCENARIO_BINDING: no bound scenario");
+  const auto &catalog = *shared.foundation->catalog;
+  contracts::ScenarioSupport support;
+  support.metadata_only = true; // topology only: the engine executes no scenario event
+  support.instruments = run.v2->instruments;
+  for (const auto &stream : run.v2->channels)
+    if (std::find(run.v2->publication_channels.begin(), run.v2->publication_channels.end(),
+                  stream.channel_id) != run.v2->publication_channels.end())
+      support.streams.push_back(stream);
+  std::set<EndpointId> endpoints;
+  for (const auto &id : run.v2->instruments)
+    endpoints.insert(catalog.find(id)->endpoint);
+  for (const auto &segment : run.segments)
+    if (endpoints.contains(segment.id))
+      support.endpoints.push_back(segment.id);
+  support.endpoints.push_back(run.broker.id);
+  auto loaded = contracts::load_scenario_artifact(bundle_path.parent_path() / ref->path, catalog,
+                                                  run, support);
+  if (!loaded)
+    return R::failure("SCENARIO_BINDING: " + loaded.error().code + " " + loaded.error().path + " " +
+                      loaded.error().detail);
+  return loaded.value()->native_depth;
+}
 
 // Lowercase hex identities of a list of instruments, for the export.
 json hex_list(const std::vector<InstrumentId> &ids) {
@@ -359,12 +403,33 @@ Result<std::unique_ptr<EngineHost>, std::string> EngineHost::create(Options opti
                              policy.config_hash,
                              binding.producers.back().producer,
                              self.feed_->admission().resolver->catalog_ref()};
+  // The run's matcher composition depth comes from the bound scenario; a configured
+  // depth must agree with it, so depth-two rows are never executable against a matcher
+  // that does not compose at depth two.
+  auto scenario_depth = scenario_matching_depth(config.shared_bundle, *self.bundle_);
+  if (!scenario_depth)
+    return Failure::failure(scenario_depth.error());
+  std::set<std::uint32_t> served;
   for (const auto &ticker : config.tickers) {
-    const auto scope = self.feed_->scope(ChannelId(ticker.owner_channel));
-    if (scope.empty())
-      return Failure::failure("TICKER_CONFIG: owner " + std::to_string(ticker.owner_channel) +
-                              " is not a selected receiver owner");
-    auto service = TickerService::create(self.catalog_, identity, ticker, scope);
+    if (ticker.matching_depth && *ticker.matching_depth != scenario_depth.value())
+      return Failure::failure(
+          "TICKER_CONFIG: matching_depth " + std::to_string(*ticker.matching_depth) +
+          " differs from the scenario native_depth " + std::to_string(scenario_depth.value()));
+    std::vector<TickerOwnerScope> scopes;
+    for (const auto &owner : ticker.owners) {
+      const auto scope = self.feed_->scope(ChannelId(owner.owner_channel));
+      if (scope.empty())
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " is not a selected receiver owner");
+      // One plant per owner: two plants ingesting one owner would hold two copies.
+      if (!served.insert(owner.owner_channel).second)
+        return Failure::failure("TICKER_CONFIG: owner " + std::to_string(owner.owner_channel) +
+                                " is bound to two plants");
+      scopes.push_back({ChannelId(owner.owner_channel), owner.layout_channel,
+                        std::vector<InstrumentId>(scope.begin(), scope.end())});
+    }
+    auto service =
+        TickerService::create(self.catalog_, identity, ticker, scopes, scenario_depth.value());
     if (!service)
       return Failure::failure(service.error());
     self.tickers_.push_back(std::move(service.value()));
@@ -578,7 +643,7 @@ events:
 void EngineHost::on_market(const OwnerApplication &application) {
   const auto *runtime = feed_->runtime(application.owner);
   for (auto &ticker : tickers_)
-    if (ticker->owner() == application.owner && runtime) {
+    if (ticker->serves(application.owner) && runtime) {
       (void)ticker->on_receiver(CoreSeq::make(++plant_sequence_).value(), application,
                                 runtime->store());
       plants_dirty_ = true;
@@ -666,7 +731,7 @@ void EngineHost::publish_holds() {
   for (auto &ticker : tickers_) {
     const auto effects = ticker->on_holds(CoreSeq::make(++plant_sequence_).value(), overlay);
     export_->emit("ticker.holds", monotonic_ns(),
-                  {{"owner", ticker->owner().value()},
+                  {{"owners", owner_list(ticker->owners())},
                    {"revision", overlay.revision},
                    {"holds", overlay.holds.size()},
                    {"reason", static_cast<int>(effects.reason)}});
@@ -709,7 +774,9 @@ json EngineHost::gates() const {
          {"cut", generation ? cut_json(generation->cut) : json()}});
   }
   for (const auto &ticker : tickers_)
-    plants.push_back({{"owner", ticker->owner().value()},
+    plants.push_back({{"owners", owner_list(ticker->owners())},
+                      {"selection", ticker->selection()},
+                      {"matching_depth", ticker->matching_depth()},
                       {"publication_revision", ticker->plant().current().publication_revision},
                       {"direct_rows", ticker->plant().current().direct.size()}});
   for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
@@ -1141,7 +1208,8 @@ json EngineHost::ticker_inputs() const {
                                             plant.gates(), true, false);
       // The receiver's own published row for the same instrument, for comparison.
       json receiver = nullptr;
-      const auto *runtime = feed_->runtime(ticker->owner());
+      const auto owner = universe.owners[instrument.owner_index].channel;
+      const auto *runtime = feed_->runtime(owner);
       if (const auto generation = runtime ? runtime->store().current() : nullptr)
         for (const auto &row : generation->instruments)
           if (row.instrument == instrument.id)
@@ -1150,7 +1218,7 @@ json EngineHost::ticker_inputs() const {
                 {"synchronization", static_cast<int>(row.synchronization)},
                 {"explicit_version", row.explicit_version},
                 {"report_baseline", row.report_baseline ? row.report_baseline->value() : 0}};
-      rows.push_back({{"owner", ticker->owner().value()},
+      rows.push_back({{"owner", owner.value()},
                       {"instrument", instrument.id.hex()},
                       {"receiver", receiver},
                       {"present", copy.present},

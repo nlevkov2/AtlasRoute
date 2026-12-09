@@ -20,6 +20,7 @@
 #include <atlas/core/result.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,13 +37,25 @@ struct SegmentConfig {
   std::string credential_reference;
 };
 
-// The receiver owner whose committed output feeds the ticker plant, and the catalog
-// layout channel it republishes (equal to `owner_channel` when the owner is itself the
-// layout channel). Instruments empty = every instrument of the support selection.
-struct TickerConfig {
+// One receiver owner bound into a ticker plant. `layout_channel` (0 = derive) names the
+// catalog layout channel the owner publishes; `instruments` (empty = the owner's whole
+// admitted allowlist) restricts the plant to a subset.
+struct TickerOwnerConfig {
   std::uint32_t owner_channel = 0;
   std::uint32_t layout_channel = 0;
   std::vector<std::string> instruments;
+};
+
+// One ticker plant: its owners, support selection and matcher depth.
+//   selection: "basic_cl" (BASIC_CL_DEPTH1_V1), "deep_cl" (+ DEEP_CL_DEPTH2_V1),
+//              "equity_direct" (LAB_EQUITY_DIRECT_V1) or "demo" (all three).
+//   matching_depth: when set it must equal the bound scenario's `native_depth`; when
+//              absent the scenario's value is used (depth-two rows are executable only
+//              when the matcher composes at depth two).
+struct TickerConfig {
+  std::vector<TickerOwnerConfig> owners;
+  std::string selection = "basic_cl";
+  std::optional<unsigned> matching_depth;
   std::uint64_t settings_revision = 1;
   std::uint64_t conflict_prefix = 0;
 };

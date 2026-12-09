@@ -54,12 +54,27 @@ struct TickerRunIdentity {
   CatalogRef catalog;
 };
 
+// One receiver owner of a plant with its admitted allowlist (from the receiver binding)
+// and the catalog layout channel it republishes (0 = derive from the allowlist).
+struct TickerOwnerScope {
+  ChannelId owner;
+  std::uint32_t layout_channel = 0;
+  std::vector<InstrumentId> allowlist;
+};
+
+// The named support selection of a ticker config at the run's matcher depth.
+Result<implied::SupportSelection, std::string>
+support_selection(const std::string &name, const Catalog &catalog, unsigned matching_depth);
+
 class TickerService {
 public:
-  // Compile the support selection over `owner_allowlist` and create the plant.
+  // Compile the configured support selection over the owners' allowlists (each narrowed
+  // to the config's instruments when given) and create one plant serving every owner.
+  // `matching_depth` is the run's matcher composition depth (scenario `native_depth`).
   static Result<std::unique_ptr<TickerService>, std::string>
   create(std::shared_ptr<const Catalog> catalog, const TickerRunIdentity &identity,
-         const TickerConfig &config, std::span<const InstrumentId> owner_allowlist);
+         const TickerConfig &config, std::span<const TickerOwnerScope> owners,
+         unsigned matching_depth);
 
   // Ingest one committed application of this service's owner, then refresh to completion
   // within `budget` work units per call (bounded by the plant's admitted fairness slice).
@@ -72,13 +87,21 @@ public:
   // Advance the lifecycle (UTC) clock used by cutoff gates.
   implied::PlantEffects on_lifecycle_time(CoreSeq applied_at, std::int64_t utc_ns);
 
-  ChannelId owner() const noexcept { return owner_; }
+  // Receiver owners whose applications this plant ingests.
+  const std::vector<ChannelId> &owners() const noexcept { return owners_; }
+  bool serves(ChannelId owner) const noexcept {
+    return std::find(owners_.begin(), owners_.end(), owner) != owners_.end();
+  }
+  unsigned matching_depth() const noexcept { return matching_depth_; }
+  const std::string &selection() const noexcept { return selection_; }
   implied::TickerPlant &plant() noexcept { return *plant_; }
   const implied::TickerPlant &plant() const noexcept { return *plant_; }
 
 private:
   TickerService() = default;
-  ChannelId owner_;
+  std::vector<ChannelId> owners_;
+  unsigned matching_depth_ = 1;
+  std::string selection_;
   std::unique_ptr<implied::TickerPlant> plant_;
 };
 
@@ -128,6 +151,8 @@ private:
   std::map<InstrumentId, PublishedCandidate> published_;
   std::map<InstrumentId, std::string> signatures_;
   std::map<InstrumentId, ChannelId> quarantined_;
+  // Each plant's last seen publication (owned copy) for `withdrawn_actions`.
+  std::map<const TickerService *, implied::PlantSnapshot> previous_;
 };
 
 // Stable signature of a candidate's decision-relevant fields (change detection).
@@ -140,8 +165,11 @@ std::string candidate_signature(const contracts::CandidateView &view);
 // of the allowlisted instruments (every instrument on it) carries `layout_channel = owner`;
 // every economic field is unchanged. The core, ledger and
 // receiver keep the original catalog. Removed once OwnerBinding gains `layout_channel`.
+//
+// This is the ONE place the shim lives: TickerService::create calls it and nothing else
+// does, so adopting the explicit OwnerBinding layout mapping (branch engine/ticker-owner)
+// replaces this call with setting the binding's layout channel.
 Result<std::shared_ptr<const Catalog>, std::string>
-owner_mapped_catalog(const Catalog &catalog, ChannelId owner,
-                     std::span<const InstrumentId> allowlist);
+owner_mapped_catalog(const Catalog &catalog, std::span<const TickerOwnerScope> owners);
 
 } // namespace atlas::engine

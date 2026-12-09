@@ -36,6 +36,28 @@ Commands (one per line, one JSON reply line each): `connect`, `wait-ready S`,
 `INSTRUMENT` is a 32-hex id or a catalog alias such as `LAB:CL:M01`; `QTY` is exact
 (`n` or `n/d`) in the instrument's exposure basis.
 
+## Ticker plants
+
+Each `tickers[]` entry is one plant. Owners are given either as the single-owner fields
+(`owner_channel`, optional `layout_channel` and `instruments`) or as an `owners` array of
+those objects; one receiver owner may feed only one plant. `selection` names the support
+selection: `basic_cl` (default, BASIC_CL_DEPTH1_V1), `deep_cl` (+ DEEP_CL_DEPTH2_V1),
+`equity_direct` (LAB_EQUITY_DIRECT_V1) or `demo` (all three). The demo plant binds owners
+101 and 102:
+
+```
+"tickers": [{"selection": "demo", "conflict_prefix": 77,
+             "owners": [{"owner_channel": 101}, {"owner_channel": 102}]}]
+```
+
+The matcher depth passed to the selection is the bound scenario's `native_depth`, read
+through the same contracts loader the simulator uses; an explicit `matching_depth` must
+equal it or the engine refuses to start. Below depth two the composed rows stay
+ANALYTICAL_ONLY and are never published. The publisher takes the ticker's own best row per
+(target, side) (`best_per_target`), and every row the plant offered as executable in its
+previous publication but no longer does (`withdrawn_actions`) is withdrawn before any
+installation.
+
 ## Readiness (fail closed)
 
 The host moves the core to READY then RUNNING only when, simultaneously: every receiver
@@ -131,11 +153,12 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
 ## Known limitations (current revision)
 
 * **Owner-channel shim.** The ticker compiler groups instruments by catalog
-  `layout_channel` (1 for CL) but the receiver owns them on native channel 101 and the
-  plant's receiver adapter requires equality. Until `implied::OwnerBinding` gains a
-  layout-channel mapping, `owner_mapped_catalog` hands the plant a validated catalog copy
-  whose allowlisted instruments carry the receiver owner channel (no economic field
-  changes). The core, ledger and receiver keep the original catalog.
+  `layout_channel` (1 for CL, 2 for equity) but the receiver owns them on native channels
+  101 and 102, and the plant's receiver adapter requires equality. Until
+  `implied::OwnerBinding` gains a layout-channel mapping (branch engine/ticker-owner),
+  `owner_mapped_catalog` hands the plant a validated catalog copy with each owner's layout
+  group relabelled to the owner (no economic field changes). It has exactly one call site,
+  in `TickerService::create`. The core, ledger and receiver keep the original catalog.
 * **Candidates keyed by target.** The core keeps one candidate per target, so the host
   projects at most one live parent per target (oldest first) and publishes exactly one
   DIRECT row per target; withdrawals are separate inputs before installations.
@@ -145,10 +168,6 @@ commit shows them VALID/LIVE again (which the current receiver does; see below).
 * **Planner.** `"planner": "direct"` (core DirectActionPlanner, default) or
   `"denomination"` (planner/ DenominationPlanner bound to catalog fee/guard economics);
   `run_demo.py --planner` selects it. Its retained alternatives are not exported yet.
-* **Ticker selection.** The host compiles `basic_cl_selection()` only. The merged ticker's
-  `demo_selection` (deep CL depth 2, equity direct), `best_per_target` and
-  `withdrawn_actions` are not wired yet; equity also needs an owner-102 plant and the
-  run's matcher depth passed into the selection.
 * **Lifecycle clock.** The plant's cutoff gates use host CLOCK_REALTIME (labelled in
   `run.start`), not a journaled exchange calendar clock.
 * **Single run.** No restart/recovery of a prior run: a fresh run barrier is required and
