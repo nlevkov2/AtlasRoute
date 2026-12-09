@@ -734,6 +734,10 @@ void EngineHost::on_market(const OwnerApplication &application) {
   }
   for (const auto &change : output.reducer.invalidations)
     body["withdrawal_reason"] = change.reason;
+  // The receiver's unrecovered gaps after this application (empty when healthy): why a
+  // withdrawn book stays unavailable after the withdrawal line itself. Read-only.
+  body["unrecovered_gaps"] =
+      runtime ? unrecovered_gaps_json(runtime->reducer().unrecovered_gaps()) : json::array();
   export_->emit("market.commit", linkage.applied_ns, std::move(body));
 }
 
@@ -860,7 +864,10 @@ json EngineHost::gates() const {
          {"available", runtime && runtime->store().available()},
          {"validity", generation ? static_cast<int>(generation->validity) : 0},
          {"synchronization", generation ? static_cast<int>(generation->synchronization) : 0},
-         {"cut", generation ? cut_json(generation->cut) : json()}});
+         {"cut", generation ? cut_json(generation->cut) : json()},
+         // Why the owner cannot become available yet, if a discarded event caused it.
+         {"unrecovered_gaps",
+          runtime ? unrecovered_gaps_json(runtime->reducer().unrecovered_gaps()) : json::array()}});
   }
   for (const auto &ticker : tickers_)
     plants.push_back({{"owners", owner_list(ticker->owners())},
@@ -977,7 +984,9 @@ std::optional<ChildId> completed_group_child(const ex::CoreState &state,
 
 // Identity of a gateway-originated input before it is applied: the session and payload
 // child of a report frame (decoded from the exact bytes the core decodes), or the
-// activation of a transport outcome. A ReplayBatch or a non-report payload names none.
+// activation of a transport outcome. A frame that does not decode whole, or carries a
+// non-report payload, names only its session (no child); every other CoreInputBody
+// alternative (not gateway-originated) names nothing.
 GatewayInputIdentity gateway_input_identity(const ex::CoreState &state,
                                             const ex::CoreInputBody &body) {
   GatewayInputIdentity identity;
@@ -1039,6 +1048,25 @@ std::string resolved_child_hex(std::span<const std::optional<ChildId>> children)
     if (child)
       named.insert(child->hex());
   return named.size() == 1 ? *named.begin() : std::string();
+}
+
+// Receiver gaps as export JSON, in discard order (see host.hpp).
+json unrecovered_gaps_json(std::span<const UnrecoveredGap> gaps) {
+  json out = json::array();
+  for (const auto &gap : gaps)
+    out.push_back({{"instrument", gap.instrument ? json(gap.instrument->hex()) : json()},
+                   {"packet", gap.packet},
+                   {"reason", gap.reason}});
+  return out;
+}
+
+// The gap reason that applies to one instrument's book (see host.hpp).
+std::optional<std::string> unrecovered_gap_reason(std::span<const UnrecoveredGap> gaps,
+                                                  const InstrumentId &instrument) {
+  for (const auto &gap : gaps)
+    if (!gap.instrument || *gap.instrument == instrument)
+      return gap.reason;
+  return std::nullopt;
 }
 
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
@@ -1286,6 +1314,8 @@ std::optional<std::string> EngineHost::terminal_outcome(const std::string &instr
 }
 
 // Top of book per instrument of every owner, from the receiver's published generation.
+// A book under an unrecovered receiver gap carries the gap's reason and is listed even
+// with no level: its emptiness is not a proven empty book.
 json EngineHost::books() const {
   json rows = json::array();
   for (const auto owner : feed_->owners()) {
@@ -1293,7 +1323,9 @@ json EngineHost::books() const {
     const auto generation = runtime ? runtime->store().current() : nullptr;
     if (!generation)
       continue;
+    const auto &gaps = runtime->reducer().unrecovered_gaps();
     for (const auto &instrument : generation->instruments) {
+      const auto gap = unrecovered_gap_reason(gaps, instrument.instrument);
       json sides = json::array();
       for (const auto &side : instrument.sides) {
         json levels = json::array();
@@ -1305,13 +1337,16 @@ json EngineHost::books() const {
                          {"side", side_name(side.side)},
                          {"levels", levels}});
       }
-      if (sides.empty())
+      if (sides.empty() && !gap)
         continue;
-      rows.push_back({{"owner", owner.value()},
-                      {"instrument", instrument.instrument.hex()},
-                      {"validity", static_cast<int>(instrument.validity)},
-                      {"cut", cut_json(generation->cut)},
-                      {"sides", sides}});
+      json row = {{"owner", owner.value()},
+                  {"instrument", instrument.instrument.hex()},
+                  {"validity", static_cast<int>(instrument.validity)},
+                  {"cut", cut_json(generation->cut)},
+                  {"sides", sides}};
+      if (gap)
+        row["unrecovered_gap"] = *gap;
+      rows.push_back(std::move(row));
     }
   }
   return rows;

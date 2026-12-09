@@ -33,10 +33,14 @@
 //       grants bin by bin into separate child waves on a real CoreRuntime (the execution
 //       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
 //       the configured profile's weights (or is refused without one);
+//     * T3f receiver-gap export: a real ReceiverReducer that lost a startup event exports
+//       its channel-wide gap reason (and every book reports it) while staying unavailable;
+//       a healthy one exports `[]` and no reason; instrument/channel scope matching;
 //   The live receiver/gateway/simulator path is covered by the acceptance script
 //   (scenarios/engine-demo/run_demo.py), never by doubles here.
 #define BOOST_TEST_MODULE AtlasEngineHost
 #include "../execution/harness.hpp"
+#include "../market_data/native_vectors.hpp"
 #include <atlas/engine/candidates.hpp>
 #include <atlas/engine/commands.hpp>
 #include <atlas/engine/config.hpp>
@@ -1200,4 +1204,171 @@ BOOST_AUTO_TEST_CASE(cli_parsing_fails_closed) {
                       0,
                       {}};
   BOOST_TEST(build_parent_spec(guarded, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
+}
+
+namespace {
+namespace md = atlas::market_data;
+namespace mv = atlas::market_data::vectors;
+
+// A real receiver reducer over the publisher's energy owner (incremental 101, definition
+// 201, snapshot 301; CL M01..M03), started FROM_PACKET_ONE with no verified definition,
+// so the test drives the receiver's own gap rules rather than a stated gap. Socket-free:
+// datagram bytes come from the receiver tests' independent literal encoder and clock
+// stamps from a deterministic counter.
+struct GapReceiver {
+  static constexpr std::uint32_t kIncremental = 101, kDefinitions = 201, kSnapshots = 301;
+  std::shared_ptr<const md::NativeReferenceResolver> resolver;
+  std::unique_ptr<md::BookStore> store;
+  std::unique_ptr<md::ReceiverReducer> reducer;
+  std::uint64_t ordinal = 0;
+  std::int64_t now_ns = 1'000'000;
+
+  // Build the owner; `successors` bounds the startup buffer (and recovery successors).
+  explicit GapReceiver(std::uint32_t successors) {
+    const auto catalog = publisher_bundle().foundation->catalog;
+    std::vector<InstrumentId> allowlist{kM01, kM02, kM03};
+    std::sort(allowlist.begin(), allowlist.end());
+    md::NativeReferenceResolver::OwnerBinding owner;
+    owner.incremental = ChannelId(kIncremental);
+    owner.segment = SegmentId(1);
+    owner.allowlist = allowlist;
+    owner.explicit_depth = 10;
+    auto created = md::NativeReferenceResolver::create(catalog, CatalogRef{}, {owner}, {});
+    BOOST_REQUIRE(static_cast<bool>(created));
+    resolver = created.value();
+    md::BookStore::Settings settings;
+    settings.run = RunId::generated(9, 1).value();
+    settings.channel = ChannelId(kIncremental);
+    settings.epoch = ChannelEpoch::make(1).value();
+    std::vector<md::BookStore::InstrumentAdmission> admissions;
+    for (const auto &instrument : allowlist) {
+      md::BookStore::InstrumentAdmission admission;
+      admission.instrument = instrument;
+      admission.definition_version = resolver->catalog().find(instrument)->definition_version;
+      admission.explicit_depth = 10;
+      admission.implied_depth =
+          resolver->expected_implied_depth(instrument).value_or(std::uint16_t{0});
+      admissions.push_back(admission);
+    }
+    auto built = md::BookStore::create(settings, admissions);
+    BOOST_REQUIRE(static_cast<bool>(built));
+    store = std::move(built.value());
+    md::ReceiverReducer::OwnerStreams streams;
+    streams.incremental = ChannelId(kIncremental);
+    streams.definition = ChannelId(kDefinitions);
+    streams.snapshot = ChannelId(kSnapshots);
+    streams.epoch = ChannelEpoch::make(1).value();
+    streams.definition_interval_ns = 1'000'000'000;
+    streams.snapshot_interval_ns = 1'000'000'000;
+    md::ReceiverReducer::Limits limits;
+    limits.successor_packets = successors;
+    auto made = md::ReceiverReducer::create(resolver, *store, streams, limits,
+                                            md::ReceiverReducer::StartupPolicy::from_packet_one,
+                                            settings.run, 4);
+    BOOST_REQUIRE(static_cast<bool>(made));
+    reducer = std::move(made.value());
+  }
+
+  // A deterministic local-monotonic stamp, advancing the counter.
+  c::ClockStamp stamp() {
+    c::ClockStamp value;
+    value.clock_id = 3;
+    value.epoch = ClockEpoch::make(1).value();
+    value.domain = c::ClockDomain::local_monotonic;
+    value.value_ns = now_ns;
+    now_ns += 1000;
+    return value;
+  }
+
+  // Verify every allowlisted definition and report a complete definition loop, as the
+  // definition feed would.
+  md::ReducerOutput definitions_complete() {
+    for (const auto &instrument : *resolver->allowlist(ChannelId(kIncremental))) {
+      md::VerifiedDefinition definition;
+      definition.instrument = instrument;
+      definition.definition_version = resolver->catalog().find(instrument)->definition_version;
+      definition.effective_policy = *resolver->effective_policy(instrument);
+      definition.explicit_depth = 10;
+      BOOST_REQUIRE(static_cast<bool>(reducer->record_definition(definition)));
+    }
+    md::ReducerOutput output;
+    reducer->loop_completed(ChannelId(kDefinitions), stamp(), output);
+    return output;
+  }
+
+  // Deliver one incremental packet carrying a single new book level on path A.
+  md::ReducerOutput book(std::uint32_t packet, std::int32_t wire, std::uint32_t report,
+                         std::int64_t coefficient, char side) {
+    const std::vector<mv::BookRow> rows{
+        {coefficient * 1'000'000'000LL, 4, wire, report, {}, 1, 0, side}};
+    md::DatagramInput input;
+    input.observation = c::ObservationId::generated(7, ++ordinal).value();
+    input.raw_span = CommandId::generated(8, ordinal).value();
+    input.receive_ordinal = ordinal;
+    input.channel = ChannelId(kIncremental);
+    input.epoch = ChannelEpoch::make(1).value();
+    input.path = c::ObservationPath::a;
+    input.socket_generation = 1;
+    input.payload = mv::datagram(packet, 50, {mv::message(11, 46, mv::book_body(100, 0x84, rows))});
+    input.applied_at = stamp();
+    return reducer->apply(input);
+  }
+};
+} // namespace
+
+// T3f: a healthy receiver exports `unrecovered_gaps: []` and no per-book reason; a
+// receiver that lost a material startup event (buffer bound exceeded before definitions
+// arrived) exports the channel-wide gap with its packet and reason, every book of the
+// owner reports that reason, and the owner stays unavailable even after the definitions
+// complete: the export is observability only.
+BOOST_AUTO_TEST_CASE(receiver_gap_reason_is_exported_and_absent_when_healthy) {
+  GapReceiver healthy(8);
+  BOOST_REQUIRE(healthy.definitions_complete().faults.empty());
+  const auto committed = healthy.book(1, 1, 1, 6999, '0');
+  BOOST_REQUIRE_EQUAL(committed.commits.size(), 1u);
+  BOOST_TEST(healthy.store->available());
+  BOOST_TEST(unrecovered_gaps_json(healthy.reducer->unrecovered_gaps()) == nlohmann::json::array());
+  BOOST_TEST(!unrecovered_gap_reason(healthy.reducer->unrecovered_gaps(), kM01).has_value());
+  BOOST_TEST(!unrecovered_gap_reason(healthy.reducer->unrecovered_gaps(), kM03).has_value());
+
+  GapReceiver gapped(2);
+  BOOST_TEST(gapped.book(1, 3, 1, 7000, '1').invalidations.empty());
+  BOOST_TEST(gapped.book(2, 1, 1, 6999, '0').invalidations.empty());
+  // Packet 3 exceeds the two-packet startup buffer: packet 1's M03 ask is lost.
+  const auto overflow = gapped.book(3, 1, 2, 6998, '0');
+  BOOST_TEST(overflow.commits.empty());
+  const auto exported = unrecovered_gaps_json(gapped.reducer->unrecovered_gaps());
+  const auto expected = nlohmann::json::parse(
+      R"([{"instrument": null, "packet": 1, "reason": "DEFINITION_STARTUP_BOUND"}])");
+  BOOST_TEST(exported == expected, exported.dump());
+  BOOST_TEST(unrecovered_gap_reason(gapped.reducer->unrecovered_gaps(), kM03).value_or("") ==
+             "DEFINITION_STARTUP_BOUND");
+  BOOST_TEST(unrecovered_gap_reason(gapped.reducer->unrecovered_gaps(), kM01).value_or("") ==
+             "DEFINITION_STARTUP_BOUND");
+  BOOST_TEST(!gapped.store->available());
+  // Definitions now complete, yet the lost event keeps the owner unavailable and the gap
+  // (and its exported reason) in place until a covering recovery installs.
+  (void)gapped.definitions_complete();
+  BOOST_TEST(!gapped.store->available());
+  BOOST_TEST(unrecovered_gaps_json(gapped.reducer->unrecovered_gaps()) == expected);
+}
+
+// T3f: an instrument's own gap names its book; a channel-wide gap names every book; a gap
+// on another instrument names none. The first matching gap in discard order wins, and
+// the export keeps discard order with null for the channel scope.
+BOOST_AUTO_TEST_CASE(receiver_gap_reason_matches_instrument_or_channel_scope) {
+  const std::vector<UnrecoveredGap> scoped{{kM03, 12, "REPORT_ZERO"}};
+  BOOST_TEST(unrecovered_gap_reason(scoped, kM03).value_or("") == "REPORT_ZERO");
+  BOOST_TEST(!unrecovered_gap_reason(scoped, kM01).has_value());
+  const std::vector<UnrecoveredGap> both{{kM03, 12, "REPORT_ZERO"},
+                                         {std::nullopt, 14, "DEFINITION_MISSING"}};
+  BOOST_TEST(unrecovered_gap_reason(both, kM03).value_or("") == "REPORT_ZERO");
+  BOOST_TEST(unrecovered_gap_reason(both, kM01).value_or("") == "DEFINITION_MISSING");
+  const auto exported = unrecovered_gaps_json(both);
+  BOOST_REQUIRE_EQUAL(exported.size(), 2u);
+  BOOST_TEST(exported[0]["instrument"].get<std::string>() == kM03.hex());
+  BOOST_TEST(exported[0]["packet"].get<std::uint32_t>() == 12u);
+  BOOST_TEST(exported[0]["reason"].get<std::string>() == "REPORT_ZERO");
+  BOOST_TEST(exported[1]["instrument"].is_null());
+  BOOST_TEST(exported[1]["reason"].get<std::string>() == "DEFINITION_MISSING");
 }

@@ -163,7 +163,7 @@ lines whenever they change.
 | `events.jsonl` | engine export (schema below) |
 | `core.atjr` | core journal, ATJR v5 kind 4 (`atlas-core-journal/1`; state digest layout tag 3; v3/v4 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
-| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books |
+| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level) |
 | `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
 
 `run_demo.py` adds `engine.json`, `publisher/` (bound companion), `status.json`,
@@ -191,7 +191,7 @@ are integer coefficients at the instrument's catalog scale; money is
 | `kind` | Causal identities and fields |
 |---|---|
 | `run.start` | run, epoch, config/catalog hashes, receiver effective hash, startup policy, routes, the planner actually running (`direct`, `denomination` or `injected`), public channels, sessions, tickers, lifecycle clock label |
-| `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason |
+| `market.commit` | owner, channel/epoch/path, receive ordinal, receiver observation id, receiver input ordinal, packet sequence, first/final byte ns, committed cut `{channel, epoch, packet, message, event}`, lineage, availability, withdrawal reason, `unrecovered_gaps` (always present: the owner's receiver gaps after this application, `[{instrument: hex or null for the whole channel, packet, reason}]` in discard order, e.g. `DEFINITION_MISSING`, `REPORT_ZERO`, `DEFINITION_STARTUP_BOUND`; `[]` when healthy). Observability only: the receiver alone decides availability, and a gapped book stays INVALID/GAP until a covering recovery installs |
 | `core.decision` | core input id, producer, owner sequence, first/final byte ns, admission/commit CoreSeq, decision, code, finance revision, state digest, effects; for market inputs the cuts, candidates (target, side, limit, quantum, bundles, progress, friction, conflict, kind, recipe, composition depth, `composed` chain), invalidated targets and withdrawn construction keys (with `composed`) |
 | `core.event` | core public event sequence/cut, event name (`grant.created`, `child.fill`, `wave.reconciled`, `parent.terminal`, ...), parent, child, detail, causing input id |
 | `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
@@ -200,7 +200,7 @@ are integer coefficients at the instrument's catalog scale; money is
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core accepted the event's input as, decided from the core decision for that input and never from the events it happened to cause: a report frame the core committed, or matched as a duplicate of history it already applied (a repeated report, fence or execution, `LATE_FENCE_DUPLICATE`), exports the child its payload names when the core knows that child on the frame's session (an execution fragment exports the child of the economic group it completes, nothing while the group is incomplete); a transport outcome exports the child of its activation. Refused, quarantined (`UNKNOWN_CHILD`, `GROUP_OWNER_MISMATCH`, `REPORT_IDENTITY_CONFLICT`, any session freeze), buffered (`BUFFERED`) and no-op (`FENCE_UNKNOWN_CHILD`, `SESSION_FROZEN`, non-material) inputs export an empty `child`, even when a freeze withdraws another undelivered child (`child.withdrawn`); the fence frame that closes a wave exports the fenced child; events with no core input (gateway duplicates, deadlines) export none. `decisions` = the core decision of each input (`kind`, `code`), `gateway_child` = the raw gateway payload child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
-| `readiness.gates` / `readiness.running` | every gate's state (receiver owners, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
+| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability and `unrecovered_gaps` as on `market.commit`, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
 | `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
 
@@ -224,7 +224,10 @@ depends on them (as target, consumed resource or source book, so recipe and comp
 over a quarantined source too) is published until a successful recovery result of the
 same owner, even if a later receiver commit shows them VALID/LIVE again. Since receiver `9009290` the receiver itself holds
 such owners unavailable (an unrecovered gap) until a covering recovery, so the host
-quarantine is defence in depth.
+quarantine is defence in depth. The receiver's gap list and each gap's reason are exported
+on every `market.commit` and `readiness.gates` line (`unrecovered_gaps`) and on the
+affected `status`/projection book rows (`unrecovered_gap`), so a consumer can tell why an
+owner or book is unavailable, not only that it is.
 
 ## Live findings (2026-12-09, pinned container, Release, v2 publisher bundle)
 
