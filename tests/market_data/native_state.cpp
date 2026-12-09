@@ -24,8 +24,10 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include "native_vectors.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -76,7 +78,15 @@ struct FakeCore {
   std::uint64_t id_counter = 0;
 
   // Build a fake core over the three committed energy instruments.
-  explicit FakeCore(std::vector<InstrumentId> allowlist = {}) {
+  //
+  // `policy` selects the startup anchoring rule. `verified`, when supplied, names the
+  // only instruments whose definitions are verified at construction; the others stay
+  // unverified until `verify` records them, exactly as a definition loop that completes
+  // after the first incremental packets would.
+  explicit FakeCore(
+      std::vector<InstrumentId> allowlist = {},
+      ReceiverReducer::StartupPolicy policy = ReceiverReducer::StartupPolicy::midstream_snapshot,
+      std::optional<std::vector<InstrumentId>> verified = std::nullopt) {
     if (allowlist.empty())
       allowlist = {id(kM01), id(kM02), id(kM03)};
     std::sort(allowlist.begin(), allowlist.end());
@@ -118,8 +128,7 @@ struct FakeCore {
     streams.definition_interval_ns = 1'000'000'000;
     streams.snapshot_interval_ns = 1'000'000'000;
     auto made = ReceiverReducer::create(resolver, *store, streams, ReceiverReducer::Limits{},
-                                        ReceiverReducer::StartupPolicy::midstream_snapshot,
-                                        settings.run, 4);
+                                        policy, settings.run, 4);
     if (!made)
       BOOST_FAIL(std::string("reducer refused: ") + receiver_error_name(made.error().error));
     reducer = std::move(made.value());
@@ -127,14 +136,26 @@ struct FakeCore {
     // Verify the definitions the rows depend on. A real run verifies them from the
     // definition feed; here the already tested resolver output is recorded directly so
     // the state tests exercise the reducer rather than re-testing R1.
-    for (const auto &instrument : allowlist) {
-      VerifiedDefinition definition;
-      definition.instrument = instrument;
-      definition.definition_version = resolver->catalog().find(instrument)->definition_version;
-      definition.effective_policy = *resolver->effective_policy(instrument);
-      definition.explicit_depth = 10;
-      BOOST_REQUIRE(bool(reducer->record_definition(definition)));
-    }
+    for (const auto &instrument : verified.value_or(allowlist))
+      verify(instrument);
+  }
+
+  // Record one verified definition, as a completed definition loop would.
+  void verify(InstrumentId instrument) {
+    VerifiedDefinition definition;
+    definition.instrument = instrument;
+    definition.definition_version = resolver->catalog().find(instrument)->definition_version;
+    definition.effective_policy = *resolver->effective_policy(instrument);
+    definition.explicit_depth = 10;
+    BOOST_REQUIRE(bool(reducer->record_definition(definition)));
+  }
+
+  // Report a provably complete definition loop to the reducer, which is what refreshes
+  // definition freshness and republishes availability if every gate passes.
+  ReducerOutput definition_loop_completed() {
+    ReducerOutput output;
+    reducer->loop_completed(ChannelId(kDefinitions), stamp(), output);
+    return output;
   }
 
   // The reducer output of the most recent installation transaction.
@@ -188,11 +209,14 @@ struct FakeCore {
 
   // Attempt one installation with an explicit frozen loss generation, returning the
   // reducer's verdict so refusal tests can inspect it.
+  //
+  // `depth` carries the candidate's normalized occupied levels; empty installs every side
+  // empty.
   Result<ReceiverReducer::InstallOutcome, ReceiverFault>
   try_anchor(std::uint32_t packet, std::uint32_t message_ordinal, std::uint64_t event_ordinal,
              std::uint32_t cut_packet_message_count,
              std::vector<std::pair<InstrumentId, std::uint32_t>> baselines,
-             std::uint64_t loss_generation) {
+             std::uint64_t loss_generation, std::vector<BookOperation> depth = {}) {
     BaselineCandidate candidate;
     candidate.source = SnapshotSource::alrc;
     candidate.attempt = c::AttemptId::generated(9, ++id_counter).value();
@@ -207,6 +231,7 @@ struct FakeCore {
     std::sort(baselines.begin(), baselines.end(),
               [](const auto &a, const auto &b) { return a.first < b.first; });
     candidate.baselines = std::move(baselines);
+    candidate.depth = std::move(depth);
     candidate.loss_generation = loss_generation;
     installed = ReducerOutput{};
     return reducer->install(candidate, stamp(), installed);
@@ -1132,4 +1157,278 @@ BOOST_AUTO_TEST_CASE(reorder_bound_exhaustion) {
   BOOST_CHECK(exhausted);
   // The window held exactly its admitted packet bound before refusing.
   BOOST_CHECK_EQUAL(buffered, 256u);
+}
+
+// --- Discarded material rows keep an unrecovered gap (receiver definition-gap fix) ---
+//
+// Field defect: the simulator admitted a t=0 SELL 5@70.00 on CL:M03 and published its
+// incremental packet before the receiver had verified M03's definition. The receiver
+// discarded that event with DEFINITION_MISSING but requested no recovery, so a later
+// event republished M03 VALID/LIVE with an empty book. §5 ("unknown updates invalidate
+// the whole event and identifiable scope") and §6.4 ("known scoped failures use the
+// conservative whole-group recovery baseline before subsequent event commits resume")
+// require the loss to stay visible until a recovery covering the discarded packet
+// installs. The expected books below are written by hand from the scenario.
+
+namespace {
+
+// The LAB wire counter of CL:M03, the instrument whose definition arrives late.
+constexpr std::int32_t kWireM03 = 3;
+
+// Build one normalized snapshot level for a recovery candidate, in the test's terms.
+BookOperation snapshot_level(const FakeCore &core, const char *instrument, Side side,
+                             std::int64_t coefficient, std::int64_t quantity,
+                             std::uint32_t report) {
+  BookOperation level;
+  level.instrument = id(instrument);
+  level.domain = c::BookDomain::explicit_book;
+  level.side = side;
+  level.action = c::BookOperation::upsert_price;
+  level.price = core.resolver->price(id(instrument), mantissa(coefficient)).value();
+  level.quantity = quantity;
+  level.sequence = InstrumentSeq::make(report).value();
+  return level;
+}
+
+// Return whether `output` carries an INVALID withdrawal naming exactly `instruments` for
+// `reason`.
+bool invalidated(const ReducerOutput &output, const std::vector<InstrumentId> &instruments,
+                 const std::string &reason) {
+  return std::any_of(output.invalidations.begin(), output.invalidations.end(),
+                     [&](const AvailabilityChange &change) {
+                       return change.reason == reason && change.instruments == instruments &&
+                              !change.available && change.validity == c::Validity::invalid;
+                     });
+}
+
+} // namespace
+
+// The field scenario at packet one: an incremental for an instrument whose definition is
+// not yet verified, then the definition loop, then another valid event. The instrument
+// must stay INVALID with a gap reason, never VALID with an empty book, until a recovery
+// covering packet one installs; that recovery then publishes the recovered level.
+BOOST_AUTO_TEST_CASE(definition_missing_row_holds_gap_until_covering_recovery) {
+  FakeCore core({}, ReceiverReducer::StartupPolicy::from_packet_one, std::vector<InstrumentId>{});
+  const auto *m03 =
+      core.resolver->resolve(ChannelId(kIncremental), InstrumentNamespace::lab, kWireM03);
+  BOOST_REQUIRE(m03 != nullptr);
+  BOOST_REQUIRE(m03->id == id(kM03));
+
+  // Packet 1 (t=0): SELL 5 @ 70.00 on M03, a complete event, before any definition.
+  const auto dropped = core.deliver(
+      datagram(1, 50, {book_message(0x84, {{mantissa(7000), 5, kWireM03, 1, {}, 1, 0, '1'}})}),
+      kIncremental);
+  BOOST_CHECK(dropped.commits.empty());
+  BOOST_CHECK(invalidated(dropped, {id(kM03)}, "DEFINITION_MISSING"));
+  BOOST_REQUIRE(!dropped.faults.empty());
+  BOOST_CHECK_EQUAL(receiver_error_name(dropped.faults.front().error), "DEFINITION_MISSING");
+  // The loss requests whole-owner recovery instead of being forgotten.
+  BOOST_REQUIRE_EQUAL(dropped.requests.size(), 1u);
+  BOOST_CHECK_EQUAL(dropped.requests.front().reason, "DEFINITION_MISSING");
+  BOOST_CHECK_EQUAL(dropped.requests.front().scope.size(), 3u);
+  BOOST_CHECK(core.reducer->needs_recovery());
+  BOOST_REQUIRE_EQUAL(core.reducer->unrecovered_gaps().size(), 1u);
+  BOOST_CHECK(core.reducer->unrecovered_gaps().front().instrument == id(kM03));
+  BOOST_CHECK_EQUAL(core.reducer->unrecovered_gaps().front().packet, 1u);
+  BOOST_CHECK_EQUAL(core.reducer->unrecovered_gaps().front().reason, "DEFINITION_MISSING");
+
+  // The definition loop completes for all three instruments. That alone must not make
+  // the owner available: the discarded row is still missing.
+  for (const char *instrument : {kM01, kM02, kM03})
+    core.verify(id(instrument));
+  BOOST_REQUIRE(core.reducer->definitions_ready());
+  const auto loop = core.definition_loop_completed();
+  BOOST_CHECK(loop.availability_generations.empty());
+  BOOST_CHECK(!core.store->available());
+
+  // Packet 2: a valid event for M01. Before the fix this committed with availability
+  // restored and published M03 VALID/LIVE with an empty book.
+  const auto later = core.deliver(
+      datagram(2, 60, {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  BOOST_CHECK(later.commits.empty());
+  BOOST_CHECK(later.availability_generations.empty());
+  BOOST_CHECK(!core.store->available());
+  const auto *gap = core.store->state(id(kM03));
+  BOOST_REQUIRE(gap != nullptr);
+  BOOST_CHECK(gap->validity == c::Validity::invalid);
+  BOOST_CHECK(gap->synchronization == c::SynchronizationState::gap_detected);
+  BOOST_CHECK(core.reducer->validity() != c::Validity::valid);
+  BOOST_CHECK(core.reducer->synchronization() != c::SynchronizationState::live);
+  if (const auto published = core.store->current()) {
+    BOOST_CHECK(!published->available);
+    BOOST_CHECK(published->validity != c::Validity::valid);
+  }
+
+  // A recovery whose cut covers packet 1 installs M03's level and replays packet 2.
+  auto recovered = core.try_anchor(1, 0, 1, 1, {{id(kM01), 0}, {id(kM02), 0}, {id(kM03), 1}},
+                                   core.reducer->loss_generation(),
+                                   {snapshot_level(core, kM03, Side::sell, 7000, 5, 1)});
+  if (!recovered)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(recovered.error().error) +
+               " " + recovered.error().field);
+  BOOST_CHECK_EQUAL(recovered.value().replayed_events, 1u);
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(!core.reducer->needs_recovery());
+  const auto *healed = core.store->state(id(kM03));
+  BOOST_CHECK(healed->validity == c::Validity::valid);
+  BOOST_CHECK(healed->synchronization == c::SynchronizationState::live);
+  expect_levels(core.side(kM03, c::BookDomain::explicit_book, Side::sell), {{7000, 5}}, true);
+  BOOST_CHECK_EQUAL(healed->report_baseline->value(), 1u);
+  // The replayed successor applied once on top of the recovered baseline.
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 4}}, true);
+  BOOST_CHECK_EQUAL(core.store->current()->cut.packet.value(), 2u);
+  BOOST_CHECK_EQUAL(core.store->current()->cut.event_ordinal, 2u);
+}
+
+// A discarded row later in the stream: the unrelated instrument's committed book is not
+// touched by the gap, a candidate that does not reach the discarded packet is refused
+// with nothing changed, and only a covering candidate restores availability.
+BOOST_AUTO_TEST_CASE(definition_gap_needs_covering_cut_and_spares_unrelated_book) {
+  FakeCore core({}, ReceiverReducer::StartupPolicy::from_packet_one,
+                std::vector<InstrumentId>{id(kM01), id(kM02)});
+  // Packet 1: a valid M01 bid commits (definitions are not all ready, so the owner is
+  // not yet available, but the event is anchored at ordinal 1).
+  const auto first = core.deliver(
+      datagram(1, 50, {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(first.commits.size(), 1u);
+  BOOST_CHECK(first.requests.empty());
+
+  // Packet 2: the M03 row is discarded because M03's definition is still unverified.
+  const auto dropped = core.deliver(
+      datagram(2, 60, {book_message(0x84, {{mantissa(7000), 5, kWireM03, 1, {}, 1, 0, '1'}})}),
+      kIncremental);
+  BOOST_CHECK(dropped.commits.empty());
+  BOOST_CHECK(invalidated(dropped, {id(kM03)}, "DEFINITION_MISSING"));
+  BOOST_REQUIRE_EQUAL(dropped.requests.size(), 1u);
+  // Negative case: the unrelated M01 row keeps its committed level and is not named by
+  // the gap; only M03 is marked GAP_DETECTED.
+  const auto *unrelated = core.store->state(id(kM01));
+  BOOST_REQUIRE_EQUAL(
+      unrelated->sides[side_index(c::BookDomain::explicit_book, Side::buy)].levels.size(), 1u);
+  BOOST_CHECK_EQUAL(
+      unrelated->sides[side_index(c::BookDomain::explicit_book, Side::buy)].levels[0].quantity, 4);
+  BOOST_CHECK(unrelated->synchronization != c::SynchronizationState::gap_detected);
+  BOOST_CHECK_EQUAL(unrelated->report_baseline->value(), 1u);
+  BOOST_CHECK(core.store->state(id(kM03))->synchronization ==
+              c::SynchronizationState::gap_detected);
+  BOOST_REQUIRE_EQUAL(core.reducer->unrecovered_gaps().size(), 1u);
+  BOOST_CHECK(core.reducer->unrecovered_gaps().front().instrument == id(kM03));
+
+  core.verify(id(kM03));
+  core.definition_loop_completed();
+  // Packet 3 is retained as a successor, not applied over the gap.
+  const auto third = core.deliver(
+      datagram(3, 70, {book_message(0x84, {{mantissa(6998), 2, kWireM01, 2, {}, 2, 0, '0'}})}),
+      kIncremental);
+  BOOST_CHECK(third.commits.empty());
+  BOOST_CHECK(!core.store->available());
+
+  // A candidate cut at packet 1 cannot cover the row discarded at packet 2.
+  const auto before = core.store->current();
+  auto short_cut = core.try_anchor(1, 0, 1, 1, {{id(kM01), 1}, {id(kM02), 0}, {id(kM03), 0}},
+                                   core.reducer->loss_generation(),
+                                   {snapshot_level(core, kM01, Side::buy, 6999, 4, 1)});
+  BOOST_REQUIRE(!short_cut);
+  BOOST_CHECK_EQUAL(receiver_error_name(short_cut.error().error), "RECOVERY_COVERAGE");
+  BOOST_CHECK(core.store->current() == before);
+  BOOST_CHECK(!core.store->available());
+  BOOST_CHECK_EQUAL(core.reducer->unrecovered_gaps().size(), 1u);
+  BOOST_CHECK(core.store->state(id(kM03))->validity == c::Validity::invalid);
+
+  // A candidate at packet 2 covers it: M03's level is recovered, packet 3 replays on M01,
+  // and the unrelated book ends exactly as the feed built it.
+  auto covering = core.try_anchor(2, 0, 2, 1, {{id(kM01), 1}, {id(kM02), 0}, {id(kM03), 1}},
+                                  core.reducer->loss_generation(),
+                                  {snapshot_level(core, kM01, Side::buy, 6999, 4, 1),
+                                   snapshot_level(core, kM03, Side::sell, 7000, 5, 1)});
+  if (!covering)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(covering.error().error) +
+               " " + covering.error().field);
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  expect_levels(core.side(kM03, c::BookDomain::explicit_book, Side::sell), {{7000, 5}}, true);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 4}, {6998, 2}},
+                true);
+  for (const char *instrument : {kM01, kM02, kM03}) {
+    BOOST_CHECK(core.store->state(id(instrument))->validity == c::Validity::valid);
+    BOOST_CHECK(core.store->state(id(instrument))->synchronization ==
+                c::SynchronizationState::live);
+  }
+}
+
+// Negative case: a definition that is merely late, with no row for that instrument ever
+// discarded, is not a gap. The verified instrument's book is built from packet one and
+// the owner becomes available when the loop completes, with no recovery requested.
+BOOST_AUTO_TEST_CASE(late_definition_without_discarded_rows_is_not_a_gap) {
+  FakeCore core({}, ReceiverReducer::StartupPolicy::from_packet_one,
+                std::vector<InstrumentId>{id(kM01), id(kM02)});
+  const auto first = core.deliver(
+      datagram(1, 50, {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(first.commits.size(), 1u);
+  BOOST_CHECK(first.invalidations.empty());
+  BOOST_CHECK(first.requests.empty());
+  BOOST_CHECK(!core.store->available());
+
+  core.verify(id(kM03));
+  const auto loop = core.definition_loop_completed();
+  BOOST_CHECK(loop.requests.empty());
+  BOOST_CHECK(!loop.availability_generations.empty());
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK(!core.reducer->needs_recovery());
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  const auto &bid = core.side(kM01, c::BookDomain::explicit_book, Side::buy);
+  BOOST_REQUIRE_EQUAL(bid.levels.size(), 1u);
+  BOOST_CHECK_EQUAL(bid.levels[0].price.coefficient, 6999);
+  BOOST_CHECK_EQUAL(bid.levels[0].quantity, 4);
+  BOOST_CHECK(core.store->state(id(kM03))->validity == c::Validity::valid);
+}
+
+// Every other material discard inside an event follows the same rule: the next valid
+// event must not restore availability over the lost rows; recovery is requested at the
+// discarded packet.
+BOOST_AUTO_TEST_CASE(discarded_material_rows_and_statuses_request_recovery) {
+  struct Case {
+    const char *reason;
+    std::vector<std::uint8_t> bytes;
+  };
+  const std::vector<Case> cases{
+      // An incremental report of zero is never valid.
+      {"REPORT_ZERO", book_message(0x84, {{mantissa(7000), 5, kWireM01, 0, {}, 1, 0, '0'}})},
+      // An undocumented status enum is a material error.
+      {"STATUS_UNDOCUMENTED", status_message(0x80, kWireM01, 99)},
+      // SecurityTradingEvent 5 (implied ON) is unsupported material.
+      {"SECURITY_TRADING_EVENT",
+       message(30, 30, status_body(100, "ENERGY", "CL", kWireM01, 0x80, 17, 0, 5))},
+      // A row for a security outside the owner's map has no identifiable scope.
+      {"BOOK_ROW_UNSUPPORTED", book_message(0x84, {{mantissa(7000), 5, 999, 1, {}, 1, 0, '0'}})},
+      // A trade for a security outside the owner's map.
+      {"TRADE_DEFINITION", trade_message(0x81, {{mantissa(7000), 1, 999, 1}})},
+  };
+  for (const auto &row : cases) {
+    FakeCore core;
+    core.anchor(10, 0, 7, 1, core.zero_baselines());
+    BOOST_REQUIRE(core.store->available());
+    const auto rejected = core.deliver(datagram(11, 50, {row.bytes}), kIncremental);
+    BOOST_CHECK_MESSAGE(rejected.commits.empty(), row.reason);
+    BOOST_CHECK_MESSAGE(
+        std::any_of(rejected.invalidations.begin(), rejected.invalidations.end(),
+                    [&](const AvailabilityChange &change) { return change.reason == row.reason; }),
+        row.reason);
+    BOOST_REQUIRE_MESSAGE(rejected.requests.size() == 1u, row.reason);
+    BOOST_CHECK_EQUAL(rejected.requests.front().reason, row.reason);
+    BOOST_REQUIRE_MESSAGE(!core.reducer->unrecovered_gaps().empty(), row.reason);
+    BOOST_CHECK_EQUAL(core.reducer->unrecovered_gaps().front().packet, 11u);
+    BOOST_CHECK(!core.store->available());
+    // The next valid event is retained, not committed with availability restored.
+    const auto next = core.deliver(
+        datagram(12, 60, {book_message(0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+        kIncremental);
+    BOOST_CHECK_MESSAGE(next.commits.empty(), row.reason);
+    BOOST_CHECK_MESSAGE(!core.store->available(), row.reason);
+    BOOST_CHECK_EQUAL(core.side(kM01, c::BookDomain::explicit_book, Side::buy).levels.size(), 0u);
+  }
 }

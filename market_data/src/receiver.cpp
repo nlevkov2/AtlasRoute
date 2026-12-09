@@ -481,8 +481,10 @@ std::uint64_t ReceiverReducer::processing_generation() const noexcept {
 // hole or malformed observation on any of the owner's streams, current auxiliary
 // freshness, and no integrity failure or stop.
 bool ReceiverReducer::availability_gates_pass() const noexcept {
+  // A discarded material event is lost data until a covering recovery installs; it is
+  // checked separately from `needs_recovery_` so the loss alone keeps the owner closed.
   if (stopped_ || integrity_failed_ || needs_recovery_ || !next_event_ordinal_ ||
-      !definitions_ready())
+      !definitions_ready() || !unrecovered_gaps_.empty())
     return false;
   for (const auto &[channel, target] : by_channel_) {
     (void)channel;
@@ -977,6 +979,57 @@ void ReceiverReducer::publication_refused(const BookFault &failure,
     request_recovery("PUBLICATION_REFUSED", stamp, output);
 }
 
+// Discard the open event over a material row or status it cannot apply; see the header.
+void ReceiverReducer::discard_material(const std::optional<InstrumentId> &offender,
+                                       ReceiverError error, const char *field, const char *reason,
+                                       const DatagramInput &input, ReducerOutput &output) {
+  // The scope is collected before `invalidate` clears staging: every instrument whose
+  // rows or statuses were already staged in this event loses them with the event. An
+  // unidentifiable offender leaves the lost scope unknown, so the whole channel (empty
+  // scope) is invalidated instead.
+  std::vector<InstrumentId> scope;
+  if (offender) {
+    const auto add = [&scope](InstrumentId instrument) {
+      if (std::find(scope.begin(), scope.end(), instrument) == scope.end())
+        scope.push_back(instrument);
+    };
+    add(*offender);
+    for (const auto &operation : staging_.operations)
+      add(operation.instrument);
+    for (const auto &trade : staging_.trades)
+      add(trade.instrument);
+    for (const auto &status : staging_.statuses)
+      for (const auto &instrument : status.scope)
+        add(instrument);
+    std::sort(scope.begin(), scope.end());
+  }
+  invalidate(scope, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
+             reason, input.applied_at, output);
+  output.faults.push_back(fault(error, field, input.channel, scope));
+  // Inside a recovery installation `invalidate` only recorded the failure and the whole
+  // transaction rolls back, so no gap or new episode belongs to it.
+  if (installing_)
+    return;
+  const auto packet = current_packet_.value_or(0);
+  // One entry per affected instrument (or one for the channel), keeping the earliest
+  // discard: processing stops once recovery is pending, so the list stays bounded by the
+  // owner scope.
+  const auto record = [&](std::optional<InstrumentId> instrument) {
+    const bool known =
+        std::any_of(unrecovered_gaps_.begin(), unrecovered_gaps_.end(),
+                    [&](const UnrecoveredGap &gap) { return gap.instrument == instrument; });
+    if (!known)
+      unrecovered_gaps_.push_back({instrument, packet, reason});
+  };
+  if (scope.empty())
+    record(std::nullopt);
+  for (const auto &instrument : scope)
+    record(instrument);
+  // The discarded packet is the floor: a candidate must cover it, or replay it from the
+  // retained bytes now that its rows can be applied.
+  request_recovery(reason, input.applied_at, output);
+}
+
 // Enter (or stay in) the owner's recovery episode and signal the core owner.
 //
 // `floor` is the triggering failed or known-lost incremental position; the lowest one
@@ -1094,6 +1147,12 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
     raise(*known_position_);
   if (incremental->cursors.highest_header_observed)
     raise(*incremental->cursors.highest_header_observed);
+  // Every discarded material event must be covered by the cut or re-applied by the
+  // replay through W; a candidate that reaches neither cannot clear the gap. (W already
+  // includes every processed packet, so this states the invariant explicitly.)
+  for (const auto &gap : unrecovered_gaps_)
+    if (gap.packet > target)
+      return refuse(ReceiverError::recovery_coverage, "/install/discarded_material");
 
   // Locate the retained bytes for one packet: a selected successor, a buffered future
   // packet or, for an interior cut packet already processed before the failure, the
@@ -1297,6 +1356,9 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   successors_dropped_through_.reset();
   recovery_floor_.reset();
   known_position_.reset();
+  // The cut reached the episode floor and replay re-applied everything after it, so
+  // every discarded material event of the episode is now covered.
+  unrecovered_gaps_.clear();
   recovery_requested_ = false;
   current_packet_.reset();
   // Acknowledge exactly the loss generation this attempt froze.
@@ -1362,12 +1424,11 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
     }();
     // Reject unsupported indicator bits: volume, statistics, recovery and the reserved
     // bit have semantics this receiver does not implement.
+    // The rejected event is discarded with unknown instrument scope, so the whole channel
+    // holds an unrecovered gap.
     if ((indicator & ~kAllowedIncrementalMask) != 0) {
-      invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                 "EVENT_INDICATOR", input.applied_at, output);
-      output.faults.push_back(
-          fault(ReceiverError::event_indicator, "/MatchEventIndicator", input.channel));
-      request_recovery("EVENT_INDICATOR", input.applied_at, output);
+      discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
+                       "EVENT_INDICATOR", input, output);
       return;
     }
 
@@ -1378,11 +1439,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       // extended by fragments or duplicates.
       const auto deadline = checked_deadline(input.applied_at, limits_.event_timeout_ns);
       if (!deadline) {
-        invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                   "TIMER_OVERFLOW", input.applied_at, output);
-        output.faults.push_back(
-            fault(ReceiverError::counter_exhausted, "/timers/event_timeout_ns", input.channel));
-        request_recovery("TIMER_OVERFLOW", input.applied_at, output);
+        discard_material(std::nullopt, ReceiverError::counter_exhausted, "/timers/event_timeout_ns",
+                         "TIMER_OVERFLOW", input, output);
         return;
       }
       staging_.deadline = *deadline;
@@ -1400,10 +1458,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
     staging_.encoded_bytes += message.end - message.begin;
     // The first reached event bound fails the event; neither bound may be exceeded.
     if (staging_.records > limits_.event_records || staging_.encoded_bytes > limits_.event_bytes) {
-      invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                 "EVENT_BOUNDS", input.applied_at, output);
-      output.faults.push_back(fault(ReceiverError::event_bounds, "/event", input.channel));
-      request_recovery("EVENT_BOUNDS", input.applied_at, output);
+      discard_material(std::nullopt, ReceiverError::event_bounds, "/event", "EVENT_BOUNDS", input,
+                       output);
       return;
     }
 
@@ -1412,19 +1468,18 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       // implied ON/OFF and other documented values are material unsupported behavior:
       // silently discarding a permission transition that template 52 could not
       // reconstruct is not acceptable.
+      // Every discard below loses a material status, so it holds an unrecovered gap and
+      // requests recovery rather than letting a later event restore availability. Status
+      // failures keep the whole-channel scope they always had.
       if (status->trading_event != 0) {
-        invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                   "SECURITY_TRADING_EVENT", input.applied_at, output);
-        output.faults.push_back(
-            fault(ReceiverError::unsupported_material, "/SecurityTradingEvent", input.channel));
+        discard_material(std::nullopt, ReceiverError::unsupported_material, "/SecurityTradingEvent",
+                         "SECURITY_TRADING_EVENT", input, output);
         return;
       }
       const auto normalized = normalize_status(status->trading_status);
       if (normalized.material_error) {
-        invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                   "STATUS_UNDOCUMENTED", input.applied_at, output);
-        output.faults.push_back(
-            fault(ReceiverError::status_scope, "/SecurityTradingStatus", input.channel));
+        discard_material(std::nullopt, ReceiverError::status_scope, "/SecurityTradingStatus",
+                         "STATUS_UNDOCUMENTED", input, output);
         return;
       }
       // Resolve the scope exactly: a present SecurityID names one instrument, an absent
@@ -1434,10 +1489,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         const auto *spec = resolver_->resolve(streams_.incremental, InstrumentNamespace::lab,
                                               *status->security_id);
         if (!spec) {
-          invalidate({}, contracts::Validity::invalid,
-                     contracts::SynchronizationState::gap_detected, "STATUS_SCOPE",
-                     input.applied_at, output);
-          output.faults.push_back(fault(ReceiverError::status_scope, "/SecurityID", input.channel));
+          discard_material(std::nullopt, ReceiverError::status_scope, "/SecurityID", "STATUS_SCOPE",
+                           input, output);
           return;
         }
         scope.push_back(spec->id);
@@ -1447,10 +1500,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       }
       if (scope.empty()) {
         // Unknown scope fences the owning group rather than applying to nothing.
-        invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                   "STATUS_SCOPE_UNKNOWN", input.applied_at, output);
-        output.faults.push_back(
-            fault(ReceiverError::status_scope, "/SecurityGroup", input.channel));
+        discard_material(std::nullopt, ReceiverError::status_scope, "/SecurityGroup",
+                         "STATUS_SCOPE_UNKNOWN", input, output);
         return;
       }
       StatusOperation operation;
@@ -1494,33 +1545,28 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         const auto action = entry_action(row.update_action);
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);
+        // Each discard below drops a material row: `discard_material` invalidates its
+        // scope, holds an unrecovered gap and requests recovery, so no later event can
+        // republish the instrument VALID with that row missing.
         if (!domain || !action || !spec) {
-          invalidate(spec ? std::vector<InstrumentId>{spec->id} : std::vector<InstrumentId>{},
-                     contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                     "BOOK_ROW_UNSUPPORTED", input.applied_at, output);
-          output.faults.push_back(
-              fault(ReceiverError::unsupported_material, "/NoMDEntries", input.channel,
-                    spec ? std::vector<InstrumentId>{spec->id} : std::vector<InstrumentId>{}));
+          discard_material(spec ? std::optional<InstrumentId>(spec->id) : std::nullopt,
+                           ReceiverError::unsupported_material, "/NoMDEntries",
+                           "BOOK_ROW_UNSUPPORTED", input, output);
           return;
         }
         // Never publish a decoded price using a guessed scale: a row for an instrument
-        // without a verified definition cannot be applied.
+        // without a verified definition cannot be applied. This is the startup case of a
+        // FROM_PACKET_ONE receiver whose definition loop has not completed yet.
         if (!verified_.contains(spec->id.bytes())) {
-          invalidate({spec->id}, contracts::Validity::invalid,
-                     contracts::SynchronizationState::gap_detected, "DEFINITION_MISSING",
-                     input.applied_at, output);
-          output.faults.push_back(
-              fault(ReceiverError::definition_missing, "/NoMDEntries", input.channel, {spec->id}));
+          discard_material(spec->id, ReceiverError::definition_missing, "/NoMDEntries",
+                           "DEFINITION_MISSING", input, output);
           return;
         }
         auto sequence = InstrumentSeq::make(row.report_sequence);
         if (!sequence) {
           // An incremental report of zero is always invalid: zero is only a baseline.
-          invalidate({spec->id}, contracts::Validity::invalid,
-                     contracts::SynchronizationState::gap_detected, "REPORT_ZERO", input.applied_at,
-                     output);
-          output.faults.push_back(
-              fault(ReceiverError::report_continuity, "/RptSeq", input.channel, {spec->id}));
+          discard_material(spec->id, ReceiverError::report_continuity, "/RptSeq", "REPORT_ZERO",
+                           input, output);
           return;
         }
         BookOperation operation;
@@ -1533,11 +1579,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         if (row.price_mantissa) {
           auto price = resolver_->price(spec->id, *row.price_mantissa);
           if (!price) {
-            invalidate({spec->id}, contracts::Validity::invalid,
-                       contracts::SynchronizationState::gap_detected, "PRICE_REPRESENTATION",
-                       input.applied_at, output);
-            output.faults.push_back(fault(ReceiverError::unsupported_material, "/MDEntryPx",
-                                          input.channel, {spec->id}));
+            discard_material(spec->id, ReceiverError::unsupported_material, "/MDEntryPx",
+                             "PRICE_REPRESENTATION", input, output);
             return;
           }
           // Book depth must satisfy the instrument's tick and domain; a public print
@@ -1545,11 +1588,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
           const bool require_tick = *action != contracts::BookOperation::delete_rank;
           auto domain_check = resolver_->check_price_domain(spec->id, price.value(), require_tick);
           if (!domain_check) {
-            invalidate({spec->id}, contracts::Validity::invalid,
-                       contracts::SynchronizationState::gap_detected, "PRICE_DOMAIN",
-                       input.applied_at, output);
-            output.faults.push_back(fault(ReceiverError::unsupported_material, "/MDEntryPx",
-                                          input.channel, {spec->id}));
+            discard_material(spec->id, ReceiverError::unsupported_material, "/MDEntryPx",
+                             "PRICE_DOMAIN", input, output);
             return;
           }
           operation.price = price.value();
@@ -1557,11 +1597,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         if (row.size) {
           auto quantity = resolver_->quantity(spec->id, *row.size);
           if (!quantity) {
-            invalidate({spec->id}, contracts::Validity::invalid,
-                       contracts::SynchronizationState::gap_detected, "QUANTITY_DOMAIN",
-                       input.applied_at, output);
-            output.faults.push_back(fault(ReceiverError::unsupported_material, "/MDEntrySize",
-                                          input.channel, {spec->id}));
+            discard_material(spec->id, ReceiverError::unsupported_material, "/MDEntrySize",
+                             "QUANTITY_DOMAIN", input, output);
             return;
           }
           operation.quantity = quantity.value().value();
@@ -1589,24 +1626,20 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       for (const auto &row : trade->entries) {
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);
+        // A discarded trade row also consumed a report number, so the instrument's
+        // report continuity is broken until recovery: the same gap rule applies.
         if (!spec || !verified_.contains(spec->id.bytes())) {
-          invalidate(spec ? std::vector<InstrumentId>{spec->id} : std::vector<InstrumentId>{},
-                     contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-                     "TRADE_DEFINITION", input.applied_at, output);
-          output.faults.push_back(
-              fault(ReceiverError::definition_missing, "/NoMDEntries", input.channel,
-                    spec ? std::vector<InstrumentId>{spec->id} : std::vector<InstrumentId>{}));
+          discard_material(spec ? std::optional<InstrumentId>(spec->id) : std::nullopt,
+                           ReceiverError::definition_missing, "/NoMDEntries", "TRADE_DEFINITION",
+                           input, output);
           return;
         }
         auto sequence = InstrumentSeq::make(row.report_sequence);
         auto price = resolver_->price(spec->id, row.price_mantissa);
         auto quantity = resolver_->quantity(spec->id, row.size);
         if (!sequence || !price || !quantity) {
-          invalidate({spec->id}, contracts::Validity::invalid,
-                     contracts::SynchronizationState::gap_detected, "TRADE_REPRESENTATION",
-                     input.applied_at, output);
-          output.faults.push_back(fault(ReceiverError::unsupported_material, "/NoMDEntries",
-                                        input.channel, {spec->id}));
+          discard_material(spec->id, ReceiverError::unsupported_material, "/NoMDEntries",
+                           "TRADE_REPRESENTATION", input, output);
           return;
         }
         // A public print must be exactly representable in its scale and domain, but it
@@ -1614,11 +1647,8 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         // legitimately be off that grid.
         auto domain_check = resolver_->check_price_domain(spec->id, price.value(), false);
         if (!domain_check) {
-          invalidate({spec->id}, contracts::Validity::invalid,
-                     contracts::SynchronizationState::gap_detected, "TRADE_PRICE_DOMAIN",
-                     input.applied_at, output);
-          output.faults.push_back(
-              fault(ReceiverError::unsupported_material, "/MDEntryPx", input.channel, {spec->id}));
+          discard_material(spec->id, ReceiverError::unsupported_material, "/MDEntryPx",
+                           "TRADE_PRICE_DOMAIN", input, output);
           return;
         }
         CanonicalTrade canonical;
@@ -1734,17 +1764,14 @@ void ReceiverReducer::close_event(const DatagramInput &input, ReducerOutput &out
     // transaction, keeps the previous diagnostic generation and publishes only an
     // invalidation. Known scoped failures still use the conservative whole-group
     // recovery baseline before commits resume.
-    const auto &book_fault = transaction.error();
-    std::vector<InstrumentId> scope;
-    if (book_fault.instrument)
-      scope.push_back(*book_fault.instrument);
-    invalidate(scope, contracts::Validity::invalid, contracts::SynchronizationState::gap_detected,
-               book_error_name(book_fault.error), input.applied_at, output);
-    output.faults.push_back(fault(book_fault.error == BookError::report_continuity
-                                      ? ReceiverError::report_continuity
-                                      : ReceiverError::unsupported_material,
-                                  book_fault.field, input.channel, scope));
-    request_recovery(book_error_name(book_fault.error), input.applied_at, output);
+    // The discarded event's rows are lost data like any other material discard, so the
+    // same unrecovered-gap rule applies.
+    const auto book_fault = transaction.error();
+    discard_material(book_fault.instrument,
+                     book_fault.error == BookError::report_continuity
+                         ? ReceiverError::report_continuity
+                         : ReceiverError::unsupported_material,
+                     book_fault.field.c_str(), book_error_name(book_fault.error), input, output);
     return;
   }
   if (installing_) {
