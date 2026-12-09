@@ -55,7 +55,7 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
                    (bundle FEED faults) -> wave.blocked FENCE_NOT_COVERED, holds kept, parent
                    never terminal, core stop times out to FAILED (never a false seal).
 
-Every scenario additionally verifies the run's ATJR v5 core journal with the independent
+Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
 agreement of every exported core.decision with the journal). That is not a reducer
 replay: no built binary exposes `replay_journal` for a run directory (see journal_check).
@@ -79,7 +79,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import expectations as X  # noqa: E402  (hand-computed economics beside this script)
-import journal_check as J  # noqa: E402  (independent ATJR v5 reader beside this script)
+import journal_check as J  # noqa: E402  (independent ATJR v6 reader beside this script)
 
 PUBLISHER = ROOT / 'scenarios/catalog-contract-v2/publisher'
 BUNDLES = HERE / 'bundles'
@@ -714,7 +714,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
                    summary.get('core_lifecycle') == lifecycle))
-    # Core journal (ATJR v5) integrity and agreement with the export. Not a replay; the
+    # Core journal (ATJR v6) integrity and agreement with the export. Not a replay; the
     # reason is recorded beside the checks (journal_check.replay_entry_point).
     journal, journal_facts = J.check_run(run_dir)
     checks.extend(journal)

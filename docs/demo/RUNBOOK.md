@@ -138,7 +138,7 @@ Both need a new simulator fault, which the simulator owner would add:
 ### Core journal verification
 
 Every scenario also runs `scenarios/engine-demo/journal_check.py` on
-`engine/core.atjr`. It is an independent ATJR v5 reader. It checks:
+`engine/core.atjr`. It is an independent ATJR v6 reader. It checks:
 
 - the header identity;
 - the CRC32C of every record, and the fragment groups;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent ATJR v5 core-journal verifier for engine-demo run directories.
+"""Independent ATJR v6 core-journal verifier for engine-demo run directories.
 
 Purpose
     Read the core journal a real `atlas-engine` run wrote (`<run>/engine/core.atjr`) with
@@ -7,9 +7,9 @@ Purpose
     core_journal.hpp and the field lists in execution/src/archive_types.hpp), not with the
     engine's own reader, and check it against the run's other artifacts:
 
-    * header: magic "ATJR", file version 5, file kind 4, producer 2, nonzero config hash,
+    * header: magic "ATJR", file version 6, file kind 4, producer 2, nonzero config hash,
       run id == the bound bundle's run id, host/boot ids == the engine configuration;
-    * every physical record: length bounds, record version 5, CRC32C (Castagnoli) over
+    * every physical record: length bounds, record version 6, CRC32C (Castagnoli) over
       tag..payload, nonzero sequence and identity, payload length; fragment groups (tag 10)
       contiguous, same identity/sequence/tag, reassembled body SHA-256 equal to the group
       hash and larger than one direct record;
@@ -42,8 +42,8 @@ import json
 import sys
 from pathlib import Path
 
-# core_journal.hpp constants (format version 5 = T10c state digest layout 3).
-VERSION, KIND, PRODUCER = 5, 4, 2
+# core_journal.hpp constants (format version 6 = T10d state digest layout 4).
+VERSION, KIND, PRODUCER = 6, 4, 2
 TAG_INPUT, TAG_DECISION, TAG_FRAGMENT = 14, 15, 10
 SCHEMA = {TAG_INPUT: 13, TAG_DECISION: 11}
 HEADER_BYTES, OVERHEAD, CEILING = 92, 40, 65536
@@ -214,7 +214,7 @@ def check_run(run_dir):
     engine = json.loads((run_dir / 'engine.json').read_text())['engine']
     manifest_path = run_dir / 'publisher/run-manifest.json'
     run_id = json.loads(manifest_path.read_text())['run_id'] if manifest_path.exists() else None
-    checks.append(('journal: header ATJR version 5 kind 4 producer 2, nonzero config hash '
+    checks.append(('journal: header ATJR version 6 kind 4 producer 2, nonzero config hash '
                    f"(got {header['magic']!r} v{header['version']} k{header['kind']} "
                    f"p{header['producer']})",
                    header['magic'] == b'ATJR' and header['version'] == VERSION

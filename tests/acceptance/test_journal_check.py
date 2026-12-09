@@ -2,7 +2,7 @@
 """Mutation tests of scenarios/engine-demo/journal_check.py over a real engine run.
 
 Purpose
-    `journal_check.py` is the demo's independent ATJR v5 reader. A reader that accepts
+    `journal_check.py` is the demo's independent ATJR v6 reader. A reader that accepts
     everything would make its checks meaningless, so this test takes the core journal and
     export of an actual `atlas-engine` run (a run directory written by run_demo.py), first
     requires that the untouched copy passes every journal check, then applies one defect
@@ -12,7 +12,7 @@ Purpose
     * the file cut in the middle of the last record       -> RECORD_TRUNCATED defect;
     * the file cut cleanly before the last decision record -> pairing and record-count
       checks fail (a trailing input without its decision);
-    * the header file version changed from 5 to 4         -> header check fails;
+    * the header file version changed from 6 to 5         -> header check fails;
     * one exported core.decision state digest altered     -> export agreement fails;
     * the engine summary's journal record count altered   -> count check fails.
 
@@ -117,12 +117,12 @@ def main():
           bool(paired) and bool(counted))
 
     def old_version(directory):
-        """Rewrite the header file version to 4 (a pre-T10c journal)."""
+        """Rewrite the header file version to 5 (a pre-T10d journal)."""
         data = bytearray((directory / 'engine/core.atjr').read_bytes())
-        data[4:6] = (4).to_bytes(2, 'little')
+        data[4:6] = (5).to_bytes(2, 'little')
         (directory / 'engine/core.atjr').write_bytes(bytes(data))
-    failed, _ = failing(mutate(source, 'version', old_version), 'header ATJR version 5')
-    check('header version 4 -> header check fails', bool(failed))
+    failed, _ = failing(mutate(source, 'version', old_version), 'header ATJR version 6')
+    check('header version 5 -> header check fails', bool(failed))
 
     def alter_digest(directory):
         """Change one character of the last exported core.decision state digest."""
