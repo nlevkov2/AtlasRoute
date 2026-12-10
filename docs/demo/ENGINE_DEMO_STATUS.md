@@ -429,7 +429,15 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   T7n finding 3 and the T7b leftovers (successor_packets comment already fixed in 6bbb359).
   Worker: Debug full 79/80 (engine-host expected the old regression), ASan md-native 5/5,
   format + contracts PASS. Lead 5dd7491: engine-host test expects sticky FAILED; RUNBOOK
-  wording. Review T7s RUNNING.
+  wording. Review T7s: NO DEMO-PATH BLOCKER (no path regresses FAILED; attempt ids
+  deterministic, derived, disjoint from ALRC ids; W fix correct; scenario evidence
+  unaffected). Lead decision on finding 1: strict §8.5 — after exhaustion no automatic
+  passive SBE exit; only an explicit restart (not implemented). Assigned as T9g (same
+  branch, RUNNING): skip SBE install when exhausted + header/README; enforce stickiness in
+  availability_gates_pass (finding 3 repro test); u32-max non-interior cut wrap (finding
+  2); owner_runtime comment (finding 4); quarantine wording. Lead (run_demo): attempt
+  results matched by (attempt_id, request_id), REJECTED candidate refusals excluded, plus a
+  no-OK check over every result; RUNBOOK wording.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
