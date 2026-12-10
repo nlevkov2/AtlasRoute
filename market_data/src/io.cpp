@@ -290,10 +290,11 @@ struct NativeReceiverIo::State {
   void add_fault(IoFault fault) {
     ++fault_total;
     const auto index = static_cast<std::size_t>(fault.error);
-    // Every recording site passes a named IoError, all of which index the array; the
-    // bound check only keeps a forged value from writing out of range.
-    if (index < fault_counts.size())
-      ++fault_counts[index];
+    // Every recording site passes a named IoError, all of which index the array. A value
+    // beyond it (an IoError added after SLOT_LEAKED without updating kIoErrorCount) is
+    // counted under NONE, which is never recorded otherwise and is exported whenever
+    // nonzero, so the per-error counts still sum to the total and the anomaly is visible.
+    ++fault_counts[index < fault_counts.size() ? index : 0];
     if (faults.size() < kRetainedIoFaults)
       faults.push_back(std::move(fault));
   }
@@ -1225,8 +1226,9 @@ IngressLatch NativeReceiverIo::latch() const {
 // Return the exact fault counts and the first `limit` retained rows, for evidence.
 IoFaultSummary NativeReceiverIo::fault_summary(std::size_t limit) const {
   IoFaultSummary summary;
-  // Reserved before locking, so the reactor never waits on this allocation; only the
-  // counters and at most `limit` rows are copied inside the critical section.
+  // The row vector is reserved before locking; inside the critical section only the
+  // counters and at most `limit` rows are copied (each row's detail string still
+  // allocates), so the hold time is O(limit) however many faults the run recorded.
   const auto rows = std::min(limit, kRetainedIoFaults);
   summary.first.reserve(rows);
   std::lock_guard<std::mutex> lock(state_->bookkeeping);

@@ -405,9 +405,8 @@ bool known_receipt_loss(const std::vector<Owner> &owners) {
 // an unreadable datagram is reported, as MarketFeed::turn does. At most the admitted
 // batch of market descriptors is drained per turn, then the loop services the recovery
 // lane and every expired timer, so a market backlog can never starve control or timer
-// work. Every
-// input — datagram, ALRC frame, transport outcome, timer firing, ingress fault — is
-// journaled before it is applied, and only through `OwnerRuntime`.
+// work. Every input — datagram, ALRC frame, transport outcome, timer firing, ingress
+// fault — is journaled before it is applied, and only through `OwnerRuntime`.
 RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
                      const ReceiverAdmission &admission, std::int64_t deadline_ns,
                      ReceiverTraceAdapter *adapter, JournalSink *journal) {

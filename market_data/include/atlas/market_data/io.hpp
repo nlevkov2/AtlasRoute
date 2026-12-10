@@ -107,6 +107,7 @@ struct IoFault {
 // counted exactly, in total and per IoError (IoFaultSummary), so none goes uncounted.
 inline constexpr std::size_t kRetainedIoFaults = 64;
 // Number of IoError values, NONE through SLOT_LEAKED: the size of the per-error counts.
+// A new IoError must be added after SLOT_LEAKED and this bound moved to it.
 inline constexpr std::size_t kIoErrorCount = static_cast<std::size_t>(IoError::slot_leaked) + 1;
 
 // Exact I/O fault accounting plus a bounded prefix of the rows.
