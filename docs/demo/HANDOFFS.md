@@ -131,7 +131,23 @@ because the Actions allowance is exhausted.
      clock: "LOCAL_MONOTONIC", synchronization_state}` for the owner's most recent
      withdrawal. This shows why an owner is down when `unrecovered_gaps` is `[]` (e.g.
      post-RUNNING `RECOVERY_EXHAUSTED`). `projection.json` gains `markets`.
-   - Status `receiver` block gains `unowned`, `unreadable`, `recovery_frames`.
+   - Each markets row also gains `cause` (the first withdrawal since the owner was last
+     available, same shape as `withdrawal`) and `worst_synchronization_state`; they clear
+     with `withdrawal` when the owner is available again. For an owner that was *never*
+     available (startup), `cause` is simply the run's first withdrawal and its reason can
+     vary with timing (e.g. AUX_FRESHNESS vs DEFINITION_STARTUP_BOUND): use
+     `unrecovered_gaps` as the authoritative startup root cause. Session rows gain
+     `frozen` and `gap`; a top-level `failed_gates` names every failing gate (e.g.
+     `owner:101`, `session:0:frozen`, `writer:events`, `lifecycle`), so a false
+     `trading_ready` always has a reason.
+   - The last `readiness.gates` line of a run is a stop-time flush taken during the drain,
+     before gateway shutdown and the receiver STOP; it is not the terminal state. The
+     final lifecycle (SEALED/FAILED) and ENGINE_STOP withdrawals are in `run.stop` and
+     `market.commit`.
+   - Status `receiver` block gains `unowned`, `unreadable` (total payloads that could not
+     be read back; each is reported as an ingress loss or fault, never dropped silently),
+     `unreadable_recovery`, `unreleased`, `recovery_frames`, `io_fault_count` and the first
+     16 `io_faults` (`{error, detail, channel|null, loss_generation}`).
    - Core: parent reason `CANCEL_REJECTED`; `child.cancel_rejected` may carry detail
      `CANCEL_RETRY_CEILING` and can now come from an OrderReport; new no-op decision code
      `CANCEL_REJECT_AFTER_TERMINAL`.

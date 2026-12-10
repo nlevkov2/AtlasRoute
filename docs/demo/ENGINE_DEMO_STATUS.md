@@ -384,7 +384,11 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   6 saved mutation runs caught. Worker: Debug 77/77, Release engine-* 2/2; Release
   two-segment 47/47, gap-unrecovered 48/48, fence-uncovered 46/46 (trading_ready false
   after RUNNING with failed_gates ["owner:101"]; status showed `unreadable: 1` — the T10h
-  race, not in that base). Delta review T7o-2 RUNNING. Lead commit 9e12a65 adds status
+  race, not in that base). Delta review T7o-2: NO DEMO-PATH BLOCKER (startup decision
+  preserved exactly; failed_gates complete; flush bounded; mutation logs genuine). Open:
+  run_demo invariants for the host wiring (lead, after T6e lands); `cause` timing-dependent
+  for never-available owners (handoff note added); nits: dead EngineHost::gates_hold,
+  book rows lack `cause`. Lead commit 9e12a65 adds status
   receiver `unreadable_recovery`, `unreleased`, `io_fault_count`, bounded `io_faults`.
 - T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
   lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
