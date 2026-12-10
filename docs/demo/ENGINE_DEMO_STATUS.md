@@ -377,6 +377,15 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   run_demo invariants (post-RUNNING readiness line, final trading_ready, projection
   `markets`) and RUNBOOK observability text at integration; full 15-scenario acceptance
   covers the reruns T7o asked for (gap-unrecovered, fence-uncovered).
+  T10j DONE `8dcdfa9` (merged at ab850a8): owner rows add `cause` (first withdrawal since
+  available) and `worst_synchronization_state`; session rows add `frozen`/`gap`; top-level
+  `failed_gates` names every failing gate (trading_ready false ⇔ never RUNNING or
+  failed_gates non-empty); ReadinessDriver owns order/latch/cadence/stop flush (tested);
+  6 saved mutation runs caught. Worker: Debug 77/77, Release engine-* 2/2; Release
+  two-segment 47/47, gap-unrecovered 48/48, fence-uncovered 46/46 (trading_ready false
+  after RUNNING with failed_gates ["owner:101"]; status showed `unreadable: 1` — the T10h
+  race, not in that base). Delta review T7o-2 RUNNING. Lead commit 9e12a65 adds status
+  receiver `unreadable_recovery`, `unreleased`, `io_fault_count`, bounded `io_faults`.
 - T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
   lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
   available again; no dispatch/authorization/gateway send after the withdrawal; simulator
