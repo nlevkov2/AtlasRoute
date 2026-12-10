@@ -1167,7 +1167,10 @@ json io_fault_fields(const md::IoFaultSummary &faults) {
 json receiver_seal_json(const MarketSeal &seal) {
   json body = {{"success", seal.verdict.success},
                {"reason", seal.verdict.reason},
-               {"packets", seal.io.packets}};
+               {"packets", seal.io.packets},
+               // Releases the core had to defer during the run; any not completed by
+               // the seal is a SLOT_LEAKED fault in the counts below.
+               {"releases_deferred", seal.releases.deferred}};
   body.update(io_fault_fields(seal.io_faults));
   return body;
 }
@@ -1744,13 +1747,17 @@ json EngineHost::status() const {
   // Ingest counters (read-only copies of MarketFeed's evidence): datagrams no owner
   // applied, ingress datagrams or recovery frames whose payload could not be read back
   // from the descriptor pool (`unreadable` is the total, `unreadable_recovery` the
-  // recovery-lane part), pool handles whose release was refused (`unreleased`), and
-  // recovery frames applied to an owner.
+  // recovery-lane part), core releases the pool refused outright (`unreleased`; a
+  // contended release is deferred instead: `releases_deferred` counts every deferral and
+  // `releases_pending` those not yet completed), and recovery frames applied to an owner.
+  const auto releases = feed_->release_stats();
   body["receiver"] = {{"datagrams", evidence.datagrams},
                       {"unowned", evidence.unowned},
                       {"unreadable", evidence.unreadable},
                       {"unreadable_recovery", evidence.unreadable_recovery},
                       {"unreleased", evidence.unreleased},
+                      {"releases_deferred", releases.deferred},
+                      {"releases_pending", releases.pending},
                       {"recovery_frames", evidence.recovery_frames},
                       {"commits", evidence.commits},
                       {"invalidations", evidence.invalidations},

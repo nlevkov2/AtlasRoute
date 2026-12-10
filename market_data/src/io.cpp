@@ -202,6 +202,8 @@ const char *io_error_name(IoError error) noexcept {
     return "HANDLE_UNREADABLE";
   case IoError::slot_leaked:
     return "SLOT_LEAKED";
+  case IoError::release_refused:
+    return "RELEASE_REFUSED";
   }
   return "IO_UNKNOWN";
 }
@@ -284,6 +286,20 @@ struct NativeReceiverIo::State {
   std::uint64_t queue_high_water = 0, pool_high_water = 0;
   std::uint64_t outstanding_handles = 0;
 
+  // Core releases deferred after the contention bounds (see `release`). The handles are
+  // still owned by the core and counted in `outstanding_handles`; each core-owned slot
+  // appears at most once, so the queue is bounded by the two core-receiving pools.
+  // Lock order: `deferred_mutex` is never held while a pool lock or `bookkeeping` is
+  // taken. Entries are moved out under it, retried without it, and the survivors put
+  // back under it, so no thread ever waits on a pool while holding this mutex.
+  std::mutex deferred_mutex;
+  std::vector<contracts::PoolHandle> deferred;
+  std::uint64_t deferred_total = 0; // guarded by deferred_mutex
+  // Mirrors `deferred.size()`, so a turn with nothing deferred costs one atomic load.
+  std::atomic<std::size_t> deferred_pending{0};
+  // Settings::test_contended_releases still to inject.
+  std::atomic<std::uint32_t> injected_contention{0};
+
   // Count one fault exactly (total and per error) and keep its row only while fewer than
   // kRetainedIoFaults rows are held, so the list is bounded but nothing goes uncounted.
   // The caller holds `bookkeeping`.
@@ -302,6 +318,86 @@ struct NativeReceiverIo::State {
   void record(IoFault fault) {
     std::lock_guard<std::mutex> lock(bookkeeping);
     add_fault(std::move(fault));
+  }
+
+  // One core release operation on the pool `handle` names: the bounded contention
+  // retry when `bounded`, otherwise a single attempt (a per-turn deferred retry must not
+  // stall the core for the contention budget). A handle naming no core-receiving pool is
+  // refused. An injected test contention is consumed instead of touching the pool.
+  queues::PoolAccess release_core(const contracts::PoolHandle &handle, bool bounded) {
+    auto injected = injected_contention.load(std::memory_order_relaxed);
+    while (injected != 0)
+      if (injected_contention.compare_exchange_weak(injected, injected - 1))
+        return queues::PoolAccess::contended;
+    const auto attempt = [&](auto &pool) {
+      return bounded ? with_retry([&] { return pool.try_release(handle); })
+                     : pool.try_release(handle);
+    };
+    if (handle.pool == kIngressPoolId)
+      return attempt(ingress_pool);
+    if (handle.pool == kRecoveryPoolId)
+      return attempt(recovery_pool);
+    return queues::PoolAccess::refused;
+  }
+
+  // Retry every deferred core release once (`bounded` as in `release_core`). A released
+  // handle leaves `outstanding_handles`; a still-contended one stays queued; a refused
+  // one (only possible if something else retired the slot) is recorded RELEASE_REFUSED
+  // and stays outstanding, so the seal cannot claim a clean drain.
+  void retry_deferred(bool bounded) {
+    if (deferred_pending.load(std::memory_order_acquire) == 0)
+      return;
+    std::vector<contracts::PoolHandle> pending;
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      pending.swap(deferred);
+    }
+    std::vector<contracts::PoolHandle> kept, refused;
+    std::uint64_t released = 0;
+    for (const auto &handle : pending) {
+      const auto access = release_core(handle, bounded);
+      if (access == queues::PoolAccess::ok)
+        ++released;
+      else if (access == queues::PoolAccess::contended)
+        kept.push_back(handle);
+      else
+        refused.push_back(handle);
+    }
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      deferred.insert(deferred.end(), kept.begin(), kept.end());
+      deferred_pending.store(deferred.size(), std::memory_order_release);
+    }
+    if (released == 0 && refused.empty())
+      return;
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    outstanding_handles -= std::min(outstanding_handles, released);
+    for (const auto &handle : refused)
+      add_fault({IoError::release_refused, "deferred core release refused: " + describe(handle),
+                 std::nullopt, 0});
+  }
+
+  // Record every release still deferred as a leaked slot and empty the queue. Called by
+  // the seal after its final retry: the handles stay counted in `outstanding_handles`.
+  void leak_deferred() {
+    std::vector<contracts::PoolHandle> pending;
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      pending.swap(deferred);
+      deferred_pending.store(0, std::memory_order_release);
+    }
+    if (pending.empty())
+      return;
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    for (const auto &handle : pending)
+      add_fault({IoError::slot_leaked,
+                 "core release still deferred at the seal: " + describe(handle), std::nullopt, 0});
+  }
+
+  // A handle's pool, slot and generation, for fault details.
+  static std::string describe(const contracts::PoolHandle &handle) {
+    return "pool " + std::to_string(handle.pool) + " slot " + std::to_string(handle.slot) +
+           " generation " + std::to_string(handle.generation);
   }
 
   // Return a slot this side still holds (its own, or a transferred one it never
@@ -960,6 +1056,7 @@ NativeReceiverIo::create(Settings settings, std::vector<DeliveryFlow> flows,
                              std::nullopt, 0});
   auto io = std::unique_ptr<NativeReceiverIo>(new NativeReceiverIo());
   io->state_->settings = std::move(settings);
+  io->state_->injected_contention.store(io->state_->settings.test_contended_releases);
   io->state_->flows = std::move(flows);
   io->state_->multicast = std::move(multicast);
   io->state_->id_prefix = id_prefix;
@@ -1065,14 +1162,25 @@ SealResult NativeReceiverIo::seal() {
   if (state.reactor.joinable())
     // Join I/O before destroying callbacks or reducers.
     state.reactor.join();
+  // The reactor is joined, so nothing contends with the core's deferred releases any
+  // more: the bounded retry completes them now unless the pool refuses one. Done outside
+  // `bookkeeping` (retry_deferred takes pool locks, then `bookkeeping`), and repeated
+  // while waiting in case the caller is not the core thread and the core defers more.
+  state.retry_deferred(true);
   const auto deadline =
       monotonic_now_ns() + static_cast<std::int64_t>(state.settings.drain_timeout_ns);
   while (monotonic_now_ns() < deadline) {
-    std::lock_guard<std::mutex> lock(state.bookkeeping);
-    if (state.outstanding_handles == 0)
-      break;
+    state.retry_deferred(true);
+    {
+      std::lock_guard<std::mutex> lock(state.bookkeeping);
+      if (state.outstanding_handles == 0)
+        break;
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+  // A release still deferred now cannot complete: its slot is recorded as leaked and
+  // stays outstanding, so the drain below is reported incomplete, never clean.
+  state.leak_deferred();
   SealResult result;
   std::lock_guard<std::mutex> lock(state.bookkeeping);
   result.outstanding_inputs = kMarketLaneCapacity - state.market_lane.write_available();
@@ -1107,7 +1215,10 @@ SealResult NativeReceiverIo::seal() {
 }
 
 // Dequeue one physical observation, or return false when the lane is empty.
+// Each call first retries deferred core releases once (single attempts, so a still
+// contended pool costs this turn nothing more than one try per handle).
 bool NativeReceiverIo::try_pop(IngressDescriptor &descriptor) {
+  state_->retry_deferred(false);
   return state_->market_lane.try_pop(descriptor);
 }
 
@@ -1133,20 +1244,54 @@ bool NativeReceiverIo::read(const contracts::PoolHandle &handle, std::vector<std
 // The pool's ownership methods use try_lock, so a release can fail because the reactor
 // momentarily held the lock rather than because the handle is wrong. Dropping such a
 // release would leak the slot and leave the outstanding-handle count permanently high,
-// so contention is retried within the same bounds as `read`. A handle that is genuinely
-// not ours (wrong pool, owner or generation) is refused on the first attempt. The core
-// yields between attempts and never waits on the lock itself.
+// so contention is retried within the same bounds as `read`, and a release that outlasts
+// them is deferred (State::deferred) and retried later rather than given up. A handle
+// that is genuinely not ours (wrong pool, owner or generation) is refused on the first
+// attempt and recorded. The core yields between attempts and never waits on the lock.
 bool NativeReceiverIo::release(const contracts::PoolHandle &handle) {
-  const bool released =
-      handle.pool == kIngressPoolId    ? release_retrying(state_->ingress_pool, handle)
-      : handle.pool == kRecoveryPoolId ? release_retrying(state_->recovery_pool, handle)
-                                       : false;
-  if (released) {
-    std::lock_guard<std::mutex> lock(state_->bookkeeping);
-    if (state_->outstanding_handles != 0)
-      --state_->outstanding_handles;
+  auto &state = *state_;
+  // A handle already deferred is still owned by the core and will be released by the
+  // deferred retry; releasing it here as well would be a second release of one slot.
+  bool already_deferred = false;
+  {
+    std::lock_guard<std::mutex> lock(state.deferred_mutex);
+    already_deferred =
+        std::find(state.deferred.begin(), state.deferred.end(), handle) != state.deferred.end();
   }
-  return released;
+  // Recorded after deferred_mutex is released: record() takes `bookkeeping` (lock order).
+  if (already_deferred) {
+    state.record({IoError::release_refused,
+                  "core release repeated while deferred: " + State::describe(handle), std::nullopt,
+                  0});
+    return false;
+  }
+  switch (state.release_core(handle, true)) {
+  case queues::PoolAccess::ok: {
+    std::lock_guard<std::mutex> lock(state.bookkeeping);
+    if (state.outstanding_handles != 0)
+      --state.outstanding_handles;
+    return true;
+  }
+  case queues::PoolAccess::contended: {
+    // Still the core's slot and still counted outstanding; the next try_pop (every core
+    // turn) or the seal's post-join retry releases it.
+    std::lock_guard<std::mutex> lock(state.deferred_mutex);
+    state.deferred.push_back(handle);
+    ++state.deferred_total;
+    state.deferred_pending.store(state.deferred.size(), std::memory_order_release);
+    return true;
+  }
+  default:
+    state.record({IoError::release_refused,
+                  "core release refused by the pool: " + State::describe(handle), std::nullopt, 0});
+    return false;
+  }
+}
+
+// Core release deferral counters; see the header contract.
+NativeReceiverIo::ReleaseStats NativeReceiverIo::release_stats() const {
+  std::lock_guard<std::mutex> lock(state_->deferred_mutex);
+  return {state_->deferred_total, state_->deferred.size()};
 }
 
 // Latch an unreadable market observation as an ingress loss; see the header contract.
@@ -1175,7 +1320,9 @@ void NativeReceiverIo::report_unreadable(const RecoveryFrameDescriptor &descript
 }
 
 // Dequeue one received ALRC application frame, or return false when none is ready.
+// Like the market try_pop, it first retries deferred core releases once.
 bool NativeReceiverIo::try_pop(RecoveryFrameDescriptor &descriptor) {
+  state_->retry_deferred(false);
   return state_->recovery_lane.try_pop(descriptor);
 }
 

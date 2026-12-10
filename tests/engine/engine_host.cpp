@@ -2227,7 +2227,10 @@ BOOST_AUTO_TEST_CASE(receiver_seal_exports_the_run_faults) {
   seal.verdict.reason = "DRAIN_INCOMPLETE";
   seal.io.packets = c::Completeness::incomplete;
   seal.io_faults = fault_summary(md::kRetainedIoFaults, 70, 2, 1);
+  // T10o: two releases were deferred during the run (their leaks are the SLOT_LEAKED 2).
+  seal.releases.deferred = 2;
   const auto body = receiver_seal_json(seal);
+  BOOST_TEST(body["releases_deferred"].get<std::uint64_t>() == 2u);
   BOOST_TEST(!body["success"].get<bool>());
   BOOST_TEST(body["reason"].get<std::string>() == "DRAIN_INCOMPLETE");
   BOOST_TEST(body["packets"] == nlohmann::json(c::Completeness::incomplete));
@@ -2246,5 +2249,6 @@ BOOST_AUTO_TEST_CASE(receiver_seal_exports_the_run_faults) {
   const auto healthy = receiver_seal_json(clean);
   BOOST_TEST(healthy["success"].get<bool>());
   BOOST_TEST(healthy["io_fault_count"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(healthy["releases_deferred"].get<std::uint64_t>() == 0u);
   BOOST_TEST(healthy["io_faults"] == nlohmann::json::array());
 }

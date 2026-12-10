@@ -22,6 +22,13 @@
 //        datagrams is read while the reactor keeps acquiring slots. Every descriptor the
 //        core pops must read back its exact bytes, and every loss must be accounted for
 //        and reported; zero loss is expected and warned about rather than required.
+//     5. Bounded fault evidence (T10l): more faults than kRetainedIoFaults keep exact
+//        total and per-error counts with the first rows verbatim. Deferred core releases
+//        (T10o): a release that outlasts the contention bounds (injected through
+//        Settings::test_contended_releases) is retried by the next try_pop or by the
+//        seal after the reactor is joined, so the seal is clean; one that never
+//        completes is SLOT_LEAKED; a refused or repeated release is RELEASE_REFUSED and
+//        never releases a slot twice.
 //
 // Role in the architecture
 //   Regression coverage for the T6d `gap-post-running` flake, where the first ALRC
@@ -92,10 +99,14 @@ EndpointBinding loopback(std::uint16_t port) {
 }
 
 // Create a reactor over one delivery flow (A and B on fresh UDP ports); not started.
-std::unique_ptr<NativeReceiverIo> make_reactor(std::uint16_t path_a, std::uint16_t path_b) {
+// `contended_releases` injects that many contended core release operations
+// (Settings::test_contended_releases).
+std::unique_ptr<NativeReceiverIo> make_reactor(std::uint16_t path_a, std::uint16_t path_b,
+                                               std::uint32_t contended_releases = 0) {
   NativeReceiverIo::Settings settings;
   settings.recovery_transport_deadline_ns = 20'000'000'000;
   settings.drain_timeout_ns = 2'000'000'000;
+  settings.test_contended_releases = contended_releases;
   DeliveryFlow flow;
   flow.channel = ChannelId(kChannel);
   flow.epoch = ChannelEpoch::make(1).value();
@@ -112,15 +123,53 @@ std::unique_ptr<NativeReceiverIo> make_reactor(std::uint16_t path_a, std::uint16
 // exact registered ports and does not expose a kernel-assigned one, so a port-0 bind
 // cannot be used here; a bounded retry closes the race instead. `path_a` receives the
 // A-path port actually bound.
-std::unique_ptr<NativeReceiverIo> started_reactor(std::uint16_t &path_a) {
+std::unique_ptr<NativeReceiverIo> started_reactor(std::uint16_t &path_a,
+                                                  std::uint32_t contended_releases = 0) {
   for (int attempt = 0; attempt < 5; ++attempt) {
     path_a = free_port<udp>();
-    auto io = make_reactor(path_a, free_port<udp>());
+    auto io = make_reactor(path_a, free_port<udp>(), contended_releases);
     if (io->start())
       return io;
   }
   BOOST_FAIL("could not bind the reactor's UDP ports in five attempts");
   return nullptr;
+}
+
+// Pop `count` datagrams from a started reactor listening on `path_a`, sending one
+// distinct 1400-byte datagram at a time and resending if loopback dropped it (bounded).
+// The popped descriptors' handles are the caller's to release.
+std::vector<IngressDescriptor> pop_datagrams(NativeReceiverIo &io, std::uint16_t path_a,
+                                             std::size_t count) {
+  boost::asio::io_context context;
+  udp::socket sender(context, udp::v4());
+  const udp::endpoint target(boost::asio::ip::make_address("127.0.0.1"), path_a);
+  std::vector<IngressDescriptor> popped;
+  std::uint8_t fill = 1;
+  const auto until = Clock::now() + std::chrono::seconds(10);
+  while (popped.size() < count && Clock::now() < until) {
+    const std::vector<std::uint8_t> bytes(1400, fill++);
+    sender.send_to(boost::asio::buffer(bytes), target);
+    const auto wait = Clock::now() + std::chrono::milliseconds(200);
+    IngressDescriptor descriptor;
+    while (Clock::now() < wait && popped.size() < count) {
+      if (io.try_pop(descriptor))
+        popped.push_back(descriptor);
+      else
+        std::this_thread::yield();
+    }
+  }
+  BOOST_REQUIRE_EQUAL(popped.size(), count);
+  return popped;
+}
+
+// After `request_stop`, pop every descriptor still queued (resent duplicates) without
+// releasing it, so a test controls the order of every release.
+std::vector<IngressDescriptor> pop_remaining(NativeReceiverIo &io) {
+  std::vector<IngressDescriptor> remaining;
+  IngressDescriptor descriptor;
+  while (io.try_pop(descriptor))
+    remaining.push_back(descriptor);
+  return remaining;
 }
 
 // Count reactor-recorded drops of complete ALRC frames among the faults recorded since
@@ -438,8 +487,17 @@ BOOST_AUTO_TEST_CASE(reactor_read_refuses_invalid_handles_promptly) {
     }
   // 500 refusals; spending even the 10 ms budget on each would take five seconds.
   BOOST_CHECK(Clock::now() - start < std::chrono::seconds(2));
+  // T10o: every refused release is recorded (nothing deferred: refusal is not contention)
+  // and none touches the outstanding-handle accounting, so the seal stays clean.
+  const auto faults = io->fault_summary(0);
+  BOOST_CHECK_EQUAL(faults.count(IoError::release_refused), 250U);
+  BOOST_CHECK_EQUAL(faults.total, 250U);
+  BOOST_CHECK_EQUAL(io->release_stats().deferred, 0U);
   io->request_stop();
-  io->seal();
+  const auto sealed = io->seal();
+  BOOST_CHECK(sealed.application_drained);
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 0U);
+  BOOST_CHECK_EQUAL(std::string(io_error_name(IoError::release_refused)), "RELEASE_REFUSED");
 }
 
 // Section 3: an unreadable handle is reported, never dropped silently. A market
@@ -590,6 +648,102 @@ BOOST_AUTO_TEST_CASE(seal_counts_drain_incomplete_beyond_the_cap) {
   BOOST_REQUIRE_EQUAL(faults.first.size(), kRetainedIoFaults);
   for (const auto &fault : faults.first)
     BOOST_CHECK(fault.error == IoError::handle_unreadable);
+}
+
+// T10o: a core release that outlasts the contention bounds is deferred, not dropped, and
+// the reactor itself completes it after it is joined. Nothing else retries it here (no
+// try_pop after the release), so only the seal's post-join retry can return the slot:
+// the seal is clean (no DRAIN_INCOMPLETE, no SLOT_LEAKED, nothing outstanding).
+BOOST_AUTO_TEST_CASE(deferred_release_completes_after_the_reactor_is_joined) {
+  std::uint16_t path_a = 0;
+  auto io = started_reactor(path_a, 1);
+  const auto held = pop_datagrams(*io, path_a, 1);
+  io->request_stop();
+  const auto duplicates = pop_remaining(*io);
+  // The one injected contention defers this release; it still reports success.
+  BOOST_CHECK(io->release(held[0].payload));
+  auto stats = io->release_stats();
+  BOOST_CHECK_EQUAL(stats.deferred, 1U);
+  BOOST_CHECK_EQUAL(stats.pending, 1U);
+  for (const auto &descriptor : duplicates)
+    BOOST_CHECK(io->release(descriptor.payload));
+  const auto sealed = io->seal();
+  BOOST_CHECK(sealed.success);
+  BOOST_CHECK(sealed.application_drained);
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 0U);
+  BOOST_CHECK_EQUAL(sealed.reason, "CAPTURE_COMPLETENESS_UNESTABLISHED");
+  stats = io->release_stats();
+  BOOST_CHECK_EQUAL(stats.deferred, 1U);
+  BOOST_CHECK_EQUAL(stats.pending, 0U);
+  const auto faults = io->fault_summary(0);
+  BOOST_CHECK_EQUAL(faults.total, 0U);
+}
+
+// T10o: the per-turn retry and the no-double-release rules. A deferred release is
+// completed by the next try_pop (every core turn calls it). Releasing the same handle
+// again while it is deferred, or after the deferred release completed, is refused and
+// recorded (RELEASE_REFUSED) and releases nothing: with a second datagram still held,
+// the seal reports exactly that one handle outstanding, so the first was counted out
+// exactly once.
+BOOST_AUTO_TEST_CASE(deferred_release_is_retried_each_turn_and_never_doubled) {
+  std::uint16_t path_a = 0;
+  auto io = started_reactor(path_a, 1);
+  const auto held = pop_datagrams(*io, path_a, 2);
+  io->request_stop();
+  const auto duplicates = pop_remaining(*io);
+  BOOST_CHECK(io->release(held[0].payload));
+  BOOST_CHECK_EQUAL(io->release_stats().pending, 1U);
+  // Second release while the first is deferred: refused, the queue keeps one entry.
+  BOOST_CHECK(!io->release(held[0].payload));
+  BOOST_CHECK_EQUAL(io->release_stats().pending, 1U);
+  BOOST_CHECK_EQUAL(io->fault_summary(0).count(IoError::release_refused), 1U);
+  for (const auto &descriptor : duplicates)
+    BOOST_CHECK(io->release(descriptor.payload));
+  // The next core turn's try_pop retries the deferred release once and it completes.
+  IngressDescriptor none;
+  BOOST_CHECK(!io->try_pop(none));
+  BOOST_CHECK_EQUAL(io->release_stats().pending, 0U);
+  // Its generation is retired now, so the pool refuses a third release.
+  BOOST_CHECK(!io->release(held[0].payload));
+  const auto faults = io->fault_summary();
+  BOOST_CHECK_EQUAL(faults.count(IoError::release_refused), 2U);
+  BOOST_CHECK_EQUAL(faults.count(IoError::slot_leaked), 0U);
+  BOOST_REQUIRE_EQUAL(faults.first.size(), 2U);
+  BOOST_CHECK(faults.first[0].detail.find("repeated while deferred") != std::string::npos);
+  BOOST_CHECK(faults.first[1].detail.find("refused by the pool") != std::string::npos);
+  // held[1] is never released: exactly one handle is outstanding at the seal.
+  const auto sealed = io->seal();
+  BOOST_CHECK(!sealed.success);
+  BOOST_CHECK_EQUAL(sealed.reason, "DRAIN_INCOMPLETE");
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 1U);
+  BOOST_CHECK_EQUAL(io->fault_summary(0).count(IoError::slot_leaked), 0U);
+}
+
+// T10o: a deferred release that still cannot complete after the seal's post-join retry
+// (here the injected contention never ends) is never hidden: each such slot is recorded
+// as SLOT_LEAKED, stays outstanding, and the seal reports DRAIN_INCOMPLETE. The queue is
+// empty afterwards (each slot recorded once).
+BOOST_AUTO_TEST_CASE(release_still_deferred_at_the_seal_is_a_leak) {
+  std::uint16_t path_a = 0;
+  auto io = started_reactor(path_a, UINT32_MAX);
+  const auto held = pop_datagrams(*io, path_a, 1);
+  io->request_stop();
+  auto all = pop_remaining(*io);
+  all.push_back(held[0]);
+  for (const auto &descriptor : all)
+    BOOST_CHECK(io->release(descriptor.payload));
+  BOOST_CHECK_EQUAL(io->release_stats().pending, all.size());
+  const auto sealed = io->seal();
+  BOOST_CHECK(!sealed.success);
+  BOOST_CHECK(!sealed.application_drained);
+  BOOST_CHECK_EQUAL(sealed.reason, "DRAIN_INCOMPLETE");
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, all.size());
+  const auto faults = io->fault_summary(0);
+  BOOST_CHECK_EQUAL(faults.count(IoError::slot_leaked), all.size());
+  BOOST_CHECK_EQUAL(faults.count(IoError::drain_incomplete), 1U);
+  const auto stats = io->release_stats();
+  BOOST_CHECK_EQUAL(stats.deferred, all.size());
+  BOOST_CHECK_EQUAL(stats.pending, 0U);
 }
 
 // Section 3: what survives an unreadable recovery descriptor (the decision the engine's

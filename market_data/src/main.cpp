@@ -65,16 +65,60 @@ int failure(const char *code, const std::string &path, const std::string &detail
   return 1;
 }
 
-// Render a JSON string with the escapes this runner's value domains can contain.
+// Render a JSON string. Quote and backslash are escaped, and so is every control
+// character (as \u00XX), since I/O fault details carry operating-system error text.
 std::string quote(std::string_view value) {
   std::string out = "\"";
   for (const char character : value) {
-    if (character == '"' || character == '\\')
+    if (character == '"' || character == '\\') {
       out += '\\';
-    out += character;
+      out += character;
+    } else if (static_cast<unsigned char>(character) < 0x20) {
+      static constexpr char kHex[] = "0123456789abcdef";
+      out += "\\u00";
+      out += kHex[(static_cast<unsigned char>(character) >> 4) & 0xF];
+      out += kHex[static_cast<unsigned char>(character) & 0xF];
+    } else {
+      out += character;
+    }
   }
   out += '"';
   return out;
+}
+
+// How many I/O fault rows the evidence line shows, the same bound as the engine host's
+// `status` and `receiver_seal` (kExportedIoFaults).
+constexpr std::size_t kEvidenceIoFaults = 16;
+
+// The evidence line's receiver I/O fault fields, in the engine host's shape (leading
+// comma included): `io_fault_count` (exact total), `io_fault_counts` (exact count per
+// error name, every error but NONE present, NONE only if nonzero, summing to the total)
+// and `io_faults` (the first kEvidenceIoFaults rows, `{error, detail, channel | null,
+// loss_generation}`), so a DRAIN_INCOMPLETE's causes are visible in standalone runs too.
+std::string io_fault_fields(const IoFaultSummary &faults) {
+  std::string counts = "{";
+  for (std::size_t index = 0; index < faults.counts.size(); ++index) {
+    const auto error = static_cast<IoError>(index);
+    if (error == IoError::none && faults.counts[index] == 0)
+      continue;
+    if (counts.size() > 1)
+      counts += ',';
+    counts += quote(io_error_name(error)) + ':' + std::to_string(faults.counts[index]);
+  }
+  counts += '}';
+  std::string rows = "[";
+  for (std::size_t index = 0; index < faults.first.size() && index < kEvidenceIoFaults; ++index) {
+    const auto &fault = faults.first[index];
+    if (rows.size() > 1)
+      rows += ',';
+    rows += "{\"error\":" + quote(io_error_name(fault.error)) +
+            ",\"detail\":" + quote(fault.detail) + ",\"channel\":" +
+            (fault.channel ? std::to_string(fault.channel->value()) : std::string("null")) +
+            ",\"loss_generation\":" + std::to_string(fault.loss_generation) + '}';
+  }
+  rows += ']';
+  return ",\"io_fault_count\":" + std::to_string(faults.total) + ",\"io_fault_counts\":" + counts +
+         ",\"io_faults\":" + rows;
 }
 
 // Render the three readiness outcomes and the admitted resource envelope.
@@ -334,6 +378,10 @@ struct RunEvidence {
   // A descriptor whose pool handle was stale or mismatched. The observation is lost and
   // the reactor has already recorded the fault.
   std::uint64_t unreadable_handles = 0;
+  // Releases the pool refused outright (RELEASE_REFUSED faults), the same meaning as
+  // the engine's `unreleased`. A contended release is deferred inside the reactor, not
+  // counted here (see `releases_deferred` in the evidence line).
+  std::uint64_t unreleased_handles = 0;
 };
 
 // `JournalSink` and its file output live in the trace adapter library, so the finalization
@@ -421,6 +469,13 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
         io.submit_recovery_request(owner.incremental, *owner.recovery_endpoint, request.attempt,
                                    request.request, request.frame);
   };
+  // Return one popped handle, exactly as MarketFeed::release_handle does: a contended
+  // release is deferred and retried by the reactor itself (every try_pop, then after
+  // the reactor is joined), so only an outright refusal is counted here.
+  const auto release = [&](const c::PoolHandle &handle) {
+    if (!io.release(handle))
+      ++evidence.unreleased_handles;
+  };
   // Journal, apply and account one input for one owner.
   const auto settle = [&](const RuntimeOutput &output, const Owner &owner) {
     record_outputs(output, owner.incremental, adapter, journal);
@@ -507,7 +562,7 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
         // sequence gap.
         ++evidence.unreadable_handles;
         io.report_unreadable(descriptor);
-        io.release(descriptor.payload);
+        release(descriptor.payload);
         apply_latch();
         continue;
       }
@@ -531,7 +586,7 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       // The core releases ownership only after its retained canonical and replay
       // references are safe, which for this runner is after the reducer has copied
       // what it needs out of the payload.
-      io.release(descriptor.payload);
+      release(descriptor.payload);
     }
 
     // Then service the recovery lane: complete ALRC frames and transport outcomes, in
@@ -547,7 +602,7 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
         // transport outcome is still delivered without a range, exactly as the engine's
         // MarketFeed does, so the attempt sees it now rather than at its deadline.
         io.report_unreadable(frame);
-        io.release(frame.payload);
+        release(frame.payload);
         ++evidence.unreadable_handles;
         payload.clear();
         // Clears length, so the handle is not released a second time below.
@@ -603,7 +658,7 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
         }
       }
       if (frame.length != 0)
-        io.release(frame.payload);
+        release(frame.payload);
     }
 
     // Then every expired timer, owner by owner in (deadline, arm order). Each firing is
@@ -1058,6 +1113,12 @@ int main(int argc, char **argv) {
             << ",\"pool_high_water\":" << seal.pool_high_water
             << ",\"outstanding_inputs\":" << seal.outstanding_inputs
             << ",\"outstanding_handles\":" << seal.outstanding_handles
+            << ",\"unreleased_handles\":" << evidence.unreleased_handles
+            << ",\"releases_deferred\":"
+            << io.value()->release_stats().deferred
+            // Taken after the seal, so its DRAIN_INCOMPLETE (and any deferred release
+            // it had to record as SLOT_LEAKED) is counted.
+            << io_fault_fields(io.value()->fault_summary(kEvidenceIoFaults))
             << ",\"bound_sockets\":" << io.value()->bound_sockets()
             << ",\"application_drained\":" << (seal.application_drained ? "true" : "false")
             << ",\"packet_completeness\":" << quote(completeness(packets))

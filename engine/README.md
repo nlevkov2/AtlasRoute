@@ -294,7 +294,7 @@ only: none of them takes part in any readiness decision.
 | `core.atjr` | core journal, ATJR v6 kind 4 (`atlas-core-journal/1`; state digest layout tag 4; v3/v4/v5 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
 | `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level; every book row carries its `synchronization_state` and its owner's `withdrawal` and `cause`, as on the owner's readiness row and null while the owner has no record, since a withdrawn owner keeps its last depth diagnostically), and `markets` = the final readiness owner rows (see Readiness), taken before the receiver's stop barrier |
-| `run.json` | stop summary: drain, gateway shutdown, receiver seal (`receiver_seal`: `success`, `reason`, `packets`, plus the whole run's `io_fault_count`, `io_fault_counts` and first 16 `io_faults`, the shape `status` uses), core seal, journal/export status; the same summary is the body of the `run.stop` export line |
+| `run.json` | stop summary: drain, gateway shutdown, receiver seal (`receiver_seal`: `success`, `reason`, `packets`, `releases_deferred`, plus the whole run's `io_fault_count`, `io_fault_counts` and first 16 `io_faults`, the shape `status` uses), core seal, journal/export status; the same summary is the body of the `run.stop` export line |
 
 `run_demo.py` adds `engine.json`, `publisher/` (bound companion), `status.json`,
 `checks.json`, engine stdout/stderr and the simulator's stdout/stderr, journal and result.
@@ -348,19 +348,26 @@ own published row, and the quarantined instruments. Its `receiver` block counts
 recovery frames whose payload could not be read back from the descriptor pool after the
 bounded contention retry; each is reported, never silently dropped: a datagram as an
 INGRESS_HANDLE_UNREADABLE ingress loss, a recovery frame as a HANDLE_UNREADABLE fault),
-`unreadable_recovery` (the recovery-lane part of `unreadable`), `unreleased` (pool
-handles whose release was refused), `recovery_frames` (recovery frames applied to an
-owner), `commits`, `invalidations`, `recovery_requests`, `ingress_faults`,
-`bound_sockets`, `io_fault_count` (the exact total of receiver I/O faults recorded so
-far), `io_fault_counts` (the exact count per error name: every receiver `IoError` except
-`NONE` is always present, e.g. `HANDLE_UNREADABLE`, `INGRESS_FULL`, `SLOT_LEAKED`,
-`DRAIN_INCOMPLETE`, and the values sum to `io_fault_count`) and `io_faults` (the first 16
-faults in recording order as `{error, detail, channel|null, loss_generation}`). The
-receiver I/O layer keeps only the first 64 fault rows verbatim (`kRetainedIoFaults`) but
-counts every fault exactly, in total and per error, and a status poll copies only the 16
-rows it shows; count faults from `io_fault_count`/`io_fault_counts`, never from the length
-of `io_faults`. `run.json`'s `receiver_seal` carries the same three fields for the whole
-run, taken after the receiver sealed (so a seal `DRAIN_INCOMPLETE` is counted too).
+`unreadable_recovery` (the recovery-lane part of `unreadable`), `unreleased` (core pool
+releases the pool refused outright, each also a `RELEASE_REFUSED` fault),
+`releases_deferred` (core releases that outlasted the bounded contention retry and were
+deferred: the receiver I/O layer retries them every core turn and once more after its
+reactor thread is joined, before the seal decides; one still unreleased then is a
+`SLOT_LEAKED` fault and an outstanding handle), `releases_pending` (deferred releases not
+completed yet), `recovery_frames` (recovery frames applied to an owner), `commits`,
+`invalidations`, `recovery_requests`, `ingress_faults`, `bound_sockets`,
+`io_fault_count` (the exact total of receiver I/O faults recorded so far),
+`io_fault_counts` (the exact count per error name: every receiver `IoError` except `NONE`
+is always present, e.g. `HANDLE_UNREADABLE`, `INGRESS_FULL`, `SLOT_LEAKED`,
+`DRAIN_INCOMPLETE`, `RELEASE_REFUSED`, and the values sum to `io_fault_count`) and
+`io_faults` (the first 16 faults in recording order as `{error, detail, channel|null,
+loss_generation}`). The receiver I/O layer keeps only the first 64 fault rows verbatim
+(`kRetainedIoFaults`) but counts every fault exactly, in total and per error, and a
+status poll copies only the 16 rows it shows; count faults from
+`io_fault_count`/`io_fault_counts`, never from the length of `io_faults`. `run.json`'s
+`receiver_seal` carries the same three fault fields plus `releases_deferred` for the whole
+run, taken after the receiver sealed (so a seal `DRAIN_INCOMPLETE` or a leaked deferred
+release is counted too).
 
 ## Receiver-gap quarantine (fail closed)
 
