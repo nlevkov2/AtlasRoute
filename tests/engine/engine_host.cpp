@@ -1523,10 +1523,10 @@ BOOST_AUTO_TEST_CASE(owner_withdrawal_reports_gap_and_clears_on_repair) {
 // T10j: the root cause survives re-records with other reasons. A hole (GAP_DETECTED),
 // then recovery exhaustion (RECOVERY_EXHAUSTED, FAILED, `unrecovered_gaps` still []),
 // then the receiver's own A/B repair deadline firing on the still-open hole
-// (UNREPAIRED_GAP, recorded with the owner held at FAILED since T9f: FAILED is sticky
-// until a validated installation), then the definition stream's freshness deadline
-// (AUX_FRESHNESS re-record while down): `withdrawal` follows the latest each time, `cause`
-// stays the first withdrawal since the owner was available, and
+// (UNREPAIRED_GAP, recorded with the owner held at FAILED since T9f: FAILED is sticky and
+// only an explicit restart, not implemented, would leave it), then the definition stream's
+// freshness deadline (AUX_FRESHNESS re-record while down): `withdrawal` follows the latest each
+// time, `cause` stays the first withdrawal since the owner was available, and
 // `worst_synchronization_state` stays FAILED.
 BOOST_AUTO_TEST_CASE(owner_cause_and_worst_state_survive_rerecords) {
   std::map<ChannelId, OwnerUnavailability> records;

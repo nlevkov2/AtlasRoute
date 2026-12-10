@@ -151,8 +151,8 @@ struct OwnerUnavailability {
   // The most recent withdrawal (the documented `withdrawal` field).
   OwnerWithdrawal latest;
   // The most severe synchronization state any of those withdrawals left (by
-  // synchronization_severity), so FAILED stays visible after a later regression to
-  // GAP_DETECTED makes a dead owner read as "recovery pending".
+  // synchronization_severity), so FAILED stays visible even if a later withdrawal leaves
+  // a milder state (the receiver keeps FAILED sticky since T9f; this is defensive).
   contracts::SynchronizationState worst = contracts::SynchronizationState::unsynchronized;
 };
 // The owner's record after one receiver application. An owner available after the

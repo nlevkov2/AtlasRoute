@@ -38,7 +38,7 @@ Timing policy (task T6f)
     Every subprocess step and every wait has an explicit bound, and exceeding one fails
     the test with an AssertionError naming the step, its bound and the elapsed time.
     The bounds are sized for a native host and multiplied by the environment variable
-    ATLAS_TEST_TIMEOUT_SCALE (default 1; accepted range 1 to 20). An emulated or loaded
+    ATLAS_TEST_TIMEOUT_SCALE (default 1; accepted range 1 to MAX_TIMEOUT_SCALE, 5). An emulated or loaded
     host sets it, rather than every bound being inflated for everyone. Measurements
     behind the policy (Docker linux/amd64 under Rosetta):
       * Process startup. Every receiver invocation (`--identity`, `--admit`, `--run`,
@@ -100,10 +100,11 @@ DRAIN_TIMEOUT_NS = 5_000_000_000
 PROBE_TIMEOUT_S = 60
 RUN_TIMEOUT_S = 300
 # The largest accepted scale. It keeps every scaled step bound inside the ctest TIMEOUT
-# backstop (2400 s, market_data/CMakeLists.txt): one run step at 300 s x 6 plus the
-# ~670 s the rest of the script took under emulated load still ends in this script's
-# named-step failure rather than ctest's anonymous kill. Raise both together.
-MAX_TIMEOUT_SCALE = 6
+# backstop (2400 s, market_data/CMakeLists.txt): one hung run step at 300 s x 5 = 1500 s
+# plus the ~670 s the whole script took under emulated load is 2170 s, so it still ends
+# in this script's named-step failure rather than ctest's anonymous kill. Raise both
+# together.
+MAX_TIMEOUT_SCALE = 5
 # How long the publisher keeps sending beyond RECEIVE_NS once every receiver socket is
 # bound. Early datagrams wait in the kernel socket buffers until the receiver's window
 # opens, so this only has to cover the polling granularity below.
@@ -470,6 +471,18 @@ def main():
             f'seal, with drain_timeout_ns={drain_ns} (queue_high_water '
             f"{evidence['queue_high_water']}, received {evidence['received_observations']}, "
             f"applied {evidence['inputs']})", evidence, run.stderr)
+        # The I/O fault accounting is exact and the drain left no release problem behind:
+        # the per-error counts sum to the total, the rows are the first 16 of it, and no
+        # slot was leaked, no release refused (a repeat or a pool refusal) and no
+        # DRAIN_INCOMPLETE recorded. Releases deferred under contention are allowed: they
+        # completed, or the counts above would show SLOT_LEAKED.
+        fault_counts = evidence['io_fault_counts']
+        assert sum(fault_counts.values()) == evidence['io_fault_count'], evidence
+        assert len(evidence['io_faults']) == min(evidence['io_fault_count'], 16), evidence
+        for error in ('SLOT_LEAKED', 'RELEASE_REFUSED', 'DRAIN_INCOMPLETE'):
+            assert fault_counts.get(error) == 0, (error, evidence)
+        assert evidence['unreleased_handles'] == 0, evidence
+        assert evidence['releases_deferred'] >= 0, evidence
         # Every received observation is accounted for exactly once: applied by an owner,
         # belonging to no selected owner, or refused as a stale handle. Nothing
         # disappears between the reactor's count and the core's.

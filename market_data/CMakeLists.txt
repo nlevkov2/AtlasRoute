@@ -253,7 +253,7 @@ if(BUILD_TESTING)
   # quiet host and 45-94 s on a busy one, and the whole script took 629-669 s there at
   # host load ~10-16 (task T6f), past the former 600 s. CTest cannot scale a TIMEOUT
   # property at run time, so this one covers the emulated sanitizer case with margin for a
-  # busier host; the script caps its scale (MAX_TIMEOUT_SCALE) to stay inside it.
+  # busier host; the script caps its scale (MAX_TIMEOUT_SCALE, 5) to stay inside it.
   set_tests_properties(md-native-live PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE PROCESSORS 2
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 

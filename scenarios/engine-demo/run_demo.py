@@ -697,7 +697,7 @@ def receiver_recovery_records(run_dir, channel):
     """
     path = run_dir / 'engine/receiver.atjr'
     if not path.exists():
-        return [], []
+        return [], [], []
     text = path.read_bytes().decode('latin-1')  # JSON payloads are ASCII; 1:1 byte map
     decoder, found, cursor = json.JSONDecoder(), [], 0
     while (cursor := text.find('{"channel_ids":', cursor)) >= 0:
