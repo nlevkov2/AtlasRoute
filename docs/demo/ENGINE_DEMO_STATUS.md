@@ -430,7 +430,13 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   quarantine; a group beyond it is posted then deficit/account fence TERMINAL_HISTORY_EXCEEDED,
   LATE_GROUP_AFTER_NATIVE_TERMINAL quarantine, wave.late_execution AFTER_NATIVE_TERMINAL;
   existing fields only, marketlab cannot produce the input. Worker: Debug full 80/80, ASan
-  10/10, format + contracts PASS, negative controls. Delta review T7t-2 RUNNING.
+  10/10, format + contracts PASS, negative controls. Delta review T7t-2: NO DEMO-PATH
+  BLOCKER (precedence truthful, blocker set unchanged; project_child projection-only; no
+  legitimate venue sequence — incl. marketlab's group-then-terminal order — trips the new
+  checks; posted-then-fail-closed economically correct; replay deterministic). HANDOFFS
+  already updated (3c4d790). Open nits: the group-path test doesn't assert the fence is
+  uncredited or the wave state; first terminal report stating less than a known cumulative
+  is still absorbed (documented, fail-safe); checkpoint acceptance must confirm.
 - T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
   with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
   bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
