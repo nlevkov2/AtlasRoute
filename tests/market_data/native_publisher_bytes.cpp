@@ -10,7 +10,10 @@
 //   on the last message, several packets), then delivered to a FROM_PACKET_ONE reducer.
 //   The reducer must commit exactly one generation with the books, trades, report
 //   baselines and cut written below, with no fault, no recovery request and no unrecovered
-//   gap.
+//   gap. The event also carries one LAB SecurityStatus, and a second event carries only a
+//   status: the emitted template 30 MatchEventIndicator must be exactly 0x00 inside a
+//   larger event and 0x80 when the status ends its event, so the receiver's refusal of a
+//   category-final bit on a status message cannot fire on the publisher's real bytes.
 //
 // Role in the architecture
 //   The only receiver test that links the simulator library. It uses the publisher as a
@@ -86,7 +89,45 @@ struct LabEvent {
     trade_reports.push_back(reports[instrument]);
     messages.push_back({1, print});
   }
+
+  // Append one instrument-scoped security status. It carries no report number: the
+  // publisher emits template 30 without RptSeq, so no baseline counts it.
+  void status(const char *instrument, wire::TradingStateCode state) {
+    wire::SecurityStatus record;
+    record.instrument_id = id(instrument).bytes();
+    record.raw_state = static_cast<std::uint16_t>(state);
+    record.normalized_state = static_cast<std::uint8_t>(state);
+    record.permission_bits = 3;
+    record.capability_version = 1;
+    messages.push_back({1, record});
+  }
 };
+
+// Feed one LAB event to `publisher` across several LAB datagrams, continuing `lab_sequence`,
+// and return the native packets it emits at the event end. Every earlier LAB datagram must
+// emit nothing, since only an EventEnd completes a native event.
+std::vector<std::vector<std::uint8_t>> publish(marketlab::CmePublisher &publisher,
+                                               const LabEvent &event, std::uint64_t &lab_sequence) {
+  std::vector<std::vector<std::uint8_t>> native;
+  const auto run = RunId::generated(9, 1).value().bytes();
+  const auto records = static_cast<std::uint32_t>(event.messages.size());
+  for (std::size_t from = 0; from < event.messages.size(); from += kLabMessagesPerDatagram) {
+    wire::MarketDatagram lab{run, kLabChannel, 1, ++lab_sequence, {}};
+    const auto to = std::min(event.messages.size(), from + kLabMessagesPerDatagram);
+    lab.messages.assign(event.messages.begin() + static_cast<std::ptrdiff_t>(from),
+                        event.messages.begin() + static_cast<std::ptrdiff_t>(to));
+    if (to == event.messages.size())
+      lab.messages.push_back({1, wire::EventEnd{records, 1}});
+    const auto encoded = wire::encode(lab);
+    BOOST_REQUIRE_MESSAGE(bool(encoded), "LAB datagram " << lab_sequence << " did not encode");
+    auto out = publisher.apply(encoded.value(), 1796169600000000000ULL);
+    if (to == event.messages.size())
+      native = std::move(out);
+    else
+      BOOST_CHECK(out.empty());
+  }
+  return native;
+}
 
 // Return the MatchEventIndicator of every message in a native datagram, by template.
 std::vector<std::pair<std::uint16_t, std::uint8_t>>
@@ -99,6 +140,8 @@ indicators(const std::vector<std::uint8_t> &packet) {
       out.emplace_back(46, book->match_event_indicator);
     else if (const auto *trade = std::get_if<NativeTradeSummary>(&message.body))
       out.emplace_back(48, trade->match_event_indicator);
+    else if (const auto *status = std::get_if<NativeSecurityStatus>(&message.body))
+      out.emplace_back(30, status->match_event_indicator);
     else
       out.emplace_back(0, 0);
   }
@@ -135,43 +178,29 @@ BOOST_AUTO_TEST_CASE(real_publisher_event_commits_exactly) {
     event.book(kM01, true, Side::buy, 1, 6998, static_cast<std::uint64_t>(k + 1), true);
   for (int k = 0; k < 25; ++k)
     event.trade(kM02, 6952, 3);
+  // A status mid-event: the publisher still emits statuses before every category.
+  event.status(kM01, wire::TradingStateCode::open_value);
   event.book(kM01, true, Side::sell, 1, 7003, 1, false);
   BOOST_REQUIRE_EQUAL(event.trade_reports.size(), 45u);
-  const auto records = static_cast<std::uint32_t>(event.messages.size());
 
-  // Feed the event across several LAB datagrams; only the one with the end emits bytes.
-  std::vector<std::vector<std::uint8_t>> native;
-  const auto run = RunId::generated(9, 1).value().bytes();
   std::uint64_t lab_sequence = 0;
-  for (std::size_t from = 0; from < event.messages.size(); from += kLabMessagesPerDatagram) {
-    wire::MarketDatagram lab{run, kLabChannel, 1, ++lab_sequence, {}};
-    const auto to = std::min(event.messages.size(), from + kLabMessagesPerDatagram);
-    lab.messages.assign(event.messages.begin() + static_cast<std::ptrdiff_t>(from),
-                        event.messages.begin() + static_cast<std::ptrdiff_t>(to));
-    if (to == event.messages.size())
-      lab.messages.push_back({1, wire::EventEnd{records, 1}});
-    const auto encoded = wire::encode(lab);
-    BOOST_REQUIRE_MESSAGE(bool(encoded), "LAB datagram " << lab_sequence << " did not encode");
-    auto out = publisher.apply(encoded.value(), 1796169600000000000ULL);
-    if (to == event.messages.size())
-      native = std::move(out);
-    else
-      BOOST_CHECK(out.empty());
-  }
+  const auto native = publish(publisher, event, lab_sequence);
 
-  // The native shape §6.4 relies on: trades, explicit and implied messages in that order,
-  // two of each, each category's final bit only on its last chunk, the end on the last.
+  // The native shape §6.4 relies on: the status first with no indicator bit at all, then
+  // trades, explicit and implied messages in that order, two of each, each category's
+  // final bit only on its last chunk, the end on the last.
   std::vector<std::pair<std::uint16_t, std::uint8_t>> shape;
   for (const auto &packet : native)
     for (const auto &entry : indicators(packet))
       shape.push_back(entry);
   const std::vector<std::pair<std::uint16_t, std::uint8_t>> expected_shape{
-      {48, 0x00}, {48, 0x01}, {46, 0x00}, {46, 0x04}, {46, 0x00}, {46, 0x90}};
+      {30, 0x00}, {48, 0x00}, {48, 0x01}, {46, 0x00}, {46, 0x04}, {46, 0x00}, {46, 0x90}};
   BOOST_CHECK(shape == expected_shape);
   BOOST_REQUIRE_GE(native.size(), 2u);
 
   // Deliver the publisher's packets to a FROM_PACKET_ONE reducer with verified definitions.
   FakeCore core({}, ReceiverReducer::StartupPolicy::from_packet_one);
+  BOOST_CHECK(core.store->state(id(kM01))->trading_state != TradingState::open);
   ReducerOutput last;
   for (std::size_t i = 0; i < native.size(); ++i) {
     auto output = core.deliver(native[i], kIncremental);
@@ -224,4 +253,32 @@ BOOST_AUTO_TEST_CASE(real_publisher_event_commits_exactly) {
   expect_prices(core.side(kM03, c::BookDomain::explicit_book, Side::buy), m03_bids);
   expect_prices(core.side(kM01, c::BookDomain::disseminated_implied, Side::buy), {{6998, 45}});
   expect_prices(core.side(kM01, c::BookDomain::disseminated_implied, Side::sell), {{7003, 1}});
+  // The status was applied by the same commit; only M01 was named.
+  BOOST_CHECK(core.store->state(id(kM01))->trading_state == TradingState::open);
+  BOOST_CHECK(core.store->state(id(kM03))->trading_state != TradingState::open);
+
+  // A status-only event: one template 30 message carrying the end bit and nothing else,
+  // in one packet. It commits event 2 at the publisher's cut and opens M03 alone, with no
+  // trade, no report baseline change, no fault and no gap.
+  LabEvent status_only;
+  status_only.status(kM03, wire::TradingStateCode::open_value);
+  const auto status_packets = publish(publisher, status_only, lab_sequence);
+  BOOST_REQUIRE_EQUAL(status_packets.size(), 1u);
+  const std::vector<std::pair<std::uint16_t, std::uint8_t>> status_shape{{30, 0x80}};
+  BOOST_CHECK(indicators(status_packets.front()) == status_shape);
+  const auto opened = core.deliver(status_packets.front(), kIncremental);
+  BOOST_CHECK(opened.faults.empty());
+  BOOST_CHECK(opened.invalidations.empty());
+  BOOST_CHECK(opened.requests.empty());
+  BOOST_CHECK(opened.trades.empty());
+  BOOST_REQUIRE_EQUAL(opened.commits.size(), 1u);
+  const auto &status_cut = opened.commits.front()->cut;
+  BOOST_CHECK_EQUAL(status_cut.packet.value(), native.size() + 1);
+  BOOST_CHECK_EQUAL(status_cut.packet.value(), publisher.cut().packet_sequence);
+  BOOST_CHECK_EQUAL(status_cut.message_ordinal, 0u);
+  BOOST_CHECK_EQUAL(status_cut.event_ordinal, 2u);
+  BOOST_CHECK(core.store->state(id(kM03))->trading_state == TradingState::open);
+  BOOST_CHECK_EQUAL(core.store->state(id(kM03))->report_baseline->value(), 4u);
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(core.store->available());
 }

@@ -122,19 +122,23 @@ if(BUILD_TESTING)
   # The real publisher's bytes for one multi-packet, multi-message event, committed by the
   # reducer (review T7m). The only receiver test that links the simulator library, which
   # it uses purely as a byte source; the receiver libraries themselves never link it.
-  if(TARGET marketlab_core)
-    add_executable(md-native-publisher-bytes-tests
-      "${PROJECT_SOURCE_DIR}/tests/market_data/native_publisher_bytes.cpp")
-    target_link_libraries(md-native-publisher-bytes-tests PRIVATE atlas::market_data marketlab_core)
-    target_include_directories(md-native-publisher-bytes-tests
-      SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
-    target_include_directories(md-native-publisher-bytes-tests
-      PRIVATE "${PROJECT_SOURCE_DIR}/tests/market_data")
-    target_compile_definitions(md-native-publisher-bytes-tests
-      PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-    atlas_target(md-native-publisher-bytes-tests)
-    add_test(NAME md-native-publisher-bytes COMMAND md-native-publisher-bytes-tests)
+  # The root adds marketlab before market_data unconditionally, so a missing target is a
+  # broken configuration: refuse it rather than let this test silently disappear.
+  if(NOT TARGET marketlab_core)
+    message(FATAL_ERROR
+      "MISSING_DEPENDENCY: md-native-publisher-bytes needs marketlab_core; add_subdirectory(marketlab) must precede market_data")
   endif()
+  add_executable(md-native-publisher-bytes-tests
+    "${PROJECT_SOURCE_DIR}/tests/market_data/native_publisher_bytes.cpp")
+  target_link_libraries(md-native-publisher-bytes-tests PRIVATE atlas::market_data marketlab_core)
+  target_include_directories(md-native-publisher-bytes-tests
+    SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  target_include_directories(md-native-publisher-bytes-tests
+    PRIVATE "${PROJECT_SOURCE_DIR}/tests/market_data")
+  target_compile_definitions(md-native-publisher-bytes-tests
+    PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(md-native-publisher-bytes-tests)
+  add_test(NAME md-native-publisher-bytes COMMAND md-native-publisher-bytes-tests)
 
   # R3 recovery acceptance tests (MR-11, MR-13, MR-23 and the loop parts of MR-22).
   add_executable(md-native-recovery-tests
