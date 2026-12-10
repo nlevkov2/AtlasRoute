@@ -173,10 +173,15 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
    - Book rows (status and projection.json `books`) gain `cause`, equal to their owner's
      market row.
    - Core: new parent reason `AWAITING_FILL_GROUP` (the venue's normal "already terminal"
-     cancel race, where the child awaits its fill group; condition BLOCKED_UNKNOWN_CHILD)
-     instead of `CANCEL_REJECTED`, which now means a genuinely stuck rejected cancel; new
-     `child.report` detail `CANCEL_REJECT_SUPERSEDED` (a report about an earlier, retired
-     cancel request; the current cancel is unchanged).
+     cancel race, where every live child is venue-proven terminal and awaits its fill
+     group; condition BLOCKED_UNKNOWN_CHILD). While any other child is still in flight the
+     parent shows its control reason (e.g. CANCEL) instead; `CANCEL_REJECTED` now means a
+     genuinely stuck rejected cancel. New `child.report` detail `CANCEL_REJECT_SUPERSEDED`
+     (a report about an earlier, retired cancel request; the current cancel is unchanged).
+     New fail-closed codes for history contradicting a venue's terminal report (not
+     produced by marketlab): quarantine `NATIVE_TERMINAL_HISTORY_CONFLICT` and
+     `LATE_GROUP_AFTER_NATIVE_TERMINAL`, account fence `TERMINAL_HISTORY_EXCEEDED`, and
+     `wave.late_execution` detail `AFTER_NATIVE_TERMINAL`.
    - Receiver FAILED is now sticky: after `RECOVERY_EXHAUSTED`, new evidence (e.g.
      `UNREPAIRED_GAP`) still updates `withdrawal`, but its `synchronization_state` is
      FAILED rather than GAP_DETECTED; only a validated installation restores the owner.

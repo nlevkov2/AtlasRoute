@@ -422,6 +422,15 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   CONFIRMED current cancel untouched, other facts applied), reason precedence with a
   working sibling's outstanding cancel, stale comments, TERMINAL child's cancel request
   listed in pending_requests (projection); assess native_terminal never clearing.
+  T10n DONE `84027eb` + `ff5aec5` (merged at 4ec6351): T7t tests; reason precedence
+  (CANCEL_REJECTED > control reason/BLOCKED while any other child is in flight >
+  AWAITING_FILL_GROUP); stale comments; TERMINAL child lists no pending cancel
+  (projection only). ff5aec5 (lead accepted, pending review): history contradicting a
+  native-terminal cumulative fails closed — report refused + NATIVE_TERMINAL_HISTORY_CONFLICT
+  quarantine; a group beyond it is posted then deficit/account fence TERMINAL_HISTORY_EXCEEDED,
+  LATE_GROUP_AFTER_NATIVE_TERMINAL quarantine, wave.late_execution AFTER_NATIVE_TERMINAL;
+  existing fields only, marketlab cannot produce the input. Worker: Debug full 80/80, ASan
+  10/10, format + contracts PASS, negative controls. Delta review T7t-2 RUNNING.
 - T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
   with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
   bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
