@@ -489,6 +489,17 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   unchanged, 290eb36f…), core-oms-transitions Debug/ASan pass after the edits. Noted by T7x
   (deferred scope): after a late group, the wave can only be recovered by the snapshot/rebase
   path, which is not implemented (documented in INTEGRATION.md).
+- Round 4 (2026-12-10, user go-ahead): Richard built `FENCE_DROP`/`LATE_GROUP` in marketlab
+  (`43afebb`, branch marketlab/fail-closed-faults, on 0fb3daf; macOS only, not yet built in
+  the pinned image) and signed off spec 02 §5. The engine side owns the shared scenario
+  contract change (core parser, schemas, bundle reseal). Decision: released contract bytes
+  (scenario-v1 / shared-v2, released evidence) are not edited in place; the new faults go
+  into a new version. T11a RUNNING (engine-runtime worker, branch engine/scenario-faults,
+  base 43afebb, read-only design study): exact files/hashes per option (v3 owning schema vs
+  a new scenario tag), whether a v3 bundle runs end to end today, plan and tests.
+  HANDOFFS corrected: late-group code depends on timing (two codes); the stale "ownership.md
+  pin" is the release-evidence hash of that file; V2 manifest format already proposed in
+  spec 02.
 - Release acceptance @1d1c032 (product C++ identical to 4acba6f; atlas-engine hash
   unchanged): 15/15 scenarios, 802/802 checks, journal replay VERIFIED and mutation
   self-test PASS in all 15; every receiver seal successful; only fault one CONNECT_FAILED on

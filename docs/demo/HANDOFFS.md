@@ -54,8 +54,15 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
    these as first-class publisher scenarios, they can be resealed from those files.
 4. **Still open on your side:** V2 run-manifest hash (the engine must not stamp the config
    hash as the run-manifest hash, so V2 recovery stays unavailable until a manifest is
-   admitted); spec 02 §5 sign-off for the buffering reading above; the stale pin in
-   `ownership.md`.
+   admitted; the format is already proposed in spec 02 — SHA-256 of the exact admitted
+   RunManifest bytes under `atlas-contracts/3.0.0`, `recovery_mode`/`recovery_schema_sha256`
+   and the `NATIVE_RECOVERY_SCHEMA` artifact — and awaits the simulator owner's review);
+   spec 02 §5 sign-off (given by Richard 2026-12-10); the "Publisher V2 recovery mode" row
+   of `docs/contracts/ownership.md`, which is still Proposed. The stale pin is a hash *of*
+   that file: `evidence/task1a-release.json` and `task1b-release.json` record
+   `docs/contracts/ownership.md` as `658536ff…` (6228 bytes, 2026-11-30), but the 2026-12-08
+   receiver work appended the receiver-boundary section, so it is now `8cd856c5…` (8222
+   bytes). The engine side re-records those evidence hashes once the rows are settled.
 5. **Request: two marketlab faults for fail-closed engine evidence** (from verification
    T6b, integrated in the local checkpoint above). The engine's wave-lifetime
    backstop and late-group quarantine are unit-tested only, because no existing fault can
@@ -68,7 +75,12 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `wave.blocked` FENCE_MISSING.
    - **Late execution group:** `CORRECT` changes price, not cumulative quantity. Needed: a
      fault that sends one extra execution group for a client child after its terminal
-     report → expected `wave.late_execution` + quarantine LATE_GROUP_AFTER_TERMINAL.
+     report → expected `wave.late_execution` + session quarantine. The code depends on
+     timing: LATE_GROUP_AFTER_TERMINAL (event detail AFTER_RECONCILED or AFTER_TERMINAL)
+     once the child is TERMINAL, or LATE_GROUP_AFTER_NATIVE_TERMINAL (AFTER_NATIVE_TERMINAL)
+     when the group lands after the venue's terminal report but before the wave reconciles
+     (`execution/src/oms.cpp` apply_group). Both fail closed: deficit, account fence
+     TERMINAL_HISTORY_EXCEEDED.
 6. **Receiver gap recovery is unavailable with the current recovery mode** (from verification
    T6c, branch `engine/verify-t6c`; scenario `gap-unrecovered`). The publisher's recovery
    mode `LAB_ALRC_NATIVE_CUT_V1` is refused by the receiver (`RECOVERY_CONTRACT_UNAVAILABLE`,
