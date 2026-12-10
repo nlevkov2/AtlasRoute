@@ -748,15 +748,28 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (local only; no hosted runs): round 3 is checkpointed (release-1d1c032).
-Checkpoint `d0b02ac` pushed to origin `engine/demo-baseline` 2026-12-10 (fast-forward from
-0ceb7ed; no PR has it as head; no hosted run created — checked with `gh run list`). Hosted
-validation of d0b02ac: PENDING. T7r-2 F4 closed after the checkpoint: the status block is
-only built by a running host, so the coverage is an integrated run_demo check
-(`release_deferral_check`: both fields present, non-negative ints, pending ≤ deferred ≤
-seal deferred). It passes `--recheck` on all 15 release-1d1c032 runs (binaries unchanged)
-and catches 6/6 injected mutants. Externally blocked: hosted CI on
-the exact revision (Actions allowance exhausted) before promoting origin engine/integration
-or merging to main; native TSan (md-native-pool, shared contracts, gateway io); Richard's
-V2 recovery contract + run-manifest hash, FENCE_MISSING/late-group simulator faults, §5
-sign-off and ownership.md pin; Miguel's GCP capture/analytics.
+Next work (state 2026-12-10, lead). Local `engine/integration` = origin
+`engine/demo-baseline` = `9392b96` (round 3 checkpoint release-1d1c032 + test/check-only
+follow-ups: run_demo release_deferral_check, T10p core test, T7x fixes; atlas-engine
+Release hash 290eb36f… unchanged since the acceptance run). Each push was a fast-forward to
+demo-baseline only; no PR has it as head; no hosted run was created (`gh run list`).
+Origin `engine/integration` stays at 9c6e611. Hosted validation of 9392b96: PENDING.
+
+No locally actionable engine task remains open. Closed since the checkpoint: T7r-2 F4
+(run_demo check), T7t-2 nit (T10p), correction-accounting stall (environmental). Not
+pursued, by choice: optimizing core/src/sha256.cpp in Debug/ASan (test wall time only; it
+would change core build flags for no demo effect).
+
+Externally blocked (exact inputs needed):
+- Hosted CI on the exact revision: Actions allowance exhausted and paid usage not
+  authorized. Needed before promoting origin engine/integration (push 9392b96 there, which
+  triggers foundations.yml) or merging to main via PR; native TSan (md-native-pool, shared
+  contracts, gateway io) runs only there.
+- Richard: V2 recovery contract + admitted run-manifest hash, FENCE_MISSING and late-group
+  simulator faults, receiver spec §5 sign-off, ownership.md pin (docs/demo/HANDOFFS.md).
+- Miguel: GCP capture/analytics against the export contract in HANDOFFS.md.
+
+Restart: read the controller packet, then this file; staging worktree
+/Users/natelevkov/AtlasRoute/worktrees/int-stage2 (`engine/int-stage2` = 9392b96 + this
+status commit). Rebuild with a fresh container from the pinned image (atlas-int2-build was
+removed at the end of round 3) and validate per "Next commands".
