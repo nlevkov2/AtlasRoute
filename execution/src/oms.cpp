@@ -534,13 +534,33 @@ std::size_t cancel_requests_issued(const ChildRow &child) noexcept {
   return child.retired_requests.size() + (child.cancel_request ? 1u : 0u);
 }
 
-// Lifetime re-cancel policy (see kLifetimeCancelCeiling): a REJECTED cancel is retried
-// only while the child's issued requests stay under the ceiling; every other state goes
-// to request_cancel, which coalesces REQUESTED/PENDING and ignores terminal children.
+// Lifetime re-cancel policy (see kLifetimeCancelCeiling). A child the venue reports
+// natively terminal, or whose cancel is CONFIRMED, has nothing left to cancel even
+// while missing economic groups keep it non-terminal: re-requesting would loop (the
+// venue rejects as already terminal, the next status reply re-confirms). Otherwise the
+// ceiling bounds the timer's requests in every cancellation state; REQUESTED/PENDING
+// are coalesced by request_cancel anyway.
 bool lifetime_may_cancel(const ChildRow &child) noexcept {
-  return child.cancellation != c::Cancellation::rejected ||
-         cancel_requests_issued(child) < kLifetimeCancelCeiling;
+  if (child.native_terminal || child.cancellation == c::Cancellation::confirmed)
+    return false;
+  return cancel_requests_issued(child) < kLifetimeCancelCeiling;
 }
+
+namespace {
+// Shared consequences of a newly REJECTED cancel of a live child, whichever private
+// fact carried it (a Reject frame or an OrderReport cancel state): arm the child-status
+// escalation so a silent venue reaches the status attempts and BLOCKED_UNKNOWN_CHILD
+// instead of leaving the wave re-arming silently, and emit `child.cancel_rejected`
+// (detail CANCEL_RETRY_CEILING once the lifetime timer will not retry). The parent's
+// CANCEL_REJECTED blocker is derived by refresh_parent in maintain().
+void note_cancel_rejected(CoreTransaction &txn, const ChildId &id) {
+  const auto &child = *txn.find_child(id);
+  const auto parent = child.parent;
+  const bool ceiling = cancel_requests_issued(child) >= kLifetimeCancelCeiling;
+  txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_interval_ns);
+  txn.event("child.cancel_rejected", parent, id, ceiling ? "CANCEL_RETRY_CEILING" : "");
+}
+} // namespace
 
 // Latch account-wide dispatch fencing; existing commitments keep being managed.
 void fence_account(CoreTransaction &txn, const std::string &reason) {
@@ -699,10 +719,11 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   // Native cumulative is corroboration; a lower count is an old report, not a reversal.
   child.native_cumulative = std::max(known, filled);
   child.last_private_ns = txn.now();
-  // Exhausted status attempts left no child_status timer armed (BLOCKED_UNKNOWN_CHILD
-  // is cleared by this authoritative report); restart the escalation chain so a later
-  // silence, such as a lost status reply after a cancel reject, is detected again. A
-  // terminal result below disarms it in refresh_child.
+  // Once status attempts are exhausted the child_status timer stops re-arming (the
+  // firing that used the last attempt re-arms once more; the next one does not), so
+  // after this report clears BLOCKED_UNKNOWN_CHILD nothing may be armed. Restart the
+  // escalation chain so a later silence, such as a lost status reply after a cancel
+  // reject, is detected again. A terminal result below disarms it in refresh_child.
   const bool status_exhausted = child.status_attempts >= txn.policy().status_attempts;
   child.status_attempts = 0;
   if (status_exhausted)
@@ -721,6 +742,7 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
     child.terminal_reported = true;
   }
   auto cancel = static_cast<wire::CancellationCode>(st.cancel_state);
+  const auto prior_cancellation = child.cancellation;
   if (cancel == wire::CancellationCode::confirmed_value && child.native_terminal)
     child.cancellation = c::Cancellation::confirmed;
   else if (cancel == wire::CancellationCode::rejected_value)
@@ -728,11 +750,19 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   else if (cancel == wire::CancellationCode::pending_value &&
            child.cancellation == c::Cancellation::requested)
     child.cancellation = c::Cancellation::pending;
+  // The report itself rejected an outstanding cancel (no Reject frame).
+  const bool newly_rejected = child.cancellation == c::Cancellation::rejected &&
+                              (prior_cancellation == c::Cancellation::requested ||
+                               prior_cancellation == c::Cancellation::pending);
   const auto parent = child.parent;
   if (report.publication_fence)
     (void)record_fence(txn, key, id, *report.publication_fence, filled);
   txn.event("child.report", parent, id);
   refresh_child(txn, id);
+  // Same escalation and event as a Reject frame for a child still live after the
+  // report. No extra status query: this report is the authoritative status.
+  if (newly_rejected && txn.find_child(id)->lifecycle != c::ChildLifecycle::terminal)
+    note_cancel_rejected(txn, id);
 }
 // Assemble one execution fragment; returns a complete verified group when available.
 std::optional<std::pair<wire::EconomicGroup, ContentHash>>
@@ -930,24 +960,20 @@ void apply_reject(CoreTransaction &txn, const SessionKey &key, const wire::Rejec
     return;
   }
   if (request && existing->cancel_request && *request == *existing->cancel_request) {
+    // A reject of the cancel of a child already proven terminal is a too-late result
+    // (core-oms §5.2): the terminal facts stand, so nothing is changed, queried or armed.
+    if (existing->lifecycle == c::ChildLifecycle::terminal) {
+      txn.kind = DecisionKind::noop;
+      txn.code = "CANCEL_REJECT_AFTER_TERMINAL";
+      return;
+    }
     // A cancel reject is not a new-order reject: the child may remain live/UNKNOWN, so
     // query its status and keep every hold (core-oms §5.2).
     auto &child = txn.child(id);
     child.cancellation = c::Cancellation::rejected;
     child.status_request = txn.new_command();
     txn.effect(ControlIntent{ControlKind::status, *child.status_request, child.session, id, 0, 0});
-    const auto parent = child.parent;
-    const bool live = child.lifecycle != c::ChildLifecycle::terminal;
-    // The lifetime timer stops re-requesting once the ceiling is reached; say so.
-    const bool ceiling = cancel_requests_issued(child) >= kLifetimeCancelCeiling;
-    // Arm the status escalation so a lost reply to this query reaches the status
-    // attempts and BLOCKED_UNKNOWN_CHILD instead of leaving the wave re-arming silently
-    // (exhausted attempts or an earlier report may have left no timer armed).
-    if (live)
-      txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_interval_ns);
-    txn.event("child.cancel_rejected", parent, id, ceiling ? "CANCEL_RETRY_CEILING" : "");
-    // Surfaces the CANCEL_REJECTED blocker on the parent at once.
-    refresh_parent(txn, parent);
+    note_cancel_rejected(txn, id);
     return;
   }
   txn.kind = DecisionKind::noop;
