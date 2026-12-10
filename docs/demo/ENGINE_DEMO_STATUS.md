@@ -315,7 +315,13 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   asserts `unrecovered_gaps == []`. Worker: Debug/Release md-* 12/12, full Debug 78/78,
   format + contracts PASS; ASan md-* 12/12 on one build, but md-native-live then timed out
   3x at the 60 s `--admit` step under host load 7.4/8 (70 s measured, expected result) —
-  rerun on a quiet host at integration. Merged at c8fb508. Review T7m RUNNING.
+  rerun on a quiet host at integration. Merged at c8fb508. Review T7m: NO DEMO-PATH
+  BLOCKER (§6.4 reading correct; cme_publisher sets each final bit only on the category's
+  last chunk on every path incl. recovery replay). Follow-ups assigned as T9d on the same
+  branch: positive publisher-shape commit test, CATEGORY_AFTER_FINAL install-replay and
+  multi-packet tests, uniform cross-template final bits (or documented), native_gaps
+  header wording (EVENT_TIMEOUT adds no gap entry), ASan md-* evidence. Integration
+  acceptance must confirm commits, `unrecovered_gaps: []`, no CATEGORY_AFTER_FINAL.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f runtime (`engine/runtime-t10f` from 8274787, owns engine/ + tests/engine/): export
