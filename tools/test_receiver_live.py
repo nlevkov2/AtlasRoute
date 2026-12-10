@@ -48,8 +48,8 @@ Timing policy (task T6f)
         and 45-94 s at load ~10-16 (`sha256sum` of the same file: 1.2 s); the 35 MB
         Debug binary took 3.3-3.8 s and 12.6 s. That CPU-bound hash is the sanitizer
         `--admit` that took 52-85 s under load against the former fixed 60 s bound.
-      * The receiver core's drain. The receiver stops admission at its RECEIVE_NS
-        deadline, then drains what it had admitted within the binding's
+      * The receiver core's drain. The receiver stops admission at the first core batch
+        boundary after its RECEIVE_NS deadline, then drains what it had admitted within the binding's
         `timers.drain_timeout_ns`. It checks that deadline only between core batches
         of up to 64 datagrams, and under emulation its core applied one datagram per
         ~50-80 ms (Debug) or ~200-300 ms (sanitizer). With the publisher sending
@@ -99,9 +99,11 @@ DRAIN_TIMEOUT_NS = 5_000_000_000
 # window, the drain and a journal of a few hundred records, hence the larger bound.
 PROBE_TIMEOUT_S = 60
 RUN_TIMEOUT_S = 300
-# The largest accepted scale. A larger value would turn a hang into an hours-long wait
-# instead of a failure, which is the opposite of what a bound is for.
-MAX_TIMEOUT_SCALE = 20
+# The largest accepted scale. It keeps every scaled step bound inside the ctest TIMEOUT
+# backstop (2400 s, market_data/CMakeLists.txt): one run step at 300 s x 6 plus the
+# ~670 s the rest of the script took under emulated load still ends in this script's
+# named-step failure rather than ctest's anonymous kill. Raise both together.
+MAX_TIMEOUT_SCALE = 6
 # How long the publisher keeps sending beyond RECEIVE_NS once every receiver socket is
 # bound. Early datagrams wait in the kernel socket buffers until the receiver's window
 # opens, so this only has to cover the polling granularity below.
@@ -352,6 +354,7 @@ def run_receiver_with_feed(command, publisher, folder):
     # Files rather than pipes: nothing has to read them while the feed is scheduled.
     with open(out_path, 'w') as out, open(err_path, 'w') as err:
         process = subprocess.Popen(command, stdout=out, stderr=err, text=True)
+    finished = False
     try:
         while process.poll() is None and bound_udp_sockets(process.pid) < EXPECTED_SOCKETS:
             if time.monotonic() >= deadline:
@@ -366,7 +369,13 @@ def run_receiver_with_feed(command, publisher, folder):
                 time.sleep(POLL_S)
             stop_publisher(publisher)
             stage(f'publisher stopped {time.monotonic() - bound_at:.1f} s after the bind')
+        elif bound_udp_sockets(process.pid) == 0:
+            # Without /proc the publisher keeps sending until the receiver exits (the
+            # former behaviour); say so, since the bound-sockets stage line is absent.
+            stage('receiver exited before its sockets were observed bound (or /proc is '
+                  'unavailable); the feed was not stopped early')
         process.wait(timeout=max(0.0, deadline - time.monotonic()))
+        finished = True
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
@@ -374,6 +383,12 @@ def run_receiver_with_feed(command, publisher, folder):
             f'receiver run: timed out after {time.monotonic() - begin:.1f} s; bound '
             f'{limit:g} s = {RUN_TIMEOUT_S} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; '
             f'command {command}; stderr so far: {err_path.read_text()[-2000:]!r}') from None
+    finally:
+        # Any other failure (a malformed /proc row, say) must not leave the receiver
+        # running behind the test.
+        if not finished and process.poll() is None:
+            process.kill()
+            process.wait()
     stage(f'receiver run: {time.monotonic() - begin:.1f} s (bound {limit:g} s)')
     return subprocess.CompletedProcess(command, process.returncode, out_path.read_text(),
                                        err_path.read_text())
@@ -441,11 +456,13 @@ def main():
         # Every input the core dequeued released its pool slot, so nothing is left
         # outstanding at the seal. This is checked before the accounting below, which
         # cannot balance while admitted input is still queued. A failure here is the
-        # receiver's DRAIN_INCOMPLETE seal, and the message says which of its two causes
-        # the counters point to: equal nonzero counts are admitted descriptors still
-        # queued when the bound drain ran out of time; more handles than queued
-        # descriptors means a pool slot was never returned (a reactor SLOT_LEAKED, or a
-        # core release that failed its bounded retry), which no drain budget can fix.
+        # receiver's DRAIN_INCOMPLETE seal, and the message says what the counters point
+        # to: equal nonzero counts are admitted market descriptors still queued when the
+        # bound drain ran out of time. More handles than queued market descriptors means
+        # either a recovery-lane frame still queued at the drain deadline (those hold
+        # counted handles but are not in `outstanding_inputs`) or a pool slot that was
+        # never returned (a reactor SLOT_LEAKED, or a core release that failed its
+        # bounded retry), which no drain budget can fix.
         drained = evidence['outstanding_inputs'] == 0 and evidence['outstanding_handles'] == 0
         assert drained, (
             f"DRAIN_INCOMPLETE: {evidence['outstanding_inputs']} admitted descriptors still "

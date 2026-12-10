@@ -421,6 +421,15 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   retry leaks the slot permanently (no fault, never retried), forcing DRAIN_INCOMPLETE —
   assigned as T10o (T10l worker, RUNNING). Noted for later: core/src/sha256.cpp is
   unoptimized in Debug/ASan (18–50× slower than sha256sum).
+  Review T7u: NO DEMO-PATH BLOCKER (no assertion relaxed; /proc polling bounded and safe;
+  drain scaling honest — at scale 1 the effective binding hash is unchanged; diagnoses
+  supported by the logs; T10o mechanism confirmed in source, but only the Debug run is
+  clean evidence — handles > inputs can also be a recovery frame queued at the deadline).
+  Lead follow-ups (md-native-live passes at staging, scale 4): MAX_TIMEOUT_SCALE 20 → 6 so named step
+  bounds fire before the 2400 s ctest backstop; drain message names the queued-recovery
+  case; RECEIVE_NS comment; receiver always killed on any failure; fallback logged;
+  CMake comment wrapped. Coverage note: on an emulated host the feed stop means the
+  receiver no longer drains a multi-batch backlog in this test.
 - T10m DONE `bfe58df` (merged at 3f9679d): T7l-2 deferred nits. (1) projection parent reason
   AWAITING_FILL_GROUP when every live rejected-cancel child is native_terminal without an
   integrity fault (venue "already terminal" race; condition stays BLOCKED_UNKNOWN_CHILD);
