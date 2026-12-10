@@ -303,7 +303,11 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   locks and wave kept); cancel reject arms child_status escalation; new parent blocker
   CANCEL_REJECTED. Digest layout 4 / ATJR v6 unchanged (claimed; review checks it). Worker:
   Debug 77/77, Release + ASan targeted 13/13, format + contracts PASS. Merged at 34220c6.
-  Independent review T7l RUNNING.
+  Review T7l: NO DEMO-PATH BLOCKER (ceiling exact, fail-closed, digest layout 4 / ATJR v6
+  claim verified). Follow-ups assigned as T10g on the same branch: pre-existing unbounded
+  re-cancel of a confirmed/native-terminal child with missing fills; record/replay test
+  of the new timer arms; OrderReport-carried cancel reject parity; comment fixes; edge
+  tests (explicit cancel/stop after ceiling, reject of terminal child). RUNNING.
 - T9c receiver: commits acfb665, 6bbb359 (receiver refuses a category continuing after
   its final marker, §6.4 — a behaviour change), 18e01f6, 78bd75b; worker still running its
   ASan pass. Needs independent review before merge.
