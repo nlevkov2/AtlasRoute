@@ -1372,3 +1372,167 @@ BOOST_AUTO_TEST_CASE(receiver_gap_reason_matches_instrument_or_channel_scope) {
   BOOST_TEST(exported[1]["instrument"].is_null());
   BOOST_TEST(exported[1]["reason"].get<std::string>() == "DEFINITION_MISSING");
 }
+
+namespace {
+// One owner as EngineHost::on_market tracks it: every receiver output updates the
+// retained withdrawal with the host's own rule, stamped with the application time, and
+// the `markets` row is rendered by the same function EngineHost::gates() uses.
+struct TrackedOwner {
+  GapReceiver receiver;
+  std::optional<OwnerWithdrawal> retained;
+  std::int64_t last_applied_ns = 0;
+
+  explicit TrackedOwner(std::uint32_t successors) : receiver(successors) {}
+
+  // Fold one receiver output into the retained withdrawal, as on_market does after the
+  // receiver applied it. The input just applied was stamped `now_ns - 1000` (stamp()
+  // advances the counter by 1000 after use).
+  const md::ReducerOutput &track(const md::ReducerOutput &output) {
+    last_applied_ns = receiver.now_ns - 1000;
+    retained = next_owner_withdrawal(std::move(retained), output.invalidations, last_applied_ns,
+                                     receiver.store->available());
+    return output;
+  }
+  // The owner's readiness `markets` row.
+  nlohmann::json row() const {
+    return market_gate_row(ChannelId(GapReceiver::kIncremental), receiver.store.get(),
+                           receiver.reducer.get(), retained);
+  }
+};
+} // namespace
+
+// T10f: every synchronization state has its stable export name, and a value outside the
+// enumeration is UNKNOWN rather than a real state's name.
+BOOST_AUTO_TEST_CASE(synchronization_state_names_are_stable) {
+  using S = c::SynchronizationState;
+  BOOST_TEST(std::string(synchronization_state_name(S::unsynchronized)) == "UNSYNCHRONIZED");
+  BOOST_TEST(std::string(synchronization_state_name(S::live)) == "LIVE");
+  BOOST_TEST(std::string(synchronization_state_name(S::gap_detected)) == "GAP_DETECTED");
+  BOOST_TEST(std::string(synchronization_state_name(S::snapshot_pending)) == "SNAPSHOT_PENDING");
+  BOOST_TEST(std::string(synchronization_state_name(S::applying_successors)) ==
+             "APPLYING_SUCCESSORS");
+  BOOST_TEST(std::string(synchronization_state_name(S::failed)) == "FAILED");
+  BOOST_TEST(std::string(synchronization_state_name(static_cast<S>(0))) == "UNKNOWN");
+  BOOST_TEST(std::string(synchronization_state_name(static_cast<S>(7))) == "UNKNOWN");
+}
+
+// T10f: a healthy owner reports LIVE with `withdrawal: null`. An incremental hole after it
+// committed withdraws it with reason GAP_DETECTED at that input's applied time while
+// `unrecovered_gaps` stays empty (nothing was discarded); the repair restores it, which
+// clears the withdrawal again.
+BOOST_AUTO_TEST_CASE(owner_withdrawal_reports_gap_and_clears_on_repair) {
+  TrackedOwner owner(8);
+  BOOST_REQUIRE(owner.track(owner.receiver.definitions_complete()).faults.empty());
+  // Never available yet and nothing withdrawn: no reason to report.
+  BOOST_TEST(!owner.receiver.store->available());
+  BOOST_TEST(owner.row()["withdrawal"].is_null());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  auto row = owner.row();
+  BOOST_TEST(row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  BOOST_TEST(row["synchronization"].get<int>() == static_cast<int>(c::SynchronizationState::live));
+  BOOST_TEST(row["withdrawal"].is_null());
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+
+  // Packet 3 before packet 2: a hole, so availability is withdrawn now.
+  const auto hole = owner.track(owner.receiver.book(3, 1, 3, 6992, '0'));
+  BOOST_REQUIRE_EQUAL(hole.invalidations.size(), 1u);
+  const auto withdrawn_at = owner.last_applied_ns;
+  row = owner.row();
+  BOOST_TEST(!row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+  const auto expected = nlohmann::json{{"reason", "GAP_DETECTED"},
+                                       {"applied_ns", withdrawn_at},
+                                       {"clock", "LOCAL_MONOTONIC"},
+                                       {"synchronization_state", "GAP_DETECTED"}};
+  BOOST_TEST(row["withdrawal"] == expected, row["withdrawal"].dump());
+
+  // Packet 2 closes the hole: packets 2 and 3 commit (each a new, higher best bid) and the
+  // owner is LIVE again.
+  const auto repair = owner.track(owner.receiver.book(2, 1, 2, 6991, '0'));
+  BOOST_TEST(repair.invalidations.empty());
+  BOOST_TEST(repair.commits.size() == 2u);
+  row = owner.row();
+  BOOST_TEST(row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  BOOST_TEST(row["withdrawal"].is_null());
+}
+
+// T10f: the post-RUNNING loss case. An incremental hole withdraws the owner, then its
+// recovery episode fails closed (the receiver's own fail_recovery, which OwnerRuntime
+// calls on RECOVERY_EXHAUSTED): the row reports FAILED with that reason and the later
+// application time although `unrecovered_gaps` is still empty, and an input that
+// withdraws nothing further keeps the record unchanged.
+BOOST_AUTO_TEST_CASE(owner_withdrawal_reports_recovery_exhausted_with_no_gap_entry) {
+  TrackedOwner owner(8);
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  const auto gap_at = owner.last_applied_ns;
+  BOOST_TEST(owner.row()["withdrawal"]["reason"].get<std::string>() == "GAP_DETECTED");
+
+  md::ReducerOutput failed;
+  owner.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", owner.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(owner.track(failed).invalidations.size(), 1u);
+  const auto failed_at = owner.last_applied_ns;
+  BOOST_TEST(failed_at > gap_at);
+  auto row = owner.row();
+  BOOST_TEST(!row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(row["synchronization"].get<int>() ==
+             static_cast<int>(c::SynchronizationState::failed));
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+  const auto expected = nlohmann::json{{"reason", "RECOVERY_EXHAUSTED"},
+                                       {"applied_ns", failed_at},
+                                       {"clock", "LOCAL_MONOTONIC"},
+                                       {"synchronization_state", "FAILED"}};
+  BOOST_TEST(row["withdrawal"] == expected, row["withdrawal"].dump());
+
+  // A later complete definition loop restores nothing for a FAILED owner: the record
+  // (reason and time) stays that of the failure.
+  md::ReducerOutput loop;
+  owner.receiver.reducer->loop_completed(ChannelId(GapReceiver::kDefinitions),
+                                         owner.receiver.stamp(), loop);
+  BOOST_TEST(owner.track(loop).invalidations.empty());
+  BOOST_TEST(!owner.receiver.store->available());
+  BOOST_TEST(owner.row()["withdrawal"] == expected);
+}
+
+// T10f: the update rule itself. Availability after the application clears the record
+// even when the same application withdrew first; the last of several withdrawals wins;
+// an application with no withdrawal keeps the record; an owner with no store is
+// unavailable with no generation (`synchronization_state` NONE).
+BOOST_AUTO_TEST_CASE(owner_withdrawal_rule_and_absent_owner_row) {
+  md::AvailabilityChange gap;
+  gap.synchronization = c::SynchronizationState::gap_detected;
+  gap.reason = "GAP_DETECTED";
+  md::AvailabilityChange failed;
+  failed.synchronization = c::SynchronizationState::failed;
+  failed.reason = "RECOVERY_EXHAUSTED";
+  const std::vector<md::AvailabilityChange> both{gap, failed};
+  const auto recorded = next_owner_withdrawal(std::nullopt, both, 50, false);
+  BOOST_REQUIRE(recorded.has_value());
+  BOOST_TEST(recorded->reason == "RECOVERY_EXHAUSTED");
+  BOOST_TEST(recorded->applied_ns == 50);
+  BOOST_TEST(static_cast<int>(recorded->synchronization) ==
+             static_cast<int>(c::SynchronizationState::failed));
+  const auto kept = next_owner_withdrawal(recorded, {}, 90, false);
+  BOOST_REQUIRE(kept.has_value());
+  BOOST_TEST(kept->applied_ns == 50);
+  BOOST_TEST(!next_owner_withdrawal(recorded, both, 90, true).has_value());
+  BOOST_TEST(!next_owner_withdrawal(std::nullopt, {}, 90, false).has_value());
+
+  const auto absent = market_gate_row(ChannelId(7), nullptr, nullptr, std::nullopt);
+  BOOST_TEST(absent["owner"].get<std::uint32_t>() == 7u);
+  BOOST_TEST(!absent["available"].get<bool>());
+  BOOST_TEST(absent["synchronization"].get<int>() == 0);
+  BOOST_TEST(absent["synchronization_state"].get<std::string>() == "NONE");
+  BOOST_TEST(absent["cut"].is_null());
+  BOOST_TEST(absent["unrecovered_gaps"] == nlohmann::json::array());
+  BOOST_TEST(absent["withdrawal"].is_null());
+  const auto with = market_gate_row(ChannelId(7), nullptr, nullptr, recorded);
+  BOOST_TEST(with["withdrawal"]["clock"].get<std::string>() == "LOCAL_MONOTONIC");
+  BOOST_TEST(with["withdrawal"]["synchronization_state"].get<std::string>() == "FAILED");
+}
