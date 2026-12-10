@@ -476,6 +476,10 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
+- T10p RUNNING (engine-runtime worker, branch engine/core-t10p, base ed90504, owned path
+  tests/execution/oms_transitions.cpp only): T7t-2 nit — assert the late group beyond a
+  native-terminal cumulative leaves the excess uncredited and the wave state correct, with a
+  discriminating control case and a source-mutation negative control.
 - Release acceptance @1d1c032 (product C++ identical to 4acba6f; atlas-engine hash
   unchanged): 15/15 scenarios, 802/802 checks, journal replay VERIFIED and mutation
   self-test PASS in all 15; every receiver seal successful; only fault one CONNECT_FAILED on
