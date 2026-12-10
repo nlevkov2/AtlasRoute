@@ -126,8 +126,17 @@ std::unique_ptr<NativeReceiverIo> started_reactor(std::uint16_t &path_a) {
 // Count reactor-recorded drops of complete ALRC frames among the faults recorded since
 // index `from`: pool, transfer or lane failures of a frame. Transport-byte losses
 // ("... for transport bytes") are not frames and are excluded.
+//
+// Telling a frame drop from a transport-byte loss needs each row's detail, and the
+// reactor keeps only the first kRetainedIoFaults rows (the exact per-error counts lump
+// both under INGRESS_FULL). So this requires every fault to be retained and fails the
+// test outright otherwise, rather than undercounting from a truncated list.
 std::size_t recovery_frame_drops(const NativeReceiverIo &io, std::size_t from) {
-  const auto faults = io.faults();
+  const auto summary = io.fault_summary();
+  BOOST_REQUIRE_MESSAGE(summary.first.size() == summary.total,
+                        "only " << summary.first.size() << " of " << summary.total
+                                << " fault rows are retained; frame drops cannot be classified");
+  const auto &faults = summary.first;
   std::size_t drops = 0;
   for (std::size_t index = from; index < faults.size(); ++index) {
     const auto &detail = faults[index].detail;
@@ -461,17 +470,126 @@ BOOST_AUTO_TEST_CASE(unreadable_handles_are_reported_not_dropped) {
   io->report_unreadable(frame);
   // The recovery report does not advance the market ingress latch.
   BOOST_CHECK_EQUAL(io->latch().generation, 1U);
-  std::size_t unreadable = 0;
-  for (const auto &fault : io->faults())
-    if (fault.error == IoError::handle_unreadable)
-      ++unreadable;
-  BOOST_CHECK_EQUAL(unreadable, 2U);
+  const auto faults = io->fault_summary();
+  BOOST_CHECK_EQUAL(faults.count(IoError::handle_unreadable), 2U);
+  BOOST_CHECK_EQUAL(faults.total, 2U);
   BOOST_CHECK_EQUAL(std::string(io_error_name(IoError::handle_unreadable)), "HANDLE_UNREADABLE");
   io->request_stop();
   const auto sealed = io->seal();
   BOOST_CHECK(!sealed.success);
   BOOST_CHECK_EQUAL(sealed.dropped_observations, 2U);
   BOOST_CHECK_EQUAL(sealed.reason, "INGRESS_LOSS");
+}
+
+// T10l: the fault list is bounded, the accounting is not. 100 unreadable datagrams (each
+// a latched loss with its own generation) and 30 unreadable recovery descriptors exceed
+// kRetainedIoFaults: the total and the per-error count stay exact (130), exactly the
+// first 64 rows are kept verbatim and in order (generations 1..64, the market reports
+// first), a smaller limit copies only that many rows (still the first ones, with the
+// same exact counts), and the latch and seal accounting are untouched by the cap.
+BOOST_AUTO_TEST_CASE(fault_list_is_capped_but_counts_stay_exact) {
+  auto io = make_reactor(free_port<udp>(), free_port<udp>());
+  constexpr std::uint64_t kMarket = 100, kRecovery = 30;
+  for (std::uint64_t ordinal = 1; ordinal <= kMarket; ++ordinal) {
+    IngressDescriptor datagram;
+    datagram.channel = kChannel;
+    datagram.channel_epoch = 1;
+    datagram.receive_ordinal = ordinal;
+    io->report_unreadable(datagram);
+  }
+  for (std::uint64_t incarnation = 1; incarnation <= kRecovery; ++incarnation) {
+    RecoveryFrameDescriptor frame;
+    frame.channel = kChannel;
+    frame.stream_begin = 0;
+    frame.stream_end = kChunkBytes;
+    frame.incarnation = incarnation;
+    io->report_unreadable(frame);
+  }
+  static_assert(kMarket > kRetainedIoFaults, "the market reports alone must overflow the cap");
+  const auto full = io->fault_summary();
+  BOOST_CHECK_EQUAL(full.total, kMarket + kRecovery);
+  BOOST_CHECK_EQUAL(full.count(IoError::handle_unreadable), kMarket + kRecovery);
+  std::uint64_t summed = 0;
+  for (const auto count : full.counts)
+    summed += count;
+  BOOST_CHECK_EQUAL(summed, full.total);
+  BOOST_REQUIRE_EQUAL(full.first.size(), kRetainedIoFaults);
+  for (std::size_t index = 0; index < full.first.size(); ++index) {
+    const auto &fault = full.first[index];
+    BOOST_CHECK(fault.error == IoError::handle_unreadable);
+    BOOST_CHECK_EQUAL(fault.detail, "INGRESS_HANDLE_UNREADABLE");
+    BOOST_REQUIRE(fault.channel);
+    BOOST_CHECK_EQUAL(fault.channel->value(), kChannel);
+    BOOST_CHECK_EQUAL(fault.loss_generation, index + 1);
+  }
+  // A limit beyond the retention bound still returns at most the retained rows.
+  BOOST_CHECK_EQUAL(io->fault_summary(1000).first.size(), kRetainedIoFaults);
+  const auto bounded = io->fault_summary(16);
+  BOOST_REQUIRE_EQUAL(bounded.first.size(), 16U);
+  BOOST_CHECK_EQUAL(bounded.total, full.total);
+  BOOST_CHECK(bounded.counts == full.counts);
+  for (std::size_t index = 0; index < bounded.first.size(); ++index)
+    BOOST_CHECK_EQUAL(bounded.first[index].loss_generation, index + 1);
+  BOOST_CHECK(io->fault_summary(0).first.empty());
+  // Loss generations and dropped counts are counted beside, not from, the list.
+  BOOST_CHECK_EQUAL(io->latch().generation, kMarket);
+  io->request_stop();
+  const auto sealed = io->seal();
+  BOOST_CHECK(!sealed.success);
+  BOOST_CHECK_EQUAL(sealed.dropped_observations, kMarket + kRecovery);
+  BOOST_CHECK_EQUAL(sealed.reason, "INGRESS_LOSS");
+}
+
+// T10l: the seal stays honest with the fault list already full. With the cap exceeded,
+// a datagram the core pops but never releases still makes the seal fail DRAIN_INCOMPLETE
+// with that handle outstanding, and its DRAIN_INCOMPLETE fault is counted exactly (one)
+// even though its row is beyond the retained rows.
+BOOST_AUTO_TEST_CASE(seal_counts_drain_incomplete_beyond_the_cap) {
+  std::uint16_t path_a = 0;
+  auto io = started_reactor(path_a);
+  for (std::uint64_t ordinal = 1; ordinal <= kRetainedIoFaults + 6; ++ordinal) {
+    IngressDescriptor datagram;
+    datagram.channel = kChannel;
+    datagram.channel_epoch = 1;
+    datagram.receive_ordinal = ordinal;
+    io->report_unreadable(datagram);
+  }
+  // One datagram popped and held: loopback may drop a datagram, so resend until one
+  // arrives (bounded).
+  boost::asio::io_context context;
+  udp::socket sender(context, udp::v4());
+  const udp::endpoint target(boost::asio::ip::make_address("127.0.0.1"), path_a);
+  const std::vector<std::uint8_t> bytes(1400, 0x5A);
+  IngressDescriptor held;
+  bool popped = false;
+  const auto until = Clock::now() + std::chrono::seconds(10);
+  while (!popped && Clock::now() < until) {
+    sender.send_to(boost::asio::buffer(bytes), target);
+    const auto wait = Clock::now() + std::chrono::milliseconds(200);
+    while (!popped && Clock::now() < wait) {
+      popped = io->try_pop(held);
+      if (!popped)
+        std::this_thread::yield();
+    }
+  }
+  BOOST_REQUIRE(popped);
+  io->request_stop();
+  // Any resent duplicates still queued are drained and released; only `held` stays out.
+  IngressDescriptor extra;
+  while (io->try_pop(extra))
+    BOOST_CHECK(io->release(extra.payload));
+  const auto sealed = io->seal();
+  BOOST_CHECK(!sealed.success);
+  BOOST_CHECK(!sealed.application_drained);
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 1U);
+  BOOST_CHECK_EQUAL(sealed.reason, "DRAIN_INCOMPLETE");
+  const auto faults = io->fault_summary();
+  BOOST_CHECK_EQUAL(faults.count(IoError::drain_incomplete), 1U);
+  BOOST_CHECK_EQUAL(faults.count(IoError::handle_unreadable), kRetainedIoFaults + 6);
+  BOOST_CHECK_EQUAL(faults.total, kRetainedIoFaults + 7);
+  BOOST_REQUIRE_EQUAL(faults.first.size(), kRetainedIoFaults);
+  for (const auto &fault : faults.first)
+    BOOST_CHECK(fault.error == IoError::handle_unreadable);
 }
 
 // Section 3: what survives an unreadable recovery descriptor (the decision the engine's
@@ -551,7 +669,8 @@ BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies)
   std::size_t unreadable_transport = 0;
   std::vector<std::uint8_t> bytes;
   for (std::size_t attempt = 1; attempt <= kReplies; ++attempt) {
-    const auto faults_before = io->faults().size();
+    // Exact total; recovery_frame_drops fails the test if any row was not retained.
+    const auto faults_before = static_cast<std::size_t>(io->fault_summary(0).total);
     const std::vector<std::uint8_t> request(56, static_cast<std::uint8_t>(attempt));
     BOOST_REQUIRE(io->submit_recovery_request(ChannelId(kChannel), loopback(peer.port),
                                               contracts::AttemptId::generated(9, attempt).value(),
@@ -610,14 +729,10 @@ BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies)
   // retry has regressed (a single-attempt read loses several percent here).
   BOOST_CHECK_LE(unreadable + unreadable_transport, kCoreUnreadableBound);
   // Every core-side unreadable descriptor (frame or transport outcome) was reported as a
-  // HANDLE_UNREADABLE fault.
-  std::size_t reported = 0, leaked = 0;
-  for (const auto &fault : io->faults()) {
-    if (fault.error == IoError::handle_unreadable)
-      ++reported;
-    else if (fault.error == IoError::slot_leaked)
-      ++leaked;
-  }
+  // HANDLE_UNREADABLE fault. Exact per-error counts, never the bounded row list.
+  const auto faults = io->fault_summary(0);
+  const auto reported = faults.count(IoError::handle_unreadable);
+  const auto leaked = faults.count(IoError::slot_leaked);
   BOOST_CHECK_EQUAL(reported, unreadable + unreadable_transport);
   io->request_stop();
   RecoveryFrameDescriptor tail;
@@ -685,15 +800,12 @@ BOOST_AUTO_TEST_CASE(datagrams_read_under_concurrent_reactor_acquisition) {
       ++unreleased;
   }
   sender.join();
-  std::size_t reported = 0, reactor_drops = 0, leaked = 0;
-  for (const auto &fault : io->faults()) {
-    if (fault.error == IoError::handle_unreadable)
-      ++reported;
-    else if (fault.error == IoError::ingress_full)
-      ++reactor_drops;
-    else if (fault.error == IoError::slot_leaked)
-      ++leaked;
-  }
+  // Exact per-error counts, never the bounded row list: a burst can drop more than
+  // kRetainedIoFaults datagrams.
+  const auto faults = io->fault_summary(0);
+  const auto reported = faults.count(IoError::handle_unreadable);
+  const auto reactor_drops = faults.count(IoError::ingress_full);
+  const auto leaked = faults.count(IoError::slot_leaked);
   BOOST_TEST_MESSAGE("popped " << popped << " of " << kDatagrams << " datagrams; unreadable "
                                << unreadable << ", reactor drops " << reactor_drops);
   BOOST_CHECK(popped > 0);

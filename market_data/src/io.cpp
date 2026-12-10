@@ -273,17 +273,35 @@ struct NativeReceiverIo::State {
   std::condition_variable shutdown_acknowledged;
   mutable std::mutex bookkeeping;
   IngressLatch latch;
+  // Fault evidence: the first kRetainedIoFaults rows verbatim plus exact totals. Only
+  // `add_fault` writes them, always under `bookkeeping`.
   std::vector<IoFault> faults;
+  std::uint64_t fault_total = 0;
+  std::array<std::uint64_t, kIoErrorCount> fault_counts{};
   std::uint64_t receive_ordinal = 0;
   std::uint64_t id_counter = 0;
   std::uint64_t received = 0, dropped = 0;
   std::uint64_t queue_high_water = 0, pool_high_water = 0;
   std::uint64_t outstanding_handles = 0;
 
+  // Count one fault exactly (total and per error) and keep its row only while fewer than
+  // kRetainedIoFaults rows are held, so the list is bounded but nothing goes uncounted.
+  // The caller holds `bookkeeping`.
+  void add_fault(IoFault fault) {
+    ++fault_total;
+    const auto index = static_cast<std::size_t>(fault.error);
+    // Every recording site passes a named IoError, all of which index the array; the
+    // bound check only keeps a forged value from writing out of range.
+    if (index < fault_counts.size())
+      ++fault_counts[index];
+    if (faults.size() < kRetainedIoFaults)
+      faults.push_back(std::move(fault));
+  }
+
   // Record one fault for evidence without clearing anything the core may still need.
   void record(IoFault fault) {
     std::lock_guard<std::mutex> lock(bookkeeping);
-    faults.push_back(std::move(fault));
+    add_fault(std::move(fault));
   }
 
   // Return a slot this side still holds (its own, or a transferred one it never
@@ -308,8 +326,8 @@ struct NativeReceiverIo::State {
       ++outstanding_handles;
       pool_high_water = std::max(pool_high_water, outstanding_handles);
     }
-    faults.push_back({IoError::slot_leaked,
-                      std::string(lane) + " slot could not be returned to its pool", channel, 0});
+    add_fault({IoError::slot_leaked, std::string(lane) + " slot could not be returned to its pool",
+               channel, 0});
   }
 
   // Copy `bytes` into a slot of `pool` owned by `producer` and transfer it to
@@ -370,8 +388,8 @@ struct NativeReceiverIo::State {
     // Counter exhaustion requests a stop rather than wrapping a loss generation.
     if (latch.generation == UINT64_MAX) {
       stop.request();
-      faults.push_back({IoError::counter_exhausted, "ingress loss generation exhausted", channel,
-                        latch.generation});
+      add_fault({IoError::counter_exhausted, "ingress loss generation exhausted", channel,
+                 latch.generation});
       return;
     }
     ++latch.generation;
@@ -379,7 +397,7 @@ struct NativeReceiverIo::State {
     // observation time rather than a zero one.
     merge_ingress_loss(latch, channel, epoch, std::move(reason), header,
                        ordinal.value_or(receive_ordinal), monotonic_now_ns());
-    faults.push_back({code, latch.reason, channel, latch.generation});
+    add_fault({code, latch.reason, channel, latch.generation});
   }
 
   // Generate the next run-local identity bytes from the reactor's assigned prefix.
@@ -488,8 +506,7 @@ struct NativeReceiverIo::State {
       std::lock_guard<std::mutex> lock(bookkeeping);
       if (receive_ordinal == UINT64_MAX) {
         stop.request();
-        faults.push_back(
-            {IoError::counter_exhausted, "receive ordinal exhausted", socket.channel, 0});
+        add_fault({IoError::counter_exhausted, "receive ordinal exhausted", socket.channel, 0});
         return;
       }
       descriptor.receive_ordinal = ++receive_ordinal;
@@ -1075,7 +1092,7 @@ SealResult NativeReceiverIo::seal() {
     result.success = false;
     result.packets = contracts::Completeness::incomplete;
     result.reason = "DRAIN_INCOMPLETE";
-    state.faults.push_back(
+    state.add_fault(
         {IoError::drain_incomplete, result.reason, std::nullopt, state.latch.generation});
   } else if (state.dropped != 0) {
     result.success = false;
@@ -1149,12 +1166,12 @@ void NativeReceiverIo::report_unreadable(const RecoveryFrameDescriptor &descript
   // Received bytes were lost before the core could journal them, so the seal must not
   // report a clean capture.
   ++state_->dropped;
-  state_->faults.push_back({IoError::handle_unreadable,
-                            "recovery descriptor unreadable: stream [" +
-                                std::to_string(descriptor.stream_begin) + ", " +
-                                std::to_string(descriptor.stream_end) + ") incarnation " +
-                                std::to_string(descriptor.incarnation),
-                            ChannelId(descriptor.channel), 0});
+  state_->add_fault({IoError::handle_unreadable,
+                     "recovery descriptor unreadable: stream [" +
+                         std::to_string(descriptor.stream_begin) + ", " +
+                         std::to_string(descriptor.stream_end) + ") incarnation " +
+                         std::to_string(descriptor.incarnation),
+                     ChannelId(descriptor.channel), 0});
 }
 
 // Dequeue one received ALRC application frame, or return false when none is ready.
@@ -1205,10 +1222,20 @@ IngressLatch NativeReceiverIo::latch() const {
   return state_->latch;
 }
 
-// Return the faults recorded so far, for evidence.
-std::vector<IoFault> NativeReceiverIo::faults() const {
+// Return the exact fault counts and the first `limit` retained rows, for evidence.
+IoFaultSummary NativeReceiverIo::fault_summary(std::size_t limit) const {
+  IoFaultSummary summary;
+  // Reserved before locking, so the reactor never waits on this allocation; only the
+  // counters and at most `limit` rows are copied inside the critical section.
+  const auto rows = std::min(limit, kRetainedIoFaults);
+  summary.first.reserve(rows);
   std::lock_guard<std::mutex> lock(state_->bookkeeping);
-  return state_->faults;
+  summary.total = state_->fault_total;
+  summary.counts = state_->fault_counts;
+  const auto copied = std::min(rows, state_->faults.size());
+  summary.first.assign(state_->faults.begin(),
+                       state_->faults.begin() + static_cast<std::ptrdiff_t>(copied));
+  return summary;
 }
 
 // Return the sockets actually bound, for admission evidence.

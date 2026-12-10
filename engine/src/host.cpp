@@ -756,9 +756,6 @@ GateInputs EngineHost::gate_inputs() const {
   return inputs;
 }
 
-// Every startup readiness gate holds now: admits RUNNING (startup_gates_hold).
-bool EngineHost::gates_hold() const { return startup_gates_hold(gate_inputs()); }
-
 // Every gate's current state: one `markets` row per receiver owner (market_gate_row, with
 // its retained unavailability record), plants, sessions (with the core's `frozen`/`gap`),
 // writers, lifecycle and the readiness summary (compose_gates). Read-only.
@@ -1090,6 +1087,89 @@ json market_gate_row(ChannelId owner, const md::BookStore *store,
           {"cause", field(&OwnerUnavailability::cause)},
           {"worst_synchronization_state",
            unavailability ? json(synchronization_state_name(unavailability->worst)) : json()}};
+}
+
+// One receiver owner's book rows (see host.hpp). A book under an unrecovered receiver
+// gap carries the gap's reason and is listed even with no level: its emptiness is not a
+// proven empty book. A withdrawal does not by itself list a row.
+json owner_book_rows(ChannelId owner, const md::BookStore *store,
+                     const md::ReceiverReducer *reducer,
+                     const std::optional<OwnerUnavailability> &unavailability) {
+  json rows = json::array();
+  const auto generation = store ? store->current() : nullptr;
+  if (!generation)
+    return rows;
+  const std::vector<UnrecoveredGap> no_gaps;
+  const auto &gaps = reducer ? reducer->unrecovered_gaps() : no_gaps;
+  // The owner's withdrawal records, rendered as on its market_gate_row and repeated on
+  // each of its rows: a withdrawn owner keeps its last depth diagnostically, so listed
+  // levels alone would not show that they are stale.
+  const auto field = [&](OwnerWithdrawal OwnerUnavailability::*member) {
+    return unavailability ? owner_withdrawal_json((*unavailability).*member) : json();
+  };
+  const auto withdrawn = field(&OwnerUnavailability::latest);
+  const auto cause = field(&OwnerUnavailability::cause);
+  for (const auto &instrument : generation->instruments) {
+    const auto gap = unrecovered_gap_reason(gaps, instrument.instrument);
+    json sides = json::array();
+    for (const auto &side : instrument.sides) {
+      json levels = json::array();
+      for (const auto &level : side.levels.values())
+        levels.push_back({{"price", level.price.coefficient}, {"quantity", level.quantity}});
+      if (levels.empty())
+        continue;
+      sides.push_back({{"domain", static_cast<int>(side.domain)},
+                       {"side", side_name(side.side)},
+                       {"levels", levels}});
+    }
+    if (sides.empty() && !gap)
+      continue;
+    json row = {{"owner", owner.value()},
+                {"instrument", instrument.instrument.hex()},
+                {"validity", static_cast<int>(instrument.validity)},
+                {"synchronization_state", synchronization_state_name(instrument.synchronization)},
+                {"cut", cut_json(generation->cut)},
+                {"sides", sides},
+                {"withdrawal", withdrawn},
+                {"cause", cause}};
+    if (gap)
+      row["unrecovered_gap"] = *gap;
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
+// The receiver I/O fault fields of status and receiver_seal (see host.hpp).
+json io_fault_fields(const md::IoFaultSummary &faults) {
+  json counts = json::object();
+  for (std::size_t index = 0; index < faults.counts.size(); ++index) {
+    const auto error = static_cast<md::IoError>(index);
+    // NONE is never recorded; it appears only if it somehow was, so the counts always
+    // sum to the total.
+    if (error == md::IoError::none && faults.counts[index] == 0)
+      continue;
+    counts[md::io_error_name(error)] = faults.counts[index];
+  }
+  json rows = json::array();
+  for (std::size_t i = 0; i < faults.first.size() && i < kExportedIoFaults; ++i) {
+    const auto &fault = faults.first[i];
+    rows.push_back({{"error", md::io_error_name(fault.error)},
+                    {"detail", fault.detail},
+                    {"channel", fault.channel ? json(fault.channel->value()) : json()},
+                    {"loss_generation", fault.loss_generation}});
+  }
+  return {{"io_fault_count", faults.total},
+          {"io_fault_counts", std::move(counts)},
+          {"io_faults", std::move(rows)}};
+}
+
+// run.json's receiver_seal block (see host.hpp).
+json receiver_seal_json(const MarketSeal &seal) {
+  json body = {{"success", seal.verdict.success},
+               {"reason", seal.verdict.reason},
+               {"packets", seal.io.packets}};
+  body.update(io_fault_fields(seal.io_faults));
+  return body;
 }
 
 // Every gate failing now, in the documented order (see host.hpp).
@@ -1490,50 +1570,16 @@ std::optional<std::string> EngineHost::terminal_outcome(const std::string &instr
   return parent.outcome ? outcome_name(*parent.outcome) : "TERMINAL";
 }
 
-// Top of book per instrument of every owner, from the receiver's published generation.
-// A book under an unrecovered receiver gap carries the gap's reason and is listed even
-// with no level: its emptiness is not a proven empty book. Every row also names its own
-// synchronization state and the owner's retained withdrawal (null while the owner is
-// available); a withdrawal does not by itself list a row.
+// Every owner's book rows (owner_book_rows) in owner order, from the receiver's
+// published generations and the host's retained unavailability records.
 json EngineHost::books() const {
   json rows = json::array();
   for (const auto owner : feed_->owners()) {
     const auto *runtime = feed_->runtime(owner);
-    const auto generation = runtime ? runtime->store().current() : nullptr;
-    if (!generation)
-      continue;
-    const auto &gaps = runtime->reducer().unrecovered_gaps();
-    // The owner's withdrawal, on each of its rows: a withdrawn owner keeps its last
-    // depth diagnostically, so listed levels alone would not show that they are stale.
-    const auto record = unavailability(owner);
-    const auto withdrawn =
-        owner_withdrawal_json(record ? std::optional(record->latest) : std::nullopt);
-    for (const auto &instrument : generation->instruments) {
-      const auto gap = unrecovered_gap_reason(gaps, instrument.instrument);
-      json sides = json::array();
-      for (const auto &side : instrument.sides) {
-        json levels = json::array();
-        for (const auto &level : side.levels.values())
-          levels.push_back({{"price", level.price.coefficient}, {"quantity", level.quantity}});
-        if (levels.empty())
-          continue;
-        sides.push_back({{"domain", static_cast<int>(side.domain)},
-                         {"side", side_name(side.side)},
-                         {"levels", levels}});
-      }
-      if (sides.empty() && !gap)
-        continue;
-      json row = {{"owner", owner.value()},
-                  {"instrument", instrument.instrument.hex()},
-                  {"validity", static_cast<int>(instrument.validity)},
-                  {"synchronization_state", synchronization_state_name(instrument.synchronization)},
-                  {"cut", cut_json(generation->cut)},
-                  {"sides", sides},
-                  {"withdrawal", withdrawn}};
-      if (gap)
-        row["unrecovered_gap"] = *gap;
+    for (auto &row :
+         owner_book_rows(owner, runtime ? &runtime->store() : nullptr,
+                         runtime ? &runtime->reducer() : nullptr, unavailability(owner)))
       rows.push_back(std::move(row));
-    }
   }
   return rows;
 }
@@ -1711,21 +1757,12 @@ json EngineHost::status() const {
                       {"recovery_requests", evidence.recovery_requests},
                       {"ingress_faults", evidence.ingress_faults},
                       {"bound_sockets", feed_->bound_sockets()}};
-  // Receiver I/O faults (e.g. HANDLE_UNREADABLE): the total count, plus the first
-  // kStatusIoFaults in recording order so a status reply stays bounded however many
-  // faults a long run accumulates. The seal at stop carries the same list.
-  constexpr std::size_t kStatusIoFaults = 16;
-  const auto faults = feed_->io_faults();
-  json fault_rows = json::array();
-  for (std::size_t i = 0; i < faults.size() && i < kStatusIoFaults; ++i) {
-    const auto &fault = faults[i];
-    fault_rows.push_back({{"error", md::io_error_name(fault.error)},
-                          {"detail", fault.detail},
-                          {"channel", fault.channel ? json(fault.channel->value()) : json()},
-                          {"loss_generation", fault.loss_generation}});
-  }
-  body["receiver"]["io_fault_count"] = faults.size();
-  body["receiver"]["io_faults"] = std::move(fault_rows);
+  // Receiver I/O faults so far (e.g. HANDLE_UNREADABLE): exact total and per-error
+  // counts plus the first kExportedIoFaults rows (io_fault_fields). Only those rows are
+  // copied under the reactor's bookkeeping lock, so a status poll stays O(16) however
+  // many faults a long run accumulates. run.json's `receiver_seal` carries the same
+  // fields for the whole run, taken after the reactor sealed.
+  body["receiver"].update(io_fault_fields(feed_->io_faults(kExportedIoFaults)));
   body["gateway_events"] = gateway_events_;
   body["export_lines"] = export_->lines();
   body["worker_computed"] = worker_->computed();
@@ -1797,9 +1834,7 @@ json EngineHost::stop(std::int64_t drain_ns) {
       {"quiesced", io.quiesced}, {"retired", io.retired}, {"deadline_hit", io.deadline_hit}};
   // Receiver: STOP barrier, bounded drain, journal seal.
   const auto seal = feed_->stop([this](const OwnerApplication &a) { on_market(a); });
-  summary["receiver_seal"] = {{"success", seal.verdict.success},
-                              {"reason", seal.verdict.reason},
-                              {"packets", seal.io.packets}};
+  summary["receiver_seal"] = receiver_seal_json(seal);
   worker_->stop();
   // Seal the core only from DRAINING; a missing drain never claims a sealed run.
   if (drained == ex::RunLifecycle::draining) {

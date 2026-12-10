@@ -82,9 +82,9 @@ struct OwnerApplication {
 // handle could not be read; `unreadable_recovery` is the recovery-lane subset. Neither is
 // dropped silently: an unreadable datagram is latched as an ingress loss and applied
 // as an IngressFault (so it also appears in `ingress_faults`), and both are recorded as
-// HANDLE_UNREADABLE reactor faults (`MarketFeed::io_faults`). `unreleased` counts
-// handles the core could not return, which the seal also reports as outstanding.
-// `unowned` counts readable datagrams no selected owner claimed.
+// HANDLE_UNREADABLE reactor faults (counted exactly in `MarketFeed::io_faults`).
+// `unreleased` counts handles the core could not return, which the seal also reports as
+// outstanding. `unowned` counts readable datagrams no selected owner claimed.
 struct MarketEvidence {
   std::uint64_t datagrams = 0, unowned = 0, unreadable = 0, recovery_frames = 0,
                 transport_events = 0, timers = 0, ingress_faults = 0;
@@ -99,9 +99,11 @@ struct MarketSeal {
   market_data::SealResult io;
   market_data::SealVerdict verdict;
   MarketEvidence evidence;
-  // Every reactor fault recorded during the run (ingress loss, unreadable handles,
-  // transport failures), in recording order.
-  std::vector<market_data::IoFault> io_faults;
+  // Reactor faults of the whole run (ingress loss, unreadable handles, transport
+  // failures, the seal's own DRAIN_INCOMPLETE), taken after the reactor sealed: the exact
+  // total and per-error counts, and the first market_data::kRetainedIoFaults rows in
+  // recording order.
+  market_data::IoFaultSummary io_faults;
 };
 
 class MarketFeed {
@@ -138,9 +140,10 @@ public:
   // Run-level counters so far, including `unreadable`, `unreadable_recovery`,
   // `unreleased`, `unowned` and `recovery_frames`, for the host's status export.
   const MarketEvidence &evidence() const noexcept { return evidence_; }
-  // Reactor faults recorded so far (copy; reading does not clear them). Empty before
-  // the reactor exists.
-  std::vector<market_data::IoFault> io_faults() const;
+  // Reactor faults recorded so far: exact total and per-error counts, and only the first
+  // `rows` rows copied (NativeReceiverIo::fault_summary; reading does not clear them).
+  // All zero and empty before the reactor exists.
+  market_data::IoFaultSummary io_faults(std::size_t rows) const;
   // Whether any datagram has been applied by an owner.
   bool received() const noexcept { return evidence_.datagrams > 0; }
   // Reactor-bound sockets (evidence).

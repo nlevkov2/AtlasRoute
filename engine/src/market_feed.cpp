@@ -353,9 +353,9 @@ Result<bool, std::string> MarketFeed::start(const Sink &sink) {
   return true;
 }
 
-// Reactor faults recorded so far, for evidence.
-std::vector<md::IoFault> MarketFeed::io_faults() const {
-  return io_ ? io_->faults() : std::vector<md::IoFault>{};
+// Reactor fault counts so far and the first `rows` rows, for evidence.
+md::IoFaultSummary MarketFeed::io_faults(std::size_t rows) const {
+  return io_ ? io_->fault_summary(rows) : md::IoFaultSummary{};
 }
 
 // Return one popped handle to the reactor. A refusal leaves the slot outstanding, which
@@ -597,7 +597,8 @@ MarketSeal MarketFeed::stop(const Sink &sink) {
                                            journal_.active(), journal_.failed());
   seal.verdict = md::seal_journal(journal_, adapter_.get(), provisional);
   seal.evidence = evidence_;
-  seal.io_faults = io_->faults();
+  // After io_->seal(), so a DRAIN_INCOMPLETE the seal recorded is counted too.
+  seal.io_faults = io_->fault_summary(md::kRetainedIoFaults);
   return seal;
 }
 

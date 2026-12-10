@@ -186,6 +186,33 @@ nlohmann::json owner_withdrawal_json(const std::optional<OwnerWithdrawal> &withd
 nlohmann::json market_gate_row(ChannelId owner, const market_data::BookStore *store,
                                const market_data::ReceiverReducer *reducer,
                                const std::optional<OwnerUnavailability> &unavailability);
+// One receiver owner's book rows for `status` and projection.json (EngineHost::books
+// concatenates them in owner order), read from its published store generation and
+// reducer; none without a generation. One row per instrument that has a level or an
+// unrecovered gap: `{owner, instrument, validity, synchronization_state, cut, sides,
+// withdrawal, cause}` plus `unrecovered_gap` (its reason) when one names the book.
+// `withdrawal` and `cause` are the owner's, exactly as on its market_gate_row (latest and
+// first withdrawal since it was last available, owner_withdrawal_json shape): a withdrawn
+// owner keeps its last depth diagnostically, so the rows must say it is stale; both are
+// null while no record exists (the owner is available, or was never withdrawn).
+// Read-only.
+nlohmann::json owner_book_rows(ChannelId owner, const market_data::BookStore *store,
+                               const market_data::ReceiverReducer *reducer,
+                               const std::optional<OwnerUnavailability> &unavailability);
+
+// How many receiver I/O fault rows `status` and run.json's `receiver_seal` show.
+inline constexpr std::size_t kExportedIoFaults = 16;
+// Export form of the receiver I/O fault evidence, as the fields of the object it is
+// merged into: `io_fault_count` (exact total of every fault recorded), `io_fault_counts`
+// (exact count per error name, every IoError except NONE always present, NONE only if
+// nonzero, so the values sum to `io_fault_count`) and `io_faults` (the first
+// kExportedIoFaults rows in recording order, `{error, detail, channel | null,
+// loss_generation}`). Consumers count faults from the counts, never from the rows.
+nlohmann::json io_fault_fields(const market_data::IoFaultSummary &faults);
+// run.json's `receiver_seal`: `{success, reason, packets}` from the receiver's seal
+// verdict and reactor seal, plus the io_fault_fields of the whole run's faults (taken
+// after the reactor sealed, so a DRAIN_INCOMPLETE is included).
+nlohmann::json receiver_seal_json(const MarketSeal &seal);
 
 // The market gate of one receiver owner: its store exists and publishes an available
 // generation. The one owner rule of startup readiness, live readiness and the rows.
@@ -217,7 +244,7 @@ struct GateInputs {
 // is not RUNNING. Empty exactly when trading could be ready.
 std::vector<std::string> failed_gates(const GateInputs &inputs);
 // The startup rule that admits READY/RUNNING: every gate except the lifecycle (which is
-// not RUNNING yet by definition) holds. EngineHost::gates_hold is exactly this.
+// not RUNNING yet by definition) holds. ReadinessDriver::check applies exactly this.
 bool startup_gates_hold(const GateInputs &inputs);
 // Whether trading is ready now, as opposed to whether RUNNING was ever reached: RUNNING
 // was reached (latched) and no gate fails now (failed_gates empty, so the core is still
@@ -367,8 +394,6 @@ private:
   // Every readiness gate's structured input at this moment (owners, plants, sessions,
   // writers, core lifecycle).
   GateInputs gate_inputs() const;
-  // Every startup readiness gate holds at this moment (startup_gates_hold).
-  bool gates_hold() const;
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
   nlohmann::json books() const;
