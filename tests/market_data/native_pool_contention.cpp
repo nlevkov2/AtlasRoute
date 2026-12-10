@@ -67,6 +67,11 @@ constexpr std::uint32_t kChunkBytes = 60144;
 // can only be lost to contention, never to genuine pool exhaustion.
 constexpr std::size_t kFramesPerReply = 6;
 constexpr std::size_t kReplies = 12;
+// Most core-side unreadable descriptors a stress run may report. With metadata-only pool
+// critical sections and the bounded contention retry, one needs the reactor descheduled
+// for over 10 ms while holding the pool lock; a regressed single-attempt read instead
+// loses tens of datagrams per burst. A small allowance keeps loaded CI hosts green.
+constexpr std::size_t kCoreUnreadableBound = 2;
 
 // Return a currently free loopback port of the given protocol.
 template <class Protocol> std::uint16_t free_port() {
@@ -541,6 +546,9 @@ BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies)
   std::uint16_t path_a = 0;
   auto io = started_reactor(path_a);
   std::size_t delivered = 0, unreadable = 0, dropped = 0, mismatched = 0, unreleased = 0;
+  // Transport-outcome descriptors whose bytes were unreadable: also reported, but not
+  // counted as frames, so they are tallied separately for the fault reconciliation.
+  std::size_t unreadable_transport = 0;
   std::vector<std::uint8_t> bytes;
   for (std::size_t attempt = 1; attempt <= kReplies; ++attempt) {
     const auto faults_before = io->faults().size();
@@ -563,8 +571,11 @@ BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies)
       if (descriptor.length == 0)
         continue;
       const bool read = io->read(descriptor.payload, bytes);
-      if (!read)
+      if (!read) {
         io->report_unreadable(descriptor);
+        if (descriptor.transport_event != 0)
+          ++unreadable_transport;
+      }
       if (!io->release(descriptor.payload))
         ++unreleased;
       if (descriptor.transport_event != 0)
@@ -594,21 +605,30 @@ BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies)
                                                    << ", reactor drops " << dropped);
   BOOST_CHECK_EQUAL(mismatched, 0U);
   BOOST_WARN_EQUAL(unreadable + dropped, 0U);
-  // Every core-side unreadable frame was reported as a HANDLE_UNREADABLE fault.
-  std::size_t reported = 0;
-  for (const auto &fault : io->faults())
+  // Core-side unreadables need the reactor descheduled for longer than the whole retry
+  // budget inside a metadata-only critical section, so more than a couple means the read
+  // retry has regressed (a single-attempt read loses several percent here).
+  BOOST_CHECK_LE(unreadable + unreadable_transport, kCoreUnreadableBound);
+  // Every core-side unreadable descriptor (frame or transport outcome) was reported as a
+  // HANDLE_UNREADABLE fault.
+  std::size_t reported = 0, leaked = 0;
+  for (const auto &fault : io->faults()) {
     if (fault.error == IoError::handle_unreadable)
       ++reported;
-  BOOST_CHECK_EQUAL(reported, unreadable);
+    else if (fault.error == IoError::slot_leaked)
+      ++leaked;
+  }
+  BOOST_CHECK_EQUAL(reported, unreadable + unreadable_transport);
   io->request_stop();
   RecoveryFrameDescriptor tail;
   while (io->try_pop(tail))
     if (tail.length != 0 && !io->release(tail.payload))
       ++unreleased;
   const auto sealed = io->seal();
-  // An unreturned handle is never hidden: it is exactly what the seal reports.
-  BOOST_CHECK_EQUAL(sealed.outstanding_handles, unreleased);
-  BOOST_WARN_EQUAL(unreleased, 0U);
+  // An unreturned handle is never hidden: the seal reports exactly the handles the core
+  // failed to release plus any slot the I/O layer itself recorded as SLOT_LEAKED.
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, unreleased + leaked);
+  BOOST_WARN_EQUAL(unreleased + leaked, 0U);
 }
 
 // Section 4: UDP datagrams near the native envelope arrive in a burst while the core
@@ -665,23 +685,28 @@ BOOST_AUTO_TEST_CASE(datagrams_read_under_concurrent_reactor_acquisition) {
       ++unreleased;
   }
   sender.join();
-  std::size_t reported = 0, reactor_drops = 0;
+  std::size_t reported = 0, reactor_drops = 0, leaked = 0;
   for (const auto &fault : io->faults()) {
     if (fault.error == IoError::handle_unreadable)
       ++reported;
     else if (fault.error == IoError::ingress_full)
       ++reactor_drops;
+    else if (fault.error == IoError::slot_leaked)
+      ++leaked;
   }
   BOOST_TEST_MESSAGE("popped " << popped << " of " << kDatagrams << " datagrams; unreadable "
                                << unreadable << ", reactor drops " << reactor_drops);
   BOOST_CHECK(popped > 0);
   BOOST_CHECK_EQUAL(mismatched, 0U);
+  // As in the recovery test: a regressed single-attempt read loses ~1.4% of a 4000
+  // datagram burst, far above this bound.
+  BOOST_CHECK_LE(unreadable, kCoreUnreadableBound);
   BOOST_CHECK_EQUAL(reported, unreadable);
   // Every loss of either kind advanced the latch the core applies as an IngressFault.
   BOOST_CHECK_EQUAL(io->latch().generation, unreadable + reactor_drops);
   BOOST_WARN_EQUAL(unreadable + reactor_drops, 0U);
   io->request_stop();
   const auto sealed = io->seal();
-  BOOST_CHECK_EQUAL(sealed.outstanding_handles, unreleased);
-  BOOST_WARN_EQUAL(unreleased, 0U);
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, unreleased + leaked);
+  BOOST_WARN_EQUAL(unreleased + leaked, 0U);
 }

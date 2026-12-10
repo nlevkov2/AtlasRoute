@@ -531,13 +531,18 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       progressed = true;
       payload.clear();
       if (frame.length != 0 && !io.read(frame.payload, payload)) {
-        // A recovery frame lost to the core is recorded as a HANDLE_UNREADABLE fault and
-        // counted as dropped, so the seal cannot claim a clean capture; its attempt then
-        // fails closed on its own (a missing chunk is a CHUNK_CONFLICT).
+        // Bytes lost to the core are recorded as a HANDLE_UNREADABLE fault and counted as
+        // dropped, so the seal cannot claim a clean capture. A lost ALRC frame is dropped
+        // and its attempt fails closed on its own (a missing chunk is a CHUNK_CONFLICT); a
+        // transport outcome is still delivered without a range, exactly as the engine's
+        // MarketFeed does, so the attempt sees it now rather than at its deadline.
         io.report_unreadable(frame);
         io.release(frame.payload);
         ++evidence.unreadable_handles;
-        continue;
+        payload.clear();
+        // Clears length, so the handle is not released a second time below.
+        if (!strip_unreadable_payload(frame))
+          continue;
       }
       RecoveryConnection connection;
       connection.incarnation = frame.incarnation;

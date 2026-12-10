@@ -352,7 +352,8 @@ INGRESS_HANDLE_UNREADABLE ingress loss, a recovery frame as a HANDLE_UNREADABLE 
 handles whose release was refused), `recovery_frames` (recovery frames applied to an
 owner), `commits`, `invalidations`, `recovery_requests`, `ingress_faults`,
 `bound_sockets`, `io_fault_count` and `io_faults` (the first 16 receiver I/O faults as
-`{error, detail, channel|null, loss_generation}`; the stop seal carries the full list).
+`{error, detail, channel|null, loss_generation}`; the receiver I/O layer keeps the full
+list internally, it is not yet exported at stop).
 
 ## Receiver-gap quarantine (fail closed)
 
