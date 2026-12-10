@@ -405,6 +405,22 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
 - T6f verification (`engine/verify-t6f`; owns tools/test_receiver_live.py + md-native-live
   test properties): diagnose md-native-live `--admit` timeout and DRAIN_INCOMPLETE under
   load; robust, honest test (receiver defects reported, not patched). RUNNING.
+- T6f DONE `3760591`/`cd90454`/`32892f6` (merged at 02ac3db): md-native-live diagnosed —
+  (a) `--admit` timeout = every receiver start hashes its own executable with the
+  unoptimized in-tree SHA-256 (ASan 76 MB: 21 s quiet, up to 94 s at load ~16); (b)
+  DRAIN_INCOMPLETE = the publisher kept sending while the slow emulated core checked its
+  deadline only between 64-datagram batches (ASan admitted 308–672 datagrams). Test-only
+  fix: per-step bounds × ATLAS_TEST_TIMEOUT_SCALE (default 1, validated 1–20), feed stopped
+  after the receive window once all 12 sockets are bound, drain budget scaled, ctest
+  TIMEOUT 600 → 2400 as a hang backstop. After: Debug 5/5 quiet, 3/3 loaded (scale 4);
+  ASan 2/2 quiet, 2/2 loaded; main run 20/20 loaded; full Debug 80/80. Proposed
+  ctest_emulated.py default scale NOT applied: that file is hash-pinned in
+  evidence/task1a-release.json and task1b-release.json; the lead sets
+  ATLAS_TEST_TIMEOUT_SCALE=4 explicitly for emulated validation instead. Receiver defect
+  found (inferred, 2/~54 loaded runs): a contended core-side release that exhausts its
+  retry leaks the slot permanently (no fault, never retried), forcing DRAIN_INCOMPLETE —
+  assigned as T10o (T10l worker, RUNNING). Noted for later: core/src/sha256.cpp is
+  unoptimized in Debug/ASan (18–50× slower than sha256sum).
 - T10m DONE `bfe58df` (merged at 3f9679d): T7l-2 deferred nits. (1) projection parent reason
   AWAITING_FILL_GROUP when every live rejected-cancel child is native_terminal without an
   integrity fault (venue "already terminal" race; condition stays BLOCKED_UNKNOWN_CHILD);
