@@ -182,9 +182,19 @@ in `RECOVERY_EXHAUSTED`, also with recovery backoff raised to 4 s / 8 s. Late de
 alone are handled correctly: the same loss without crossing the bound reaches RUNNING
 and trades. Covering this gap needs either a V2 ALRC recovery contract
 (`LAB_ALRC_NATIVE_CUT_V2` with its aggregate schema) from the simulator and receiver
-owners, or a post-commit gap that an anchored snapshot loop could cover. No existing
-fault can create a post-RUNNING unrecovered gap: verified definitions are never removed,
-and a sequence hole is handled as a recovery episode without an `UnrecoveredGap` entry.
+owners. An anchored snapshot loop cannot cover it: the native-cut recovery mode
+`LAB_ALRC_NATIVE_CUT_V1` is refused (`RECOVERY_CONTRACT_UNAVAILABLE`), so only the V2
+ALRC contract can repair a gap once the market has committed. No existing fault can
+create a post-RUNNING `UnrecoveredGap` entry: verified definitions are never removed,
+and a sequence hole is handled as a recovery episode instead.
+
+Known observability gap: a post-RUNNING FEED INCREMENTAL loss (a loss window that opens
+after RUNNING) does fail closed. The receiver records `UNREPAIRED_GAP`, recovery ends in
+`RECOVERY_EXHAUSTED` and the affected owners go FAILED. But the exported
+`readiness.gates.unrecovered_gaps` list stays `[]` for that case, because no
+`UnrecoveredGap` entry is created. Use the owner states and the receiver journal's
+`RECOVERY_RESULT` records, not `unrecovered_gaps`, to detect it. No scenario yet covers
+this path.
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \

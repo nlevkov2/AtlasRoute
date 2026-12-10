@@ -85,9 +85,15 @@ def mutation_test(run_dir, destination):
     lines = output.splitlines()
     passes = [l for l in lines if l.startswith('PASS ')]
     fails = [l[5:] for l in lines if l.startswith('FAIL ')]
+    # Record a command that can be re-run from the repository root: the run directory
+    # relative to ROOT when it lies inside the checkout, otherwise its absolute path.
+    try:
+        shown = run_dir.resolve().relative_to(ROOT)
+    except ValueError:
+        shown = run_dir.resolve()
     return {'exit': code, 'passed': code == 0 and bool(passes) and not fails,
             'pass_count': len(passes), 'failed': fails,
-            'command': f'python3.12 tests/acceptance/test_journal_check.py {run_dir.name}'}
+            'command': f'python3.12 tests/acceptance/test_journal_check.py {shown}'}
 
 
 def run_one(scenario, args):
