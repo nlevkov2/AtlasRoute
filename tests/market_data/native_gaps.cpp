@@ -27,7 +27,9 @@
 //     §6.4 category-final rule in its multi-packet, cross-template, status and recovery
 //     replay forms;
 //   * (T9f) the replay target W of an exhausted u32 delivery domain reaching its last
-//     admitted packet, so an installation below it cannot reopen the domain.
+//     admitted packet, so an installation below it cannot reopen the domain, and (T9g) a
+//     full cut at that last packet installing without wrapping;
+//   * (T9g) a FAILED owner staying unavailable when its open hole is later repaired.
 //
 // Role in the architecture
 //   Like `native_state.cpp`, these tests are the fake core owner (`state_harness.hpp`):
@@ -1260,6 +1262,114 @@ BOOST_AUTO_TEST_CASE(exhausted_domain_replay_target_reaches_the_last_packet) {
   // The trailing event's report 2 stays staged: only the snapshot's level is published.
   expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 5}}, true);
   BOOST_CHECK_EQUAL(baseline(core, kM01), 1u);
+}
+
+// A full cut at the last packet of an exhausted domain (T9g). Same start as above, but
+// the candidate's cut is (MAX,0,8) with k = 1: event 8 ended in packet MAX, so the cut
+// covers every admitted packet and no successor exists or is needed. The installation
+// succeeds, publishes the snapshot's books and leaves the cursor exhausted. Before T9g
+// the resume position q + 1 wrapped to packet 0, so the candidate was refused with
+// `/install/successor_hole` (and would otherwise have set processing_next to 0).
+BOOST_AUTO_TEST_CASE(full_cut_at_the_last_packet_of_an_exhausted_domain_installs) {
+  constexpr std::uint32_t kMax = UINT32_MAX;
+  FakeCore core;
+  core.anchor(kMax - 2, 0, 7, 1, core.zero_baselines());
+  const auto opened = core.deliver(
+      datagram(kMax - 1, 50,
+               {book_message(0x00, {{mantissa(7000), 5, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  const auto armed = timer(opened, TimerKind::event_timeout, true);
+  BOOST_REQUIRE(armed.has_value());
+  BOOST_CHECK(core.deliver(datagram(kMax, 60,
+                                    {book_message(
+                                        0x04, {{mantissa(6999), 4, kWireM01, 2, {}, 2, 0, '0'}})}),
+                           kIncremental)
+                  .commits.empty());
+  BOOST_REQUIRE(core.reducer->cursors(ChannelId(kIncremental))->processing_exhausted);
+  TimerFired fired;
+  fired.timer = armed->timer;
+  fired.kind = TimerKind::event_timeout;
+  fired.channel = ChannelId(kIncremental);
+  fired.epoch = ChannelEpoch::make(1).value();
+  fired.processing_generation = armed->processing_generation;
+  fired.scheduled = armed->deadline;
+  fired.fired = armed->deadline;
+  BOOST_REQUIRE_EQUAL(core.reducer->apply(fired).requests.size(), 1u);
+
+  auto installed = core.try_anchor(kMax, 0, 8, 1, {{id(kM01), 2}, {id(kM02), 0}, {id(kM03), 0}},
+                                   core.reducer->loss_generation(),
+                                   {snapshot_level(core, kM01, Side::buy, 7000, 5, 2),
+                                    snapshot_level(core, kM01, Side::buy, 6999, 4, 2)});
+  if (!installed)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(installed.error().error) +
+               " " + installed.error().field);
+  BOOST_CHECK(installed.value().final_cut == cut(kMax, 0, 8));
+  BOOST_CHECK_EQUAL(installed.value().replayed_events, 0u);
+  const auto *cursors = core.reducer->cursors(ChannelId(kIncremental));
+  BOOST_CHECK(cursors->processing_exhausted);
+  BOOST_CHECK(!cursors->processing_next.has_value());
+  BOOST_CHECK(core.store->available());
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 5}, {6999, 4}},
+                true);
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 2u);
+  // Nothing can follow in the exhausted domain: a later copy of packet MAX is only
+  // compared against its cached bytes and changes nothing.
+  const auto duplicate = core.deliver(
+      datagram(kMax, 60, {book_message(0x04, {{mantissa(6999), 4, kWireM01, 2, {}, 2, 0, '0'}})}),
+      kIncremental, c::ObservationPath::b);
+  BOOST_CHECK(duplicate.commits.empty());
+  BOOST_CHECK(duplicate.invalidations.empty());
+  BOOST_CHECK(core.store->available());
+}
+
+// FAILED does not depend on a pending recovery (T9g; review T7s finding 3). The owner
+// commits packet 11, then packet 13 arrives with 12 missing: GAP_DETECTED with the A/B
+// repair window armed and, as §7.3 allows, no recovery request yet. Recovery is then
+// failed explicitly (FAILED, as an exhausted episode leaves it) while `needs_recovery()`
+// is still false. When packet 12 repairs the hole, packets 12 and 13 still commit their
+// events, but the owner must stay INVALID/FAILED and unavailable: the availability gates
+// refuse a FAILED owner on their own. Before T9g the repaired hole restored VALID/LIVE.
+BOOST_AUTO_TEST_CASE(failed_owner_stays_unavailable_when_its_hole_is_repaired) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  BOOST_REQUIRE_EQUAL(
+      core.deliver(
+              datagram(11, 50,
+                       {book_message(0x84, {{mantissa(7000), 5, kWireM01, 1, {}, 1, 0, '0'}})}),
+              kIncremental)
+          .commits.size(),
+      1u);
+  BOOST_REQUIRE(core.store->available());
+  const auto gap = core.deliver(
+      datagram(13, 70, {book_message(0x84, {{mantissa(6998), 2, kWireM01, 3, {}, 3, 0, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(gap.invalidations.size(), 1u);
+  BOOST_CHECK(gap.invalidations.front().synchronization == c::SynchronizationState::gap_detected);
+  BOOST_CHECK(gap.requests.empty());
+  BOOST_REQUIRE(!core.reducer->needs_recovery());
+
+  ReducerOutput failed;
+  core.reducer->fail_recovery("RECOVERY_EXHAUSTED", core.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(failed.invalidations.size(), 1u);
+  BOOST_REQUIRE(core.reducer->synchronization() == c::SynchronizationState::failed);
+  BOOST_REQUIRE(!core.reducer->needs_recovery());
+
+  const auto repaired = core.deliver(
+      datagram(12, 60, {book_message(0x84, {{mantissa(6999), 4, kWireM01, 2, {}, 2, 0, '0'}})}),
+      kIncremental);
+  BOOST_CHECK_EQUAL(repaired.commits.size(), 2u);
+  BOOST_CHECK(repaired.availability_generations.empty());
+  BOOST_CHECK(repaired.requests.empty());
+  for (const auto &commit : repaired.commits) {
+    BOOST_CHECK(!commit->available);
+    BOOST_CHECK(commit->synchronization == c::SynchronizationState::failed);
+  }
+  BOOST_CHECK(core.reducer->synchronization() == c::SynchronizationState::failed);
+  BOOST_CHECK(core.reducer->validity() == c::Validity::invalid);
+  BOOST_CHECK(!core.store->available());
+  BOOST_CHECK(core.store->current()->synchronization == c::SynchronizationState::failed);
+  // The books keep following the feed diagnostically (reports 2 and 3 applied).
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 3u);
 }
 
 // --- The real publisher's event shape (cme_publisher.cpp finish(), lines 324-396) ---
