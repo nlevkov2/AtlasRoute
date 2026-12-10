@@ -163,8 +163,10 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `CANCEL_REJECT_AFTER_TERMINAL`.
    - Two new scenarios: `gap-unrecovered` (non-empty `unrecovered_gaps`, fail closed before
      RUNNING) and `gap-post-running` (data loss after RUNNING; dispatch stops).
-   **Coming in the next checkpoint (staging `engine/int-stage2`; not yet validated — do not
-   build on it until the checkpoint SHA appears here):**
+   **New in checkpoint `release-1d1c032`** (local `engine/integration` = staging
+   `1d1c032` plus its evidence commit, pushed to origin `engine/demo-baseline`; validated
+   locally: Debug/Release 80/80, ASan targeted 32/32, acceptance 15/15 with 802/802 checks;
+   hosted CI pending):
    - Status `receiver` gains `io_fault_counts` (object: every IoError name except NONE → exact count; NONE appears
      only if nonzero;
      values sum to `io_fault_count`). `io_faults` stays the first 16 rows; count faults from

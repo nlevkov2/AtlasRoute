@@ -1,0 +1,6 @@
+{
+  "scenario": "equity-route",
+  "bundle": "scenarios/catalog-contract-v2/publisher",
+  "planner": "direct",
+  "bundle_root": "8c14c478060bd18c686395f535def8e978a1e7d6870dc8f98af974237469b053"
+}

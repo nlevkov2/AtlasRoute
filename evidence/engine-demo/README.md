@@ -212,3 +212,49 @@ still caught.
 Copied from the lead's `build/int2-acc/` (container atlas-int2-build) without the
 mutation-test logs. Binary journals stay in the run directories. Supersedes
 `release-a9d0ab8`.
+
+## release-1d1c032 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `1d1c032`. Its product C++ is
+identical to `4acba6f`, where validation part A ran: the commits after that change only
+comments, Python checks, tests and docs. The rebuilt Release binaries hash the same as
+at `4acba6f`: atlas-engine `290eb36f…7d99`, atlas-marketlab `502fec03…3f59`. The round adds:
+
+- bounded receiver I/O faults with exact counts (T10l: 64 retained rows, exact total and
+  per-IoError `io_fault_counts` in status and `receiver_seal`, book-row `cause`);
+- deferred core releases (T10o: a contended release is queued and retried, never doubled;
+  RELEASE_REFUSED; `releases_deferred`/`releases_pending`);
+- sticky receiver FAILED per strict §8.5 (T9f/T9g: no in-run exit after exhaustion,
+  install refused while FAILED, generated attempt ids for SBE results);
+- core parent reason AWAITING_FILL_GROUP and refusal of history contradicting a native
+  terminal cumulative (T10m/T10n);
+- md-native-live bounds scaled by ATLAS_TEST_TIMEOUT_SCALE (T6f).
+
+Result: 15/15 scenarios, 802/802 checks. Every scenario's `journal.replay` is VERIFIED
+(ATJR v6, digest layout 4) and the journal mutation self-test passes 15/15. The new checks:
+
+- In both the last status and the stop seal, `io_fault_count == sum(io_fault_counts) ==`
+  the row count, and every count is zero except CONNECT_FAILED on the recovering owner's
+  channel in the two gap scenarios.
+- Status and projection book rows carry their owner's `withdrawal` and `cause`.
+- No receiver recovery result is OK, and gap-scenario attempt results are matched by
+  `(attempt_id, request_id)`.
+
+Further confirmed:
+
+- Every receiver seal succeeds. `releases_deferred` and `releases_pending` are 0
+  everywhere, so the live deferral path was not exercised; T10o rests on its unit tests
+  and mutation run.
+- The only I/O fault in any run is one CONNECT_FAILED "ALRC read missed the transport
+  deadline" on channel 101, in `gap-unrecovered` and `gap-post-running`. There is no
+  SOCKET_FAILED, RELEASE_REFUSED or SLOT_LEAKED.
+- No AWAITING_FILL_GROUP, CANCEL_REJECTED, NATIVE_TERMINAL_HISTORY_CONFLICT,
+  LATE_GROUP_AFTER_NATIVE_TERMINAL or TERMINAL_HISTORY_EXCEEDED appears in any run.
+- The projection (accounts, orders, fees, cash) matches `release-43e8a25` exactly in all
+  15 scenarios, apart from timestamps and ids. The one difference is `core_seq` in
+  `two-segment` and `vwap-nes`: the number of core inputs before stop, which has always
+  varied between runs (two-segment 88–192 across checkpoints).
+
+Copied from the lead's `build/int3-acc/` (container atlas-int2-build) without the
+mutation-test logs. Binary journals stay in the run directories. Supersedes
+`release-43e8a25`.

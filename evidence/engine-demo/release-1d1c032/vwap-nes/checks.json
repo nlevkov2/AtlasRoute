@@ -1,0 +1,390 @@
+{
+  "scenario": "vwap-nes",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/schedule-nes",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 60 @ 7000.50 on 01000000000000001d00000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "vwap-27 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "vwap-27: parent exists",
+      "ok": true
+    },
+    {
+      "check": "vwap-27: outcome FILLED (got FILLED)",
+      "ok": true
+    },
+    {
+      "check": "vwap-27: confirmed 27 (got 27)",
+      "ok": true
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001d00000000000000: children filled 27 (got 27 in 4 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001d00000000000000: every child BUY on endpoint 2",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [700050])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "schedule releases [2, 6, 10, 9] (got ['2', '6', '10', '9'])",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000001d00000000000000': 27} (got {'01000000000000001d00000000000000': 27}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 27 USD (coefficient 2700000000; got 2700000000)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 999973 USD (coefficient 99997300000000; got 99997300000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 2700 USD (coefficient 270000000000; got 270000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 94500 USD (coefficient 9450000000000; got 9450000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "readiness: all 4 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)",
+      "ok": true
+    },
+    {
+      "check": "readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])",
+      "ok": true
+    },
+    {
+      "check": "readiness: final status trading_ready True (want True), reached_running True (want True)",
+      "ok": true
+    },
+    {
+      "check": "readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['lifecycle'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available",
+      "ok": true
+    },
+    {
+      "check": "readiness: status book rows (1) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json book rows (1) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop left the core SEALED (got SEALED)",
+      "ok": true
+    },
+    {
+      "check": "journal: engine/core.atjr present",
+      "ok": true
+    },
+    {
+      "check": "journal: every record verifies to the end of file (defect None)",
+      "ok": true
+    },
+    {
+      "check": "journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)",
+      "ok": true
+    },
+    {
+      "check": "journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "journal: header host/boot == engine.json host_id/boot_id",
+      "ok": true
+    },
+    {
+      "check": "journal: 144 logical records pair input/decision at strictly increasing admissions; each decision names its input",
+      "ok": true
+    },
+    {
+      "check": "journal: logical record count 144 == engine summary core_journal.records 144 (ok True)",
+      "ok": true
+    },
+    {
+      "check": "journal: all 54 exported core.decision lines equal the journaled decision of their admission (differing [])",
+      "ok": true
+    },
+    {
+      "check": "replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 72, mismatches 0, digest_match True)",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 144
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 173,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "io_fault_count": 0,
+      "io_fault_counts": {
+        "BIND_FAILED": 0,
+        "CONNECT_FAILED": 0,
+        "COUNTER_EXHAUSTED": 0,
+        "DRAIN_INCOMPLETE": 0,
+        "FRAME_LENGTH": 0,
+        "HANDLE_UNREADABLE": 0,
+        "INGRESS_FULL": 0,
+        "RELEASE_REFUSED": 0,
+        "SLOT_LEAKED": 0,
+        "SOCKET_FAILED": 0,
+        "UNBOUND_FLOW": 0
+      },
+      "io_faults": [],
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "releases_deferred": 0,
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "journal": {
+    "replay": {
+      "binding": {
+        "boot": "0e000000000000000200000000000000",
+        "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+        "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+        "host": "0e000000000000000100000000000000",
+        "public_channels": [
+          101,
+          102
+        ],
+        "routes": 57,
+        "run": "5a000000000000000300000000000000"
+      },
+      "detail": "",
+      "digest_match": true,
+      "final_state_digest": "37a7ba7c1ab10271920f21a36d0ab3c2229d5ab499729d6e0cef2d02956e38b7",
+      "journal": {
+        "bytes": 30995,
+        "entries": 72,
+        "file_kind": 4,
+        "file_version": 6,
+        "last_verified_sequence": 143,
+        "path": "/workspace/build/int3-runs/vwap-nes/engine/core.atjr",
+        "reader_kind": 4,
+        "reader_version": 6,
+        "reason": "",
+        "recorded_decisions": 72,
+        "sha256": "b16b451d80bf43f8042d8f329cf0b8ddf910c1bbe81bd41dc46a5dc1f1f5c753",
+        "status": "COMPLETE"
+      },
+      "last_recorded_decision": {
+        "admission": 143,
+        "code": "OK",
+        "commit": 144,
+        "finance_revision": 18,
+        "kind": "COMMITTED",
+        "state_digest": "37a7ba7c1ab10271920f21a36d0ab3c2229d5ab499729d6e0cef2d02956e38b7"
+      },
+      "recorded_effects": 11,
+      "replay": {
+        "applied": 72,
+        "deterministic": true,
+        "mismatch_count": 0,
+        "mismatches": []
+      },
+      "schema": "atlas-engine-replay/1",
+      "verdict": "VERIFIED",
+      "verified": true,
+      "would_send": {
+        "activations": 4,
+        "controls": 2,
+        "fences": 0
+      },
+      "exit": 0
+    },
+    "bytes": 30995,
+    "sha256": "b16b451d80bf43f8042d8f329cf0b8ddf910c1bbe81bd41dc46a5dc1f1f5c753",
+    "logical_records": 144,
+    "defect": null,
+    "final_admission": 143,
+    "final_commit": 144,
+    "final_state_digest": "37a7ba7c1ab10271920f21a36d0ab3c2229d5ab499729d6e0cef2d02956e38b7",
+    "final_finance_revision": 18,
+    "final_decision": "COMMITTED",
+    "final_code": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cause": null,
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 6,
+          "message": 1,
+          "packet": 6
+        },
+        "instrument": "01000000000000001d00000000000000",
+        "owner": 102,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 700050,
+                "quantity": 33
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "LIVE",
+        "validity": 1,
+        "withdrawal": null
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000001d00000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 102,
+        "present": true,
+        "receiver": {
+          "explicit_version": 7,
+          "report_baseline": 9,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

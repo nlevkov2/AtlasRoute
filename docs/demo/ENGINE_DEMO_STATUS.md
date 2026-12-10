@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
+| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -476,6 +476,13 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
+- Release acceptance @1d1c032 (product C++ identical to 4acba6f; atlas-engine hash
+  unchanged): 15/15 scenarios, 802/802 checks, journal replay VERIFIED and mutation
+  self-test PASS in all 15; every receiver seal successful; only fault one CONNECT_FAILED on
+  channel 101 in each gap scenario; releases_deferred 0 everywhere (deferral path not
+  exercised live); no SOCKET_FAILED/RELEASE_REFUSED/SLOT_LEAKED; projection economics equal
+  to release-43e8a25 in all 15 (only core_seq varies, as always). Evidence
+  `evidence/engine-demo/release-1d1c032`.
 - Validation part A @4acba6f (atlas-int2-build, ATLAS_TEST_TIMEOUT_SCALE=4): Debug full
   80/80, Release full 80/80, ASan targeted 32/32, format-check and check_contracts PASS.
   Release atlas-engine 290eb36f…, atlas-marketlab 502fec03….
@@ -723,8 +730,9 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (local only; no hosted runs): round 3 above (T10l, T9f, T10m, T6f), then
-reviews, integrated validation and the next checkpoint. Externally blocked: hosted CI on
+Next work (local only; no hosted runs): round 3 is checkpointed (release-1d1c032).
+Remaining local items are nits: a host-level test of `releases_deferred`/`releases_pending`
+(T7r-2 F4), md-native-live assertions are in. Externally blocked: hosted CI on
 the exact revision (Actions allowance exhausted) before promoting origin engine/integration
 or merging to main; native TSan (md-native-pool, shared contracts, gateway io); Richard's
 V2 recovery contract + run-manifest hash, FENCE_MISSING/late-group simulator faults, §5
