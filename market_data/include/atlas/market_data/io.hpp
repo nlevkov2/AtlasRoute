@@ -80,7 +80,11 @@ enum class IoError : std::uint16_t {
   unbound_flow = 8,
   // The core popped a descriptor but could not read its pool handle (contention outlasted
   // the retry bounds, or the handle was refused), so its bytes were lost to the core.
-  handle_unreadable = 9
+  handle_unreadable = 9,
+  // A slot one side still held (never published, or refused by a full lane) could not
+  // be returned to its pool even after the bounded contention retry. It stays counted
+  // as an outstanding handle, so the seal reports DRAIN_INCOMPLETE.
+  slot_leaked = 10
 };
 // Return the stable spelling used in journals, evidence and tests.
 const char *io_error_name(IoError error) noexcept;
@@ -171,6 +175,19 @@ inline constexpr std::uint8_t kTransportReasonNone = 0, kTransportReasonConnectF
                               // This receiver closed the connection because it is shutting
                               // down; any partial frame it held is carried as the span.
     kTransportReasonShutdown = 8;
+
+// Reduce a popped recovery-lane descriptor whose payload could not be read to what can
+// still be delivered honestly, after the caller has reported it (`report_unreadable`)
+// and released its handle.
+//
+// A complete ALRC frame (no transport event) is nothing without its bytes: returns
+// false and the caller drops it; its attempt fails closed on its own. A transport
+// outcome (SEND_COMPLETE, SEND_FAILED, READ_FAILED, CLOSED) is still an observed fact,
+// so its span and payload reference are cleared (has_span 0, length 0, empty handle and
+// stream range), exactly as the reactor reports an outcome whose bytes did not fit the
+// pool, and true is returned: the caller delivers it without a range rather than
+// leaving the attempt to fail only at its deadline.
+bool strip_unreadable_payload(RecoveryFrameDescriptor &descriptor) noexcept;
 
 // The monotone ingress-loss latch the core observes even when no descriptor fits.
 struct IngressLatch {

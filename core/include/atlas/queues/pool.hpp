@@ -25,6 +25,7 @@
 #include <optional>
 #include <span>
 #include <thread>
+#include <type_traits>
 namespace atlas::queues {
 
 // Outcome of one pool operation attempt.
@@ -100,10 +101,13 @@ public:
   // the bytes after the lock is dropped, then publish the handle.
   //
   // While `fill` runs the slot is owned and pinned, so no other acquire can choose it
-  // and no read, transfer or release can see it. `fill` receives exactly `size` bytes,
-  // must write all of them and must not throw (a throw would leave the slot pinned).
+  // and no read, transfer or release can see it. `fill` receives exactly `size` bytes
+  // and must write all of them. It must be noexcept, enforced at compile time: a throw
+  // between pin and unpin would wedge the slot pinned and owned for the rest of the run.
   template <class Fill>
   PoolGrant try_acquire_with(std::uint64_t owner, std::size_t size, Fill &&fill) {
+    static_assert(std::is_nothrow_invocable_v<Fill &, std::span<std::uint8_t>>,
+                  "a pool fill callback must be noexcept so the slot pin cannot leak");
     if (owner == 0 || size > Bytes)
       return {PoolAccess::refused, {}};
     std::size_t index = Slots;
@@ -136,7 +140,7 @@ public:
   }
   // Copy admitted bytes into a free slot, retaining exclusive producer ownership.
   PoolGrant try_acquire(std::uint64_t owner, std::span<const std::uint8_t> bytes) {
-    return try_acquire_with(owner, bytes.size(), [&bytes](std::span<std::uint8_t> slot) {
+    return try_acquire_with(owner, bytes.size(), [&bytes](std::span<std::uint8_t> slot) noexcept {
       std::copy(bytes.begin(), bytes.end(), slot.begin());
     });
   }
@@ -176,8 +180,11 @@ public:
 
   // Validate the handle and pin its slot under the lock, then pass the slot's bytes to
   // `visit` after the lock is dropped. The span is valid only during the call: it never
-  // outlives the pin, and the slot cannot be released or recycled while pinned.
+  // outlives the pin, and the slot cannot be released or recycled while pinned. `visit`
+  // must be noexcept (compile-time enforced) so the pin cannot leak through a throw.
   template <class Visit> PoolAccess try_read_with(const contracts::PoolHandle &h, Visit &&visit) {
+    static_assert(std::is_nothrow_invocable_v<Visit &, std::span<const std::uint8_t>>,
+                  "a pool visit callback must be noexcept so the slot pin cannot leak");
     {
       std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
       if (!lock)
@@ -195,7 +202,7 @@ public:
   PoolAccess try_read(const contracts::PoolHandle &h, std::span<std::uint8_t> output) {
     if (output.size() < h.bytes)
       return PoolAccess::refused;
-    return try_read_with(h, [&output](std::span<const std::uint8_t> bytes) {
+    return try_read_with(h, [&output](std::span<const std::uint8_t> bytes) noexcept {
       std::copy(bytes.begin(), bytes.end(), output.begin());
     });
   }
