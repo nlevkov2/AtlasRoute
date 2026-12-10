@@ -358,8 +358,15 @@ md::IoFaultSummary MarketFeed::io_faults(std::size_t rows) const {
   return io_ ? io_->fault_summary(rows) : md::IoFaultSummary{};
 }
 
-// Return one popped handle to the reactor. A refusal leaves the slot outstanding, which
-// the seal reports; it is counted here so the status export shows it before the seal.
+// Core release deferral counters so far, for evidence.
+md::NativeReceiverIo::ReleaseStats MarketFeed::release_stats() const {
+  return io_ ? io_->release_stats() : md::NativeReceiverIo::ReleaseStats{};
+}
+
+// Return one popped handle to the reactor. A release that meets lasting contention is
+// deferred inside NativeReceiverIo (retried every turn and after the reactor is joined),
+// so only a release the pool refused outright (RELEASE_REFUSED) returns false; that one
+// is counted here so the status export shows it before the seal.
 void MarketFeed::release_handle(const c::PoolHandle &handle) {
   if (!io_->release(handle))
     ++evidence_.unreleased;
@@ -599,6 +606,7 @@ MarketSeal MarketFeed::stop(const Sink &sink) {
   seal.evidence = evidence_;
   // After io_->seal(), so a DRAIN_INCOMPLETE the seal recorded is counted too.
   seal.io_faults = io_->fault_summary(md::kRetainedIoFaults);
+  seal.releases = io_->release_stats();
   return seal;
 }
 

@@ -210,8 +210,9 @@ inline constexpr std::size_t kExportedIoFaults = 16;
 // loss_generation}`). Consumers count faults from the counts, never from the rows.
 nlohmann::json io_fault_fields(const market_data::IoFaultSummary &faults);
 // run.json's `receiver_seal`: `{success, reason, packets}` from the receiver's seal
-// verdict and reactor seal, plus the io_fault_fields of the whole run's faults (taken
-// after the reactor sealed, so a DRAIN_INCOMPLETE is included).
+// verdict and reactor seal, `releases_deferred` (core releases deferred during the run;
+// MarketSeal::releases), plus the io_fault_fields of the whole run's faults (taken after
+// the reactor sealed, so a DRAIN_INCOMPLETE or a leaked deferred release is included).
 nlohmann::json receiver_seal_json(const MarketSeal &seal);
 
 // The market gate of one receiver owner: its store exists and publishes an available

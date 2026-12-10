@@ -83,8 +83,11 @@ struct OwnerApplication {
 // dropped silently: an unreadable datagram is latched as an ingress loss and applied
 // as an IngressFault (so it also appears in `ingress_faults`), and both are recorded as
 // HANDLE_UNREADABLE reactor faults (counted exactly in `MarketFeed::io_faults`).
-// `unreleased` counts handles the core could not return, which the seal also reports as
-// outstanding. `unowned` counts readable datagrams no selected owner claimed.
+// `unreleased` counts core releases the pool refused outright (RELEASE_REFUSED faults);
+// a release that only met contention is deferred and retried by the reactor
+// (`MarketFeed::release_stats`) and, if it still cannot complete at the seal, becomes a
+// SLOT_LEAKED fault and an outstanding handle. `unowned` counts readable datagrams no
+// selected owner claimed.
 struct MarketEvidence {
   std::uint64_t datagrams = 0, unowned = 0, unreadable = 0, recovery_frames = 0,
                 transport_events = 0, timers = 0, ingress_faults = 0;
@@ -104,6 +107,9 @@ struct MarketSeal {
   // total and per-error counts, and the first market_data::kRetainedIoFaults rows in
   // recording order.
   market_data::IoFaultSummary io_faults;
+  // Core release deferrals of the whole run, taken after the reactor sealed (`pending`
+  // is then 0: the seal released or recorded every deferred handle).
+  market_data::NativeReceiverIo::ReleaseStats releases;
 };
 
 class MarketFeed {
@@ -144,6 +150,9 @@ public:
   // `rows` rows copied (NativeReceiverIo::fault_summary; reading does not clear them).
   // All zero and empty before the reactor exists.
   market_data::IoFaultSummary io_faults(std::size_t rows) const;
+  // Core release deferral counters so far (NativeReceiverIo::release_stats); zero before
+  // the reactor exists.
+  market_data::NativeReceiverIo::ReleaseStats release_stats() const;
   // Whether any datagram has been applied by an owner.
   bool received() const noexcept { return evidence_.datagrams > 0; }
   // Reactor-bound sockets (evidence).
