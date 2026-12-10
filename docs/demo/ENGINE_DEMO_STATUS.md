@@ -314,7 +314,15 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   an already-terminal child is a no-op decision CANCEL_REJECT_AFTER_TERMINAL; record/
   replay test of the escalation; edge tests. Worker: Debug 77/77, ASan targeted 13/13,
   format + contracts PASS (logs saved in its build/). Release not rerun by the worker.
-  Merged at 6225389. Delta review T7l-2 RUNNING.
+  Merged at 6225389. Delta review T7l-2: NO DEMO-PATH BLOCKER (logs tie to c78b564 by
+  timestamps; native_terminal set only by venue-proven terminal facts; refresh_parent
+  removal leaves event order unchanged). Optional nits, deferred: (1) a native-terminal
+  child awaiting its fill group shows parent reason CANCEL_REJECTED during marketlab's
+  normal "already terminal" race (cosmetic; condition stays WAITING_FOR_RECONCILIATION);
+  (2) a report-carried REJECTED cancel isn't tied to a request id (marketlab never sends
+  it); (3) journals from 8ffa61f/0d85403 diverge under this binary (same-binary replay
+  unaffected; don't re-replay release-a9d0ab8 with it); (4) a terminal child's late cancel
+  reject no longer sends a status query.
 - T9c receiver DONE `78bd75b` (acfb665, 6bbb359, 18e01f6): new md-native-gaps suite (14
   cases incl. every reachable discard reason); real defect fixed — §6.4 category rows after
   that category's final marker now discarded (EVENT_INDICATOR / CATEGORY_AFTER_FINAL,
