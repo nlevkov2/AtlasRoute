@@ -357,8 +357,18 @@ BOOST_AUTO_TEST_CASE(shutdown_during_udp_reception_is_acknowledged) {
   sending = false;
   sender.join();
   BOOST_CHECK_LT(sealing.count(), 1500);
-  for (const auto &fault : reactor.io->faults())
+  // The missed acknowledgement is a SOCKET_FAILED fault. The flood may record more
+  // INGRESS_FULL drops than the reactor retains rows for, so the retained rows are
+  // scanned and every SOCKET_FAILED fault (exact count) must be among them: none can
+  // escape the scan beyond the bound.
+  const auto faults = reactor.io->fault_summary();
+  std::uint64_t socket_rows = 0;
+  for (const auto &fault : faults.first) {
     BOOST_CHECK_MESSAGE(fault.detail.find("acknowledge") == std::string::npos, fault.detail);
+    if (fault.error == IoError::socket_failed)
+      ++socket_rows;
+  }
+  BOOST_CHECK_EQUAL(socket_rows, faults.count(IoError::socket_failed));
 }
 
 // Finding 2: shutdown while the recovery connect is pending. The reactor closes the

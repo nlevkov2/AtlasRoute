@@ -401,9 +401,11 @@ bool known_receipt_loss(const std::vector<Owner> &owners) {
 // Run the core turn loop beside the reactor until the deadline or a stop.
 //
 // At every turn the stop and ingress-loss latches are inspected before anything is
-// published or made available downstream. At most the admitted batch of market
-// descriptors is drained per turn, then the loop services the recovery lane and every
-// expired timer, so a market backlog can never starve control or timer work. Every
+// published or made available downstream; the loss latch is applied again right after
+// an unreadable datagram is reported, as MarketFeed::turn does. At most the admitted
+// batch of market descriptors is drained per turn, then the loop services the recovery
+// lane and every expired timer, so a market backlog can never starve control or timer
+// work. Every
 // input — datagram, ALRC frame, transport outcome, timer firing, ingress fault — is
 // journaled before it is applied, and only through `OwnerRuntime`.
 RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
@@ -424,6 +426,37 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
     record_outputs(output, owner.incremental, adapter, journal);
     count(output, evidence);
     send(output, owner);
+  };
+  // Apply a newly advanced ingress-loss latch to every owner as one IngressFault, the
+  // same as MarketFeed::apply_latch. Called at the top of every turn and immediately
+  // after an unreadable datagram is reported.
+  const auto apply_latch = [&] {
+    const auto latch = io.latch();
+    if (latch.generation <= evidence.acknowledged_loss_generation)
+      return;
+    IngressFault fault;
+    fault.all_selected = latch.all_selected;
+    fault.channel = latch.channel;
+    // The losing socket's own epoch, never an assumed one: the reducer ignores a
+    // STREAM fault from another epoch, so a guessed epoch would silently drop a real
+    // loss on any channel not at that epoch.
+    fault.epoch = latch.epoch;
+    fault.loss_generation = latch.generation;
+    fault.receive_ordinal = latch.receive_ordinal;
+    fault.lost_observations = latch.lost_observations;
+    fault.highest_header_observed = latch.highest_header_observed;
+    fault.reason = latch.reason;
+    // The reactor's own observation time is carried through rather than re-read here,
+    // so the recorded time is when the loss was noticed, not when the core got round
+    // to reading the latch.
+    fault.observed_at = reactor_stamp(latch.observed_at_ns);
+    // One latch publication is one run-wide input, recorded once before any reducer
+    // sees it and then applied to every owner.
+    if (adapter && journal)
+      journal->append(adapter->record(fault));
+    for (auto &owner : owners)
+      settle(owner.runtime->apply(fault), owner);
+    evidence.acknowledged_loss_generation = latch.generation;
   };
   // The run has two phases. While `admitting` is true the reactor is still accepting
   // datagrams and the loop runs to its deadline. After that the reactor is stopped and
@@ -455,32 +488,7 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       drain_deadline = now() + static_cast<std::int64_t>(admission.binding.timers.drain_timeout_ns);
       continue;
     }
-    const auto latch = io.latch();
-    if (latch.generation > evidence.acknowledged_loss_generation) {
-      IngressFault fault;
-      fault.all_selected = latch.all_selected;
-      fault.channel = latch.channel;
-      // The losing socket's own epoch, never an assumed one: the reducer ignores a
-      // STREAM fault from another epoch, so a guessed epoch would silently drop a real
-      // loss on any channel not at that epoch.
-      fault.epoch = latch.epoch;
-      fault.loss_generation = latch.generation;
-      fault.receive_ordinal = latch.receive_ordinal;
-      fault.lost_observations = latch.lost_observations;
-      fault.highest_header_observed = latch.highest_header_observed;
-      fault.reason = latch.reason;
-      // The reactor's own observation time is carried through rather than re-read here,
-      // so the recorded time is when the loss was noticed, not when the core got round
-      // to reading the latch.
-      fault.observed_at = reactor_stamp(latch.observed_at_ns);
-      // One latch publication is one run-wide input, recorded once before any reducer
-      // sees it and then applied to every owner.
-      if (adapter && journal)
-        journal->append(adapter->record(fault));
-      for (auto &owner : owners)
-        settle(owner.runtime->apply(fault), owner);
-      evidence.acknowledged_loss_generation = latch.generation;
-    }
+    apply_latch();
 
     bool progressed = false;
     // Drain at most the admitted batch of market descriptors, then yield.
@@ -493,13 +501,15 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       if (!io.read(descriptor.payload, payload)) {
         // `read` already retried contention within its bounds, so this observation is
         // genuinely lost to the core. It is reported as an ingress loss on its own stream
-        // (INGRESS_HANDLE_UNREADABLE) and the batch stops here: the next loop pass applies
-        // that latch before any later datagram, exactly as the engine host does, so the
-        // loss is an IngressFault and never a silent sequence gap.
+        // (INGRESS_HANDLE_UNREADABLE), its handle is released and the latch is applied
+        // at once, before any later datagram of this batch, exactly as the engine's
+        // MarketFeed::turn does: the loss is an IngressFault and never a silent
+        // sequence gap.
         ++evidence.unreadable_handles;
         io.report_unreadable(descriptor);
         io.release(descriptor.payload);
-        break;
+        apply_latch();
+        continue;
       }
       bool applied = false;
       for (auto &owner : owners) {

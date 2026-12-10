@@ -36,6 +36,9 @@
 //     * T3f receiver-gap export: a real ReceiverReducer that lost a startup event exports
 //       its channel-wide gap reason (and every book reports it) while staying unavailable;
 //       a healthy one exports `[]` and no reason; instrument/channel scope matching;
+//     * T10l: book rows carry the owner's `cause` and `withdrawal` (null exactly while no
+//       record exists); the receiver I/O fault fields of `status` and run.json's
+//       `receiver_seal` are exact counts plus a bounded row prefix;
 //   The live receiver/gateway/simulator path is covered by the acceptance script
 //   (scenarios/engine-demo/run_demo.py), never by doubles here.
 #define BOOST_TEST_MODULE AtlasEngineHost
@@ -2081,4 +2084,167 @@ BOOST_AUTO_TEST_CASE(readiness_signature_and_line_policy) {
   // A flush ignores the window, never the equality.
   BOOST_TEST(policy.offer("e", true, 1 + 3 * spacing + 1, true));
   BOOST_TEST(!policy.offer("e", true, 1 + 3 * spacing + 2, true));
+}
+
+// T10l: book rows carry the owner's `cause` beside `withdrawal`, exactly the values of
+// the owner's readiness row. Both are null on every row of a healthy (available) owner;
+// after a hole both name the GAP_DETECTED withdrawal; after a recovery exhaustion
+// `withdrawal` follows the latest while `cause` keeps the first; after the repair both
+// are null again. The rows keep their depth throughout (stale while withdrawn).
+BOOST_AUTO_TEST_CASE(book_rows_carry_owner_cause_and_withdrawal) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  const auto rows = [&] {
+    return owner_book_rows(ChannelId(101), owner.receiver.store.get(), owner.receiver.reducer.get(),
+                           owner.record());
+  };
+  // No generation yet: no row, whatever the record says.
+  BOOST_TEST(owner_book_rows(ChannelId(101), nullptr, nullptr, std::nullopt).empty());
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE(owner.receiver.store->available());
+  auto listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_REQUIRE(row.contains("cause"));
+    BOOST_TEST(row["cause"].is_null());
+    BOOST_TEST(row["withdrawal"].is_null());
+    BOOST_TEST(row["owner"].get<int>() == 101);
+  }
+
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  const auto cause = withdrawal_json("GAP_DETECTED", owner.last_applied_ns, "GAP_DETECTED");
+  listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+    BOOST_TEST(row["withdrawal"] == cause, row["withdrawal"].dump());
+    BOOST_TEST(row["cause"] == owner.row()["cause"]);
+    BOOST_TEST(!row["sides"].empty());
+  }
+
+  md::ReducerOutput failed;
+  owner.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", owner.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(owner.track(failed).invalidations.size(), 1u);
+  const auto latest = withdrawal_json("RECOVERY_EXHAUSTED", owner.last_applied_ns, "FAILED");
+  listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+    BOOST_TEST(row["withdrawal"] == latest, row["withdrawal"].dump());
+    BOOST_TEST(row["withdrawal"] == owner.row()["withdrawal"]);
+  }
+}
+
+// T10l: the repair of a hole clears both records on every book row (the owner is
+// available again), in the same application that restores the owner's readiness row.
+BOOST_AUTO_TEST_CASE(book_row_cause_clears_when_the_owner_is_available) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 2u);
+  BOOST_REQUIRE(owner.receiver.store->available());
+  const auto listed = owner_book_rows(ChannelId(101), owner.receiver.store.get(),
+                                      owner.receiver.reducer.get(), owner.record());
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"].is_null());
+    BOOST_TEST(row["withdrawal"].is_null());
+    BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  }
+  BOOST_TEST(owner.row()["cause"].is_null());
+}
+
+namespace {
+// A receiver fault summary as NativeReceiverIo::fault_summary returns it: `retained`
+// HANDLE_UNREADABLE rows with loss generations 1.., and the given exact counts.
+md::IoFaultSummary fault_summary(std::size_t retained, std::uint64_t unreadable,
+                                 std::uint64_t leaked, std::uint64_t drain) {
+  md::IoFaultSummary summary;
+  summary.counts[static_cast<std::size_t>(md::IoError::handle_unreadable)] = unreadable;
+  summary.counts[static_cast<std::size_t>(md::IoError::slot_leaked)] = leaked;
+  summary.counts[static_cast<std::size_t>(md::IoError::drain_incomplete)] = drain;
+  summary.total = unreadable + leaked + drain;
+  for (std::size_t index = 0; index < retained; ++index)
+    summary.first.push_back(
+        {md::IoError::handle_unreadable, "INGRESS_HANDLE_UNREADABLE", ChannelId(101), index + 1});
+  return summary;
+}
+} // namespace
+
+// T10l: the receiver I/O fault fields of `status` and `receiver_seal`. The total and the
+// per-error counts are exact however many rows exist (every error but NONE is named, the
+// counts sum to the total); only the first kExportedIoFaults rows are shown, verbatim
+// and in order. With no fault every count is zero and the rows are empty.
+BOOST_AUTO_TEST_CASE(io_fault_fields_are_exact_and_bounded) {
+  const auto fields = io_fault_fields(fault_summary(md::kRetainedIoFaults, 120, 9, 1));
+  BOOST_TEST(fields["io_fault_count"].get<std::uint64_t>() == 130u);
+  const auto &counts = fields["io_fault_counts"];
+  BOOST_TEST(counts.size() == md::kIoErrorCount - 1);
+  BOOST_TEST(!counts.contains("NONE"));
+  BOOST_TEST(counts["HANDLE_UNREADABLE"].get<std::uint64_t>() == 120u);
+  BOOST_TEST(counts["SLOT_LEAKED"].get<std::uint64_t>() == 9u);
+  BOOST_TEST(counts["DRAIN_INCOMPLETE"].get<std::uint64_t>() == 1u);
+  BOOST_TEST(counts["INGRESS_FULL"].get<std::uint64_t>() == 0u);
+  std::uint64_t summed = 0;
+  for (const auto &[name, value] : counts.items())
+    summed += value.get<std::uint64_t>();
+  BOOST_TEST(summed == 130u);
+  const auto &rows = fields["io_faults"];
+  BOOST_REQUIRE_EQUAL(rows.size(), kExportedIoFaults);
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    BOOST_TEST(rows[index]["error"].get<std::string>() == "HANDLE_UNREADABLE");
+    BOOST_TEST(rows[index]["detail"].get<std::string>() == "INGRESS_HANDLE_UNREADABLE");
+    BOOST_TEST(rows[index]["channel"].get<int>() == 101);
+    BOOST_TEST(rows[index]["loss_generation"].get<std::uint64_t>() == index + 1);
+  }
+
+  // Fewer rows than the export bound are all shown; a row without a channel says null.
+  auto few = fault_summary(2, 2, 0, 0);
+  few.first[1].channel.reset();
+  const auto shown = io_fault_fields(few);
+  BOOST_REQUIRE_EQUAL(shown["io_faults"].size(), 2u);
+  BOOST_TEST(shown["io_faults"][1]["channel"].is_null());
+
+  const auto none = io_fault_fields(md::IoFaultSummary{});
+  BOOST_TEST(none["io_fault_count"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(none["io_faults"] == nlohmann::json::array());
+  BOOST_TEST(none["io_fault_counts"].size() == md::kIoErrorCount - 1);
+  for (const auto &[name, value] : none["io_fault_counts"].items())
+    BOOST_TEST(value.get<std::uint64_t>() == 0u, name);
+}
+
+// T10l: run.json's `receiver_seal` keeps success, reason and packets from the seal and
+// adds the whole run's exact fault counts and first rows, so a DRAIN_INCOMPLETE or
+// SLOT_LEAKED beyond the retained rows is still visible at stop.
+BOOST_AUTO_TEST_CASE(receiver_seal_exports_the_run_faults) {
+  MarketSeal seal;
+  seal.verdict.success = false;
+  seal.verdict.reason = "DRAIN_INCOMPLETE";
+  seal.io.packets = c::Completeness::incomplete;
+  seal.io_faults = fault_summary(md::kRetainedIoFaults, 70, 2, 1);
+  const auto body = receiver_seal_json(seal);
+  BOOST_TEST(!body["success"].get<bool>());
+  BOOST_TEST(body["reason"].get<std::string>() == "DRAIN_INCOMPLETE");
+  BOOST_TEST(body["packets"] == nlohmann::json(c::Completeness::incomplete));
+  BOOST_TEST(body["io_fault_count"].get<std::uint64_t>() == 73u);
+  BOOST_TEST(body["io_fault_counts"]["DRAIN_INCOMPLETE"].get<std::uint64_t>() == 1u);
+  BOOST_TEST(body["io_fault_counts"]["SLOT_LEAKED"].get<std::uint64_t>() == 2u);
+  BOOST_TEST(body["io_fault_counts"]["HANDLE_UNREADABLE"].get<std::uint64_t>() == 70u);
+  BOOST_TEST(body["io_faults"].size() == kExportedIoFaults);
+  // Same field shapes as status (one function renders both).
+  BOOST_TEST(body["io_faults"] == io_fault_fields(seal.io_faults)["io_faults"]);
+
+  // A clean seal: success, no fault.
+  MarketSeal clean;
+  clean.verdict.success = true;
+  clean.verdict.reason = "CAPTURE_COMPLETENESS_UNESTABLISHED";
+  const auto healthy = receiver_seal_json(clean);
+  BOOST_TEST(healthy["success"].get<bool>());
+  BOOST_TEST(healthy["io_fault_count"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(healthy["io_faults"] == nlohmann::json::array());
 }

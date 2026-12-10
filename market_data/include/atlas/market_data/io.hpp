@@ -28,6 +28,8 @@
 //     receive ordinal are preserved, and the other sockets keep being serviced. The
 //     core sees the latch even when no fault descriptor fits.
 //   * Counter exhaustion requests a stop; nothing wraps.
+//   * Fault evidence is bounded: the first kRetainedIoFaults rows are kept verbatim and
+//     every fault is counted exactly, in total and per IoError (`fault_summary`).
 //   * The ALRC exchange (connect, write, reads) is asynchronous on the reactor's own
 //     context under one fixed transport deadline per attempt, so a stalled recovery
 //     peer never delays UDP reception, and an expired attempt is closed and reported
@@ -46,11 +48,13 @@
 //     completeness, which a clean drain leaves UNKNOWN: an application socket cannot
 //     observe kernel or network loss. Only a known drop or backlog makes it INCOMPLETE.
 #pragma once
+#include <array>
 #include <atlas/contracts/common.hpp>
 #include <atlas/contracts/market.hpp>
 #include <atlas/core/config.hpp>
 #include <atlas/market_data/native_decoder.hpp>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -95,6 +99,35 @@ struct IoFault {
   std::string detail;
   std::optional<ChannelId> channel;
   std::uint64_t loss_generation = 0;
+};
+
+// Most fault rows the reactor keeps verbatim, in recording order. A recurring fault (one
+// HANDLE_UNREADABLE or INGRESS_FULL per lost observation) would otherwise grow the list
+// for the whole run. Rows after this bound are not retained, but every fault is still
+// counted exactly, in total and per IoError (IoFaultSummary), so none goes uncounted.
+inline constexpr std::size_t kRetainedIoFaults = 64;
+// Number of IoError values, NONE through SLOT_LEAKED: the size of the per-error counts.
+inline constexpr std::size_t kIoErrorCount = static_cast<std::size_t>(IoError::slot_leaked) + 1;
+
+// Exact I/O fault accounting plus a bounded prefix of the rows.
+//
+// `total` and `counts` cover every fault recorded since the reactor was created
+// (including the seal's DRAIN_INCOMPLETE); the sum of `counts` equals `total`. `first`
+// holds the earliest rows verbatim, in recording order, at most the requested limit and
+// never more than kRetainedIoFaults, so `first.size() < total` means later rows exist
+// that were not retained or not copied. Count faults through `count`, never through the
+// length of `first`.
+struct IoFaultSummary {
+  std::uint64_t total = 0;
+  // Indexed by the IoError's numeric value.
+  std::array<std::uint64_t, kIoErrorCount> counts{};
+  std::vector<IoFault> first;
+
+  // Return the exact number of recorded faults with `error`.
+  std::uint64_t count(IoError error) const noexcept {
+    const auto index = static_cast<std::size_t>(error);
+    return index < counts.size() ? counts[index] : 0;
+  }
 };
 
 // One selected delivery flow: a registered stream and its two destination endpoints.
@@ -355,8 +388,11 @@ public:
   // Return whether a stop has been requested by the core or latched by the reactor
   // (counter exhaustion), for the core's per-turn check.
   bool stopping() const noexcept;
-  // Return the faults recorded so far, for evidence. Reading does not clear them.
-  std::vector<IoFault> faults() const;
+  // Return the exact fault total and per-error counts recorded so far, with the first
+  // `limit` retained rows (at most kRetainedIoFaults), for evidence. Only those rows are
+  // copied under the bookkeeping lock, so a status poll costs O(limit) however many
+  // faults a long run accumulates. Reading does not clear anything.
+  IoFaultSummary fault_summary(std::size_t limit = kRetainedIoFaults) const;
   // Return the sockets actually bound, for admission evidence.
   std::size_t bound_sockets() const noexcept;
 
