@@ -105,7 +105,7 @@ process, add `--recheck`:
 | `deep-depth1` | deep-depth1 | BUY 2 M01 immediate | control: only direct 1 @ 70.40 fills; position +1 M01; fees 1.00 |
 | `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
 | `gap-unrecovered` | gap-unrecovered | `wait-ready 20` must FAIL; await the owner-101 gap in the engine's gate; BUY 1 M03 immediate; sleep 5 | receiver gap `[{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}]` exported on `market.commit` (withdrawal on packet 257) and `readiness.gates`, never cleared; owner 102 gap-free; all 38 owner-101 book rows carry `unrecovered_gap`, no level; 3 recovery attempts FAILED `RECOVERY_CONTRACT_UNAVAILABLE`, then `RECOVERY_EXHAUSTED`; never RUNNING; BUY refused `RUN_NOT_RUNNING`; no parent, job, candidate, order, fill, fee or margin; core SEALED |
-| `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; no job, child authorization or gateway send after the withdrawal while grants of bins 2-4 are created and expire; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
+| `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; M03 candidates published while live, none after the withdrawal, first market decision after it invalidates M03; no job, child authorization or gateway send/unsent/progress after the withdrawal (one transport outcome in the run) while grants keep being re-created and returned unused; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -230,12 +230,22 @@ arithmetic and the receiver contract:
    recovery requests follow (`UNREPAIRED_GAP`, then two `RETRY`), each anchored after the
    last committed cut. Each is refused with `RECOVERY_CONTRACT_UNAVAILABLE` (ALRC V1), and
    the episode ends `RECOVERY_EXHAUSTED` with synchronization FAILED (6). Exhaustion is
-   terminal.
-4. From the withdrawal on, the core has no CL candidate. Bins 2-4 still create grants;
-   each expires unused, and the last returns `SHUTDOWN` at stop. There is no planning job,
-   child authorization or gateway send. The simulator's own `marketlab.journal` holds
-   exactly one NewOrder frame (endpoint 1), applied before the loss fault in simulator
-   order and in simulator time.
+   terminal unless new hole evidence arrives (receiver follow-up: FAILED regresses to
+   GAP_DETECTED). The safety check (every attempt FAILED, the owner never available
+   again) and the reason check (every attempt `RECOVERY_CONTRACT_UNAVAILABLE`) are
+   separate checks; both are required.
+4. The core withdraws the market. M03 BUY candidates at 70.00 appear in its market
+   decisions while the owner is live, and none from the withdrawal on. Its first market
+   decision after the withdrawal lists M03 (with every other owner-101 instrument) as
+   `invalidated`. The schedule keeps running: after the first grant is consumed, the next
+   grant is created when the second bin opens. From then on a grant is re-created after
+   every expiry until the stop, and each is returned `EXPIRED`, the last `SHUTDOWN`. The
+   export has no grant amount or bin index, so individual bins are not proven. There is
+   no planning job and no child authorization after the withdrawal. There is also no
+   gateway transport outcome, unsent or progress event: the whole run has exactly one
+   transport outcome, the first child's, on endpoint 1. The simulator's own
+   `marketlab.journal` holds exactly one NewOrder frame (endpoint 1), applied before the
+   loss fault in simulator order and in simulator time.
 5. The wallet holds only the pre-loss fill: +2 M03, fees 2.00 USD, cash 999,998.00, held
    margin 10,000, reference gross 140,000. The parent stays ACTIVE, with 2 of 10 confirmed
    and 8 lots never executed. The stop drains normally and the core is SEALED.

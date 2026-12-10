@@ -291,7 +291,7 @@ def check_gap_post_running_bundle():
     """gap-post-running: one CL incremental loss on both paths, open to the end of the run,
     that starts after the engine's first TWAP slice can fill and swallows exactly one
     packet, the channel's last, early enough that the next snapshot loop exposes the hole
-    (and the recovery episode ends) well before the second TWAP bin.
+    (withdrawing the owner) well before the second TWAP bin.
 
     The owner, its snapshot interval and recovery mode are read from the bundle's own
     configuration, not from make_bundles.py; expectations.GAP_POST_RUNNING must agree.
@@ -326,14 +326,17 @@ def check_gap_post_running_bundle():
     interval = int(owner['native']['snapshot_interval_ns'])
     second_bin = OFFSET_NS + want['bin_seconds'] * 1_000_000_000
     # The first slice is released when the offer becomes visible (t >= 1.5 s), the second
-    # one bin later. The loss must leave >= 1 s for the first fill; the next snapshot loop
-    # after the lost offer (<= one interval later) plus a 0.7 s recovery-episode allowance
-    # must still precede the earliest second bin by >= 1 s.
-    check(f'{name}: the loss opens >= 1 s after the offer and the lost offer, one snapshot '
-          f'interval ({interval} ns) and 0.7 s of recovery stay >= 1 s before the earliest '
-          f'second bin ({loss}, {lost["time_ns"]}, {second_bin})',
+    # one bin later. The loss must leave >= 1 s for the first fill, and the next snapshot
+    # loop after the lost offer (<= one interval later) must still precede the earliest
+    # second bin by >= 1 s. No recovery time is budgeted: the owner is withdrawn (and its
+    # candidates invalidated) at that loop's tail evidence, before any recovery attempt;
+    # the episode's own length (up to 3 x 2 s attempts + 100/200 ms backoff by the
+    # receiver's fixed policy) does not affect dispatch.
+    check(f'{name}: the loss opens >= 1 s after the offer and the lost offer plus one snapshot '
+          f'interval ({interval} ns) stays >= 1 s before the earliest second bin ({loss}, '
+          f'{lost["time_ns"]}, {second_bin})',
           loss - OFFSET_NS >= 1_000_000_000 and loss < int(lost['time_ns'])
-          and second_bin - (int(lost['time_ns']) + interval + 700_000_000) >= 1_000_000_000)
+          and second_bin - (int(lost['time_ns']) + interval) >= 1_000_000_000)
     check(f'{name}: every offer is on the faulted native owner',
           {e['instrument'] for e in places} <= set(owner['native']['instrument_ids']))
     healthy = [c['id'] for c in configuration['channels'] if 'native' in c
