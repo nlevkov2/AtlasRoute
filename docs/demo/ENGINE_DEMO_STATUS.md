@@ -388,7 +388,14 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   preserved exactly; failed_gates complete; flush bounded; mutation logs genuine). Open:
   run_demo invariants for the host wiring (lead, after T6e lands); `cause` timing-dependent
   for never-available owners (handoff note added); nits: dead EngineHost::gates_hold,
-  book rows lack `cause`. Lead commit 9e12a65 adds status
+  book rows lack `cause`. Lead commit ec240db adds `readiness:` invariants to every
+  scenario in run_demo.py (self-consistency, one RUNNING transition, healthy first
+  post-RUNNING line, final trading_ready vs spec `final_ready`, exported degradation line
+  and root cause for fence-uncovered / gap-post-running, stop flush, projection markets);
+  dry-run on T10j's saved runs PASS, and 4 injected export faults are each caught.
+  T6e DONE `ce9ae96` (merged at 1614115), verified from its saved logs: gap-post-running
+  3/3 runs 62/62, twap-cl 43/43, --recheck 0 FAIL, test_demo_bundles 0 failures (its
+  hand-back report could not be delivered). Lead commit 9e12a65 adds status
   receiver `unreadable_recovery`, `unreleased`, `io_fault_count`, bounded `io_faults`.
 - T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
   lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
