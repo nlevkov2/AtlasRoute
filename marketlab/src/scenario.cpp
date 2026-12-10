@@ -82,7 +82,9 @@ Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
       {"PARTIAL_WRITE", {K::PartialWrite, {"endpoint"}}},
       {"FORWARDING_HOLD", {K::ForwardingHold, {"endpoint", "delay_ns"}}},
       {"STALE_HOLDINGS", {K::StaleHoldings, {"stale"}}},
-      {"STALL", {K::Stall, {"duration_ns"}}}};
+      {"STALL", {K::Stall, {"duration_ns"}}},
+      {"FENCE_DROP", {K::FenceDrop, {"endpoint", "count"}}},
+      {"LATE_GROUP", {K::LateGroup, {"endpoint"}}}};
   Fault f;
   f.name = text(e, "fault", where);
   const auto form = kForms.find(f.name);

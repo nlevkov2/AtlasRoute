@@ -742,6 +742,26 @@ Frames Gateway::correct(SimTime now, std::optional<atlas::Rational> price) {
   return out;
 }
 
+// Fault: one more execution for a child whose terminal report was already sent.
+Frames Gateway::late_group(SimTime now) {
+  if (!last_group_)
+    throw std::runtime_error("no client execution to repeat on this endpoint");
+  now_ = now;
+  traced_.reset();
+  wire::EconomicGroup next = *last_group_;
+  const auto *spec =
+      catalog_->find(must(atlas::InstrumentId::parse(atlas::id_hex(next.instrument_id)), "ID"));
+  next.execution_id = next_id();
+  next.cumulative_target_quantity += next.target_quantity;
+  next.target_leaves = 0;
+  const std::int64_t fee = cumulative_fee(*spec, next.cumulative_target_quantity);
+  const std::int64_t fee_change = fee - next.cumulative_fees.value.at(0).amount;
+  next.cumulative_fees.value.at(0).amount = fee;
+  Frames out;
+  out.push_back(post(next, fee_change));
+  return out;
+}
+
 // Deduplicate accepted child identity before matching or changing account state.
 bool Gateway::known_child(std::uint64_t seq, const wire::NewOrder &m, Frames &out) {
   const auto existing = account_->orders.find(m.child_id);
@@ -1171,6 +1191,10 @@ Frames Gateway::fence(const wire::ChannelCut &cut) {
 Frames Gateway::fence(const std::vector<wire::ChannelCut> &cuts) {
   Frames out;
   for (const auto &[child, report, node] : unfenced_) {
+    if (drop_fences_ > 0) {
+      --drop_fences_;
+      continue;
+    }
     auto &order = account_->orders.at(child);
     order.fence = wire::Fence{next_id(), {cuts}};
     out.push_back(send(wire::PublicationFence{child, report, *order.fence}));
