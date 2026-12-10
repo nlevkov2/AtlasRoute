@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Audit LAB market-data completeness from raw packet captures (spec §10.2, §13.3).
 
-Reads PCAPNG/PCAP files directly (standard library only), finds ALMD datagrams on the
+Reads PCAPNG/PCAP files directly (standard library only), unwraps GENEVE-mirrored
+frames (UDP 6081, spec §6.2), finds LAB ALMD and native CME MDP 3.0 datagrams on the
 A/B UDP ports named in the run manifest, and reports per channel and path:
 
   * packets, first/last packet_sequence, duplicates, out-of-order arrivals;
@@ -26,6 +27,7 @@ import sys
 
 ALMD = b"ALMD"
 ALMD_HEADER = 50  # protocol/lab-v1.json headers.market.bytes
+GENEVE_PORT = 6081
 
 
 def iter_frames(path):
@@ -105,18 +107,35 @@ def udp_payload(linktype, frame):
     if len(frame) < cursor + 8:
         return None
     port, length = struct.unpack_from(">HH", frame, cursor + 2)  # destination port, length
-    return port, frame[cursor + 8:cursor + length]
+    payload = frame[cursor + 8:cursor + length]
+    if port == GENEVE_PORT and len(payload) >= 8:
+        # Mirrored traffic (spec §6.2): the collector archives the original GENEVE
+        # frames; audit the inner packet. Header: ver/optlen, flags, protocol, VNI.
+        options = (payload[0] & 0x3F) * 4
+        protocol = struct.unpack_from(">H", payload, 2)[0]
+        inner = payload[8 + options:]
+        if protocol == 0x6558:  # transparent Ethernet bridging
+            return udp_payload(1, inner)
+        if protocol == 0x0800:
+            return udp_payload(101, inner)
+        return None
+    return port, payload
 
 
 def load_paths(manifest_path):
-    """Map UDP port -> (channel id, 'A'|'B') from the run manifest's channels."""
+    """Map UDP port -> (channel id, 'A'|'B', kind) from the run manifest's channels.
+
+    kind is 'LAB' for ALMD channels (sequence in the ALMD header) and 'NATIVE' for the
+    CME MDP 3.0 incremental channels (sequence = the packet header's 4-byte MsgSeqNum).
+    """
     manifest = json.loads(pathlib.Path(manifest_path).read_text())
     paths = {}
     for channel in manifest.get("channels", []):
+        kind = "LAB" if str(channel.get("format", "LAB")).startswith("LAB") else "NATIVE"
         for name, key in (("A", "path_a"), ("B", "path_b")):
             endpoint = channel.get(key)
             if endpoint and endpoint.get("protocol", "").startswith("UDP"):
-                paths[int(endpoint["port"])] = (int(channel["id"]), name)
+                paths[int(endpoint["port"])] = (int(channel["id"]), name, kind)
     if not paths:
         raise ValueError(f"{manifest_path}: no UDP A/B channel paths")
     return paths
@@ -152,13 +171,18 @@ def audit(files, paths):
             if not parsed or parsed[0] not in paths:
                 continue
             port, payload = parsed
-            if len(payload) < ALMD_HEADER or payload[:4] != ALMD:
-                continue
-            channel, path_name = paths[port]
-            channel_id, epoch, sequence = struct.unpack_from("<IQQ", payload, 28)
-            if channel_id != channel:
-                mismatched += 1
-                continue
+            channel, path_name, kind = paths[port]
+            if kind == "LAB":
+                if len(payload) < ALMD_HEADER or payload[:4] != ALMD:
+                    continue
+                channel_id, epoch, sequence = struct.unpack_from("<IQQ", payload, 28)
+                if channel_id != channel:
+                    mismatched += 1
+                    continue
+            else:
+                if len(payload) < 12:  # MDP 3.0 packet header: MsgSeqNum u32, SendingTime u64
+                    continue
+                sequence, epoch = struct.unpack_from("<I", payload, 0)[0], 0
             state = seen.setdefault((channel, path_name), {
                 "seqs": set(), "packets": 0, "dups": 0, "ooo": 0, "last": None, "epochs": set()})
             state["packets"] += 1
