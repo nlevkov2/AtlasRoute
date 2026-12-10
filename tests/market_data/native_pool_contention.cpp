@@ -1,0 +1,563 @@
+// Pool-lock contention between the receiver reactor and the core owner (task T10h).
+//
+// Purpose and responsibilities
+//   Prove that a valid, owned pool handle cannot become unreadable merely because the
+//   other thread holds the pool's mutex at that instant, and that a genuinely invalid
+//   handle is still refused:
+//     1. Deterministic pool tests: a producer paused in the middle of filling a large
+//        slot does not hold the pool lock, so the core reads, transfers and releases
+//        other slots on the first attempt; a core paused in the middle of reading does
+//        not block the producer either. The slot being filled or read is pinned, so no
+//        operation can observe or recycle it half written.
+//     2. Deterministic retry-policy tests: an access that reports contention is retried
+//        until it succeeds, a refusal is returned after exactly one attempt, and endless
+//        contention ends after both the attempt and the time bounds.
+//     3. Invalid handles (wrong pool, slot, owner, generation or size, or a released
+//        generation) are refused by the pool and by `NativeReceiverIo::read` promptly.
+//     4. End-to-end reactor runs with real loopback sockets: a recovery peer streams
+//        several 60 KB ALRC frames per connection (the shape of a two-chunk snapshot
+//        reply) while the fake core pops and reads continuously, and a burst of UDP
+//        datagrams is read while the reactor keeps acquiring slots. Every descriptor the
+//        core pops must read back its exact bytes and no frame may be lost to contention.
+//
+// Role in the architecture
+//   Regression coverage for the T6d `gap-post-running` flake, where the first ALRC
+//   attempt failed CHUNK_CONFLICT because chunk 0 was dropped as unreadable: the core's
+//   single try_lock read lost the race against the reactor copying chunk 1 into its slot
+//   while holding the same mutex.
+//
+// Ownership and assumptions
+//   * Section 4 is a stress run. Its assertions never depend on timing (every frame
+//     must arrive and read; the number of frames per connection stays below the pool's
+//     slot count so genuine pool exhaustion is impossible), but whether the old race is
+//     actually hit in a given run does depend on scheduling. Sections 1 to 3 are the
+//     deterministic proof.
+//   * Loopback only; ports are ephemeral ports obtained from the kernel just before use.
+#define BOOST_TEST_MODULE AtlasMarketDataPoolContention
+#include <boost/test/included/unit_test.hpp>
+
+#include <atlas/market_data/io.hpp>
+#include <atlas/queues/pool.hpp>
+#include <atomic>
+#include <boost/asio.hpp>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+using namespace atlas;
+using namespace atlas::market_data;
+using boost::asio::ip::tcp;
+using boost::asio::ip::udp;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+constexpr std::uint32_t kChannel = 101;
+// The exact chunk size of the failing T6d reply: chunk 0 covered bytes [0, 60144).
+constexpr std::uint32_t kChunkBytes = 60144;
+// Frames per recovery connection. Below the reactor's eight recovery slots, so a frame
+// can only be lost to contention, never to genuine pool exhaustion.
+constexpr std::size_t kFramesPerReply = 6;
+constexpr std::size_t kReplies = 12;
+
+// Return a currently free loopback port of the given protocol.
+template <class Protocol> std::uint16_t free_port() {
+  boost::asio::io_context io;
+  typename Protocol::socket socket(io);
+  socket.open(Protocol::v4());
+  socket.bind({boost::asio::ip::make_address("127.0.0.1"), 0});
+  return socket.local_endpoint().port();
+}
+
+// An endpoint on loopback.
+EndpointBinding loopback(std::uint16_t port) {
+  EndpointBinding endpoint;
+  endpoint.address = "127.0.0.1";
+  endpoint.port = port;
+  endpoint.session_epoch = SessionEpoch::make(1).value();
+  return endpoint;
+}
+
+// Create a reactor over one delivery flow (A and B on fresh UDP ports); not started.
+std::unique_ptr<NativeReceiverIo> make_reactor(std::uint16_t path_a, std::uint16_t path_b) {
+  NativeReceiverIo::Settings settings;
+  settings.recovery_transport_deadline_ns = 20'000'000'000;
+  settings.drain_timeout_ns = 2'000'000'000;
+  DeliveryFlow flow;
+  flow.channel = ChannelId(kChannel);
+  flow.epoch = ChannelEpoch::make(1).value();
+  flow.incremental = ChannelId(kChannel);
+  flow.path_a = loopback(path_a);
+  flow.path_b = loopback(path_b);
+  auto created = NativeReceiverIo::create(settings, {flow}, {}, 7);
+  BOOST_REQUIRE(bool(created));
+  return std::move(created.value());
+}
+
+// One complete ALRC carrier frame of `total` bytes whose body is `fill`.
+std::vector<std::uint8_t> alrc_frame(std::uint32_t total, std::uint8_t fill) {
+  std::vector<std::uint8_t> frame(total, fill);
+  for (unsigned i = 0; i < 4; ++i)
+    frame[4 + i] = static_cast<std::uint8_t>(total >> (8 * i));
+  return frame;
+}
+
+// A recovery peer that, for each accepted connection, reads the 56-byte request, writes
+// every frame of the reply back to back and holds the connection open.
+struct StreamingPeer {
+  boost::asio::io_context io;
+  tcp::acceptor acceptor{io, {boost::asio::ip::make_address("127.0.0.1"), 0}};
+  std::vector<std::uint8_t> reply;
+  std::vector<std::unique_ptr<tcp::socket>> held;
+  std::atomic<bool> done{false};
+  std::thread worker;
+  std::uint16_t port = acceptor.local_endpoint().port();
+
+  // Start accepting; every connection receives the same concatenated reply.
+  explicit StreamingPeer(std::vector<std::uint8_t> bytes) : reply(std::move(bytes)) {
+    acceptor.non_blocking(true);
+    worker = std::thread([this] { serve(); });
+  }
+  // Stop serving and close every held connection.
+  ~StreamingPeer() {
+    done = true;
+    worker.join();
+  }
+
+  // Accept, read the request, write the whole reply, hold; until destroyed.
+  void serve() {
+    while (!done) {
+      auto socket = std::make_unique<tcp::socket>(io);
+      boost::system::error_code error;
+      acceptor.accept(*socket, error);
+      if (error) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        continue;
+      }
+      std::vector<std::uint8_t> request(56);
+      boost::asio::read(*socket, boost::asio::buffer(request), error);
+      if (!error)
+        boost::asio::write(*socket, boost::asio::buffer(reply), error);
+      held.push_back(std::move(socket));
+    }
+  }
+};
+
+// The receiver's recovery pool shape: eight 64 KiB slots.
+using RecoveryPool = queues::OwnedPool<8, 65536>;
+constexpr std::uint64_t kProducer = 1, kCore = 2;
+
+// A one-shot gate one thread waits on until another opens it.
+struct Gate {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool open = false;
+  // Open the gate and wake every waiter.
+  void release() {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      open = true;
+    }
+    changed.notify_all();
+  }
+  // Block until the gate is open.
+  void wait() {
+    std::unique_lock<std::mutex> lock(mutex);
+    changed.wait(lock, [this] { return open; });
+  }
+};
+
+// Acquire a slot of `size` bytes filled with `fill` and hand it to the core.
+contracts::PoolHandle core_slot(RecoveryPool &pool, std::size_t size, std::uint8_t fill) {
+  const std::vector<std::uint8_t> bytes(size, fill);
+  auto acquired = pool.try_acquire(kProducer, bytes);
+  BOOST_REQUIRE(acquired.access == queues::PoolAccess::ok);
+  auto transferred = pool.try_transfer(acquired.handle, kCore);
+  BOOST_REQUIRE(transferred.access == queues::PoolAccess::ok);
+  return transferred.handle;
+}
+
+} // namespace
+
+// Section 1: the producer is paused in the middle of copying a 60 KB frame into its
+// slot. The pool lock is not held during that copy, so the core reads, releases and
+// the producer side acquires other slots on the very first attempt. The slot being
+// filled is pinned: even a handle forged to match it is reported contended, so its
+// half-written bytes can never be observed or transferred.
+BOOST_AUTO_TEST_CASE(producer_filling_a_slot_does_not_hold_the_pool_lock) {
+  RecoveryPool pool(2);
+  const auto owned = core_slot(pool, kChunkBytes, 0x11);
+  Gate filling, finish;
+  queues::PoolGrant grant;
+  std::thread producer([&] {
+    grant = pool.try_acquire_with(kProducer, kChunkBytes, [&](std::span<std::uint8_t> slot) {
+      std::fill(slot.begin(), slot.begin() + slot.size() / 2, std::uint8_t{0x22});
+      filling.release();
+      finish.wait();
+      std::fill(slot.begin() + slot.size() / 2, slot.end(), std::uint8_t{0x22});
+    });
+  });
+  filling.wait();
+  // Single attempts, no retry: none of these may meet contention.
+  std::vector<std::uint8_t> out(kChunkBytes);
+  BOOST_CHECK(pool.try_read(owned, out) == queues::PoolAccess::ok);
+  BOOST_CHECK(out == std::vector<std::uint8_t>(kChunkBytes, 0x11));
+  const auto other = core_slot(pool, 128, 0x33);
+  BOOST_CHECK(pool.try_release(other) == queues::PoolAccess::ok);
+  // The filling slot is the next free one after `owned` (slot 1, generation 1).
+  const contracts::PoolHandle forged{2, 1, 1, kProducer, kChunkBytes};
+  BOOST_CHECK(pool.try_read(forged, out) == queues::PoolAccess::contended);
+  BOOST_CHECK(pool.try_transfer(forged, kCore).access == queues::PoolAccess::contended);
+  BOOST_CHECK(pool.try_release(forged) == queues::PoolAccess::contended);
+  finish.release();
+  producer.join();
+  BOOST_REQUIRE(grant.access == queues::PoolAccess::ok);
+  BOOST_CHECK(grant.handle == forged);
+  auto delivered = pool.try_transfer(grant.handle, kCore);
+  BOOST_REQUIRE(delivered.access == queues::PoolAccess::ok);
+  BOOST_REQUIRE(pool.try_read(delivered.handle, out) == queues::PoolAccess::ok);
+  BOOST_CHECK(out == std::vector<std::uint8_t>(kChunkBytes, 0x22));
+  BOOST_CHECK(pool.try_release(delivered.handle) == queues::PoolAccess::ok);
+  BOOST_CHECK(pool.try_release(owned) == queues::PoolAccess::ok);
+}
+
+// Section 1: the core is paused in the middle of reading a 60 KB slot. The producer
+// acquires, transfers and releases other slots on the first attempt meanwhile, and the
+// slot being read is pinned: it is not chosen by an acquire and cannot be released or
+// recycled until the read completes.
+BOOST_AUTO_TEST_CASE(reader_copying_a_slot_does_not_hold_the_pool_lock) {
+  RecoveryPool pool(2);
+  const auto owned = core_slot(pool, kChunkBytes, 0x44);
+  Gate reading, finish;
+  std::vector<std::uint8_t> out(kChunkBytes);
+  queues::PoolAccess read = queues::PoolAccess::refused;
+  std::thread core([&] {
+    read = pool.try_read_with(owned, [&](std::span<const std::uint8_t> bytes) {
+      std::copy(bytes.begin(), bytes.begin() + bytes.size() / 2, out.begin());
+      reading.release();
+      finish.wait();
+      std::copy(bytes.begin() + bytes.size() / 2, bytes.end(), out.begin() + bytes.size() / 2);
+    });
+  });
+  reading.wait();
+  for (std::uint8_t round = 0; round < 4; ++round) {
+    const std::vector<std::uint8_t> frame(kChunkBytes, round);
+    auto acquired = pool.try_acquire(kProducer, frame);
+    BOOST_REQUIRE(acquired.access == queues::PoolAccess::ok);
+    BOOST_CHECK_NE(acquired.handle.slot, owned.slot);
+    auto transferred = pool.try_transfer(acquired.handle, kCore);
+    BOOST_REQUIRE(transferred.access == queues::PoolAccess::ok);
+    BOOST_CHECK(pool.try_release(transferred.handle) == queues::PoolAccess::ok);
+  }
+  BOOST_CHECK(pool.try_release(owned) == queues::PoolAccess::contended);
+  finish.release();
+  core.join();
+  BOOST_CHECK(read == queues::PoolAccess::ok);
+  BOOST_CHECK(out == std::vector<std::uint8_t>(kChunkBytes, 0x44));
+  BOOST_CHECK(pool.try_release(owned) == queues::PoolAccess::ok);
+}
+
+// Section 3: every way a handle can be wrong is a refusal, never contention, so the
+// retry policy returns it on the first attempt; the single-attempt forms agree.
+BOOST_AUTO_TEST_CASE(invalid_handles_are_refused_not_contended) {
+  RecoveryPool pool(2);
+  const std::vector<std::uint8_t> bytes(100, 0x55);
+  auto acquired = pool.try_acquire(kProducer, bytes);
+  BOOST_REQUIRE(acquired.access == queues::PoolAccess::ok);
+  const auto stale = acquired.handle;
+  auto transferred = pool.try_transfer(stale, kCore);
+  BOOST_REQUIRE(transferred.access == queues::PoolAccess::ok);
+  const auto valid = transferred.handle;
+  std::vector<std::uint8_t> out(100);
+  auto wrong = [&](auto edit) {
+    auto handle = valid;
+    edit(handle);
+    return handle;
+  };
+  const std::vector<contracts::PoolHandle> invalid{
+      wrong([](auto &h) { h.pool = 3; }),          // another pool's identity
+      wrong([](auto &h) { h.slot = 8; }),          // beyond the slot count
+      wrong([](auto &h) { h.slot = 5; }),          // a free slot
+      wrong([](auto &h) { h.owner = 0; }),         // no owner
+      wrong([](auto &h) { h.owner = kProducer; }), // not the current owner
+      wrong([](auto &h) { ++h.generation; }),      // a future generation
+      wrong([](auto &h) { h.bytes = 99; }),        // a different size
+      stale};                                      // the producer's pre-transfer handle
+  for (const auto &handle : invalid) {
+    BOOST_CHECK(pool.try_read(handle, out) == queues::PoolAccess::refused);
+    BOOST_CHECK(pool.try_release(handle) == queues::PoolAccess::refused);
+    BOOST_CHECK(!pool.read(handle, out));
+    unsigned calls = 0;
+    BOOST_CHECK(queues::retry_contended(
+                    [&] {
+                      ++calls;
+                      return pool.try_read(handle, out);
+                    },
+                    std::chrono::seconds(5), 8) == queues::PoolAccess::refused);
+    BOOST_CHECK_EQUAL(calls, 1U);
+  }
+  std::vector<std::uint8_t> small(99);
+  BOOST_CHECK(pool.try_read(valid, small) == queues::PoolAccess::refused);
+  BOOST_CHECK(pool.try_transfer(valid, 0).access == queues::PoolAccess::refused);
+  BOOST_CHECK(pool.try_transfer(valid, kCore).access == queues::PoolAccess::refused);
+  BOOST_REQUIRE(pool.try_read(valid, out) == queues::PoolAccess::ok);
+  BOOST_REQUIRE(pool.try_release(valid) == queues::PoolAccess::ok);
+  // A released generation is retired: the old handle is refused, not aliased.
+  BOOST_CHECK(pool.try_read(valid, out) == queues::PoolAccess::refused);
+  BOOST_CHECK(pool.try_release(valid) == queues::PoolAccess::refused);
+  BOOST_CHECK(pool.try_acquire(0, bytes).access == queues::PoolAccess::refused);
+  BOOST_CHECK(pool.try_acquire(kProducer, std::vector<std::uint8_t>(65537)).access ==
+              queues::PoolAccess::refused);
+}
+
+// Section 3: a full pool is exhaustion, distinct from contention and from refusal.
+BOOST_AUTO_TEST_CASE(full_pool_is_exhausted_not_contended) {
+  queues::OwnedPool<2, 16> pool(4);
+  const std::vector<std::uint8_t> bytes(8, 1);
+  BOOST_REQUIRE(pool.try_acquire(kProducer, bytes).access == queues::PoolAccess::ok);
+  BOOST_REQUIRE(pool.try_acquire(kProducer, bytes).access == queues::PoolAccess::ok);
+  unsigned calls = 0;
+  BOOST_CHECK(queues::retry_contended(
+                  [&] {
+                    ++calls;
+                    return pool.try_acquire(kProducer, bytes).access;
+                  },
+                  std::chrono::seconds(5), 8) == queues::PoolAccess::exhausted);
+  BOOST_CHECK_EQUAL(calls, 1U);
+}
+
+// Section 2: contention is retried until the operation succeeds, even past the minimum
+// attempt count while the time budget lasts.
+BOOST_AUTO_TEST_CASE(retry_rides_through_contention) {
+  unsigned calls = 0;
+  const auto result = queues::retry_contended(
+      [&] { return ++calls < 50 ? queues::PoolAccess::contended : queues::PoolAccess::ok; },
+      std::chrono::seconds(30), 8);
+  BOOST_CHECK(result == queues::PoolAccess::ok);
+  BOOST_CHECK_EQUAL(calls, 50U);
+}
+
+// Section 2: endless contention ends only after both bounds: at least the minimum
+// number of attempts and at least the time budget.
+BOOST_AUTO_TEST_CASE(endless_contention_ends_after_both_bounds) {
+  unsigned calls = 0;
+  const auto budget = std::chrono::milliseconds(20);
+  const auto start = Clock::now();
+  const auto result = queues::retry_contended(
+      [&] {
+        ++calls;
+        return queues::PoolAccess::contended;
+      },
+      budget, 8);
+  BOOST_CHECK(result == queues::PoolAccess::contended);
+  BOOST_CHECK_GE(calls, 8U);
+  BOOST_CHECK(Clock::now() - start >= budget);
+  // A zero budget still makes the minimum number of attempts.
+  calls = 0;
+  queues::retry_contended(
+      [&] {
+        ++calls;
+        return queues::PoolAccess::contended;
+      },
+      std::chrono::nanoseconds(0), 8);
+  BOOST_CHECK_EQUAL(calls, 8U);
+}
+
+// Section 3: the reactor's public read and release refuse forged handles (a free slot,
+// an unknown pool, the wrong owner) promptly rather than spending the contention budget
+// on each, and refuse them every time.
+BOOST_AUTO_TEST_CASE(reactor_read_refuses_invalid_handles_promptly) {
+  auto io = make_reactor(free_port<udp>(), free_port<udp>());
+  const std::vector<contracts::PoolHandle> forged{
+      {1, 0, 1, 2, 24},   // ingress pool, free slot
+      {2, 0, 1, 2, 4096}, // recovery pool, free slot
+      {3, 0, 1, 1, 56},   // control pool: never readable through this interface
+      {9, 0, 1, 2, 24},   // unknown pool
+      {1, 0, 1, 0, 24}};  // no owner
+  std::vector<std::uint8_t> out;
+  const auto start = Clock::now();
+  for (int round = 0; round < 50; ++round)
+    for (const auto &handle : forged) {
+      BOOST_CHECK(!io->read(handle, out));
+      BOOST_CHECK(!io->release(handle));
+    }
+  // 500 refusals; spending even the 10 ms budget on each would take five seconds.
+  BOOST_CHECK(Clock::now() - start < std::chrono::seconds(2));
+  io->request_stop();
+  io->seal();
+}
+
+// Section 3: an unreadable handle is reported, never dropped silently. A market
+// observation is latched as an ingress loss on its own stream, epoch and ordinal (the
+// core applies it as an IngressFault); a recovery descriptor is recorded as a fault.
+// Both count as dropped, so the seal reports INGRESS_LOSS instead of a clean capture.
+BOOST_AUTO_TEST_CASE(unreadable_handles_are_reported_not_dropped) {
+  auto io = make_reactor(free_port<udp>(), free_port<udp>());
+  IngressDescriptor datagram;
+  datagram.channel = kChannel;
+  datagram.channel_epoch = 3;
+  datagram.receive_ordinal = 42;
+  io->report_unreadable(datagram);
+  const auto latch = io->latch();
+  BOOST_CHECK_EQUAL(latch.generation, 1U);
+  BOOST_CHECK(!latch.all_selected);
+  BOOST_REQUIRE(latch.channel);
+  BOOST_CHECK_EQUAL(latch.channel->value(), kChannel);
+  BOOST_REQUIRE(latch.epoch);
+  BOOST_CHECK_EQUAL(latch.epoch->value(), 3U);
+  BOOST_CHECK_EQUAL(latch.receive_ordinal, 42U);
+  BOOST_CHECK_EQUAL(latch.reason, "INGRESS_HANDLE_UNREADABLE");
+  RecoveryFrameDescriptor frame;
+  frame.channel = kChannel;
+  frame.stream_begin = 0;
+  frame.stream_end = kChunkBytes;
+  frame.incarnation = 1;
+  io->report_unreadable(frame);
+  // The recovery report does not advance the market ingress latch.
+  BOOST_CHECK_EQUAL(io->latch().generation, 1U);
+  std::size_t unreadable = 0;
+  for (const auto &fault : io->faults())
+    if (fault.error == IoError::handle_unreadable)
+      ++unreadable;
+  BOOST_CHECK_EQUAL(unreadable, 2U);
+  BOOST_CHECK_EQUAL(std::string(io_error_name(IoError::handle_unreadable)), "HANDLE_UNREADABLE");
+  io->request_stop();
+  const auto sealed = io->seal();
+  BOOST_CHECK(!sealed.success);
+  BOOST_CHECK_EQUAL(sealed.dropped_observations, 2U);
+  BOOST_CHECK_EQUAL(sealed.reason, "INGRESS_LOSS");
+}
+
+// Section 4: the T6d shape. Each connection streams six 60 KB frames back to back, so
+// the reactor is copying frame N+1 into a slot exactly when the core pops and reads
+// frame N. Every frame must be delivered and read back exactly, on every connection;
+// before the fix the core's single try_lock read lost that race and dropped the frame.
+BOOST_AUTO_TEST_CASE(large_recovery_frames_read_under_concurrent_reactor_copies) {
+  std::vector<std::uint8_t> reply;
+  for (std::size_t index = 0; index < kFramesPerReply; ++index) {
+    const auto frame = alrc_frame(kChunkBytes, static_cast<std::uint8_t>(0x10 + index));
+    reply.insert(reply.end(), frame.begin(), frame.end());
+  }
+  StreamingPeer peer(reply);
+  auto io = make_reactor(free_port<udp>(), free_port<udp>());
+  BOOST_REQUIRE(bool(io->start()));
+  std::size_t unreadable = 0, mismatched = 0;
+  std::vector<std::uint8_t> bytes;
+  for (std::size_t attempt = 1; attempt <= kReplies; ++attempt) {
+    const std::vector<std::uint8_t> request(56, static_cast<std::uint8_t>(attempt));
+    BOOST_REQUIRE(io->submit_recovery_request(ChannelId(kChannel), loopback(peer.port),
+                                              contracts::AttemptId::generated(9, attempt).value(),
+                                              CommandId::generated(9, attempt).value(), request));
+    std::size_t frames = 0;
+    const auto until = Clock::now() + std::chrono::seconds(30);
+    // Busy-poll so the core is reading whenever the reactor is copying.
+    while (frames < kFramesPerReply && Clock::now() < until) {
+      RecoveryFrameDescriptor descriptor;
+      if (!io->try_pop(descriptor)) {
+        std::this_thread::yield();
+        continue;
+      }
+      if (descriptor.length == 0)
+        continue;
+      const bool read = io->read(descriptor.payload, bytes);
+      io->release(descriptor.payload);
+      if (descriptor.transport_event != 0)
+        continue;
+      // Only frames of the current connection count; a late frame of an older one is
+      // impossible here because every older reply was fully consumed.
+      BOOST_REQUIRE_EQUAL(descriptor.incarnation, attempt);
+      if (!read) {
+        ++unreadable;
+        ++frames;
+        continue;
+      }
+      const auto expected = alrc_frame(kChunkBytes, static_cast<std::uint8_t>(0x10 + frames));
+      if (bytes != expected)
+        ++mismatched;
+      ++frames;
+    }
+    BOOST_REQUIRE_MESSAGE(frames == kFramesPerReply, "attempt " << attempt << " delivered "
+                                                                << frames << " of "
+                                                                << kFramesPerReply << " frames");
+  }
+  BOOST_CHECK_EQUAL(unreadable, 0U);
+  BOOST_CHECK_EQUAL(mismatched, 0U);
+  for (const auto &fault : io->faults())
+    BOOST_CHECK_MESSAGE(fault.error != IoError::ingress_full, "reactor dropped: " << fault.detail);
+  io->request_stop();
+  RecoveryFrameDescriptor tail;
+  while (io->try_pop(tail))
+    if (tail.length != 0)
+      io->release(tail.payload);
+  const auto sealed = io->seal();
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 0U);
+}
+
+// Section 4: UDP datagrams near the native envelope arrive in a burst while the core
+// reads every popped descriptor. A datagram the kernel itself drops is simply never
+// popped; a datagram that was popped must always read back its exact bytes.
+BOOST_AUTO_TEST_CASE(datagrams_read_under_concurrent_reactor_acquisition) {
+  const auto path_a = free_port<udp>();
+  auto io = make_reactor(path_a, free_port<udp>());
+  BOOST_REQUIRE(bool(io->start()));
+  constexpr std::uint32_t kDatagrams = 4000;
+  std::atomic<bool> sent{false};
+  std::thread sender([&] {
+    boost::asio::io_context context;
+    udp::socket socket(context, udp::v4());
+    const udp::endpoint target(boost::asio::ip::make_address("127.0.0.1"), path_a);
+    std::vector<std::uint8_t> bytes(1400);
+    for (std::uint32_t sequence = 1; sequence <= kDatagrams; ++sequence) {
+      for (unsigned i = 0; i < 4; ++i)
+        bytes[i] = static_cast<std::uint8_t>(sequence >> (8 * i));
+      std::fill(bytes.begin() + 4, bytes.end(), static_cast<std::uint8_t>(sequence));
+      socket.send_to(boost::asio::buffer(bytes), target);
+      // A short pause every few datagrams keeps the kernel receive buffer from
+      // overflowing on a loaded host while the reactor stays busy.
+      if (sequence % 32 == 0)
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    sent = true;
+  });
+  std::size_t popped = 0, unreadable = 0, mismatched = 0, unreleased = 0;
+  std::vector<std::uint8_t> bytes;
+  auto quiet_since = Clock::now();
+  while (!sent || Clock::now() - quiet_since < std::chrono::milliseconds(500)) {
+    IngressDescriptor descriptor;
+    if (!io->try_pop(descriptor)) {
+      std::this_thread::yield();
+      continue;
+    }
+    quiet_since = Clock::now();
+    ++popped;
+    if (!io->read(descriptor.payload, bytes)) {
+      ++unreadable;
+    } else {
+      std::uint32_t sequence = 0;
+      for (unsigned i = 0; i < 4; ++i)
+        sequence |= static_cast<std::uint32_t>(bytes[i]) << (8 * i);
+      if (bytes.size() != 1400 || bytes[4] != static_cast<std::uint8_t>(sequence))
+        ++mismatched;
+    }
+    // Counted rather than required, so a failure still joins the sender thread.
+    if (!io->release(descriptor.payload))
+      ++unreleased;
+  }
+  sender.join();
+  BOOST_TEST_MESSAGE("popped " << popped << " of " << kDatagrams << " datagrams");
+  BOOST_CHECK(popped > 0);
+  BOOST_CHECK_EQUAL(unreadable, 0U);
+  BOOST_CHECK_EQUAL(mismatched, 0U);
+  BOOST_CHECK_EQUAL(unreleased, 0U);
+  // The reactor never dropped an observation to contention either.
+  for (const auto &fault : io->faults())
+    BOOST_CHECK_MESSAGE(fault.detail != "ingress pool contended" &&
+                            fault.detail != "ingress ownership transfer refused",
+                        "reactor dropped: " << fault.detail);
+  io->request_stop();
+  const auto sealed = io->seal();
+  BOOST_CHECK_EQUAL(sealed.outstanding_handles, 0U);
+}

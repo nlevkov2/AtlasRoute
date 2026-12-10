@@ -353,46 +353,69 @@ Result<bool, std::string> MarketFeed::start(const Sink &sink) {
   return true;
 }
 
+// Reactor faults recorded so far, for evidence.
+std::vector<md::IoFault> MarketFeed::io_faults() const {
+  return io_ ? io_->faults() : std::vector<md::IoFault>{};
+}
+
+// Return one popped handle to the reactor. A refusal leaves the slot outstanding, which
+// the seal reports; it is counted here so the status export shows it before the seal.
+void MarketFeed::release_handle(const c::PoolHandle &handle) {
+  if (!io_->release(handle))
+    ++evidence_.unreleased;
+}
+
+// Apply a newly advanced ingress-loss latch as one run-wide IngressFault: recorded once,
+// then applied to every owner (each owner's reducer applies its own scope rule).
+bool MarketFeed::apply_latch(const Sink &sink) {
+  const auto latch = io_->latch();
+  if (latch.generation <= evidence_.acknowledged_loss_generation)
+    return false;
+  md::IngressFault fault;
+  fault.all_selected = latch.all_selected;
+  fault.channel = latch.channel;
+  fault.epoch = latch.epoch; // the losing socket's own epoch, never assumed
+  fault.loss_generation = latch.generation;
+  fault.receive_ordinal = latch.receive_ordinal;
+  fault.lost_observations = latch.lost_observations;
+  fault.highest_header_observed = latch.highest_header_observed;
+  fault.reason = latch.reason;
+  fault.observed_at = core_stamp(latch.observed_at_ns);
+  if (journal_.active())
+    journal_.append(adapter_->record(fault));
+  else
+    (void)adapter_->record(fault);
+  for (auto &owner : owners_) {
+    OwnerApplication application{owner->incremental, {}, owner->runtime->apply(fault)};
+    application.linkage.kind = MarketLinkage::Kind::ingress_fault;
+    application.linkage.applied_ns = monotonic_ns();
+    settle(*owner, application, sink);
+  }
+  evidence_.acknowledged_loss_generation = latch.generation;
+  ++evidence_.ingress_faults;
+  return true;
+}
+
 // One bounded turn in the runner's order: latches, market batch, recovery lane, timers.
 bool MarketFeed::turn(std::uint32_t batch, const Sink &sink) {
   if (!started_ || stopped_)
     return false;
-  bool progressed = false;
   // The loss latch is checked before anything else is published.
-  const auto latch = io_->latch();
-  if (latch.generation > evidence_.acknowledged_loss_generation) {
-    md::IngressFault fault;
-    fault.all_selected = latch.all_selected;
-    fault.channel = latch.channel;
-    fault.epoch = latch.epoch; // the losing socket's own epoch, never assumed
-    fault.loss_generation = latch.generation;
-    fault.receive_ordinal = latch.receive_ordinal;
-    fault.lost_observations = latch.lost_observations;
-    fault.highest_header_observed = latch.highest_header_observed;
-    fault.reason = latch.reason;
-    fault.observed_at = core_stamp(latch.observed_at_ns);
-    if (journal_.active())
-      journal_.append(adapter_->record(fault));
-    else
-      (void)adapter_->record(fault);
-    for (auto &owner : owners_) {
-      OwnerApplication application{owner->incremental, {}, owner->runtime->apply(fault)};
-      application.linkage.kind = MarketLinkage::Kind::ingress_fault;
-      application.linkage.applied_ns = monotonic_ns();
-      settle(*owner, application, sink);
-    }
-    evidence_.acknowledged_loss_generation = latch.generation;
-    ++evidence_.ingress_faults;
-    progressed = true;
-  }
+  bool progressed = apply_latch(sink);
   for (std::uint32_t drained = 0; drained < batch; ++drained) {
     md::IngressDescriptor descriptor;
     if (!io_->try_pop(descriptor))
       break;
     progressed = true;
     if (!io_->read(descriptor.payload, payload_)) {
+      // `read` already retried contention within its bounds, so this observation is
+      // genuinely lost to the core. It is latched as an ingress loss on its own stream
+      // and applied at once, before any later datagram of this batch, exactly as a
+      // reactor-side drop is applied: never a silent sequence gap.
       ++evidence_.unreadable;
-      io_->release(descriptor.payload);
+      io_->report_unreadable(descriptor);
+      release_handle(descriptor.payload);
+      apply_latch(sink);
       continue;
     }
     bool applied = false;
@@ -430,15 +453,20 @@ bool MarketFeed::turn(std::uint32_t batch, const Sink &sink) {
     if (!applied)
       ++evidence_.unowned;
     // Released only after the reducer copied what it retains.
-    io_->release(descriptor.payload);
+    release_handle(descriptor.payload);
   }
   md::RecoveryFrameDescriptor frame;
   while (io_->try_pop(frame)) {
     progressed = true;
     payload_.clear();
     if (frame.length != 0 && !io_->read(frame.payload, payload_)) {
-      io_->release(frame.payload);
+      // Genuinely lost after the bounded retry: recorded as a HANDLE_UNREADABLE reactor
+      // fault and counted. Its attempt fails closed on its own (a missing chunk is a
+      // CHUNK_CONFLICT), and no transport event is fabricated for it.
       ++evidence_.unreadable;
+      ++evidence_.unreadable_recovery;
+      io_->report_unreadable(frame);
+      release_handle(frame.payload);
       continue;
     }
     md::RecoveryConnection connection;
@@ -504,7 +532,7 @@ bool MarketFeed::turn(std::uint32_t batch, const Sink &sink) {
       settle(*owner, application, sink);
     }
     if (frame.length != 0)
-      io_->release(frame.payload);
+      release_handle(frame.payload);
   }
   // Expired timers, owner by owner, journaled as ordered inputs before application.
   const auto turn_stamp = core_stamp(monotonic_ns());
@@ -564,6 +592,7 @@ MarketSeal MarketFeed::stop(const Sink &sink) {
                                            journal_.active(), journal_.failed());
   seal.verdict = md::seal_journal(journal_, adapter_.get(), provisional);
   seal.evidence = evidence_;
+  seal.io_faults = io_->faults();
   return seal;
 }
 
