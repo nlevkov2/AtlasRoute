@@ -163,6 +163,18 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `CANCEL_REJECT_AFTER_TERMINAL`.
    - Two new scenarios: `gap-unrecovered` (non-empty `unrecovered_gaps`, fail closed before
      RUNNING) and `gap-post-running` (data loss after RUNNING; dispatch stops).
+   **Coming in the next checkpoint (staging `engine/int-stage2`; not yet validated — do not
+   build on it until the checkpoint SHA appears here):**
+   - Status `receiver` gains `io_fault_counts` (object: every IoError name → exact count;
+     values sum to `io_fault_count`). `io_faults` stays the first 16 rows; count faults from
+     `io_fault_count`/`io_fault_counts`, never from the row list.
+   - run.json `receiver_seal` (and the `run.stop` line) gains `io_fault_count`,
+     `io_fault_counts` and `io_faults` for the whole run, taken after the receiver sealed.
+   - Book rows (status and projection.json `books`) gain `cause`, equal to their owner's
+     market row.
+   - Receiver FAILED is now sticky: after `RECOVERY_EXHAUSTED`, new evidence (e.g.
+     `UNREPAIRED_GAP`) still updates `withdrawal`, but its `synchronization_state` is
+     FAILED rather than GAP_DETECTED; only a validated installation restores the owner.
 4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
    payload carries no request id for them); a frame first buffered and applied later never
    gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as

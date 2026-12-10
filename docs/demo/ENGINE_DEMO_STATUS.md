@@ -405,6 +405,26 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
 - T6f verification (`engine/verify-t6f`; owns tools/test_receiver_live.py + md-native-live
   test properties): diagnose md-native-live `--admit` timeout and DRAIN_INCOMPLETE under
   load; robust, honest test (receiver defects reported, not patched). RUNNING.
+- T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
+  with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
+  bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
+  `receiver_seal` (and run.stop) export io_fault_count/io_fault_counts/io_faults; runner
+  applies the latch immediately like MarketFeed; dead gates_hold removed; book rows carry
+  `cause`; gates() cadence checked (no change). Worker: Debug full 80/80, ASan targeted
+  4/4, format + contracts PASS, cap mutation caught. Review T7r RUNNING. Lead 524dab1:
+  run_demo applies the fault rule to status and the stop seal, and checks book rows'
+  withdrawal/cause.
+- T9f DONE `044a17a` (merged at 9f3795a): FAILED is sticky (§7.3/§8.5) — new hole
+  evidence after exhaustion is recorded with the owner held at FAILED; the only in-run
+  exit is a validated anchored installation. Real defect found by its replay test: an SBE
+  install/refusal with no ALRC attempt in flight carried attempt id 0 and the receiver
+  journal refused its RECOVERY_RESULT; ids now from a deterministic runtime counter.
+  Replay target W includes the last packet of an exhausted u32 cursor; redundant
+  /install/discarded_material removed; drain-time stamping documented (§10.1). Closes
+  T7n finding 3 and the T7b leftovers (successor_packets comment already fixed in 6bbb359).
+  Worker: Debug full 79/80 (engine-host expected the old regression), ASan md-native 5/5,
+  format + contracts PASS. Lead 5dd7491: engine-host test expects sticky FAILED; RUNBOOK
+  wording. Review T7s RUNNING.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
