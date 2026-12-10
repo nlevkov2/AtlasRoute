@@ -415,7 +415,13 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   child: no status query — decided and documented (core-oms §5.2/§8.2). No ATJR/digest
   format change; only (2) changes state for an input marketlab never sends. Worker: Debug
   full 80/80, ASan core-/engine-/gateway-core 10/10, format + contracts PASS, negative
-  control. Review T7t RUNNING.
+  control. Review T7t: NO DEMO-PATH BLOCKER (reason not digested/journaled — the digested
+  outcome builds its own projection; superseded inference sound under in-order venue
+  semantics; marketlab never sends the input; no scenario reads the parent reason).
+  Follow-ups assigned as T10n (same branch, RUNNING): tests (integrity_fault branch,
+  CONFIRMED current cancel untouched, other facts applied), reason precedence with a
+  working sibling's outstanding cancel, stale comments, TERMINAL child's cancel request
+  listed in pending_requests (projection); assess native_terminal never clearing.
 - T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
   with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
   bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
