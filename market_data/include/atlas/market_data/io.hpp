@@ -77,7 +77,10 @@ enum class IoError : std::uint16_t {
   // The drain deadline expired with inputs or pool handles still outstanding.
   drain_incomplete = 7,
   // A flow was not bound, or a callback arrived with a stale socket generation.
-  unbound_flow = 8
+  unbound_flow = 8,
+  // The core popped a descriptor but could not read its pool handle (contention outlasted
+  // the retry bounds, or the handle was refused), so its bytes were lost to the core.
+  handle_unreadable = 9
 };
 // Return the stable spelling used in journals, evidence and tests.
 const char *io_error_name(IoError error) noexcept;
@@ -291,9 +294,31 @@ public:
   // caller until `release` is called on it.
   bool try_pop(IngressDescriptor &descriptor);
   // Copy a descriptor's retained bytes into caller-owned storage.
+  //
+  // Contention with the reactor is retried within fixed bounds (a minimum attempt count
+  // and a wall-time budget), so a valid owned handle does not fail merely because the
+  // reactor held the pool lock. A wrong pool, slot, owner, generation or size is refused
+  // on the first attempt. On false the caller must call `report_unreadable`.
   bool read(const contracts::PoolHandle &handle, std::vector<std::uint8_t> &out);
-  // Release one pool slot after every retained reference to it is safe.
+  // Release one pool slot after every retained reference to it is safe. Contention is
+  // retried within the same bounds as `read`; an invalid handle is refused at once.
   bool release(const contracts::PoolHandle &handle);
+  // Report a popped market observation whose handle could not be read.
+  //
+  // The observation is lost to the core exactly as if the reactor had dropped it, so it
+  // is latched as an ingress loss on the descriptor's own stream and epoch (reason
+  // INGRESS_HANDLE_UNREADABLE, fault HANDLE_UNREADABLE, its own receive ordinal), counted
+  // as dropped, and seen by the core at its next latch check as an IngressFault rather
+  // than as a silent sequence gap. Core thread only; the handle is still released by
+  // the caller.
+  void report_unreadable(const IngressDescriptor &descriptor);
+  // Report a popped recovery-lane descriptor whose handle could not be read.
+  //
+  // Recorded as a HANDLE_UNREADABLE fault naming the channel, stream range and
+  // incarnation, and counted as dropped so the seal cannot claim a clean capture. The
+  // attempt it belonged to fails closed on its own (a missing chunk is a CHUNK_CONFLICT,
+  // a missing outcome its deadline). Core thread only.
+  void report_unreadable(const RecoveryFrameDescriptor &descriptor);
 
   // Dequeue one received ALRC application frame, or return false when none is ready.
   bool try_pop(RecoveryFrameDescriptor &descriptor);

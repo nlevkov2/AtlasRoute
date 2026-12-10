@@ -178,6 +178,17 @@ if(BUILD_TESTING)
   add_test(NAME md-native-io COMMAND md-native-io-tests)
   set_tests_properties(md-native-io PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
+  # Pool-lock contention between the reactor and the core (task T10h): deterministic
+  # pool and retry-policy tests plus loopback stress runs of 60 KB recovery frames and
+  # UDP bursts. Serial for the same reason as md-native-io.
+  add_executable(md-native-pool-tests
+    "${PROJECT_SOURCE_DIR}/tests/market_data/native_pool_contention.cpp")
+  target_link_libraries(md-native-pool-tests PRIVATE atlas::market_data_io)
+  target_include_directories(md-native-pool-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  atlas_target(md-native-pool-tests)
+  add_test(NAME md-native-pool COMMAND md-native-pool-tests)
+  set_tests_properties(md-native-pool PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+
   # P0 contract-correction tests (MR-12 and the serialized parts of MR-25). They link
   # the shared wire library only: the B1 correction is a contract and producer change,
   # not a receiver reducer change.
