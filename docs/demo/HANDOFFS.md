@@ -14,13 +14,21 @@ Acceptance evidence: `evidence/engine-demo/release-e60307c/` (identical source; 
 scenarios, 367/367 checks, Release, pinned `atlasroute-task1a:local`, live
 `atlas-marketlab`). Hosted CI run 48285054155 on `9c6e611`: Debug, Release, ASan/UBSan and
 TSan 76/76 each, format, contracts and fuzz smoke PASS.
-Newer local checkpoint: `engine/integration` @ `a9d0ab8`+status (pushed as
-`origin/engine/demo-baseline`): gateway.event `child` from the core decision, wave-lifetime
-`wave.blocked` backstop, journal ATJR v6 with state digest layout 4, receiver gap reasons in
-the export, `atlas-engine --replay`, and a 13th scenario `fence-uncovered`. Validated
-locally only (Debug and Release full 77/77, acceptance 13/13 with every core journal replay
-VERIFIED in `evidence/engine-demo/release-a9d0ab8/`, reviews T7f–T7j); hosted CI is pending
-because the Actions allowance is exhausted.
+Newer local checkpoint: `engine/integration` @ `43e8a25`+status (pushed as
+`origin/engine/demo-baseline`). It adds:
+
+- live readiness export: live `trading_ready`, `reached_running`, `failed_gates`, and
+  per-owner `withdrawal`/`cause`;
+- receiver §6.4 category handling;
+- the receiver descriptor-pool read-race fix, with every unreadable payload reported;
+- core cancel-reject handling;
+- two new scenarios, `gap-unrecovered` and `gap-post-running`.
+
+Validated locally only: Debug and Release full 80/80, targeted ASan 32/32, and acceptance
+15/15 (755/755 checks), with every core journal replay VERIFIED in
+`evidence/engine-demo/release-43e8a25/` and reviews T7k–T7q. Hosted CI is pending because
+the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 scenarios,
+`evidence/engine-demo/release-a9d0ab8/`).
 
 ## For Richard (simulator / publisher)
 
@@ -71,7 +79,7 @@ because the Actions allowance is exhausted.
    RUNNING is likewise unrecoverable: scenario `gap-post-running` (an existing FEED fault,
    INCREMENTAL A+B loss) now shows it end to end — UNREPAIRED_GAP, three recovery attempts
    refused, RECOVERY_EXHAUSTED, the owner FAILED and dispatch stopped (staging
-   `engine/int-stage2`; evidence lands with the next checkpoint). Needed: the V2 recovery
+   checkpoint `43e8a25`, `evidence/engine-demo/release-43e8a25/gap-post-running/`). Needed: the V2 recovery
    contract (`LAB_ALRC_NATIVE_CUT_V2` and its aggregate schema, with the admitted
    run-manifest hash of item 4), so a covered-gap counterpart of both scenarios becomes
    possible. A separate post-RUNNING gap fault is no longer required.
@@ -118,8 +126,8 @@ because the Actions allowance is exhausted.
    RUN/engine/core.atjr` replays a run's core journal through the real reducers and prints
    one `atlas-engine-replay/1` JSON line (exit 0 only when VERIFIED). Each scenario's
    `checks.json` keeps that report as `journal.replay`.
-   **Coming in the next checkpoint (staging `engine/int-stage2`; not yet validated or
-   recorded — do not build on it until the checkpoint SHA appears here):**
+   **New in checkpoint `43e8a25` (validated locally; evidence
+   `evidence/engine-demo/release-43e8a25/`):**
    - **Meaning change:** `trading_ready` (status gates, `readiness.gates`, `wait-ready`) is
      now *live*: true only while RUNNING and every required gate holds. It goes false if
      a required receiver owner fails after RUNNING (the core stays RUNNING and other
@@ -159,10 +167,10 @@ because the Actions allowance is exhausted.
    payload carries no request id for them); a frame first buffered and applied later never
    gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
    FENCE_NOT_COVERED (`fence-uncovered`), FENCE_MISSING and late groups only in unit tests
-   (they need simulator faults); the next checkpoint's `gap-unrecovered` evidence will be the first saved run with a non-empty
+   (they need simulator faults); `evidence/engine-demo/release-43e8a25/gap-unrecovered/` is the first saved run with a non-empty
    `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
-5. **Sample runs to capture from:** `evidence/engine-demo/release-a9d0ab8/<scenario>/`
+5. **Sample runs to capture from:** `evidence/engine-demo/release-43e8a25/<scenario>/`
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.

@@ -164,3 +164,51 @@ mismatches, digest_match true), including `fence-uncovered`, whose core stop end
 Binary journals (`core.atjr`, `receiver.atjr`) stay in the run directories and are not
 committed; each row records the journal SHA-256 and final state digest. Supersedes
 `release-74f9f12`, whose ATJR v5 journals are refused by the v6 reader.
+
+## release-43e8a25 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `43e8a25` (C++ identical to
+`cd8842b`; the commits after it change only Python checks and docs). The run used the
+binaries built at `cd8842b`: atlas-engine `3758f213…f2e0`, atlas-marketlab `502fec03…3f59`.
+The round adds:
+
+- receiver §6.4 handling (T9c/T9d/T9e: CATEGORY_AFTER_FINAL; status messages carrying a
+  category-final bit refused);
+- the descriptor-pool read-race fix (T10h/T10k: copies outside the pool lock, bounded
+  contention retry, every residual unreadable payload reported, SLOT_LEAKED);
+- live readiness export (T10f/T10i/T10j: live `trading_ready`, `reached_running`,
+  `failed_gates`, per-owner `withdrawal`/`cause`/`worst_synchronization_state`,
+  post-RUNNING `readiness.gates` lines and the stop flush);
+- core cancel-reject handling (T10e/T10g: CANCEL_REJECTED, lifetime cancel ceiling);
+- two new scenarios, `gap-unrecovered` and `gap-post-running` (T6c/T6d/T6e).
+
+Result: 15/15 scenarios, 755/755 checks. Every scenario's `journal.replay` is VERIFIED
+(ATJR v6, digest_match true), and the journal mutation self-test passes 15/15. New checks in
+every scenario:
+
+- Readiness truthfulness: self-consistent lines, the final live `trading_ready`, the
+  degradation line and the owner's cause/withdrawal/worst, and the stop flush.
+- Receiver integrity: no unreadable payload, unreleased handle or ingress loss; the only
+  I/O faults allowed are CONNECT_FAILED recovery-transport faults on the recovering
+  owner's channel, and only in the two gap scenarios; the receiver seal and the core
+  journal both succeed.
+
+Further confirmed:
+
+- No EVENT_INDICATOR or CATEGORY_AFTER_FINAL discard in any run.
+- `unrecovered_gaps` is empty everywhere except `gap-unrecovered`. That scenario is
+  owner 101's DEFINITION_STARTUP_BOUND gap and the first saved run with a non-empty list.
+- In `gap-post-running`, owner 101 ends with `withdrawal` RECOVERY_EXHAUSTED, `cause`
+  AUXILIARY_TAIL_EVIDENCE and worst FAILED. All three recovery attempts end
+  RECOVERY_CONTRACT_UNAVAILABLE, with no CHUNK_CONFLICT.
+
+A first attempt at `3d7a6c0` failed three of the new checks, none of them an engine fault.
+The run is kept in the lead's `build/int2-acc-1/` and not committed. `first-trade-t0` stops
+57 ms after RUNNING, so its healthy line coalesces into the stop flush through the
+documented 250 ms spacing. The two gap scenarios each end one refused recovery attempt on
+the ALRC transport deadline. `43e8a25` bounds both allowances, and nine injected faults are
+still caught.
+
+Copied from the lead's `build/int2-acc/` (container atlas-int2-build) without the
+mutation-test logs. Binary journals stay in the run directories. Supersedes
+`release-a9d0ab8`.

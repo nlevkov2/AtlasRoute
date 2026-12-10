@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `engine/integration` = staging `a9d0ab8` + status/evidence commit: c2d0368 (T3e+T10c) + T10d `b01722a` + T6b `aa69680` + T3f `0a03974` + T3g `1243ed8` + lead integration commits (ATJR v6 follow-through, owner filter, run_demo replay wiring, T7i/T7j replay strictness and recheck fixes) |
+| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -365,6 +365,24 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   list is unbounded (S3); runner latch-order comment (N1); host comment "seal carries the
   same list" (N2); dead EngineHost::gates_hold; book rows lack `cause`; watch
   kCoreUnreadableBound under load (N8).
+- Integrated validation (container atlas-int2-build, pinned image, Rosetta):
+  - @cd8842b, fresh incremental builds, fail-hard: Debug full ctest 80/80, Release full ctest
+    80/80 (first Release since T10g), ASan/UBSan targeted (md-, engine-, core-, ledger-,
+    order-gateway-core-integration, shared) 32/32 (kCoreUnreadableBound not tripped),
+    format-check + check_contracts PASS. atlas-engine `3758f213…f2e0`.
+  - First acceptance @3d7a6c0: 12/15. Three new checks failed, none an engine fault:
+    first-trade-t0 stops 57 ms after RUNNING, so its healthy line coalesces into the stop
+    flush (documented 250 ms spacing); gap-unrecovered and gap-post-running each end one
+    refused recovery attempt on the ALRC transport deadline (CONNECT_FAILED, channel 101).
+    43e8a25 bounds both allowances (flush within 500 ms and lifecycle-only; CONNECT_FAILED
+    only on the spec's recovery channel); 9/9 injected faults are still caught.
+  - Acceptance @43e8a25 (clean tree, C++ = cd8842b): 15/15, 755/755 checks, every core
+    journal replay VERIFIED (digest_match), mutation self-test 15/15; no EVENT_INDICATOR or
+    CATEGORY_AFTER_FINAL discard; unreadable 0 everywhere; `unrecovered_gaps` non-empty only
+    in gap-unrecovered. Evidence: evidence/engine-demo/release-43e8a25.
+  - Not run: TSan (emulation; native TSan of md-native-pool, shared contracts and gateway io
+    is still REQUIRED before calling the pool race-free); full ASan; hosted CI (PENDING,
+    budget).
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/

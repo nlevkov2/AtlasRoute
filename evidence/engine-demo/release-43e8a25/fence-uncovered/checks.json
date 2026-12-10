@@ -1,0 +1,636 @@
+{
+  "scenario": "fence-uncovered",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/fence-uncovered",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 1 @ 80 on 01000000000000000100000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "fence-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "fence-1: parent exists",
+      "ok": true
+    },
+    {
+      "check": "fence-1: confirmed 1 (got 1)",
+      "ok": true
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: children filled 1 (got 1 in 1 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child BUY on endpoint 1",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000000300000000000000': 1} (got {'01000000000000000300000000000000': 1}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 1 USD (coefficient 100000000; got 100000000)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 999999 USD (coefficient 99999900000000; got 99999900000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 5000 USD (coefficient 500000000000; got 500000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 70000 USD (coefficient 7000000000000; got 7000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "fence-1: exactly one wave.blocked FENCE_NOT_COVERED (got ['FENCE_NOT_COVERED'])",
+      "ok": true
+    },
+    {
+      "check": "fence-1: no wave.reconciled, parent.terminal or wave.late_execution (['parent.created', 'grant.created', 'job.queued', 'child.authorized', 'wave.authorized', 'child.report', 'child.fill', 'child.terminal', 'wave.private_resolved', 'child.report', 'wave.blocked'])",
+      "ok": true
+    },
+    {
+      "check": "fence-1: parent not terminal in the final projection (lifecycle ACTIVE)",
+      "ok": true
+    },
+    {
+      "check": "fence-1: wait-terminal did not see a terminal parent",
+      "ok": true
+    },
+    {
+      "check": "fence-1: blocked only after private resolution and >= one wave lifetime (5000000000 ns) after authorization",
+      "ok": true
+    },
+    {
+      "check": "fence-1: PublicationFence frame received on endpoint 1 (1)",
+      "ok": true
+    },
+    {
+      "check": "fence-1: no receiver commit for owner 101 after the submit (0 found)",
+      "ok": true
+    },
+    {
+      "check": "fence-1: ticker source holds kept to the end ([1, 1, 1])",
+      "ok": true
+    },
+    {
+      "check": "fence-1: exactly one child order (1)",
+      "ok": true
+    },
+    {
+      "check": "core stop timed out its drain (run.failed ['SHUTDOWN_DRAIN_TIMEOUT'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: all 6 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)",
+      "ok": true
+    },
+    {
+      "check": "readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])",
+      "ok": true
+    },
+    {
+      "check": "readiness: final status trading_ready False (want False), reached_running True (want True)",
+      "ok": true
+    },
+    {
+      "check": "readiness: degradation after RUNNING exported as a readiness.gates line with failed_gates ['owner:101'] (got [['owner:101']])",
+      "ok": true
+    },
+    {
+      "check": "readiness: owner 101 final cause/withdrawal/worst {'cause': 'AUX_FRESHNESS', 'withdrawal': 'AUX_FRESHNESS', 'worst': 'SNAPSHOT_PENDING'} match {'cause': 'AUX_FRESHNESS'}",
+      "ok": true
+    },
+    {
+      "check": "readiness: last readiness.gates line is the stop flush (lifecycle FAILED, failed ['owner:101', 'lifecycle'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available",
+      "ok": true
+    },
+    {
+      "check": "receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault (count 0, recovery-transport channels allowed [], unexpected [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop left the core FAILED (got FAILED)",
+      "ok": true
+    },
+    {
+      "check": "journal: engine/core.atjr present",
+      "ok": true
+    },
+    {
+      "check": "journal: every record verifies to the end of file (defect None)",
+      "ok": true
+    },
+    {
+      "check": "journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)",
+      "ok": true
+    },
+    {
+      "check": "journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "journal: header host/boot == engine.json host_id/boot_id",
+      "ok": true
+    },
+    {
+      "check": "journal: 64 logical records pair input/decision at strictly increasing admissions; each decision names its input",
+      "ok": true
+    },
+    {
+      "check": "journal: logical record count 64 == engine summary core_journal.records 64 (ok True)",
+      "ok": true
+    },
+    {
+      "check": "journal: all 23 exported core.decision lines equal the journaled decision of their admission (differing [])",
+      "ok": true
+    },
+    {
+      "check": "replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 32, mismatches 0, digest_match True)",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 64
+    },
+    "core_lifecycle": "FAILED",
+    "drained_lifecycle": "FAILED",
+    "export": {
+      "lines": 83,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "shutdown": "OK"
+  },
+  "journal": {
+    "replay": {
+      "binding": {
+        "boot": "0e000000000000000200000000000000",
+        "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+        "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+        "host": "0e000000000000000100000000000000",
+        "public_channels": [
+          101,
+          102
+        ],
+        "routes": 57,
+        "run": "5a000000000000000300000000000000"
+      },
+      "detail": "",
+      "digest_match": true,
+      "final_state_digest": "925c7c3fed94bf0d68bb414db2d86b1ca13817df79bd5a10d88c7e63fcf8bf8a",
+      "journal": {
+        "bytes": 12636,
+        "entries": 32,
+        "file_kind": 4,
+        "file_version": 6,
+        "last_verified_sequence": 63,
+        "path": "/workspace/build/int2-runs/fence-uncovered/engine/core.atjr",
+        "reader_kind": 4,
+        "reader_version": 6,
+        "reason": "",
+        "recorded_decisions": 32,
+        "sha256": "e0ed4e4c9c084d8b6effce3b59c4dae53980e17ef1b6177e9d5604a977923ab8",
+        "status": "COMPLETE"
+      },
+      "last_recorded_decision": {
+        "admission": 63,
+        "code": "OK",
+        "commit": 64,
+        "finance_revision": 6,
+        "kind": "COMMITTED",
+        "state_digest": "925c7c3fed94bf0d68bb414db2d86b1ca13817df79bd5a10d88c7e63fcf8bf8a"
+      },
+      "recorded_effects": 5,
+      "replay": {
+        "applied": 32,
+        "deterministic": true,
+        "mismatch_count": 0,
+        "mismatches": []
+      },
+      "schema": "atlas-engine-replay/1",
+      "verdict": "VERIFIED",
+      "verified": true,
+      "would_send": {
+        "activations": 1,
+        "controls": 2,
+        "fences": 0
+      },
+      "exit": 0
+    },
+    "bytes": 12636,
+    "sha256": "e0ed4e4c9c084d8b6effce3b59c4dae53980e17ef1b6177e9d5604a977923ab8",
+    "logical_records": 64,
+    "defect": null,
+    "final_admission": 63,
+    "final_commit": 64,
+    "final_state_digest": "925c7c3fed94bf0d68bb414db2d86b1ca13817df79bd5a10d88c7e63fcf8bf8a",
+    "final_finance_revision": 6,
+    "final_decision": "COMMITTED",
+    "final_code": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 3,
+          "message": 0,
+          "packet": 4
+        },
+        "instrument": "01000000000000000100000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 8000,
+                "quantity": 1
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "SNAPSHOT_PENDING",
+        "validity": 2,
+        "withdrawal": {
+          "applied_ns": 1147541780170945,
+          "clock": "LOCAL_MONOTONIC",
+          "reason": "AUX_FRESHNESS",
+          "synchronization_state": "SNAPSHOT_PENDING"
+        }
+      },
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 3,
+          "message": 0,
+          "packet": 4
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "SNAPSHOT_PENDING",
+        "validity": 2,
+        "withdrawal": {
+          "applied_ns": 1147541780170945,
+          "clock": "LOCAL_MONOTONIC",
+          "reason": "AUX_FRESHNESS",
+          "synchronization_state": "SNAPSHOT_PENDING"
+        }
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000100000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 4,
+          "report_baseline": 1,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000200000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 4,
+          "report_baseline": 1,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000400000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003000000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003100000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003200000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003300000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003400000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003500000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      },
+      {
+        "definition_version": 1,
+        "gate": 12,
+        "instrument": "01000000000000005500000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 0,
+          "synchronization": 4,
+          "validity": 2
+        },
+        "synchronization": 4,
+        "trading_state": 3,
+        "validity": 2
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}
