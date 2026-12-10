@@ -307,7 +307,7 @@ struct NativeReceiverIo::State {
     ++fault_total;
     const auto index = static_cast<std::size_t>(fault.error);
     // Every recording site passes a named IoError, all of which index the array. A value
-    // beyond it (an IoError added after SLOT_LEAKED without updating kIoErrorCount) is
+    // beyond it (an IoError added after RELEASE_REFUSED without updating kIoErrorCount) is
     // counted under NONE, which is never recorded otherwise and is exported whenever
     // nonzero, so the per-error counts still sum to the total and the anomaly is visible.
     ++fault_counts[index < fault_counts.size() ? index : 0];
