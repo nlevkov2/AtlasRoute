@@ -75,8 +75,10 @@ enum class ReceiverError : std::uint16_t {
   unrepaired_gap = 3,
   // The reorder window, duplicate cache or successor store reached a bound.
   bound_exceeded = 4,
-  // An unsupported MatchEventIndicator bit, or a category continuing after its own
-  // final marker inside one event.
+  // An unsupported MatchEventIndicator bit, a category-final bit on a status message
+  // (which permits only its end bit), or a category continuing after its own final
+  // marker inside one event. A category's final marker counts from whichever book or
+  // trade message carries it.
   event_indicator = 5,
   // The event exceeded its record/byte bounds or its deadline.
   event_bounds = 6,
