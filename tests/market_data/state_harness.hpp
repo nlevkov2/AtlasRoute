@@ -14,6 +14,8 @@
 //   its real entry points in an explicit application order, exactly as the component
 //   runner and the engine core do. Moving the fake core here, unchanged, keeps the two
 //   suites' inputs and expectations identical instead of duplicating it.
+//   `native_publisher_bytes.cpp` reuses the same fake core to feed it bytes emitted by
+//   the real publisher; helpers a suite does not call are marked `[[maybe_unused]]`.
 //
 // Ownership and assumptions
 //   * Included by exactly one translation unit per test executable, after Boost.Test;
@@ -273,8 +275,9 @@ struct ExpectedLevel {
 // deletes on a side that was never depth capped, so the shallow sides below expect
 // `tail_known_empty == true`. Earlier revisions expected false only because their
 // anchor shortcut never installed the sides at all.
-void expect_levels(const BookSide &side, const std::vector<ExpectedLevel> &expected,
-                   bool tail_known_empty) {
+[[maybe_unused]] void expect_levels(const BookSide &side,
+                                    const std::vector<ExpectedLevel> &expected,
+                                    bool tail_known_empty) {
   BOOST_REQUIRE_EQUAL(side.levels.size(), expected.size());
   for (std::size_t i = 0; i < expected.size(); ++i) {
     BOOST_CHECK_EQUAL(side.levels[i].price.coefficient, expected[i].coefficient);
@@ -287,17 +290,19 @@ void expect_levels(const BookSide &side, const std::vector<ExpectedLevel> &expec
 std::int64_t mantissa(std::int64_t coefficient) { return coefficient * 1'000'000'000LL; }
 
 // Build one template 46 book message carrying the supplied rows.
-std::vector<std::uint8_t> book_message(std::uint8_t indicator, const std::vector<BookRow> &rows) {
+[[maybe_unused]] std::vector<std::uint8_t> book_message(std::uint8_t indicator,
+                                                        const std::vector<BookRow> &rows) {
   return message(11, 46, book_body(100, indicator, rows));
 }
 
 // Build one template 48 trade message carrying the supplied rows.
-std::vector<std::uint8_t> trade_message(std::uint8_t indicator, const std::vector<TradeRow> &rows) {
+[[maybe_unused]] std::vector<std::uint8_t> trade_message(std::uint8_t indicator,
+                                                         const std::vector<TradeRow> &rows) {
   return message(11, 48, trade_body(100, indicator, rows));
 }
 
 // Build one template 30 status message.
-std::vector<std::uint8_t>
+[[maybe_unused]] std::vector<std::uint8_t>
 status_message(std::uint8_t indicator, std::optional<std::int32_t> security, std::uint8_t status) {
   return message(30, 30, status_body(100, "ENERGY", "CL", security, indicator, status));
 }
@@ -306,9 +311,9 @@ status_message(std::uint8_t indicator, std::optional<std::int32_t> security, std
 constexpr std::int32_t kWireM03 = 3;
 
 // Build one normalized snapshot level for a recovery candidate, in the test's terms.
-BookOperation snapshot_level(const FakeCore &core, const char *instrument, Side side,
-                             std::int64_t coefficient, std::int64_t quantity,
-                             std::uint32_t report) {
+[[maybe_unused]] BookOperation snapshot_level(const FakeCore &core, const char *instrument,
+                                              Side side, std::int64_t coefficient,
+                                              std::int64_t quantity, std::uint32_t report) {
   BookOperation level;
   level.instrument = id(instrument);
   level.domain = c::BookDomain::explicit_book;
