@@ -344,7 +344,12 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   new md-native-publisher-bytes suite feeds real CmePublisher output to the reducer.
   Worker: Debug full 79/79; ASan md-* 12/13 then md-native-live retry PASS at load ~4
   (first try DRAIN_INCOMPLETE at load 9–11); format + contracts PASS. Merged at 51505e3.
-  Delta review T7m-2 RUNNING.
+  Delta review T7m-2: NO DEMO-PATH BLOCKER (status refusal is §6.4-correct; real
+  publisher writes status indicator 0x00/0x80 only). Should-fix applied by the lead in
+  staging: market_data/README.md documents the test-only in-process marketlab_core link.
+  md-native-live has a second load-sensitive failure mode (DRAIN_INCOMPLETE at load 9–11,
+  distinct from the `--admit` timeout); native CI ASan should confirm. T9e (same branch)
+  RUNNING: status message in the real-publisher test, configure-time guard, SHA-bound logs.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/

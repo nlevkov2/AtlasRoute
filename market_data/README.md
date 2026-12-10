@@ -81,8 +81,14 @@ established cut. A zero identity, a zero cut or a zero clock is refused by the c
 rather than written out.
 
 **Engine state is independent of simulator state.** No receiver header includes a
-simulator header and no receiver target links a simulator target. The real-socket test
-runs both binaries as separate processes; the receiver never reads simulator truth.
+simulator header and no receiver library or executable links a simulator target. The
+real-socket test runs both binaries as separate processes; the receiver never reads
+simulator truth. One test-only exception: `md-native-publisher-bytes-tests` links
+`marketlab_core` in-process purely as a byte source, so the reducer is proven to commit
+the real `CmePublisher`'s native output exactly. It reads no simulator state beyond the
+bytes the publisher emits. This is narrower than the receiver spec's row on reusing
+marketlab_core ("only in integration tests as a separate process"), and is recorded here
+as a deliberate deviation for that one test. Production targets are unaffected.
 
 **One owner runtime for live, replay and tests.** `OwnerRuntime` owns an owner group's
 store, reducer, recovery coordinator, timer schedule and recovery attempt lifecycle
