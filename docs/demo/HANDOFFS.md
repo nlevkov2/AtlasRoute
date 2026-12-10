@@ -184,7 +184,9 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `wave.late_execution` detail `AFTER_NATIVE_TERMINAL`.
    - Receiver FAILED is now sticky: after `RECOVERY_EXHAUSTED`, new evidence (e.g.
      `UNREPAIRED_GAP`) still updates `withdrawal`, but its `synchronization_state` is
-     FAILED rather than GAP_DETECTED; only a validated installation restores the owner.
+     FAILED rather than GAP_DETECTED. There is no in-run exit after exhaustion (receiver
+     spec §8.5: an explicit restart is required and not implemented), so the owner stays
+     FAILED until the run stops.
 4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
    payload carries no request id for them); a frame first buffered and applied later never
    gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
