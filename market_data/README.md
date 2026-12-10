@@ -197,6 +197,15 @@ A journal failure during the run follows the stop latch. A failed seal write, fi
 or close makes the run unsuccessful with INCOMPLETE traces and exit status 1; the output
 reports `journal_failed`.
 
+The run's evidence line also reports the receiver I/O layer's accounting:
+`unreadable_handles`, `unreleased_handles` (releases the pool refused outright),
+`releases_deferred` (core releases that met pool contention past the bounded retry and
+were queued; they are retried at every turn and once more after the reactor is joined,
+and only one still queued then is recorded `SLOT_LEAKED`), and the exact
+`io_fault_count`, per-error `io_fault_counts` and first 16 `io_faults`. A repeated or
+refused release is recorded `RELEASE_REFUSED`. Faults are capped at 64 retained rows, but
+every one is counted.
+
 Export a journal to its versioned sidecar:
 
 ```
@@ -218,7 +227,7 @@ exactly the datasets it always has; there is no downgrade and no mixed parsing.
 | `md-native-io` | The reactor on real loopback sockets: asynchronous ALRC transport under a fixed deadline while UDP flows, retry, late replies, and acknowledged shutdown during reception, connect and a partial frame |
 | `md-native-gaps` | Every reachable discard reason holding an unrecovered gap until a covering recovery; §6.4 category continuation after its final marker (CATEGORY_AFTER_FINAL, also across packets and in an installation replay) and status messages carrying a category-final bit (EVENT_INDICATOR); multi-instrument report sequences; startup buffer drains; EVENT_TIMEOUT's recovery floor; the replay target of an exhausted u32 delivery domain and a full cut at its last packet; a FAILED owner whose hole is repaired stays unavailable |
 | `md-native-publisher-bytes` | Bytes emitted by the real `CmePublisher` (trades, explicit and implied chunks with their final bits, a status message, a status-only event) commit exactly; the one test-only in-process `marketlab_core` link (see above) |
-| `md-native-pool` | Descriptor-pool contention: copies happen outside the pool lock (pinned slots), invalid handles are refused at once, contention is retried within fixed bounds, and every residual unreadable payload is reported (INGRESS_HANDLE_UNREADABLE latch or HANDLE_UNREADABLE fault) rather than dropped; loopback stress for 60 KB ALRC frames and a UDP burst |
+| `md-native-pool` | Descriptor-pool contention: copies happen outside the pool lock (pinned slots), invalid handles are refused at once, contention is retried within fixed bounds, and every residual unreadable payload is reported (INGRESS_HANDLE_UNREADABLE latch or HANDLE_UNREADABLE fault) rather than dropped; the fault list is capped with exact counts; a contended core release is deferred and completed after the reactor is joined, never doubled, and leaked only if still queued (test-only contention seam); loopback stress for 60 KB ALRC frames and a UDP burst |
 | `md-receiver-config` | Companion binding, admission, budget, readiness honesty |
 | `md-native-contracts` | The B1 correction and the v3 owning dispatch |
 | `md-native-trace` | Journal envelope, CRC, fragmentation, dispatch, completeness |

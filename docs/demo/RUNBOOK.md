@@ -201,7 +201,12 @@ engine-wide `trading_ready` is live: it drops to false with `failed_gates` namin
 owner (e.g. `["owner:101"]`), `reached_running` stays true, and the change is exported as
 a `readiness.gates` line after RUNNING. Every scenario's `run_demo.py` checks assert these
 readiness invariants (`readiness:` checks), and `gap-post-running` below exercises this
-path end to end.
+path end to end. The `receiver:` checks hold every scenario to a clean ingest: no
+unreadable payload, refused release or ingress loss, and in both the last status and the
+stop seal (`run.json` `receiver_seal`) every `io_fault_counts` entry is zero, except
+CONNECT_FAILED on the recovering owner's channel in the two gap scenarios (a refused
+recovery attempt ending on its transport deadline). Book rows must carry their owner's
+`withdrawal` and `cause`, and no receiver `RECOVERY_RESULT` may be OK.
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \

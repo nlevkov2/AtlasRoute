@@ -165,7 +165,8 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      RUNNING) and `gap-post-running` (data loss after RUNNING; dispatch stops).
    **Coming in the next checkpoint (staging `engine/int-stage2`; not yet validated — do not
    build on it until the checkpoint SHA appears here):**
-   - Status `receiver` gains `io_fault_counts` (object: every IoError name → exact count;
+   - Status `receiver` gains `io_fault_counts` (object: every IoError name except NONE → exact count; NONE appears
+     only if nonzero;
      values sum to `io_fault_count`). `io_faults` stays the first 16 rows; count faults from
      `io_fault_count`/`io_fault_counts`, never from the row list.
    - run.json `receiver_seal` (and the `run.stop` line) gains `io_fault_count`,

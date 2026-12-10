@@ -274,9 +274,8 @@ The host keeps one record per owner and no history:
   (also the `t_ns` of its `market.commit` line), and the synchronization state it left.
 - `cause` has the same shape and is the first withdrawal since the owner was last
   available: the root cause. Later re-records never replace it, for example
-  `AUX_FRESHNESS` while FAILED, or the receiver's FAILED to GAP_DETECTED regression
-  through `UNREPAIRED_GAP` that would otherwise make a dead owner read as "recovery
-  pending".
+  `AUX_FRESHNESS` or `UNREPAIRED_GAP` recorded while the owner is FAILED. (The receiver
+  no longer regresses FAILED to GAP_DETECTED since T9f; the rule is defensive.)
 - `worst_synchronization_state` is the most severe state any of those withdrawals left.
   The ranking, least to most severe, is LIVE, APPLYING_SUCCESSORS, SNAPSHOT_PENDING,
   GAP_DETECTED, UNSYNCHRONIZED, FAILED.
