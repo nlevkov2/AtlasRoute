@@ -339,9 +339,16 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   acceptance must confirm commits, `unrecovered_gaps: []`, no CATEGORY_AFTER_FINAL.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
-- T10f runtime (`engine/runtime-t10f` from 8274787, owns engine/ + tests/engine/): export
-  per-owner `synchronization_state` and `withdrawal` {reason, applied_ns, clock,
-  synchronization_state} on readiness.gates markets rows. RUNNING.
+- T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
+  LIVE/GAP_DETECTED/SNAPSHOT_PENDING/APPLYING_SUCCESSORS/FAILED) and `withdrawal` (null or
+  {reason, applied_ns, clock LOCAL_MONOTONIC, synchronization_state}; one record per owner,
+  cleared on availability); book rows carry both; projection.json gains `markets`. Read-only
+  (no journal/digest/readiness-decision change). Worker: fresh Debug 76/77 (marketlab-tcp_server
+  120 s emulation stall, direct run rc=0 — UNVERIFIED in suite), Release engine-* 2/2, format +
+  contracts PASS. Merged at 1c3d0c4. Follow-up T10i (same branch) RUNNING: live
+  `trading_ready` + latched `reached_running` + `failed_required_owners`, readiness.gates
+  lines after RUNNING on change, status receiver counters unowned/unreadable/recovery_frames.
+  Independent review of T10f+T10i after T10i lands.
 - T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
   lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
   available again; no dispatch/authorization/gateway send after the withdrawal; simulator
