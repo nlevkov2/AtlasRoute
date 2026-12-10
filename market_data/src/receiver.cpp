@@ -1613,6 +1613,16 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       for (const auto &row : book->entries) {
         const auto domain = entry_domain(row.entry_type);
         const auto action = entry_action(row.update_action);
+        // §6.4: a quote category may not continue after its own final marker inside one
+        // event. The markers are recorded after each message's rows, so rows sharing the
+        // marker's message are allowed and only a later message's rows are refused.
+        if (domain &&
+            (domain->first == contracts::BookDomain::explicit_book ? staging_.final_explicit
+                                                                   : staging_.final_implied)) {
+          discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
+                           "CATEGORY_AFTER_FINAL", input, output);
+          return;
+        }
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);
         // Each discard below drops a material row: `discard_material` invalidates its
@@ -1693,6 +1703,12 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
     }
 
     if (const auto *trade = std::get_if<NativeTradeSummary>(&message.body)) {
+      // §6.4: trade rows may not continue after the event's final-trade marker.
+      if (staging_.final_trade && !trade->entries.empty()) {
+        discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
+                         "CATEGORY_AFTER_FINAL", input, output);
+        return;
+      }
       for (const auto &row : trade->entries) {
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);

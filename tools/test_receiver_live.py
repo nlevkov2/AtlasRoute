@@ -274,6 +274,11 @@ def main():
         assert set(books) == {101, 102}, books
         assert books[101]['instruments'] == 38 and books[102]['instruments'] == 3, books
         assert all(row['valid_live'] == 0 for row in books.values()), books
+        # Every owner row carries the unrecovered-gap summary. A midstream owner retains
+        # incrementals as recovery successors rather than applying them, so no material
+        # event was discarded and the list is empty: unavailability here is the pending
+        # V1 recovery, not a discarded-event gap.
+        assert all(row['unrecovered_gaps'] == [] for row in books.values()), books
         assert evidence['recoveries_ok'] == 0, evidence
 
         # The journal recorded one physical record per logical row and reports its own
@@ -404,6 +409,9 @@ def silent_feed(receiver, binding, folder):
     # Nothing was ever available, so nothing VALID appears and nothing was committed.
     assert evidence['commits'] == 0, evidence
     assert all(row['valid_live'] == 0 for row in evidence['books']), evidence
+    # No event was ever received, so none was discarded: the gap summary is present and
+    # empty for every owner.
+    assert all(row['unrecovered_gaps'] == [] for row in evidence['books']), evidence
     # Zero input is not proof of complete capture.
     assert evidence['packet_completeness'] == 'UNKNOWN', evidence
     assert evidence['trace_completeness'] == 'COMPLETE', evidence

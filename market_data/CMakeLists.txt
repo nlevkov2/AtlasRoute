@@ -108,6 +108,17 @@ if(BUILD_TESTING)
   atlas_target(md-native-state-tests)
   add_test(NAME md-native-state COMMAND md-native-state-tests)
 
+  # Startup buffering, RptSeq continuity across trade and book rows, and every reachable
+  # discard reason's fail-closed unrecovered gap (review T7b coverage). Same reducer fake
+  # core as md-native-state, shared through `state_harness.hpp`.
+  add_executable(md-native-gaps-tests "${PROJECT_SOURCE_DIR}/tests/market_data/native_gaps.cpp")
+  target_link_libraries(md-native-gaps-tests PRIVATE atlas::market_data)
+  target_include_directories(md-native-gaps-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  target_include_directories(md-native-gaps-tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/market_data")
+  target_compile_definitions(md-native-gaps-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(md-native-gaps-tests)
+  add_test(NAME md-native-gaps COMMAND md-native-gaps-tests)
+
   # R3 recovery acceptance tests (MR-11, MR-13, MR-23 and the loop parts of MR-22).
   add_executable(md-native-recovery-tests
     "${PROJECT_SOURCE_DIR}/tests/market_data/native_recovery.cpp")

@@ -260,10 +260,11 @@ BOOST_AUTO_TEST_CASE(alrc_install_and_continued_live) {
   harness.anchor(prior, 1, {{id(kM01), 20}, {id(kM02), 0}, {id(kM03), 0}});
   // Packet 11 is missing; verified 12 and 13 are buffered. Packet 12 holds the two
   // messages of event 9 (reports 21 and 22), which the snapshot cut (12,1,9) covers in
-  // full; packet 13 holds event 10 (report 23), which the snapshot does not cover.
+  // full; packet 13 holds event 10 (report 23), which the snapshot does not cover. Only
+  // the explicit category's last message carries its final bit (§6.4).
   const auto twelve = harness.deliver(
       datagram(12, 60,
-               {book_message(0x04, {{mantissa(7000), 1, kWireM01, 21, {}, 1, 0, '0'}}),
+               {book_message(0x00, {{mantissa(7000), 1, kWireM01, 21, {}, 1, 0, '0'}}),
                 book_message(0x84, {{mantissa(6999), 4, kWireM01, 22, {}, 1, 1, '0'}})}),
       kIncremental);
   BOOST_CHECK(twelve.commits.empty());
@@ -595,12 +596,13 @@ BOOST_AUTO_TEST_CASE(interior_cut_installation) {
   harness.record_definitions();
   // Packet 10 carries three messages: ordinals 0 and 1 are covered by the snapshot and
   // only ordinal 2 opens event 8 with CL:M01 report 21; packet 11 completes event 8.
-  // Both arrive before any baseline exists, so they are retained as successors.
+  // Both arrive before any baseline exists, so they are retained as successors. Only each
+  // event's last explicit message carries the category's final bit (§6.4).
   const auto retained =
       datagram(10, 50,
-               {book_message(0x04, {{mantissa(7000), 9, kWireM01, 18, {}, 1, 0, '0'}}),
+               {book_message(0x00, {{mantissa(7000), 9, kWireM01, 18, {}, 1, 0, '0'}}),
                 book_message(0x84, {{mantissa(6999), 9, kWireM01, 19, {}, 2, 0, '0'}}),
-                book_message(0x04, {{mantissa(6998), 3, kWireM01, 21, {}, 1, 0, '0'}})});
+                book_message(0x00, {{mantissa(6998), 3, kWireM01, 21, {}, 1, 0, '0'}})});
   BOOST_CHECK(harness.deliver(retained, kIncremental).commits.empty());
   BOOST_CHECK(harness
                   .deliver(datagram(11, 60,
