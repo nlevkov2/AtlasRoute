@@ -319,6 +319,10 @@ def scenarios():
         # final status proves the gap still stands.
         'gap-unrecovered': dict(
             bundle='gap-unrecovered', before=[], ready=False, ready_timeout=20,
+            # The receiver's refused recovery attempts may end on the transport deadline,
+            # a CONNECT_FAILED I/O fault on this owner's channel (see
+            # receiver_integrity_checks).
+            recovery_channels=(X.GAP['owner'],),
             refused={'submit gap-1 BUY LAB:CL:M03 1 immediate 4': 'RUN_NOT_RUNNING'},
             after=[await_(owner_gap(X.GAP['owner'], X.GAP['reason'])),
                    'submit gap-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 5']),
@@ -329,6 +333,7 @@ def scenarios():
         # the last bin (submit + 15 s) so every later slice was due before the final status.
         'gap-post-running': dict(
             bundle='gap-post-running', before=[],
+            recovery_channels=(X.GAP_POST_RUNNING['owner'],),
             # Owner 101 fails after RUNNING (see expectations.GAP_POST_RUNNING): live readiness
             # must drop, keeping the detection as the cause and the exhaustion as the latest.
             final_ready=False,
@@ -1064,6 +1069,11 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
                    orders[0]['effective'] < fault[0]['effective']))
 
 
+# Longest gap between the last pre-RUNNING readiness line and the stop flush for which a
+# missing healthy RUNNING line is explained by the host's 250 ms post-RUNNING spacing.
+READINESS_COALESCE_NS = 500_000_000
+
+
 def readiness_checks(spec, final, events, status, checks):
     """Engine-wide readiness truthfulness, checked in every scenario from saved files.
 
@@ -1100,15 +1110,29 @@ def readiness_checks(spec, final, events, status, checks):
     want_ready = spec.get('ready', True)
     if want_ready:
         start = running[0]['seq'] if running else None
+        before = [r for r in lines if start is not None and r['seq'] < start]
         after = [r for r in lines if start is not None and r['seq'] > start]
         first = after[0] if after else {}
+        healthy = (first.get('reached_running') is True and first.get('trading_ready') is True
+                   and first.get('failed_gates') == [])
+        # Post-RUNNING lines are spaced kPostRunningSpacingNs (250 ms) from the previous
+        # line, which is written just before RUNNING, so the healthy RUNNING state is
+        # deferred; a run stopped inside that window coalesces it into the stop flush. That
+        # is accepted only when the flush is the sole post-RUNNING line, comes within 500 ms
+        # of the last pre-RUNNING line (the window plus check-cadence jitter under
+        # emulation) and shows no gate failing except `lifecycle`; a longer RUNNING phase
+        # must still show its healthy line.
+        coalesced = (len(after) == 1 and bool(before) and
+                     first.get('reached_running') is True and
+                     first.get('lifecycle') != 'RUNNING' and
+                     first.get('failed_gates') == ['lifecycle'] and
+                     first['t_ns'] - before[-1]['t_ns'] < READINESS_COALESCE_NS)
         checks.append((f'readiness: exactly one readiness.running (got {len(running)}); the '
                        f'first line after it is healthy (ready {first.get("trading_ready")}, '
-                       f'failed {first.get("failed_gates")})',
-                       len(running) == 1 and first.get('reached_running') is True and
-                       first.get('trading_ready') is True and first.get('failed_gates') == []
-                       and not any(r.get('reached_running') for r in lines
-                                   if r['seq'] < start)))
+                       f'failed {first.get("failed_gates")}'
+                       f'{", coalesced into the stop flush" if coalesced else ""})',
+                       len(running) == 1 and (healthy or coalesced)
+                       and not any(r.get('reached_running') for r in before)))
     else:
         checks.append(('readiness: never RUNNING (no readiness.running, no line with '
                        'reached_running)',
@@ -1155,24 +1179,37 @@ def readiness_checks(spec, final, events, status, checks):
                        (m.get('cause') is None) for m in markets)))
 
 
-def receiver_integrity_checks(status, run_dir, checks):
+def receiver_integrity_checks(spec, status, run_dir, checks):
     """Receiver I/O integrity, checked in every scenario from saved files.
 
     Expected: no scenario injects a receiver-side fault; the FEED faults some bundles use
     are simulator-side drops the receiver sees as sequence gaps. So the engine's own
     ingest must be clean in every run: no payload unreadable from the descriptor pool
-    (`unreadable`, `unreadable_recovery`), no refused handle release (`unreleased`), no
-    receiver I/O fault (`io_fault_count`, which also covers SLOT_LEAKED) and no ingress
-    loss latch (`ingress_faults`). The stop must seal the receiver capture
+    (`unreadable`, `unreadable_recovery`), no refused handle release (`unreleased`) and no
+    ingress loss latch (`ingress_faults`). Receiver I/O faults (`io_faults`, which also
+    carry SLOT_LEAKED, INGRESS_FULL and the drain/seal faults) must be absent, except in
+    a scenario whose spec names `recovery_channels`: there a recovery attempt may end on
+    the ALRC transport deadline or a closed connection, recorded as CONNECT_FAILED on that
+    owner's channel, and nothing else is allowed. The stop must seal the receiver capture
     (`receiver_seal.success`) and the core journal (`core_journal.ok`). A leaked slot or a
     lost payload would otherwise pass silently whenever it did not also break readiness.
     """
     receiver = status.get('receiver', {})
     counters = {key: receiver.get(key) for key in
-                ('unreadable', 'unreadable_recovery', 'unreleased', 'io_fault_count',
-                 'ingress_faults')}
+                ('unreadable', 'unreadable_recovery', 'unreleased', 'ingress_faults')}
     checks.append((f'receiver: clean ingest {counters}',
                    all(value == 0 for value in counters.values())))
+    # Owner ids are their incremental channel ids, which is what a recovery fault carries.
+    allowed = set(spec.get('recovery_channels', ()))
+    faults = receiver.get('io_faults', [])
+    unexpected = [f for f in faults
+                  if not (f.get('error') == 'CONNECT_FAILED' and f.get('channel') in allowed)]
+    # io_faults lists at most the first 16 faults; the count must equal the listed rows,
+    # so no fault beyond the list goes unchecked.
+    checks.append((f"receiver: no unexpected I/O fault (count {receiver.get('io_fault_count')}, "
+                   f'recovery-transport channels allowed {sorted(allowed)}, unexpected '
+                   f'{unexpected})',
+                   receiver.get('io_fault_count') == len(faults) and not unexpected))
     run = json.loads((run_dir / 'engine/run.json').read_text())
     seal = run.get('receiver_seal', {})
     checks.append((f"receiver: capture sealed (success {seal.get('success')}, reason "
@@ -1412,7 +1449,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     if name == 'gap-post-running':
         gap_post_running_checks(projection, events, status, run_dir, checks)
     readiness_checks(spec, final, events, status, checks)
-    receiver_integrity_checks(status, run_dir, checks)
+    receiver_integrity_checks(spec, status, run_dir, checks)
     simulator_checks(name, run_dir, checks)
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
