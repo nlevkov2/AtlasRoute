@@ -337,6 +337,14 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   multi-packet tests, uniform cross-template final bits (or documented), native_gaps
   header wording (EVENT_TIMEOUT adds no gap entry), ASan md-* evidence. Integration
   acceptance must confirm commits, `unrecovered_gaps: []`, no CATEGORY_AFTER_FINAL.
+  T9d DONE `34a4545` (8c3d40d, 8829f96): behaviour change — category-final bits are
+  recorded from whichever book/trade message carries them; a category-final bit on a
+  status message is refused (EVENT_INDICATOR). Tests: hand-mirrored publisher shape with
+  exact commit, multi-packet and install-replay CATEGORY_AFTER_FINAL, EVENT_TIMEOUT floor;
+  new md-native-publisher-bytes suite feeds real CmePublisher output to the reducer.
+  Worker: Debug full 79/79; ASan md-* 12/13 then md-native-live retry PASS at load ~4
+  (first try DRAIN_INCOMPLETE at load 9–11); format + contracts PASS. Merged at 51505e3.
+  Delta review T7m-2 RUNNING.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
