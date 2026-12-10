@@ -44,6 +44,22 @@ void request_fence(CoreTransaction &txn, FenceScope scope, std::optional<ParentI
                    std::optional<SessionKey> session, const std::string &reason);
 // Request cancellation of a possibly live child (coalesced per child).
 void request_cancel(CoreTransaction &txn, const ChildId &id);
+// Ceiling on the cancel requests (current plus retired, from any origin) a child may
+// have for the wave-lifetime timer to re-request a cancel the venue REJECTED (core-oms
+// §5.2 allows REJECTED -> REQUESTED). The lifetime timer re-arms every lifetime while a
+// child is unresolved, so without a ceiling a venue that keeps rejecting would grow the
+// child's retired requests without bound. 3 = the original cancel plus at most two
+// lifetime retries. Past it the child stays live with every hold and lock kept, the
+// parent shows CANCEL_REJECTED and the child-status escalation owns it (fail closed).
+// Explicit operator/deadline/stop cancels are not limited by it (each is one request
+// per bounded external event).
+inline constexpr std::size_t kLifetimeCancelCeiling = 3;
+// Cancel requests ever allocated for a child: its current request plus retired ones
+// (retired_requests holds superseded cancel requests only).
+std::size_t cancel_requests_issued(const ChildRow &child) noexcept;
+// True when the wave-lifetime timer may (re)request cancellation of `child`: always
+// unless its cancel was REJECTED and kLifetimeCancelCeiling requests were issued.
+bool lifetime_may_cancel(const ChildRow &child) noexcept;
 // Latch an account-wide dispatch fence with a stable reason.
 void fence_account(CoreTransaction &txn, const std::string &reason);
 

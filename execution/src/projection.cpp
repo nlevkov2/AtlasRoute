@@ -26,7 +26,8 @@ c::WaveReconciliation reconciliation_of(const CoreState &state, const ParentRow 
   return found == state.waves.end() ? c::WaveReconciliation::reconciled : found->second->state;
 }
 // Stable reason text for the parent's lifecycle and blockers; a BLOCKED open wave
-// names its reason (WAVE_BLOCKED:<reason>) ahead of control reasons.
+// names its reason (WAVE_BLOCKED:<reason>), then a live child whose cancel the venue
+// rejected (CANCEL_REJECTED), ahead of control reasons such as PAUSE/CANCEL.
 std::string reason_of(const CoreState &state, const ParentRow &parent) {
   if (parent.lifecycle == c::ParentLifecycle::terminal)
     return parent.terminal_reason;
@@ -34,6 +35,8 @@ std::string reason_of(const CoreState &state, const ParentRow &parent) {
     if (auto found = state.waves.find(*parent.open_wave);
         found != state.waves.end() && found->second->state == c::WaveReconciliation::blocked)
       return "WAVE_BLOCKED:" + found->second->blocked_reason;
+  if (parent.blockers.contains(Blocker::cancel_rejected))
+    return "CANCEL_REJECTED";
   if (!parent.control_reason.empty())
     return parent.control_reason;
   return parent.blockers.empty() ? "READY" : "BLOCKED";

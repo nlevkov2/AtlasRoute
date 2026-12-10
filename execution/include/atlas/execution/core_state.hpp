@@ -46,7 +46,10 @@ enum class Blocker : std::uint8_t {
   reconciliation = 2,
   risk = 3,
   deadline = 4,
-  data = 5
+  data = 5,
+  // A live child's latest cancel was rejected by the venue (core-oms §5.2); derived in
+  // refresh_parent and shown as the parent reason CANCEL_REJECTED. Not digested.
+  cancel_rejected = 6
 };
 
 struct ParentRow {
@@ -107,6 +110,7 @@ struct ChildRow {
   ActivationId activation;
   CommandId new_order_request;
   std::optional<CommandId> cancel_request, status_request;
+  // Superseded cancel requests, oldest first (request_cancel is the only writer).
   std::vector<CommandId> retired_requests;
   Rational progress_per_native, economic_progress, historical_progress;
   Money cumulative_fees;

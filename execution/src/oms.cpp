@@ -528,6 +528,20 @@ void request_cancel(CoreTransaction &txn, const ChildId &id) {
   txn.event("child.cancel_requested", child.parent, id);
 }
 
+// Count the current cancel request and every retired one. request_cancel is the only
+// writer of retired_requests, so the count is exact and needs no extra state.
+std::size_t cancel_requests_issued(const ChildRow &child) noexcept {
+  return child.retired_requests.size() + (child.cancel_request ? 1u : 0u);
+}
+
+// Lifetime re-cancel policy (see kLifetimeCancelCeiling): a REJECTED cancel is retried
+// only while the child's issued requests stay under the ceiling; every other state goes
+// to request_cancel, which coalesces REQUESTED/PENDING and ignores terminal children.
+bool lifetime_may_cancel(const ChildRow &child) noexcept {
+  return child.cancellation != c::Cancellation::rejected ||
+         cancel_requests_issued(child) < kLifetimeCancelCeiling;
+}
+
 // Latch account-wide dispatch fencing; existing commitments keep being managed.
 void fence_account(CoreTransaction &txn, const std::string &reason) {
   auto &state = txn.next();
@@ -685,7 +699,14 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   // Native cumulative is corroboration; a lower count is an old report, not a reversal.
   child.native_cumulative = std::max(known, filled);
   child.last_private_ns = txn.now();
+  // Exhausted status attempts left no child_status timer armed (BLOCKED_UNKNOWN_CHILD
+  // is cleared by this authoritative report); restart the escalation chain so a later
+  // silence, such as a lost status reply after a cancel reject, is detected again. A
+  // terminal result below disarms it in refresh_child.
+  const bool status_exhausted = child.status_attempts >= txn.policy().status_attempts;
   child.status_attempts = 0;
+  if (status_exhausted)
+    txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_after_ns);
   if (child.send == SendState::unsent || child.send == SendState::possibly_started)
     child.send = SendState::frame_submitted; // an authoritative report proves the order arrived
   retire_activation(txn, child.activation);
@@ -909,11 +930,24 @@ void apply_reject(CoreTransaction &txn, const SessionKey &key, const wire::Rejec
     return;
   }
   if (request && existing->cancel_request && *request == *existing->cancel_request) {
+    // A cancel reject is not a new-order reject: the child may remain live/UNKNOWN, so
+    // query its status and keep every hold (core-oms §5.2).
     auto &child = txn.child(id);
     child.cancellation = c::Cancellation::rejected;
     child.status_request = txn.new_command();
     txn.effect(ControlIntent{ControlKind::status, *child.status_request, child.session, id, 0, 0});
-    txn.event("child.cancel_rejected", child.parent, id);
+    const auto parent = child.parent;
+    const bool live = child.lifecycle != c::ChildLifecycle::terminal;
+    // The lifetime timer stops re-requesting once the ceiling is reached; say so.
+    const bool ceiling = cancel_requests_issued(child) >= kLifetimeCancelCeiling;
+    // Arm the status escalation so a lost reply to this query reaches the status
+    // attempts and BLOCKED_UNKNOWN_CHILD instead of leaving the wave re-arming silently
+    // (exhausted attempts or an earlier report may have left no timer armed).
+    if (live)
+      txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_interval_ns);
+    txn.event("child.cancel_rejected", parent, id, ceiling ? "CANCEL_RETRY_CEILING" : "");
+    // Surfaces the CANCEL_REJECTED blocker on the parent at once.
+    refresh_parent(txn, parent);
     return;
   }
   txn.kind = DecisionKind::noop;
@@ -1718,7 +1752,10 @@ bool terminal_guards(const CoreTransaction &txn, const ParentRow &parent) {
 c::OperationalCondition primary_condition(const ParentRow &parent) noexcept {
   if (parent.blockers.contains(Blocker::unknown_child))
     return c::OperationalCondition::blocked_unknown_child;
-  if (parent.blockers.contains(Blocker::reconciliation))
+  // A live child whose cancel was rejected awaits status/reconciliation; its specific
+  // reason (CANCEL_REJECTED) is carried by the projection's reason text.
+  if (parent.blockers.contains(Blocker::cancel_rejected) ||
+      parent.blockers.contains(Blocker::reconciliation))
     return c::OperationalCondition::waiting_for_reconciliation;
   if (parent.blockers.contains(Blocker::risk))
     return c::OperationalCondition::blocked_risk;
@@ -1735,7 +1772,7 @@ void refresh_parent(CoreTransaction &txn, const ParentId &id) {
   if (!existing)
     return;
   std::set<Blocker> blockers;
-  bool unknown = false;
+  bool unknown = false, cancel_rejected = false;
   for (const auto &child_id : existing->children) {
     const auto *child = txn.find_child(child_id);
     if (child && child->lifecycle != c::ChildLifecycle::terminal &&
@@ -1743,9 +1780,15 @@ void refresh_parent(CoreTransaction &txn, const ParentId &id) {
       unknown = true;
     if (child && child->status_attempts >= txn.policy().status_attempts)
       unknown = true;
+    // A still-live child whose latest cancel the venue rejected.
+    if (child && child->lifecycle != c::ChildLifecycle::terminal &&
+        child->cancellation == c::Cancellation::rejected)
+      cancel_rejected = true;
   }
   if (unknown)
     blockers.insert(Blocker::unknown_child);
+  if (cancel_rejected)
+    blockers.insert(Blocker::cancel_rejected);
   if (existing->open_wave || existing->correction_state == c::CorrectionState::pending_group ||
       existing->correction_state == c::CorrectionState::reconciling)
     blockers.insert(Blocker::reconciliation);
