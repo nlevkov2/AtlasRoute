@@ -348,7 +348,14 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   journal has exactly one NewOrder, before the fault; one child BUY 2 @ 70.00, fees 2.00,
   cash 999,998.00, parent ACTIVE with 8 unexecuted; replay VERIFIED. Worker acceptance
   15/15, 627/627, mutation 15/15 (Release engine + marketlab targets only; Python/docs
-  change). Merged at 47d1070. Review T7n RUNNING. Findings:
+  change). Merged at 47d1070. Review T7n: NO DEMO-PATH BLOCKER (dispatch stop proven by
+  whole-run child.authorized = 1, simulator NewOrder = 1 before the fault, grants [2];
+  expectations derived, not copied; a slow host can only fail, not pass wrongly). 5/7
+  matching runs pass; 2/7 fail only the reason check (CHUNK_CONFLICT). Follow-ups as T6e
+  on the same branch: assert core withdrew CL_M03 (candidates empty, `invalidated`);
+  reword/prove bin advance; split recovery check into safety + reason; guard reference
+  time; whole-run gateway counts; RUNBOOK "terminal unless new hole evidence". RUNNING.
+  Findings:
   1. ~25% of runs: first recovery attempt CHUNK_CONFLICT — a received ALRC chunk is
      dropped. Lead root cause (to confirm): `OwnedPool::read` uses try_to_lock
      (core/include/atlas/queues/pool.hpp:62), `NativeReceiverIo::read` (io.cpp:1003) does
@@ -357,7 +364,10 @@ from local engine/integration 99f8094; nothing pushed from it yet):
      → T10h runtime fix (`engine/runtime-t10h` from f799e58) RUNNING.
   2. `status.gates.trading_ready` latches true after RUNNING even when a required owner
      FAILS; no readiness.gates lines after RUNNING. Dispatch is still gated per owner.
-     Decision pending review T7n; planned for T10f follow-up (host.cpp owner).
+     Decision (lead, per T7n): keep core lifecycle RUNNING (other segments keep trading);
+     add latched `reached_running`; make `trading_ready` live (`running_ && gates_hold()`)
+     plus a failed/degraded required-owner list; keep emitting `readiness.gates` on change
+     after RUNNING. Assigned to T10f follow-up (host.cpp owner); HANDOFFS update for Miguel.
   3. Receiver FAILED is not sticky: new hole evidence after RECOVERY_EXHAUSTED moves
      synchronization back to GAP_DETECTED (owner stays unavailable, no new requests).
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
