@@ -249,9 +249,9 @@ if(BUILD_TESTING)
   # TIMEOUT is only the hang backstop: every step inside the script has its own bound
   # (scaled by ATLAS_TEST_TIMEOUT_SCALE) and fails with a message naming the step. The
   # script starts the receiver eleven times and each start first hashes the receiver's
-  # own executable; under Rosetta the sanitizer build spends 45-85 s per start on that,
-  # and the whole script took 629 s there at host load ~10 (task T6f), past the former
-  # 600 s. CTest cannot scale a TIMEOUT property at run time, so this one covers the
+  # own executable; under Rosetta the sanitizer build spends 21 s per start on that on a
+  # quiet host and 45-94 s on a busy one, and the whole script took 629-669 s there at
+  # host load ~10-16 (task T6f), past the former 600 s. CTest cannot scale a TIMEOUT property at run time, so this one covers the
   # emulated sanitizer case with margin for a busier host.
   set_tests_properties(md-native-live PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE PROCESSORS 2
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

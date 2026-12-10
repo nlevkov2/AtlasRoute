@@ -40,14 +40,14 @@ Timing policy (task T6f)
     The bounds are sized for a native host and multiplied by the environment variable
     ATLAS_TEST_TIMEOUT_SCALE (default 1; accepted range 1 to 20). An emulated or loaded
     host sets it, rather than every bound being inflated for everyone. Measurements
-    behind the policy (Docker linux/amd64 under Rosetta, host load ~10-16):
+    behind the policy (Docker linux/amd64 under Rosetta):
       * Process startup. Every receiver invocation (`--identity`, `--admit`, `--run`,
         `--replay`) first hashes its own executable with the in-tree unoptimized
         SHA-256 before it does anything else, and the script starts the receiver eleven
-        times. `--identity` alone took 12.6 s for the 35 MB Debug binary and 55-72 s for
-        the 76 MB sanitizer binary (`sha256sum` of the same files: 0.5 s and 1.2 s), and
-        it is almost all user CPU, so it does not need a loaded host. A sanitizer
-        `--admit` took 62-85 s against the former fixed 60 s bound.
+        times. For the 76 MB sanitizer binary `--identity` took 21 s at host load ~3
+        and 45-94 s at load ~10-16 (`sha256sum` of the same file: 1.2 s); the 35 MB
+        Debug binary took 3.3-3.8 s and 12.6 s. That CPU-bound hash is the sanitizer
+        `--admit` that took 52-85 s under load against the former fixed 60 s bound.
       * The receiver core's drain. The receiver stops admission at its RECEIVE_NS
         deadline, then drains what it had admitted within the binding's
         `timers.drain_timeout_ns`. It checks that deadline only between core batches
@@ -444,8 +444,8 @@ def main():
         # receiver's DRAIN_INCOMPLETE seal, and the message says which of its two causes
         # the counters point to: equal nonzero counts are admitted descriptors still
         # queued when the bound drain ran out of time; more handles than queued
-        # descriptors means a pool slot was never returned (SLOT_LEAKED), which no drain
-        # budget can fix.
+        # descriptors means a pool slot was never returned (a reactor SLOT_LEAKED, or a
+        # core release that failed its bounded retry), which no drain budget can fix.
         drained = evidence['outstanding_inputs'] == 0 and evidence['outstanding_handles'] == 0
         assert drained, (
             f"DRAIN_INCOMPLETE: {evidence['outstanding_inputs']} admitted descriptors still "
