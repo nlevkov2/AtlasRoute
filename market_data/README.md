@@ -97,6 +97,35 @@ supplies clocks, sockets and the journal: every datagram, ALRC frame, recovery t
 outcome, ingress fault, barrier and expired timer is journaled first and then applied.
 Timers carry a generation; a cancelled or superseded timer is stale and has no effect.
 
+**FAILED is sticky.** Retry exhaustion (`RECOVERY_EXHAUSTED`, or
+`RECOVERY_BACKOFF_OVERFLOW`) and integrity conflicts make the owner INVALID/FAILED (spec
+§7.3, §8.5). Later hole or loss evidence (an unrepaired gap, a late unverifiable copy, a
+reorder or malformed bound, unsupported material, ingress loss, a definition quarantine)
+is still recorded: its receiver fault, its recovery floor and replay-target position,
+and one availability change with its own reason. That change and the published
+generation stay INVALID/FAILED; they never go back to GAP_DETECTED, SNAPSHOT_PENDING or
+UNSYNCHRONIZED, and the exhausted runtime starts no attempt. The only exit within a run
+is a successful installation. The exhausted runtime sends no ALRC request, so in practice
+this means a passively received native snapshot loop anchored at the committed cut
+(advertised position equal to the committed packet). It must pass every installation
+check: it covers the episode's floor, has a complete successor path through W, and
+reproduces the published state at an identical cut. It cannot supply a packet that was
+actually lost. That installation resets the episode, so the next hole gets three
+attempts again. When no ALRC attempt is in flight (as here, or between retries), the
+runtime gives the native candidate's `RECOVERY_RESULT` its own generated attempt
+identity, because the journal refuses a zero one. An integrity conflict refuses every installation. STOP keeps FAILED.
+The engine host therefore exports FAILED as the owner's live `synchronization_state`
+until such an installation. Its `withdrawal` (latest) can name the newer evidence (for
+example `UNREPAIRED_GAP`) with `synchronization_state` FAILED, while `cause` and
+`worst_synchronization_state` are unchanged.
+
+**Drained startup events carry the drain's admission time.** Incrementals held for
+startup definitions (§5) are staged and committed only when they are drained. Their
+commit stamps and event deadlines therefore use that core admission time, not their
+arrival time (§10.1: staging is never timestamped as publication). Each held packet keeps
+its chosen observation, and its journaled input keeps the original receive ordinal and
+time, so the definition wait stays visible.
+
 **Recovery is one transaction.** A recovery candidate (ALRC or native SBE) is checked
 against the loss generation frozen when recovery began, replaces all four sides of every
 instrument in the owner scope (a side the snapshot omits is installed empty with its
@@ -179,10 +208,10 @@ exactly the datasets it always has; there is no downgrade and no mixed parsing.
 | `md-native-decode` | Decoder and price conversion against independently authored vectors |
 | `md-native-state` | Arbitration, event assembly, book reduction, report continuity |
 | `md-native-recovery` | Definition and snapshot loops, ALRC assembly, installation |
-| `md-native-runtime` | The owner runtime: full-scope recovery, validity restore, malformed/truncated repair, copy comparison, timers and retries, recovery journal replay, seal completeness |
+| `md-native-runtime` | The owner runtime: full-scope recovery, validity restore, malformed/truncated repair, copy comparison, timers and retries, recovery journal replay, seal completeness; FAILED stays FAILED on new hole evidence after exhaustion, the anchored-snapshot exit, and exact replay of a journal holding both |
 | `md-native-review` | Second-review regressions: successor budgets, auxiliary tail evidence, recovery under expired freshness, definition quarantine, the retention fence, ingress scope across two owners, snapshot coverage, journal finalization failures |
 | `md-native-io` | The reactor on real loopback sockets: asynchronous ALRC transport under a fixed deadline while UDP flows, retry, late replies, and acknowledged shutdown during reception, connect and a partial frame |
-| `md-native-gaps` | Every reachable discard reason holding an unrecovered gap until a covering recovery; §6.4 category continuation after its final marker (CATEGORY_AFTER_FINAL, also across packets and in an installation replay) and status messages carrying a category-final bit (EVENT_INDICATOR); multi-instrument report sequences; startup buffer drains; EVENT_TIMEOUT's recovery floor |
+| `md-native-gaps` | Every reachable discard reason holding an unrecovered gap until a covering recovery; §6.4 category continuation after its final marker (CATEGORY_AFTER_FINAL, also across packets and in an installation replay) and status messages carrying a category-final bit (EVENT_INDICATOR); multi-instrument report sequences; startup buffer drains; EVENT_TIMEOUT's recovery floor; the replay target of an exhausted u32 delivery domain |
 | `md-native-publisher-bytes` | Bytes emitted by the real `CmePublisher` (trades, explicit and implied chunks with their final bits, a status message, a status-only event) commit exactly; the one test-only in-process `marketlab_core` link (see above) |
 | `md-native-pool` | Descriptor-pool contention: copies happen outside the pool lock (pinned slots), invalid handles are refused at once, contention is retried within fixed bounds, and every residual unreadable payload is reported (INGRESS_HANDLE_UNREADABLE latch or HANDLE_UNREADABLE fault) rather than dropped; loopback stress for 60 KB ALRC frames and a UDP burst |
 | `md-receiver-config` | Companion binding, admission, budget, readiness honesty |

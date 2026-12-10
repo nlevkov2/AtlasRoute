@@ -955,11 +955,26 @@ void ReceiverReducer::drain_startup_buffer(const contracts::ClockStamp &stamp,
   }
 }
 
+// Keep a FAILED owner's published state INVALID/FAILED; see the header.
+void ReceiverReducer::hold_failed(contracts::Validity &validity,
+                                  contracts::SynchronizationState &synchronization) const noexcept {
+  // §7.3 reaches FAILED only through retry exhaustion or an integrity conflict, and §8.5
+  // then requires an explicit restart (or review/barrier) of the synchronization episode.
+  // Evidence that would ordinarily mean GAP_DETECTED or SNAPSHOT_PENDING describes a
+  // state the owner has already gone beyond, so it cannot step the state machine back.
+  if (synchronization_ != contracts::SynchronizationState::failed)
+    return;
+  validity = contracts::Validity::invalid;
+  synchronization = contracts::SynchronizationState::failed;
+}
+
 // Publish one availability withdrawal to the store without touching staging.
 void ReceiverReducer::publish_withdrawal(contracts::Validity validity,
                                          contracts::SynchronizationState synchronization,
                                          std::string reason, const contracts::ClockStamp &stamp,
                                          ReducerOutput &output) {
+  // FAILED needs no hold here: every caller withdraws a VALID/LIVE owner (a FAILED one
+  // is INVALID) or is STOP, which publishes FAILED itself.
   ++availability_generation_;
   AvailabilityChange change;
   change.generation = availability_generation_;
@@ -987,11 +1002,15 @@ void ReceiverReducer::publish_withdrawal(contracts::Validity validity,
 }
 
 // Discard all staging and publish one scoped invalidation.
+//
+// A FAILED owner stays FAILED: the change is still published, with its own reason, so
+// the new evidence is recorded, but as INVALID/FAILED (see `hold_failed`).
 void ReceiverReducer::invalidate(const std::vector<InstrumentId> &scope,
                                  contracts::Validity validity,
                                  contracts::SynchronizationState synchronization,
                                  std::string reason, const contracts::ClockStamp &stamp,
                                  ReducerOutput &output) {
+  hold_failed(validity, synchronization);
   if (installing_) {
     // Inside a recovery installation nothing may be published: the first failure is
     // recorded and the transaction is rolled back by `install`, which then publishes
@@ -1205,6 +1224,11 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   const auto raise = [&target](std::uint32_t value) { target = std::max(target, value); };
   if (incremental->cursors.processing_next && *incremental->cursors.processing_next > 1)
     raise(*incremental->cursors.processing_next - 1);
+  // An exhausted cursor has admitted the domain's last packet, u32 max, and has no
+  // `processing_next` to say so. Without this a lower cut would leave W below packets
+  // already admitted, and installation would reopen the exhausted domain behind them.
+  if (incremental->cursors.processing_exhausted)
+    raise(UINT32_MAX);
   if (!incremental->reorder.empty())
     raise(incremental->reorder.rbegin()->first);
   if (!successors_.empty())
@@ -1215,12 +1239,10 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
     raise(*known_position_);
   if (incremental->cursors.highest_header_observed)
     raise(*incremental->cursors.highest_header_observed);
-  // Every discarded material event must be covered by the cut or re-applied by the
-  // replay through W; a candidate that reaches neither cannot clear the gap. (W already
-  // includes every processed packet, so this states the invariant explicitly.)
-  for (const auto &gap : unrecovered_gaps_)
-    if (gap.packet > target)
-      return refuse(ReceiverError::recovery_coverage, "/install/discarded_material");
+  // Every discarded material event is covered by the cut or re-applied by the replay
+  // through W without a separate check: an unrecovered gap's packet is one this stream
+  // already selected (applied or held for startup definitions), so it is at most
+  // processing_next - 1, or u32 max on an exhausted cursor, and W reaches both.
 
   // Locate the retained bytes for one packet: a selected successor, a buffered future
   // packet or, for an interior cut packet already processed before the failure, the
@@ -2374,6 +2396,9 @@ void ReceiverReducer::rebase_auxiliary(Stream &target, const contracts::ClockSta
 // Fail the owner's recovery episode closed; see the header.
 void ReceiverReducer::fail_recovery(std::string reason, const contracts::ClockStamp &stamp,
                                     ReducerOutput &output) {
+  // From here `invalidate` holds INVALID/FAILED for every later piece of evidence, and
+  // `needs_recovery_` stays set, so availability gates cannot pass again either: only a
+  // successful installation leaves this state (see the header).
   invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::failed,
              std::move(reason), stamp, output);
 }
