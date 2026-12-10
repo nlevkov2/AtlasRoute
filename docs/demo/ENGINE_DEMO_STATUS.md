@@ -440,9 +440,8 @@ from local engine/integration 99f8094; nothing pushed from it yet):
      receiver runner delivers unreadable transport outcomes like MarketFeed; README no
      longer claims the seal exports io_faults; clang-format. Open (non-blocking): status
      copies the whole io fault list per poll; the list itself is unbounded (pre-existing).
-     Lead to add at integration: status receiver `unreadable_recovery`, `unreleased`,
-     io_faults list; market_data/src/main.cpp standalone runner still drops unreadable
-     handles silently (should call `io.report_unreadable`).
+     (Status receiver fields and the standalone runner's report_unreadable were added by
+     the lead in 9e12a65 / fe77528 / 25860d3.)
   2. `status.gates.trading_ready` latches true after RUNNING even when a required owner
      FAILS; no readiness.gates lines after RUNNING. Dispatch is still gated per owner.
      Decision (lead, per T7n): keep core lifecycle RUNNING (other segments keep trading);

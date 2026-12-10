@@ -304,9 +304,10 @@ def scenarios():
         # the core must time out to FAILED instead of claiming a sealed run.
         'fence-uncovered': dict(
             bundle='fence-uncovered', before=[], drain=3, core_lifecycle='FAILED',
-            # Every CL native channel is silent after the marker, so no packet ever reveals
-            # a gap: owner 101 loses availability only when its auxiliary loops go stale
-            # (receiver AUX_FRESHNESS), and live readiness must then report it.
+            # The CL incremental (101) and snapshot (301) channels are silent after the
+            # marker (the definition loop 201 still runs), so no packet ever reveals a gap:
+            # owner 101 loses availability only when its snapshot loop goes stale (receiver
+            # AUX_FRESHNESS), and live readiness must then report it.
             final_ready=False, final_down={101: {'cause': 'AUX_FRESHNESS'}},
             after=[await_(m03_offer), await_(offer_visible(X.CL_M01, '80', 1)),
                    'submit fence-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 9',
@@ -1154,6 +1155,33 @@ def readiness_checks(spec, final, events, status, checks):
                        (m.get('cause') is None) for m in markets)))
 
 
+def receiver_integrity_checks(status, run_dir, checks):
+    """Receiver I/O integrity, checked in every scenario from saved files.
+
+    Expected: no scenario injects a receiver-side fault; the FEED faults some bundles use
+    are simulator-side drops the receiver sees as sequence gaps. So the engine's own
+    ingest must be clean in every run: no payload unreadable from the descriptor pool
+    (`unreadable`, `unreadable_recovery`), no refused handle release (`unreleased`), no
+    receiver I/O fault (`io_fault_count`, which also covers SLOT_LEAKED) and no ingress
+    loss latch (`ingress_faults`). The stop must seal the receiver capture
+    (`receiver_seal.success`) and the core journal (`core_journal.ok`). A leaked slot or a
+    lost payload would otherwise pass silently whenever it did not also break readiness.
+    """
+    receiver = status.get('receiver', {})
+    counters = {key: receiver.get(key) for key in
+                ('unreadable', 'unreadable_recovery', 'unreleased', 'io_fault_count',
+                 'ingress_faults')}
+    checks.append((f'receiver: clean ingest {counters}',
+                   all(value == 0 for value in counters.values())))
+    run = json.loads((run_dir / 'engine/run.json').read_text())
+    seal = run.get('receiver_seal', {})
+    checks.append((f"receiver: capture sealed (success {seal.get('success')}, reason "
+                   f"{seal.get('reason')}) and core journal ok "
+                   f"({run.get('core_journal', {}).get('ok')})",
+                   seal.get('success') is True and
+                   run.get('core_journal', {}).get('ok') is True))
+
+
 def simulator_checks(name, run_dir, checks):
     """Compare the simulator's own run result (read after the run) with expectations."""
     path = run_dir / 'marketlab.result.json'
@@ -1384,6 +1412,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     if name == 'gap-post-running':
         gap_post_running_checks(projection, events, status, run_dir, checks)
     readiness_checks(spec, final, events, status, checks)
+    receiver_integrity_checks(status, run_dir, checks)
     simulator_checks(name, run_dir, checks)
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",

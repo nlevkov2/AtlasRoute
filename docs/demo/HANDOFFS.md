@@ -67,12 +67,14 @@ because the Actions allowance is exhausted.
    then `RECOVERY_EXHAUSTED`), and the snapshot loop can only recover an owner that already
    committed a cut. So a CL owner that crosses the startup bound (256 packets) before its
    definitions arrive stays gapped for the whole run — the engine correctly refuses to run
-   (fail closed), but there is no covered-gap counterpart. Inferred from receiver source,
-   not yet run: an incremental hole after RUNNING is likewise unrecoverable in this
-   configuration. Needed: the V2 recovery contract (`LAB_ALRC_NATIVE_CUT_V2` and its
-   aggregate schema, with the admitted run-manifest hash of item 4), and a simulator fault
-   that creates a gap after RUNNING (an unsupported or definition-less book row, or a
-   recovery-server outage).
+   (fail closed), but there is no covered-gap counterpart. An incremental hole after
+   RUNNING is likewise unrecoverable: scenario `gap-post-running` (an existing FEED fault,
+   INCREMENTAL A+B loss) now shows it end to end — UNREPAIRED_GAP, three recovery attempts
+   refused, RECOVERY_EXHAUSTED, the owner FAILED and dispatch stopped (staging
+   `engine/int-stage2`; evidence lands with the next checkpoint). Needed: the V2 recovery
+   contract (`LAB_ALRC_NATIVE_CUT_V2` and its aggregate schema, with the admitted
+   run-manifest hash of item 4), so a covered-gap counterpart of both scenarios becomes
+   possible. A separate post-RUNNING gap fault is no longer required.
 
 ## For Miguel (observability export / capture)
 
@@ -157,7 +159,8 @@ because the Actions allowance is exhausted.
    payload carries no request id for them); a frame first buffered and applied later never
    gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
    FENCE_NOT_COVERED (`fence-uncovered`), FENCE_MISSING and late groups only in unit tests
-   (they need simulator faults); no saved run shows a non-empty `unrecovered_gaps`. Friction is now measured against the catalog admission
+   (they need simulator faults); the next checkpoint's `gap-unrecovered` evidence will be the first saved run with a non-empty
+   `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
 5. **Sample runs to capture from:** `evidence/engine-demo/release-a9d0ab8/<scenario>/`

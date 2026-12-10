@@ -182,11 +182,12 @@ A recovered control (the same gap, then a covering recovery) cannot be produced 
 current components. A trial that restored the definition loop at t = 2.5 s still ended
 in `RECOVERY_EXHAUSTED`, also with recovery backoff raised to 4 s / 8 s. Late definitions
 alone are handled correctly: the same loss without crossing the bound reaches RUNNING
-and trades. Covering this gap needs either a V2 ALRC recovery contract
+and trades. Covering this gap needs a V2 ALRC recovery contract
 (`LAB_ALRC_NATIVE_CUT_V2` with its aggregate schema) from the simulator and receiver
-owners. An anchored snapshot loop cannot cover it: the native-cut recovery mode
-`LAB_ALRC_NATIVE_CUT_V1` is refused (`RECOVERY_CONTRACT_UNAVAILABLE`), so only the V2
-ALRC contract can repair a gap once the market has committed. No existing fault can
+owners. The native-cut recovery mode `LAB_ALRC_NATIVE_CUT_V1` is refused
+(`RECOVERY_CONTRACT_UNAVAILABLE`). An anchored snapshot loop (advertised position equal to
+the committed cut) can restore a committed owner, but it cannot supply a packet that was
+genuinely lost, so only the V2 ALRC contract can repair such a gap. No existing fault can
 create a post-RUNNING `UnrecoveredGap` entry: verified definitions are never removed,
 and a sequence hole is handled as a recovery episode instead.
 
@@ -260,25 +261,21 @@ exhausted 4.2-5.1 s, second bin 5.9-6.5 s.
 
 Where to see it:
 
-- `engine/events.jsonl`: owner-101 `market.commit` lines with `withdrawal_reason`.
-  `readiness.gates` lines are not written after RUNNING. The `status` gate rows
-  (`available`, `validity`, `synchronization`) show the live owner state.
+- `engine/events.jsonl`: owner-101 `market.commit` lines with `withdrawal_reason`, and a
+  post-RUNNING `readiness.gates` line with `trading_ready: false`, `reached_running: true`
+  and `failed_gates: ["owner:101"]`. The final `status` market row for owner 101 shows
+  `synchronization_state` FAILED, `withdrawal` RECOVERY_EXHAUSTED, `cause`
+  AUXILIARY_TAIL_EVIDENCE and `worst_synchronization_state` FAILED (all checked).
 - `engine/receiver.atjr`: the `RECOVERY_REQUEST` and `RECOVERY_RESULT` records, found with
   the same byte scan as `gap-unrecovered`.
 - `marketlab.journal`: kind-2 lines with LAB frame type 3 are NewOrder; the kind-6 line
   whose source is the fault's scenario index is the loss.
 
-Two known engine-side limitations are left visible here, not hidden:
-
-- `status.gates.trading_ready` stays `true` and the core lifecycle stays RUNNING after the
-  owner fails. `trading_ready` latches when RUNNING is first reached
-  (`engine/src/host.cpp` `running_`). The scenario checks the owner's gate, not this flag.
-- In about one run in four, the first recovery attempt fails `CHUNK_CONFLICT` instead of
-  `RECOVERY_CONTRACT_UNAVAILABLE`. In those runs, the receiver journal has no `ALRC_FRAME`
-  for the first reply frame (stream bytes 0-60144, chunk 0 of 2). Only chunk 1 and the
-  SnapshotComplete reach the receiver. The reason check then fails, and the scenario fails
-  with it. The outcome is still fail-closed, but the lost frame is a defect to fix, so the
-  check is kept exact.
+The core lifecycle stays RUNNING after the owner fails (segment 2 keeps trading); the live
+`trading_ready` drops to false and `reached_running` stays true. An earlier ~1-in-4
+`CHUNK_CONFLICT` on the first recovery attempt was a dropped recovery frame (a pool read
+race in the receiver I/O, fixed in T10h); the reason check stays exact, and
+`status.receiver` (`unreadable`, `io_faults`) now shows any residual unreadable payload.
 
 A lifted loss window followed by a delivered packet was tried and rejected. The first
 snapshot loop after that packet re-arms the repair deadline once more. Depending on
