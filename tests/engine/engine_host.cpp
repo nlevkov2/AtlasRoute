@@ -1523,10 +1523,11 @@ BOOST_AUTO_TEST_CASE(owner_withdrawal_reports_gap_and_clears_on_repair) {
 // T10j: the root cause survives re-records with other reasons. A hole (GAP_DETECTED),
 // then recovery exhaustion (RECOVERY_EXHAUSTED, FAILED, `unrecovered_gaps` still []),
 // then the receiver's own A/B repair deadline firing on the still-open hole
-// (UNREPAIRED_GAP, which regresses the owner from FAILED to GAP_DETECTED), then the
-// definition stream's freshness deadline (AUX_FRESHNESS re-record while down): `withdrawal`
-// follows the latest each time, `cause` stays the first withdrawal since the owner was
-// available, and `worst_synchronization_state` stays FAILED after the regression.
+// (UNREPAIRED_GAP, recorded with the owner held at FAILED since T9f: FAILED is sticky
+// until a validated installation), then the definition stream's freshness deadline
+// (AUX_FRESHNESS re-record while down): `withdrawal` follows the latest each time, `cause`
+// stays the first withdrawal since the owner was available, and
+// `worst_synchronization_state` stays FAILED.
 BOOST_AUTO_TEST_CASE(owner_cause_and_worst_state_survive_rerecords) {
   std::map<ChannelId, OwnerUnavailability> records;
   TrackedOwner owner(records, 101);
@@ -1549,14 +1550,15 @@ BOOST_AUTO_TEST_CASE(owner_cause_and_worst_state_survive_rerecords) {
   BOOST_TEST(row["cause"] == cause, row["cause"].dump());
   BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "FAILED");
 
-  // The repair deadline of the hole fires: the receiver regresses FAILED -> GAP_DETECTED.
-  const auto regression = owner.fire(md::TimerKind::ab_repair);
-  BOOST_REQUIRE_EQUAL(regression.invalidations.size(), 1u);
-  BOOST_TEST(regression.invalidations[0].reason == "UNREPAIRED_GAP");
+  // The repair deadline of the hole fires: new evidence is recorded with its own reason,
+  // but the owner stays FAILED (T9f; receiver spec §7.3/§8.5).
+  const auto evidence = owner.fire(md::TimerKind::ab_repair);
+  BOOST_REQUIRE_EQUAL(evidence.invalidations.size(), 1u);
+  BOOST_TEST(evidence.invalidations[0].reason == "UNREPAIRED_GAP");
   row = owner.row();
-  BOOST_TEST(row["synchronization_state"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "FAILED");
   BOOST_TEST(row["withdrawal"] ==
-                 withdrawal_json("UNREPAIRED_GAP", owner.last_applied_ns, "GAP_DETECTED"),
+                 withdrawal_json("UNREPAIRED_GAP", owner.last_applied_ns, "FAILED"),
              row["withdrawal"].dump());
   BOOST_TEST(row["cause"] == cause, row["cause"].dump());
   BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "FAILED");
@@ -1623,6 +1625,8 @@ BOOST_AUTO_TEST_CASE(owner_unavailability_rule_and_absent_owner_row) {
   BOOST_TEST(record->latest.reason == "RECOVERY_EXHAUSTED");
   BOOST_TEST(record->cause.applied_ns == 50);
   BOOST_TEST(static_cast<int>(record->worst) == static_cast<int>(S::failed));
+  // A later, less severe state (the receiver no longer produces one after FAILED since T9f,
+  // but the rule must not depend on that) updates `latest` and never lowers `worst`.
   const std::vector<md::AvailabilityChange> regress{change(S::gap_detected, "UNREPAIRED_GAP")};
   record = next_owner_unavailability(record, regress, 70, false);
   BOOST_TEST(record->latest.reason == "UNREPAIRED_GAP");

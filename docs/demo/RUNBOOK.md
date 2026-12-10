@@ -235,8 +235,8 @@ arithmetic and the receiver contract:
    recovery requests follow (`UNREPAIRED_GAP`, then two `RETRY`), each anchored after the
    last committed cut. Each is refused with `RECOVERY_CONTRACT_UNAVAILABLE` (ALRC V1), and
    the episode ends `RECOVERY_EXHAUSTED` with synchronization FAILED (6). Exhaustion is
-   terminal unless new hole evidence arrives (receiver follow-up: FAILED regresses to
-   GAP_DETECTED). The safety check (every attempt FAILED, the owner never available
+   terminal for the run: new hole evidence is recorded with the owner held at FAILED, and
+   only a validated installation (an anchored snapshot loop) could restore it. The safety check (every attempt FAILED, the owner never available
    again) and the reason check (every attempt `RECOVERY_CONTRACT_UNAVAILABLE`) are
    separate checks; both are required.
 4. The core withdraws the market. M03 BUY candidates at 70.00 appear in its market
