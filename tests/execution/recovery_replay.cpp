@@ -608,6 +608,45 @@ BOOST_AUTO_TEST_CASE(t10m_cancel_reject_paths_replay_deterministically) {
   BOOST_TEST(report.final_digest == digest(h.state()));
 }
 
+// T10n-5: record/replay of both native-terminal contradiction paths, each in its own
+// journal (the first contradiction freezes the session): a report stating more than the
+// venue's terminal cumulative (NATIVE_TERMINAL_HISTORY_CONFLICT) and a group beyond it
+// (posted, then LATE_GROUP_AFTER_NATIVE_TERMINAL with deficit and account fence). Each
+// journal also holds the compatible restating and older reports before it. Replay must
+// match every decision digest and the final state digest.
+BOOST_AUTO_TEST_CASE(t10n_native_terminal_conflicts_replay_deterministically) {
+  for (const bool by_group : {false, true}) {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 4);
+    h.report(h.order_report(child, 4, 0, 1));
+    h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+    h.report(h.order_report(child, 4, 2, 3)); // restates it
+    h.report(h.order_report(child, 4, 1, 1)); // older working report
+    const auto decision =
+        by_group ? h.report(h.fill(child, 1, 3, 3, 1)) : h.report(h.order_report(child, 4, 3, 1));
+    BOOST_REQUIRE(decision.code == (by_group ? "LATE_GROUP_AFTER_NATIVE_TERMINAL"
+                                             : "NATIVE_TERMINAL_HISTORY_CONFLICT"));
+    BOOST_REQUIRE(h.child(child).integrity_fault);
+    BOOST_REQUIRE(h.parent(id).deficit == by_group);
+    // A timer pass over the faulted child: status escalation and lifetime still run.
+    h.now += h.policy.wave_lifetime_ns;
+    for (const auto &fired : h.runtime->due_timers(h.now, 64))
+      h.apply(fired, Producer::timer);
+    FakeFinance finance;
+    auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+    for (const auto &m : report.mismatches)
+      BOOST_TEST_MESSAGE("mismatch at " << m.admission << " " << m.field << ": " << m.recorded
+                                        << " vs " << m.replayed);
+    BOOST_TEST(report.mismatches.empty());
+    BOOST_TEST(report.deterministic());
+    BOOST_TEST(report.applied == h.runtime->decisions().size());
+    BOOST_TEST(report.final_digest == digest(h.state()));
+  }
+}
+
 // A gap buffers later reports, fences the session and requests replay; the missing
 // report drains the buffer in original order.
 BOOST_AUTO_TEST_CASE(report_gap_buffers_and_drains) {

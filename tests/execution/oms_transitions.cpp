@@ -1839,3 +1839,95 @@ BOOST_AUTO_TEST_CASE(lifetime_expiry_reconciles_wave_with_covering_cut) {
   BOOST_TEST(!h.parent(id).open_wave.has_value());
   BOOST_TEST(!h.parent(id).blockers.contains(Blocker::reconciliation));
 }
+
+namespace {
+// A started harness with one 4-lot child the venue reported natively terminal with
+// cumulative 2 while its 2-lot group is missing (non-TERMINAL, commitment held).
+std::pair<ParentId, ChildId> native_terminal_missing_group(Harness &h) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+  BOOST_REQUIRE(h.child(child).native_terminal);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) !=
+                static_cast<int>(c::ChildLifecycle::terminal));
+  return {id, child};
+}
+} // namespace
+
+// T10n item 5 (review T7t finding 5a): after the venue reported a child natively terminal
+// with cumulative 2 (its group still missing), a report stating cumulative 3, or a later
+// terminal report stating 1, contradicts that terminal fact (core-oms §5.1 conflicting
+// counter). It is not applied: NATIVE_TERMINAL_HISTORY_CONFLICT freezes the session, the
+// child gets integrity_fault, its native cumulative stays 2 and its commitment, holds and
+// locks stay. A restating terminal report and an older working report (cumulative 1, not
+// terminal) remain compatible.
+BOOST_AUTO_TEST_CASE(report_contradicting_native_terminal_cumulative_quarantines) {
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto holds = h.state().waves.at(wave)->holds.size();
+    BOOST_TEST(h.report(h.order_report(child, 4, 2, 3)).code != "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.report(h.order_report(child, 4, 1, 1)).code != "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_REQUIRE(!h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.report(h.order_report(child, 4, 3, 1)).code == "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(h.child(child).native_cumulative.value_or(0) == 2);
+    BOOST_TEST(h.child(child).unresolved == 4);
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) !=
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    BOOST_TEST(h.report(h.order_report(child, 4, 1, 3)).code == "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(h.child(child).native_cumulative.value_or(0) == 2);
+  }
+}
+
+// T10n item 5: a group raising a natively terminal child's history above its reported
+// final cumulative (3 > 2) is posted (a valid financial fact is never dropped), then
+// fails closed as T10c-5 does for a TERMINAL child: parent deficit, account fence
+// TERMINAL_HISTORY_EXCEEDED, session quarantine LATE_GROUP_AFTER_NATIVE_TERMINAL, event
+// `wave.late_execution` AFTER_NATIVE_TERMINAL, and integrity_fault keeps the child UNKNOWN
+// with its commitment and locks instead of completing terminal proof and releasing. A
+// group within the reported cumulative completes the child as before.
+BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_fails_closed) {
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto locks = h.state().component_locks.size();
+    BOOST_REQUIRE(locks > 0u);
+    BOOST_TEST(h.report(h.fill(child, 1, 3, 3, 1)).code == "LATE_GROUP_AFTER_NATIVE_TERMINAL");
+    BOOST_TEST(h.child(child).historical == 3);
+    BOOST_TEST(h.parent(id).deficit);
+    BOOST_TEST(h.state().account_fenced);
+    BOOST_TEST(h.state().account_fence_reasons.contains("TERMINAL_HISTORY_EXCEEDED"));
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_NATIVE_TERMINAL") == 1);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) !=
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(h.child(child).unresolved == 1);
+    BOOST_TEST(h.state().component_locks.size() == locks);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    h.report(h.fill(child, 1, 2, 2, 2));
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(!h.state().account_fenced);
+    BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_NATIVE_TERMINAL") == 0);
+  }
+}
