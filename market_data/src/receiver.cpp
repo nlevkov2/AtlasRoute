@@ -1496,7 +1496,11 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
     // bit have semantics this receiver does not implement.
     // The rejected event is discarded with unknown instrument scope, so the whole channel
     // holds an unrecovered gap.
-    if ((indicator & ~kAllowedIncrementalMask) != 0) {
+    // A status message permits only its end bit (§6.4): a category-final bit there names
+    // no category the status belongs to, so it is refused the same way.
+    const bool status_message = std::holds_alternative<NativeSecurityStatus>(message.body);
+    if ((indicator & ~kAllowedIncrementalMask) != 0 ||
+        (status_message && (indicator & ~kEventEndBit) != 0)) {
       discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
                        "EVENT_INDICATOR", input, output);
       return;
@@ -1694,12 +1698,6 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         auto &final_report = staging_.final_reports[spec->id.bytes()];
         final_report = std::max<std::uint64_t>(final_report, row.report_sequence);
       }
-      // Category-final markers: a category may not continue after its own final
-      // marker inside one event.
-      if ((indicator & kFinalExplicitBit) != 0)
-        staging_.final_explicit = true;
-      if ((indicator & kFinalImpliedBit) != 0)
-        staging_.final_implied = true;
     }
 
     if (const auto *trade = std::get_if<NativeTradeSummary>(&message.body)) {
@@ -1753,9 +1751,18 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         auto &final_report = staging_.final_reports[spec->id.bytes()];
         final_report = std::max<std::uint64_t>(final_report, row.report_sequence);
       }
-      if ((indicator & kFinalTradeBit) != 0)
-        staging_.final_trade = true;
     }
+
+    // Category-final markers, recorded after this message's rows from whichever book or
+    // trade message carries them: §6.4 names the marker, not the template, so a trade
+    // message's bit 2 ends the explicit category exactly as a book message's would. Later
+    // rows of a finished category are refused above as CATEGORY_AFTER_FINAL.
+    if ((indicator & kFinalTradeBit) != 0)
+      staging_.final_trade = true;
+    if ((indicator & kFinalExplicitBit) != 0)
+      staging_.final_explicit = true;
+    if ((indicator & kFinalImpliedBit) != 0)
+      staging_.final_implied = true;
 
     // Only bit 7 closes a matching event. The category-final bits are boundaries and
     // none of them permits publication.
