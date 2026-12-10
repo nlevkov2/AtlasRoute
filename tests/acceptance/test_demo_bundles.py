@@ -27,7 +27,10 @@ What is checked, per bundle
     * the deep-demo bundles are the migrated v2 scenarios with times shifted by 1.5 s;
     * fence-uncovered and gap-unrecovered carry exactly their documented FEED faults, and
       gap-unrecovered's flood exceeds the receiver's startup successor bound read from the
-      bundle's own limits (with expectations.GAP agreeing with the bundle).
+      bundle's own limits (with expectations.GAP agreeing with the bundle);
+    * gap-post-running carries one CL incremental loss (total, both paths, never lifted)
+      that swallows exactly one later offer, timed between the first and second TWAP bins
+      (with expectations.GAP_POST_RUNNING agreeing).
     And once: the catalog terms copied into expectations.py (fees, margins, anchors,
     multipliers, caps, initial cash, volume profile) equal the committed catalog files.
 
@@ -284,6 +287,65 @@ def check_gap_bundle():
           and X.GAP['recovery_failure'] == 'RECOVERY_CONTRACT_UNAVAILABLE')
 
 
+def check_gap_post_running_bundle():
+    """gap-post-running: one CL incremental loss on both paths, open to the end of the run,
+    that starts after the engine's first TWAP slice can fill and swallows exactly one
+    packet, the channel's last, early enough that the next snapshot loop exposes the hole
+    (and the recovery episode ends) well before the second TWAP bin.
+
+    The owner, its snapshot interval and recovery mode are read from the bundle's own
+    configuration, not from make_bundles.py; expectations.GAP_POST_RUNNING must agree.
+    """
+    name = 'gap-post-running'
+    directory = DEMO / f'bundles/{name}'
+    scenario = json.loads((directory / f'scenarios/{name}.json').read_bytes())
+    configuration = json.loads((directory / 'configuration.json').read_bytes())
+    owner = next(c for c in configuration['channels'] if 'native' in c
+                 and X.CL_M03 in c['native']['instrument_ids'])
+    want = X.GAP_POST_RUNNING
+    events = scenario['events']
+    faults = [e for e in events if e['type'] == 'FAULT']
+    places = [e for e in events if e['type'] == 'PLACE']
+    check(f"{name}: exactly one fault, total FEED INCREMENTAL loss on the M03 owner's channel "
+          f"{owner['id']}, both paths, no delay/jitter, never lifted "
+          f"({[(f['channel'], f['feed'], f['loss_bp'], f['path']) for f in faults]})",
+          [(f['fault'], f['channel'], f['feed'], f['loss_bp'], f['path'], f['delay_ns'],
+            f['jitter_ns']) for f in faults] ==
+          [('FEED', str(owner['id']), 'INCREMENTAL', '10000', 'BOTH', '0', '0')])
+    kinds = [(e['type'], e.get('ref')) for e in events]
+    check(f'{name}: order is offer, loss, lost offer and nothing else ({kinds})',
+          kinds == [('PLACE', 'm03-ask'), ('FAULT', None), ('PLACE', 'lost')])
+    times = [int(e['time_ns']) for e in events]
+    check(f'{name}: events in strictly increasing time order', times == sorted(set(times)))
+    ask, lost = places[0], places[-1]
+    check(f"{name}: M03 SELL {ask['quantity']} @ {ask['price']} at 1.5 s covers the "
+          f"{want['target']}-lot parent", ask['instrument'] == X.CL_M03
+          and ask['side'] == 'SELL' and ask['price'] == '70' and
+          int(ask['quantity']) >= want['target'] and int(ask['time_ns']) == OFFSET_NS)
+    loss = int(faults[0]['time_ns'])
+    interval = int(owner['native']['snapshot_interval_ns'])
+    second_bin = OFFSET_NS + want['bin_seconds'] * 1_000_000_000
+    # The first slice is released when the offer becomes visible (t >= 1.5 s), the second
+    # one bin later. The loss must leave >= 1 s for the first fill; the next snapshot loop
+    # after the lost offer (<= one interval later) plus a 0.7 s recovery-episode allowance
+    # must still precede the earliest second bin by >= 1 s.
+    check(f'{name}: the loss opens >= 1 s after the offer and the lost offer, one snapshot '
+          f'interval ({interval} ns) and 0.7 s of recovery stay >= 1 s before the earliest '
+          f'second bin ({loss}, {lost["time_ns"]}, {second_bin})',
+          loss - OFFSET_NS >= 1_000_000_000 and loss < int(lost['time_ns'])
+          and second_bin - (int(lost['time_ns']) + interval + 700_000_000) >= 1_000_000_000)
+    check(f'{name}: every offer is on the faulted native owner',
+          {e['instrument'] for e in places} <= set(owner['native']['instrument_ids']))
+    healthy = [c['id'] for c in configuration['channels'] if 'native' in c
+               and X.ES in c['native']['instrument_ids']]
+    check(f"{name}: expectations.GAP_POST_RUNNING owner {want['owner']} and healthy owner "
+          f"{want['healthy_owners']} match the bundle ({owner['id']}, {healthy}); recovery "
+          f"mode {owner['native']['recovery_mode']} is the refused V1 ALRC aggregate",
+          want['owner'] == owner['id'] and list(want['healthy_owners']) == healthy
+          and owner['native']['recovery_mode'] == 'LAB_ALRC_NATIVE_CUT_V1'
+          and want['recovery_failure'] == 'RECOVERY_CONTRACT_UNAVAILABLE')
+
+
 def check_expectation_terms():
     """Catalog terms copied into expectations.py equal the committed catalog."""
     foundation = PUBLISHER / 'foundation'
@@ -339,6 +401,7 @@ def main():
     check_deep()
     check_fence_bundle()
     check_gap_bundle()
+    check_gap_post_running_bundle()
     check_expectation_terms()
     reproducible = subprocess.run([sys.executable, str(DEMO / 'make_bundles.py'), '--check'],
                                   capture_output=True, text=True)

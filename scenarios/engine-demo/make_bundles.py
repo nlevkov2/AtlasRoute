@@ -41,7 +41,10 @@ Ownership and assumptions
       the CL incremental/snapshot channels mid-run; gap-unrecovered silences the CL
       definition loop from scenario time 0 (its one event before OFFSET_NS, deliberately
       ahead of the first definition loop) and floods the CL incremental channel past the
-      receiver's startup successor bound. No simulator behaviour or binding is altered.
+      receiver's startup successor bound; gap-post-running opens a CL incremental loss
+      on both paths after the engine's first TWAP fill and loses the channel's last packet
+      inside it, so only the CL snapshot loop shows the hole. No simulator behaviour or
+      binding is altered.
     * The deep-demo bundles bind the migrated `scenarios/ticker-plant/deep-demo/v2`
       scenarios with every event time shifted by `OFFSET_NS`; event order, prices,
       quantities and `native_depth` are preserved, so the README's hand computation holds.
@@ -137,6 +140,20 @@ FLOOD_ORDERS, FLOOD_STEP_NS = 300, 2_000_000
 # channels then go silent 1 ms later, before any engine order can reach the matcher (the
 # engine only submits after its own receiver shows the marker).
 MARKER_NS, SILENCE_NS = 1_000_000_000, 1_001_000_000
+# gap-post-running (all relative to OFFSET_NS): the engine submits a 20 s TWAP (four 5 s
+# bins) once its receiver shows the M03 offer, so its first slice is released and filled
+# within about 0.5 s of OFFSET_NS and its second slice is due 5 s later. The CL incremental
+# channel loses every packet on both paths from LOSS_NS (1.5 s, well after the first fill
+# and its public depletion) for the rest of the run, and one M01 offer is published inside
+# the window (LOST_NS) so exactly one CL incremental packet, the channel's last, is lost.
+# Nothing else is ever published on that channel, so the only evidence of the hole is the
+# CL snapshot loop (channel 301, delivered, every 1 s from market open), whose advertised
+# last incremental packet the receiver cannot reach: the next loop (within ~1 s of LOST_NS,
+# about 2.5 s before the second slice is due) withdraws the owner, and since the advertised
+# position never grows again the repair deadline is armed exactly once. (A revealing
+# packet after a lifted window was tried and rejected: the first loop after it re-arms the
+# deadline a second time, before or after recovery exhaustion depending on timing.)
+LOSS_NS, LOST_NS = 1_500_000_000, 1_700_000_000
 
 
 # The segment-2 books of the denomination demo (also the deep demo's equity rows):
@@ -215,6 +232,17 @@ BUNDLES = {
         'anchor; ALRC V1 recovery is refused as RECOVERY_CONTRACT_UNAVAILABLE); the engine '
         'must never reach RUNNING or route.',
         [definition_loss(0)] + flood()),
+    'gap-post-running': scenario(
+        'Engine demo market-data loss after RUNNING: M03 SELL 12 @ 70.00 from t=1.5 s; from '
+        't=3.0 s to the end every packet of the CL native incremental channel (101) is lost '
+        'on both paths, and an M01 SELL 1 @ 80.00 published at t=3.2 s is lost with it (the '
+        "channel's last packet; the CL snapshot loop still advertises it). A TWAP parent whose "
+        'first slice filled before the loss must not dispatch any later slice: the receiver '
+        'cannot repair the hole (A and B both lost, ALRC V1 recovery refused), so the CL '
+        'owner fails closed.',
+        [place('m03-ask', M03, 'SELL', '70', 12),
+         feed_loss(CL_INCREMENTAL, 'INCREMENTAL', LOSS_NS),
+         place('lost', M01, 'SELL', '80', 1, LOST_NS)]),
     'deep-depth2': shifted(DEEP / 'depth2.scenario.json'),
     'deep-depth1': shifted(DEEP / 'depth1.scenario.json'),
 }

@@ -67,6 +67,7 @@ python3.12 tests/acceptance/test_demo_bundles.py            # independent static
 | `deep-depth2` | migrated deep demo (`scenarios/ticker-plant/deep-demo`), native_depth 2, +1.5 s |
 | `deep-depth1` | the same events at native_depth 1 (paired control), +1.5 s |
 | `gap-unrecovered` | FEED fault at t = 0: CL definition channel 201 lost on both paths for the whole run; 300 x M03 SELL 1 @ 70.00, 2 ms apart from 1.5 s |
+| `gap-post-running` | M03 SELL 12 @ 70.00 at 1.5 s; FEED fault at 3.0 s: CL incremental channel 101 lost on both paths to the end of the run; M01 SELL 1 @ 80.00 at 3.2 s (lost: the channel's last packet) |
 
 ## 4. Run one scenario
 
@@ -104,6 +105,7 @@ process, add `--recheck`:
 | `deep-depth1` | deep-depth1 | BUY 2 M01 immediate | control: only direct 1 @ 70.40 fills; position +1 M01; fees 1.00 |
 | `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
 | `gap-unrecovered` | gap-unrecovered | `wait-ready 20` must FAIL; await the owner-101 gap in the engine's gate; BUY 1 M03 immediate; sleep 5 | receiver gap `[{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}]` exported on `market.commit` (withdrawal on packet 257) and `readiness.gates`, never cleared; owner 102 gap-free; all 38 owner-101 book rows carry `unrecovered_gap`, no level; 3 recovery attempts FAILED `RECOVERY_CONTRACT_UNAVAILABLE`, then `RECOVERY_EXHAUSTED`; never RUNNING; BUY refused `RUN_NOT_RUNNING`; no parent, job, candidate, order, fill, fee or margin; core SEALED |
+| `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; no job, child authorization or gateway send after the withdrawal while grants of bins 2-4 are created and expire; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -193,12 +195,86 @@ after RUNNING) does fail closed. The receiver records `UNREPAIRED_GAP`, recovery
 `RECOVERY_EXHAUSTED` and the affected owners go FAILED. But the exported
 `readiness.gates.unrecovered_gaps` list stays `[]` for that case, because no
 `UnrecoveredGap` entry is created. Use the owner states and the receiver journal's
-`RECOVERY_RESULT` records, not `unrecovered_gaps`, to detect it. No scenario yet covers
-this path.
+`RECOVERY_RESULT` records, not `unrecovered_gaps`, to detect it. The `gap-post-running`
+scenario below covers this path.
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \
   --build build/linux-release --run-dir build/demo-runs/gap-unrecovered --scenario gap-unrecovered
+```
+
+### Market-data loss after RUNNING (`gap-post-running`)
+
+This scenario loses CL market data after the engine is RUNNING and has traded, and checks
+that the engine stops dispatching on that market. It uses one shared `FEED` fault: from
+t = 3.0 s to the end of the run, every packet of the CL native incremental channel 101 is
+dropped on both paths, so A/B arbitration cannot repair anything. The snapshot loop (301)
+and the definition loop (201) are still delivered. Exactly one packet is lost, an M01 offer
+published at t = 3.2 s. It is the channel's last packet, and nothing else is published on
+101 afterwards.
+
+Steps: wait until the engine's receiver shows M03 SELL 12 @ 70.00 (t = 1.5 s). Then submit
+BUY 10 M03 as a 20 s TWAP. With the engine's four bins the releases are [2, 3, 2, 3], one
+every 5 s. Finally `sleep 18` so the stop comes after the last bin.
+
+Expected behavior, derived in `expectations.GAP_POST_RUNNING` from the bundle, the TWAP
+arithmetic and the receiver contract:
+
+1. The first release (2 lots) fills at 70.00, and its wave reconciles while owner 101 is
+   live.
+2. The next CL snapshot loop advertises the lost packet as the last processed incremental
+   packet, which the receiver cannot reach. The receiver withdraws owner 101
+   (`AUXILIARY_TAIL_EVIDENCE`, on channel 301) and arms the 2 ms A/B repair deadline. That
+   happens once, because later loops never advertise a higher position.
+3. When the deadline expires, the owner is invalidated with `UNREPAIRED_GAP`. Three
+   recovery requests follow (`UNREPAIRED_GAP`, then two `RETRY`), each anchored after the
+   last committed cut. Each is refused with `RECOVERY_CONTRACT_UNAVAILABLE` (ALRC V1), and
+   the episode ends `RECOVERY_EXHAUSTED` with synchronization FAILED (6). Exhaustion is
+   terminal.
+4. From the withdrawal on, the core has no CL candidate. Bins 2-4 still create grants;
+   each expires unused, and the last returns `SHUTDOWN` at stop. There is no planning job,
+   child authorization or gateway send. The simulator's own `marketlab.journal` holds
+   exactly one NewOrder frame (endpoint 1), applied before the loss fault in simulator
+   order and in simulator time.
+5. The wallet holds only the pre-loss fill: +2 M03, fees 2.00 USD, cash 999,998.00, held
+   margin 10,000, reference gross 140,000. The parent stays ACTIVE, with 2 of 10 confirmed
+   and 8 lots never executed. The stop drains normally and the core is SEALED.
+
+Measured in this container (Release, Rosetta), relative to RUNNING on the engine clock,
+over six runs: submit 0.9-1.6 s, first fill 1.1-2.0 s, withdrawal 3.6-4.1 s, recovery
+exhausted 4.2-5.1 s, second bin 5.9-6.5 s.
+
+Where to see it:
+
+- `engine/events.jsonl`: owner-101 `market.commit` lines with `withdrawal_reason`.
+  `readiness.gates` lines are not written after RUNNING. The `status` gate rows
+  (`available`, `validity`, `synchronization`) show the live owner state.
+- `engine/receiver.atjr`: the `RECOVERY_REQUEST` and `RECOVERY_RESULT` records, found with
+  the same byte scan as `gap-unrecovered`.
+- `marketlab.journal`: kind-2 lines with LAB frame type 3 are NewOrder; the kind-6 line
+  whose source is the fault's scenario index is the loss.
+
+Two known engine-side limitations are left visible here, not hidden:
+
+- `status.gates.trading_ready` stays `true` and the core lifecycle stays RUNNING after the
+  owner fails. `trading_ready` latches when RUNNING is first reached
+  (`engine/src/host.cpp` `running_`). The scenario checks the owner's gate, not this flag.
+- In about one run in four, the first recovery attempt fails `CHUNK_CONFLICT` instead of
+  `RECOVERY_CONTRACT_UNAVAILABLE`. In those runs, the receiver journal has no `ALRC_FRAME`
+  for the first reply frame (stream bytes 0-60144, chunk 0 of 2). Only chunk 1 and the
+  SnapshotComplete reach the receiver. The reason check then fails, and the scenario fails
+  with it. The outcome is still fail-closed, but the lost frame is a defect to fix, so the
+  check is kept exact.
+
+A lifted loss window followed by a delivered packet was tried and rejected. The first
+snapshot loop after that packet re-arms the repair deadline once more. Depending on
+timing, this happens before or after `RECOVERY_EXHAUSTED`. When it happens after, the
+owner's synchronization goes back from FAILED (6) to GAP_DETECTED (3), though the owner
+stays unavailable.
+
+```sh
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \
+  --build build/linux-release --run-dir build/demo-runs/gap-post-running --scenario gap-post-running
 ```
 
 ### Core journal verification
@@ -244,7 +320,7 @@ docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py 
   --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
 ```
 
-With no `--scenario`, the pass runs all 14 scenarios in the table above. The
+With no `--scenario`, the pass runs all 15 scenarios in the table above. The
 twap/vwap rows count as two scenarios each.
 
 After each scenario, the pass also runs the journal verifier's mutation self-test

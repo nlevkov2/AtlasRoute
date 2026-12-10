@@ -257,6 +257,54 @@ GAP = {
     'recovery_failure': 'RECOVERY_CONTRACT_UNAVAILABLE',
 }
 
+# Market-data loss after RUNNING (bundle gap-post-running), derived from the bundle, the
+# schedule arithmetic and the receiver contract, never from a run:
+#   * The parent is BUY 10 LAB:CL:M03 TWAP over 20 s with the engine's 4 bins, so the
+#     releases are twap_releases(10, 4) = [2, 3, 2, 3], one every 5 s from submission. Only
+#     the first (2 lots) is due before the loss window opens (t = 3.0 s; submission follows
+#     the M03 offer at t = 1.5 s), and it fills completely against SELL 12 @ 70.00.
+#   * Every CL incremental packet published from the loss on is lost on BOTH paths, so
+#     A/B arbitration cannot fill the hole. Exactly one is published (the 'lost' offer, the
+#     channel's last packet); the CL snapshot loop keeps advertising it as the last
+#     processed incremental packet. On the next loop the receiver withdraws owner 101
+#     (market_data/src/receiver.cpp auxiliary_cut_evidence -> withdraw_for_gap: STALE,
+#     reason AUXILIARY_TAIL_EVIDENCE) and arms the A/B repair deadline once (later loops
+#     advertise no higher position); when it expires the owner is invalidated (INVALID 3)
+#     with UNREPAIRED_GAP and a recovery episode starts, anchored after the last committed
+#     cut. The publisher's recovery mode is LAB_ALRC_NATIVE_CUT_V1, whose aggregate the
+#     receiver refuses (RECOVERY_CONTRACT_UNAVAILABLE), so each of the three attempts (fixed
+#     policy: the first for UNREPAIRED_GAP, two RETRY) fails and the episode ends
+#     RECOVERY_EXHAUSTED: terminal, synchronization FAILED (6), no automatic retry. The
+#     export lists exactly those withdrawals on the owner's market.commit lines, then
+#     ENGINE_STOP at the stop.
+#   * From the withdrawal on, the core holds no executable CL candidate, so none of the
+#     three later slices (3 + 2 + 3 = 8 lots) may create a child order. The account
+#     therefore holds exactly the first slice: account([(M03, 2, '70')]). The parent stays
+#     unfilled (confirmed 2 of 10) and cannot complete.
+#   * Owner 102 (segment 2) is untouched and stays available.
+GAP_POST_RUNNING = {
+    'owner': 101,
+    'healthy_owners': (102,),
+    'target': 10,
+    'releases': twap_releases(10, 4),
+    'filled_before_loss': twap_releases(10, 4)[0],
+    'bin_seconds': 5,
+    'detection_reason': 'AUXILIARY_TAIL_EVIDENCE',
+    'withdrawal_lines': ['AUXILIARY_TAIL_EVIDENCE', 'UNREPAIRED_GAP', 'RECOVERY_EXHAUSTED',
+                         'ENGINE_STOP'],
+    'request_reasons': ['UNREPAIRED_GAP', 'RETRY', 'RETRY'],
+    'recovery_attempts': 3,
+    'recovery_failure': 'RECOVERY_CONTRACT_UNAVAILABLE',
+    # contracts::Validity / SynchronizationState (core/include/atlas/contracts/common.hpp).
+    'final_validity': 3,
+    'final_synchronization': 6,
+}
+SCENARIOS['gap-post-running'] = {
+    'parent': {'gpr-1': {'outcome': None, 'confirmed': GAP_POST_RUNNING['filled_before_loss']}},
+    'children': [(CL_M03, 'BUY', 1, GAP_POST_RUNNING['filled_before_loss'], '70')],
+    'account': account([(CL_M03, GAP_POST_RUNNING['filled_before_loss'], '70')]),
+}
+
 # Self-consistency of the hand derivations above (run on import; cheap and exact).
 assert twap_releases(27, 4) == [6, 7, 7, 7]
 assert vwap_releases(27, [1, 2, 4, 3]) == [2, 6, 10, 9]
@@ -269,3 +317,7 @@ for _e, _row in DENOMINATION.items():
 assert SCENARIOS['first-trade']['account']['fees'] == Fraction(1)
 assert SCENARIOS['first-trade']['account']['cash'] == Fraction(999_999)
 assert SCENARIOS['denomination']['account']['fees'] == Fraction(10)
+assert GAP_POST_RUNNING['releases'] == [2, 3, 2, 3]
+assert SCENARIOS['gap-post-running']['account']['fees'] == Fraction(2)
+assert SCENARIOS['gap-post-running']['account']['held_margin'] == Fraction(10_000)
+assert SCENARIOS['gap-post-running']['account']['reference_gross'] == Fraction(140_000)

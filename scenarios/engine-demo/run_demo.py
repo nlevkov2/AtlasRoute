@@ -60,6 +60,13 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
                    and the CL book rows) that no recovery covers (3 attempts refused
                    RECOVERY_CONTRACT_UNAVAILABLE, then RECOVERY_EXHAUSTED); the engine never
                    reaches RUNNING, refuses the submission, and creates no order or exposure.
+    gap-post-running: a CL incremental loss (both paths, to the end) starts after the
+                   first slice of a BUY 10 M03 TWAP filled and swallows one packet -> the
+                   receiver withdraws owner 101 (AUXILIARY_TAIL_EVIDENCE, UNREPAIRED_GAP), 3
+                   recovery attempts refused RECOVERY_CONTRACT_UNAVAILABLE, RECOVERY_EXHAUSTED;
+                   no later slice creates a job, child or send (cross-checked in the
+                   simulator's own journal: one NewOrder, before the loss); the wallet holds
+                   the 2 pre-loss lots only.
 
 Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
@@ -310,6 +317,15 @@ def scenarios():
             refused={'submit gap-1 BUY LAB:CL:M03 1 immediate 4': 'RUN_NOT_RUNNING'},
             after=[await_(owner_gap(X.GAP['owner'], X.GAP['reason'])),
                    'submit gap-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 5']),
+        # Market-data loss after RUNNING. The 20 s TWAP (four 5 s bins) is submitted as soon
+        # as the engine's own receiver shows the M03 offer (t ~ 1.5 s), so its first slice
+        # fills before the CL incremental loss (t >= 3.0 s) and its three later
+        # slices fall due after the receiver has failed the CL owner. 'sleep 18' outlasts
+        # the last bin (submit + 15 s) so every later slice was due before the final status.
+        'gap-post-running': dict(
+            bundle='gap-post-running', before=[],
+            after=[await_(offer_visible(X.CL_M03, '70', 12)),
+                   'submit gpr-1 BUY LAB:CL:M03 10 twap 20', 'sleep 18']),
     }
 
 
@@ -773,6 +789,227 @@ def gap_unrecovered_checks(projection, books, events, status, run_dir, checks):
                    definitions is not None and definitions >= 1))
 
 
+# marketlab InputKind (marketlab/include/marketlab/live_kernel.hpp): a gateway frame and a
+# scripted scenario event in the simulator's applied-input journal.
+SIM_FRAME, SIM_SCENARIO = 2, 6
+# LAB v1 gateway frame type of NewOrder: GatewayPayload variant index + 1
+# (core/include/atlas/wire/records.hpp; the frame header is u32 length, u16 version, u16 type).
+WIRE_NEW_ORDER = 3
+
+
+def simulator_inputs(run_dir):
+    """Applied inputs of the simulator's own journal, in its final owner order.
+
+    `marketlab.journal` (marketlab/src/live_kernel.cpp InputJournal) is a text file: one
+    header line, one line per applied input `effective requested handled kind source hex`
+    and an `end` footer written only when the run finished cleanly. Returns a list of
+    dicts (position, effective simulator time, kind, source, frame type for gateway frames)
+    or None if the journal is missing or has no footer. Times are the simulator's own
+    clock and are only compared with each other, never with engine times.
+    """
+    path = run_dir / 'marketlab.journal'
+    if not path.exists():
+        return None
+    lines = path.read_text().splitlines()
+    if len(lines) < 2 or not lines[-1].startswith('end '):
+        return None
+    rows = []
+    for position, line in enumerate(lines[1:-1]):
+        effective, _requested, _handled, kind, source, payload = line.split(' ')
+        frame = bytes.fromhex(payload) if payload != '-' else b''
+        rows.append({'position': position, 'effective': int(effective), 'kind': int(kind),
+                     'source': int(source),
+                     'type': int.from_bytes(frame[6:8], 'little')
+                     if int(kind) == SIM_FRAME and len(frame) >= 8 else None})
+    return rows
+
+
+def first_withdrawal(events, owner, after_ns):
+    """The first `market.commit` of `owner` at or after `after_ns` that withdraws it."""
+    return next((e for e in gap_lines(events, 'market.commit', owner)
+                 if e['t_ns'] >= after_ns and e.get('withdrawal_reason')), None)
+
+
+def gap_post_running_checks(projection, events, status, run_dir, checks):
+    """Fail-closed handling of a CL market-data loss that starts after RUNNING.
+
+    Expected (X.GAP_POST_RUNNING, derived from the bundle, the TWAP arithmetic and the
+    receiver contract, never from a run):
+    (a) the receiver commits the CL owner live through the first fill; exactly one CL
+        incremental packet (the offer published inside the loss, the simulator's last on
+        that channel) is missing and only the CL snapshot loop advertises it, so the
+        owner is withdrawn AUXILIARY_TAIL_EVIDENCE on the snapshot channel, then
+        UNREPAIRED_GAP when the A/B repair deadline passes (both paths lost the packet);
+        three recovery attempts, all anchored at the last committed cut, are refused
+        RECOVERY_CONTRACT_UNAVAILABLE and the episode ends RECOVERY_EXHAUSTED;
+    (b) the owner is never available again (final gate INVALID / FAILED); owner 102 is;
+    (c) no planning job, child authorization or gateway send happens after the
+        withdrawal although the later bins' grants are created (and expire) until the
+        stop, and the simulator's own journal holds exactly one NewOrder, applied before
+        the scripted loss fault;
+    (d) only the first slice (2 lots) was dispatched and filled, its wave reconciled
+        while the owner was live, and the parent is left unfilled (wallet economics are
+        reconciled by `reconcile` from expectations.SCENARIOS).
+    The engine-wide `trading_ready` flag is not asserted here: it latches once RUNNING
+    is reached (engine/src/host.cpp `running_`) and is not a per-market readiness.
+    """
+    want = X.GAP_POST_RUNNING
+    owner = want['owner']
+    running = [e['t_ns'] for e in events if e['kind'] == 'readiness.running' and e.get('running')]
+    checks.append((f'gpr: the engine reached RUNNING exactly once ({len(running)} lines)',
+                   len(running) == 1))
+    began = running[0] if running else None
+    withdrawal = first_withdrawal(events, owner, began) if began is not None else None
+    w_ns = withdrawal['t_ns'] if withdrawal else None
+    published = watermark(run_dir, owner)
+    configuration = json.loads((run_dir / 'publisher/configuration.json').read_text())
+    snapshot = next(c['native']['snapshot_channel_id'] for c in configuration['channels']
+                    if c['id'] == owner and 'native' in c)
+    checks.append((f"gpr: the first withdrawal of owner {owner} after RUNNING is "
+                   f"{want['detection_reason']} on its snapshot channel {snapshot} (got "
+                   f"{withdrawal and (withdrawal.get('withdrawal_reason'), withdrawal.get('channel'))})",
+                   bool(withdrawal) and
+                   withdrawal['withdrawal_reason'] == want['detection_reason'] and
+                   withdrawal['channel'] == snapshot))
+    if w_ns is None:
+        return
+    commits = gap_lines(events, 'market.commit', owner)
+    before = [e for e in commits if began <= e['t_ns'] < w_ns]
+    checks.append((f'gpr: owner {owner} stayed available from RUNNING until the withdrawal '
+                   f'({len(before)} commit lines, none withdrawn)',
+                   bool(before) and
+                   all(e.get('available') and not e.get('withdrawal_reason') for e in before)))
+    # Exactly one packet is missing: the last cut the receiver committed on the owner's own
+    # channel is one below the simulator's final packet there (the lost offer).
+    cuts = [e['cut']['packet'] for e in commits
+            if e.get('cut') and e['cut']['channel'] == owner and e['t_ns'] < w_ns]
+    last_cut = max(cuts, default=None)
+    checks.append((f'gpr: last committed cut of channel {owner} is packet {last_cut}, exactly '
+                   f'one below the simulator\'s last packet {published} (the lost offer)',
+                   last_cut is not None and published is not None and last_cut == published - 1))
+    # (a)/(b) The exact withdrawal lines of the owner from the gap to the stop, and the
+    # owner is never available again.
+    after = [e for e in commits if e['t_ns'] >= w_ns]
+    reasons = [e.get('withdrawal_reason') for e in after]
+    checks.append((f"gpr: owner {owner} withdrawal lines from the gap on are exactly "
+                   f"{want['withdrawal_lines']} (got {reasons})",
+                   reasons == want['withdrawal_lines']))
+    checks.append((f'gpr: owner {owner} never available again after the withdrawal '
+                   f'({len(after)} market.commit lines)',
+                   bool(after) and not any(e.get('available') for e in after)))
+    final = [row for row in status['gates']['markets'] if row['owner'] == owner]
+    checks.append((f"gpr: final status gate of owner {owner}: available false, validity "
+                   f"{want['final_validity']}, synchronization {want['final_synchronization']}, "
+                   f"cut still packet {last_cut} (got {final})",
+                   len(final) == 1 and final[0]['available'] is False and
+                   final[0]['validity'] == want['final_validity'] and
+                   final[0]['synchronization'] == want['final_synchronization'] and
+                   (final[0].get('cut') or {}).get('packet') == last_cut))
+    healthy = [row for row in status['gates']['markets'] if row['owner'] in want['healthy_owners']]
+    checks.append((f"gpr: healthy owner(s) {want['healthy_owners']} still available in the "
+                   f"final status ({healthy})",
+                   len(healthy) == len(want['healthy_owners']) and
+                   all(r['available'] for r in healthy)))
+    # (a) Why it failed: the receiver journal's recovery records for the CL channel.
+    attempts = want['recovery_attempts']
+    requested, results = receiver_recovery_records(run_dir, owner)
+    request_reasons = [r.get('reason') for r in requested]
+    checks.append((f"gpr: receiver journal: RECOVERY_REQUEST reasons for channel {owner} are "
+                   f"{want['request_reasons']} (got {request_reasons})",
+                   request_reasons == want['request_reasons']))
+    anchors = [r.get('data', {}).get('after_cut', {}).get('packet_sequence') for r in requested]
+    checks.append((f'gpr: receiver journal: every recovery request is anchored after the last '
+                   f'committed cut, packet {last_cut} (got {anchors})',
+                   len(anchors) == attempts and all(a == str(last_cut) for a in anchors)))
+    checks.append((f"gpr: receiver journal: every attempt FAILED {want['recovery_failure']} "
+                   f"(got {[(r.get('result'), r.get('reason')) for r in results]})",
+                   len(results) == attempts and
+                   all(r.get('result') == 'FAILED' and
+                       r.get('reason') == want['recovery_failure'] for r in results)))
+    counter = status.get('receiver', {}).get('recovery_requests', 0)
+    checks.append((f'gpr: the receiver made exactly {attempts} recovery requests (status '
+                   f'counter {counter})', counter == attempts))
+    # (d) The pre-loss slice: dispatched, filled and reconciled before the withdrawal.
+    parent = parents_by_instruction(projection).get('gpr-1', {})
+    pid = parent.get('parent')
+    mine = [e for e in events if e['kind'] == 'core.event' and e.get('parent') == pid]
+    fills = [e for e in mine if e['event'] == 'child.fill']
+    reconciled = [e for e in mine if e['event'] == 'wave.reconciled']
+    checks.append((f"gpr: the first slice filled {want['filled_before_loss']} and its wave "
+                   f"reconciled before the withdrawal (fills {[e['detail'] for e in fills]})",
+                   pid is not None and len(fills) == 1 and len(reconciled) == 1 and
+                   fills[0]['detail'] == str(want['filled_before_loss']) and
+                   fills[0]['t_ns'] < w_ns and reconciled[0]['t_ns'] < w_ns))
+    amounts = grant_amounts(events, pid) if pid else []
+    checks.append((f"gpr: only the first release {want['releases'][:1]} of "
+                   f"{want['releases']} was dispatched to the planner (got "
+                   f"{[str(a) for a in amounts]})",
+                   amounts == [Fraction(r) for r in want['releases'][:1]]))
+    # (c) Dispatch stopped: no job, authorization or send after the withdrawal, although
+    # the later bins fell due (their grants are created and expire unused until the stop).
+    jobs = [e for e in events if e['kind'] == 'job.dispatched' and e['t_ns'] >= w_ns]
+    checks.append((f'gpr: no planning job dispatched after the withdrawal ({len(jobs)} found)',
+                   not jobs))
+    authorized = [e for e in events if e['kind'] == 'core.event'
+                  and e['event'] == 'child.authorized']
+    late = [e for e in authorized if e['t_ns'] >= w_ns]
+    checks.append((f'gpr: exactly one child authorized, before the withdrawal '
+                   f'({len(authorized)} authorized, {len(late)} after)',
+                   len(authorized) == 1 and not late))
+    sends = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 3
+             and e['t_ns'] >= w_ns]
+    checks.append((f'gpr: no gateway send (transport outcome) after the withdrawal '
+                   f'({len(sends)} found)', not sends))
+    submitted = [e['t_ns'] for e in events
+                 if e['kind'] == 'command.submit' and e['instruction'] == 'gpr-1']
+    stopped = [e['t_ns'] for e in events if e['kind'] == 'run.stop']
+    bin_ns = want['bin_seconds'] * 1_000_000_000
+    last_bin = (len(want['releases']) - 1) * bin_ns
+    checks.append((f'gpr: the withdrawal precedes the second bin (submit + {bin_ns} ns) and the '
+                   f'run outlasted the last bin (submit + {last_bin} ns)',
+                   len(submitted) == 1 and len(stopped) == 1 and
+                   w_ns < submitted[0] + bin_ns and stopped[0] > submitted[0] + last_bin))
+    created = [e for e in mine if e['event'] == 'grant.created' and e['t_ns'] >= w_ns]
+    returned = [e for e in mine if e['event'] == 'grant.returned' and e['t_ns'] >= w_ns]
+    due = [k for k in range(1, len(want['releases']))
+           if submitted and any(e['t_ns'] >= submitted[0] + k * bin_ns for e in created)]
+    checks.append((f'gpr: every later bin had a grant created after the withdrawal '
+                   f'(bins {due} of 1..{len(want["releases"]) - 1}; {len(created)} created)',
+                   due == list(range(1, len(want['releases'])))))
+    checks.append((f"gpr: every grant created after the withdrawal was returned unused "
+                   f"(EXPIRED, or SHUTDOWN at stop; {len(returned)} returned "
+                   f"{sorted({e['detail'] for e in returned})})",
+                   len(returned) == len(created) and
+                   {e['detail'] for e in returned} <= {'EXPIRED', 'SHUTDOWN'}))
+    remaining = Fraction(parent.get('target', 0)) - Fraction(parent.get('historical', 0))
+    checks.append((f"gpr: parent left unfilled: target {want['target']}, historical/confirmed "
+                   f"{want['filled_before_loss']}, {remaining} lots never executed, not "
+                   f"terminal (lifecycle {parent.get('lifecycle')}, outcome "
+                   f"{parent.get('outcome')})",
+                   pid is not None and Fraction(parent['target']) == want['target'] and
+                   Fraction(parent['historical']) == want['filled_before_loss'] and
+                   Fraction(parent['confirmed']) == want['filled_before_loss'] and
+                   parent.get('lifecycle') != 'TERMINAL' and parent.get('outcome') is None))
+    # The simulator's own record: exactly one NewOrder frame, on endpoint 1, applied before
+    # the scripted loss fault (simulator order and simulator clock), none after it.
+    inputs = simulator_inputs(run_dir)
+    scenario = json.loads(next((run_dir / 'publisher/scenarios').glob('*.json')).read_text())
+    loss = [k for k, e in enumerate(scenario['events'])
+            if e['type'] == 'FAULT' and e['loss_bp'] == '10000']
+    checks.append(('gpr: simulator journal complete (footer present) and the bundle has '
+                   f'exactly one loss fault ({loss})', inputs is not None and len(loss) == 1))
+    if inputs is None or len(loss) != 1:
+        return
+    fault = [r for r in inputs if r['kind'] == SIM_SCENARIO and r['source'] == loss[0]]
+    orders = [r for r in inputs if r['kind'] == SIM_FRAME and r['type'] == WIRE_NEW_ORDER]
+    checks.append((f'gpr: simulator applied the loss fault once and exactly one NewOrder, '
+                   f'on endpoint 1, before it ({len(fault)} fault, '
+                   f'{[(o["source"], o["position"]) for o in orders]} orders)',
+                   len(fault) == 1 and len(orders) == 1 and orders[0]['source'] == 1 and
+                   orders[0]['position'] < fault[0]['position'] and
+                   orders[0]['effective'] < fault[0]['effective']))
+
+
 def simulator_checks(name, run_dir, checks):
     """Compare the simulator's own run result (read after the run) with expectations."""
     path = run_dir / 'marketlab.result.json'
@@ -1000,6 +1237,8 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     if name == 'gap-unrecovered':
         gap_unrecovered_checks(projection, final.get('books', []), events, status,
                                run_dir, checks)
+    if name == 'gap-post-running':
+        gap_post_running_checks(projection, events, status, run_dir, checks)
     simulator_checks(name, run_dir, checks)
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
