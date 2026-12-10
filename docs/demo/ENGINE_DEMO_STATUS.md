@@ -540,8 +540,13 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   Delta review T7s-2: NO DEMO-PATH BLOCKER (no install/restore path after exhaustion;
   backoff withdrawal removes only a no-op firing, not journaled; gap scenarios' journals
   unchanged; u32 handling correct). Wording nits fixed by the lead (RUNBOOK, engine-host
-  comment, receiver README). To track: correction-accounting stalled 1500 s once under load
-  (0.87 s alone).
+  comment, receiver README). correction-accounting stalled 1500 s once under load (0.87 s
+  alone). Lead analysis 2026-12-10: the timed-out log (T9g worker build/t9g-ctest-full.log)
+  shows Boost's "*** No errors detected" — all 9 cases completed, then the process did not
+  exit. The test is single-threaded (no threads, subprocesses or waits; one static bundle
+  loaded from a file), so this is a process-exit stall under Rosetta at load ~16, not an
+  engine deadlock. It has not recurred: Debug/Release full suites at 4acba6f pass it. Closed
+  as environmental; reopen if it ever reproduces on a native host.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
