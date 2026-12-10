@@ -491,11 +491,15 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
         break;
       progressed = true;
       if (!io.read(descriptor.payload, payload)) {
-        // A stale or mismatched handle is refused rather than read; the observation is
-        // lost and the fault is already recorded by the reactor.
+        // `read` already retried contention within its bounds, so this observation is
+        // genuinely lost to the core. It is reported as an ingress loss on its own stream
+        // (INGRESS_HANDLE_UNREADABLE) and the batch stops here: the next loop pass applies
+        // that latch before any later datagram, exactly as the engine host does, so the
+        // loss is an IngressFault and never a silent sequence gap.
         ++evidence.unreadable_handles;
+        io.report_unreadable(descriptor);
         io.release(descriptor.payload);
-        continue;
+        break;
       }
       bool applied = false;
       for (auto &owner : owners) {
@@ -527,6 +531,10 @@ RunEvidence run_core(std::vector<Owner> &owners, NativeReceiverIo &io,
       progressed = true;
       payload.clear();
       if (frame.length != 0 && !io.read(frame.payload, payload)) {
+        // A recovery frame lost to the core is recorded as a HANDLE_UNREADABLE fault and
+        // counted as dropped, so the seal cannot claim a clean capture; its attempt then
+        // fails closed on its own (a missing chunk is a CHUNK_CONFLICT).
+        io.report_unreadable(frame);
         io.release(frame.payload);
         ++evidence.unreadable_handles;
         continue;
