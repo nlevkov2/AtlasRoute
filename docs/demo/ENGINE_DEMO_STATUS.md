@@ -731,8 +731,10 @@ python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # s
 ```
 
 Next work (local only; no hosted runs): round 3 is checkpointed (release-1d1c032).
-Remaining local items are nits: a host-level test of `releases_deferred`/`releases_pending`
-(T7r-2 F4), md-native-live assertions are in. Externally blocked: hosted CI on
+Checkpoint `d0b02ac` pushed to origin `engine/demo-baseline` 2026-12-10 (fast-forward from
+0ceb7ed; no PR has it as head; no hosted run created — checked with `gh run list`). Hosted
+validation of d0b02ac: PENDING. Remaining local item (nit): a host-level test of
+`releases_deferred`/`releases_pending` (T7r-2 F4). Externally blocked: hosted CI on
 the exact revision (Actions allowance exhausted) before promoting origin engine/integration
 or merging to main; native TSan (md-native-pool, shared contracts, gateway io); Richard's
 V2 recovery contract + run-manifest hash, FENCE_MISSING/late-group simulator faults, §5
