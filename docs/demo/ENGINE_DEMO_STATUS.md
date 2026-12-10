@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-09 (lead session; local checkpoint a9d0ab8 + status).
+Last updated: 2026-12-09 (lead session; staging `engine/int-stage2` round in progress).
 
 ## Demo scope (agreed, engine side)
 
@@ -291,6 +291,29 @@ Running from 8ffa61f (local only, no pushes; containers atlas-t10e / atlas-t9c /
 - T6c verification (`engine/verify-t6c`, owns scenarios/engine-demo/, tests/acceptance/):
   live scenario with a non-empty unrecovered receiver gap (fail closed), journal mutation
   self-test wired into run_acceptance.
+Round status (staging `engine/int-stage2`, worktree `/Users/natelevkov/AtlasRoute/worktrees/int-stage2`,
+from local engine/integration 99f8094; nothing pushed from it yet):
+- T6c DONE `afe1fc6` (code 189d1f1): `gap-unrecovered` scenario + journal mutation self-test
+  in run_acceptance; worker acceptance 14/14, 569/569. Review T7k: NO DEMO-PATH BLOCKER;
+  nits applied in staging `8274787` (RUNBOOK: only ALRC V2 can cover a post-commit gap;
+  post-RUNNING `unrecovered_gaps: []` observability gap documented; mutation-test command
+  recorded relative to ROOT). Merged at e8ccac0.
+- T10e DONE `0d85403`: lifetime timer re-cancels a REJECTED cancel of any origin, bounded
+  by kLifetimeCancelCeiling = 3 requests per child (CANCEL_RETRY_CEILING past it; holds,
+  locks and wave kept); cancel reject arms child_status escalation; new parent blocker
+  CANCEL_REJECTED. Digest layout 4 / ATJR v6 unchanged (claimed; review checks it). Worker:
+  Debug 77/77, Release + ASan targeted 13/13, format + contracts PASS. Merged at 34220c6.
+  Independent review T7l RUNNING.
+- T9c receiver: commits acfb665, 6bbb359 (receiver refuses a category continuing after
+  its final marker, §6.4 — a behaviour change), 18e01f6, 78bd75b; worker still running its
+  ASan pass. Needs independent review before merge.
+- T10f runtime (`engine/runtime-t10f` from 8274787, owns engine/ + tests/engine/): export
+  per-owner `synchronization_state` and `withdrawal` {reason, applied_ns, clock,
+  synchronization_state} on readiness.gates markets rows. RUNNING.
+- T6d verification (`engine/verify-t6d` from 8274787, owns scenarios/engine-demo/,
+  tests/acceptance/, RUNBOOK section): `gap-post-running` scenario — INCREMENTAL loss
+  after the first fill; prove FAILED owner, no dispatch after withdrawal (gateway and
+  simulator reports), exact reconciliation, replay VERIFIED. RUNNING.
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
