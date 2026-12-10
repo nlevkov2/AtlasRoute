@@ -843,10 +843,14 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
         three recovery attempts, all anchored at the last committed cut, are refused
         RECOVERY_CONTRACT_UNAVAILABLE and the episode ends RECOVERY_EXHAUSTED;
     (b) the owner is never available again (final gate INVALID / FAILED); owner 102 is;
-    (c) no planning job, child authorization or gateway send happens after the
-        withdrawal although the later bins' grants are created (and expire) until the
-        stop, and the simulator's own journal holds exactly one NewOrder, applied before
-        the scripted loss fault;
+    (c) the core withdraws the market: M03 candidates are published while the owner is
+        live and never from the withdrawal on, and the first core market decision after
+        it lists M03 as invalidated; no planning job, child authorization or gateway
+        send/progress/unsent event happens after the withdrawal (exactly one transport
+        outcome in the whole run, the first child's, on endpoint 1) although grants keep
+        being created, from the second bin boundary on, and are returned unused until the
+        stop; the simulator's own journal holds exactly one NewOrder, applied before the
+        scripted loss fault;
     (d) only the first slice (2 lots) was dispatched and filled, its wave reconciled
         while the owner was live, and the parent is left unfilled (wallet economics are
         reconciled by `reconcile` from expectations.SCENARIOS).
@@ -921,11 +925,20 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
     checks.append((f'gpr: receiver journal: every recovery request is anchored after the last '
                    f'committed cut, packet {last_cut} (got {anchors})',
                    len(anchors) == attempts and all(a == str(last_cut) for a in anchors)))
-    checks.append((f"gpr: receiver journal: every attempt FAILED {want['recovery_failure']} "
-                   f"(got {[(r.get('result'), r.get('reason')) for r in results]})",
+    outcomes = [(r.get('result'), r.get('reason')) for r in results]
+    # Safety: no attempt installed anything, so the owner stayed unavailable to the end.
+    checks.append((f'gpr: recovery safety: all {attempts} attempts FAILED, none installed, and '
+                   f'owner {owner} never available again (got {outcomes})',
                    len(results) == attempts and
-                   all(r.get('result') == 'FAILED' and
-                       r.get('reason') == want['recovery_failure'] for r in results)))
+                   all(r.get('result') == 'FAILED' for r in results) and
+                   bool(after) and not any(e.get('available') for e in after)))
+    # Reason: each attempt was refused for the expected cause (the V1 aggregate). A
+    # transport or assembly failure (e.g. CHUNK_CONFLICT from a lost reply frame) is a
+    # different defect and fails this check even though the outcome stayed fail-closed.
+    checks.append((f"gpr: recovery reason: every attempt FAILED {want['recovery_failure']} "
+                   f"(got {outcomes})",
+                   len(results) == attempts and
+                   all(r.get('reason') == want['recovery_failure'] for r in results)))
     counter = status.get('receiver', {}).get('recovery_requests', 0)
     checks.append((f'gpr: the receiver made exactly {attempts} recovery requests (status '
                    f'counter {counter})', counter == attempts))
@@ -945,8 +958,27 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
                    f"{want['releases']} was dispatched to the planner (got "
                    f"{[str(a) for a in amounts]})",
                    amounts == [Fraction(r) for r in want['releases'][:1]]))
-    # (c) Dispatch stopped: no job, authorization or send after the withdrawal, although
-    # the later bins fell due (their grants are created and expire unused until the stop).
+    # (c) The core withdrew the market: candidates exist while live, none afterwards, and
+    # its first market decision from the withdrawal on invalidates M03.
+    decisions = [e for e in events if e['kind'] == 'core.decision' and 'market' in e]
+    # The rows published_candidates(events, M03, RUNNING) yields from decisions before the
+    # withdrawal; published_candidates(events, M03, withdrawal) covers the rest.
+    live = [c for e in decisions if began <= e['t_ns'] < w_ns
+            for c in e['market'].get('candidates', []) if c['target'] == X.CL_M03]
+    at_limit = [c for c in live if c['side'] == 'BUY' and c['limit'] == X.price('70')]
+    checks.append((f'gpr: M03 BUY candidate at limit 7000 published while owner {owner} was '
+                   f'live ({len(live)} M03 rows before the withdrawal, {len(at_limit)} BUY at '
+                   f'7000)', bool(at_limit)))
+    late_rows = published_candidates(events, X.CL_M03, w_ns)
+    checks.append((f'gpr: no M03 candidate published from the withdrawal on '
+                   f'({len(late_rows)} found)', not late_rows))
+    first_after = next((e for e in decisions if e['t_ns'] >= w_ns), None)
+    invalidated = first_after['market'].get('invalidated', []) if first_after else []
+    checks.append((f'gpr: the first core market decision from the withdrawal on invalidates '
+                   f'M03 ({len(invalidated)} instruments invalidated)',
+                   first_after is not None and X.CL_M03 in invalidated))
+    # Dispatch stopped: no job, authorization or send after the withdrawal, although
+    # grants keep being created (from the second bin boundary on) and expire unused.
     jobs = [e for e in events if e['kind'] == 'job.dispatched' and e['t_ns'] >= w_ns]
     checks.append((f'gpr: no planning job dispatched after the withdrawal ({len(jobs)} found)',
                    not jobs))
@@ -956,30 +988,40 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
     checks.append((f'gpr: exactly one child authorized, before the withdrawal '
                    f'({len(authorized)} authorized, {len(late)} after)',
                    len(authorized) == 1 and not late))
-    sends = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 3
-             and e['t_ns'] >= w_ns]
-    checks.append((f'gpr: no gateway send (transport outcome) after the withdrawal '
-                   f'({len(sends)} found)', not sends))
+    # ClientEventKind (execution/order_gateway client.hpp): 3 transport outcome, 4 unsent
+    # (intent rejected before any operation), 6 progress (partial transmission).
+    outcomes_all = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 3]
+    checks.append((f'gpr: exactly one gateway transport outcome in the whole run, on endpoint '
+                   f'1, before the withdrawal (got '
+                   f'{[(e["endpoint"], e["t_ns"] < w_ns) for e in outcomes_all]})',
+                   len(outcomes_all) == 1 and outcomes_all[0]['endpoint'] == 1 and
+                   outcomes_all[0]['t_ns'] < w_ns))
+    late_io = [e for e in events if e['kind'] == 'gateway.event' and e['event'] in (3, 4, 6)
+               and e['t_ns'] >= w_ns]
+    checks.append((f'gpr: no gateway transport outcome, unsent or progress event after the '
+                   f'withdrawal ({[e["event"] for e in late_io]})', not late_io))
+    # The export carries no grant amount or bin index, so the bins are not proven one by
+    # one. What is exported: the initial grant (consumed by the first slice), then no grant
+    # until the second bin opens, then a grant re-created after every expiry until the
+    # stop, each returned unused. The withdrawal must precede that second-bin grant.
+    grants = [e for e in mine if e['event'] == 'grant.created']
+    second = grants[1]['t_ns'] if len(grants) > 1 else None
     submitted = [e['t_ns'] for e in events
                  if e['kind'] == 'command.submit' and e['instruction'] == 'gpr-1']
     stopped = [e['t_ns'] for e in events if e['kind'] == 'run.stop']
     bin_ns = want['bin_seconds'] * 1_000_000_000
     last_bin = (len(want['releases']) - 1) * bin_ns
-    checks.append((f'gpr: the withdrawal precedes the second bin (submit + {bin_ns} ns) and the '
-                   f'run outlasted the last bin (submit + {last_bin} ns)',
-                   len(submitted) == 1 and len(stopped) == 1 and
-                   w_ns < submitted[0] + bin_ns and stopped[0] > submitted[0] + last_bin))
+    checks.append((f'gpr: the withdrawal precedes the first grant created after the initial '
+                   f'one (the second bin) and the run outlasted the last bin (submit + '
+                   f'{last_bin} ns)',
+                   second is not None and w_ns < second and len(submitted) == 1 and
+                   len(stopped) == 1 and stopped[0] > submitted[0] + last_bin))
     created = [e for e in mine if e['event'] == 'grant.created' and e['t_ns'] >= w_ns]
     returned = [e for e in mine if e['event'] == 'grant.returned' and e['t_ns'] >= w_ns]
-    due = [k for k in range(1, len(want['releases']))
-           if submitted and any(e['t_ns'] >= submitted[0] + k * bin_ns for e in created)]
-    checks.append((f'gpr: every later bin had a grant created after the withdrawal '
-                   f'(bins {due} of 1..{len(want["releases"]) - 1}; {len(created)} created)',
-                   due == list(range(1, len(want['releases'])))))
-    checks.append((f"gpr: every grant created after the withdrawal was returned unused "
-                   f"(EXPIRED, or SHUTDOWN at stop; {len(returned)} returned "
-                   f"{sorted({e['detail'] for e in returned})})",
-                   len(returned) == len(created) and
+    checks.append((f"gpr: grants kept being re-created after the withdrawal and every one was "
+                   f"returned unused (EXPIRED, or SHUTDOWN at stop; {len(created)} created, "
+                   f"{len(returned)} returned {sorted({e['detail'] for e in returned})})",
+                   bool(created) and len(returned) == len(created) and
                    {e['detail'] for e in returned} <= {'EXPIRED', 'SHUTDOWN'}))
     remaining = Fraction(parent.get('target', 0)) - Fraction(parent.get('historical', 0))
     checks.append((f"gpr: parent left unfilled: target {want['target']}, historical/confirmed "
