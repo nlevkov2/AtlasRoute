@@ -388,6 +388,23 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   pushes trigger only main/engine/integration, and no PR has demo-baseline as head, so no
   hosted run was created (checked). Origin engine/integration stays 9c6e611: hosted
   validation PENDING.
+Round 3 (from local engine/integration 0ceb7ed; staging engine/int-stage2 reused; started
+2026-12-10). Disk: with the user's approval the lead deleted only the gitignored build/ of
+4 more finished, merged, clean worker worktrees (a3390…, a8406…, aec74…, a883f…; each HEAD
+verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base 0ceb7ed):
+- T10l runtime (`engine/runtime-t10l`; owns market_data io.cpp/io.hpp/main.cpp, engine/,
+  pool/io tests): bounded receiver I/O fault list + bounded status accessor + per-error
+  counts (T7q S3); receiver_seal faults exported at stop (N2); runner latch order (N1);
+  dead EngineHost::gates_hold; book-row `cause`; gates() cost. RUNNING.
+- T9f receiver (`engine/receiver-t9f`; owns receiver*/owner_runtime*, other md headers and
+  tests, market_data/README.md): receiver FAILED stickiness (no regression to GAP_DETECTED
+  after RECOVERY_EXHAUSTED; spec-allowed exits kept); T7b leftovers. RUNNING.
+- T10m core (`engine/core-t10m`; owns execution/, tests/execution/): T7l-2 deferred nits
+  (parent reason in the terminal race, report-carried reject request id, status query after
+  terminal reject); no journal/digest change allowed without stopping. RUNNING.
+- T6f verification (`engine/verify-t6f`; owns tools/test_receiver_live.py + md-native-live
+  test properties): diagnose md-native-live `--admit` timeout and DRAIN_INCOMPLETE under
+  load; robust, honest test (receiver defects reported, not patched). RUNNING.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
@@ -576,10 +593,9 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (local only; no hosted runs): receiver T7b test gaps (drain fails midway, holes
-while held, multi-instrument mixed trade/book, discard reasons); live non-empty
-`unrecovered_gaps` evidence (a scenario that produces a receiver gap); wire
-tests/acceptance/test_journal_check.py into run_acceptance; T7h follow-ups (bounded
-lifetime re-cancel, explicit CANCEL_REJECTED blocker); simulator faults for FENCE_MISSING
-and late groups (Richard). Promote origin `engine/integration` only after hosted CI on the
-exact revision becomes possible again.
+Next work (local only; no hosted runs): round 3 above (T10l, T9f, T10m, T6f), then
+reviews, integrated validation and the next checkpoint. Externally blocked: hosted CI on
+the exact revision (Actions allowance exhausted) before promoting origin engine/integration
+or merging to main; native TSan (md-native-pool, shared contracts, gateway io); Richard's
+V2 recovery contract + run-manifest hash, FENCE_MISSING/late-group simulator faults, §5
+sign-off and ownership.md pin; Miguel's GCP capture/analytics.
