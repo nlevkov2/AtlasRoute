@@ -33,9 +33,39 @@ Ownership and assumptions
       than the auxiliary freshness deadline. Real timers armed by the START barrier must
       fire in the production runner, be journaled as TIMER_FIRED inputs before they are
       applied, withdraw nothing that was never available, and replay exactly.
+
+Timing policy (task T6f)
+    Every subprocess step and every wait has an explicit bound, and exceeding one fails
+    the test with an AssertionError naming the step, its bound and the elapsed time.
+    The bounds are sized for a native host and multiplied by the environment variable
+    ATLAS_TEST_TIMEOUT_SCALE (default 1; accepted range 1 to 20). An emulated or loaded
+    host sets it, rather than every bound being inflated for everyone. Measurements
+    behind the policy (Docker linux/amd64 under Rosetta, host load ~10-16):
+      * Process startup. Every receiver invocation (`--identity`, `--admit`, `--run`,
+        `--replay`) first hashes its own executable with the in-tree unoptimized
+        SHA-256 before it does anything else, and the script starts the receiver eleven
+        times. `--identity` alone took 12.6 s for the 35 MB Debug binary and 55-72 s for
+        the 76 MB sanitizer binary (`sha256sum` of the same files: 0.5 s and 1.2 s), and
+        it is almost all user CPU, so it does not need a loaded host. A sanitizer
+        `--admit` took 62-85 s against the former fixed 60 s bound.
+      * The receiver core's drain. The receiver stops admission at its RECEIVE_NS
+        deadline, then drains what it had admitted within the binding's
+        `timers.drain_timeout_ns`. It checks that deadline only between core batches
+        of up to 64 datagrams, and under emulation its core applied one datagram per
+        ~50-80 ms (Debug) or ~200-300 ms (sanitizer). With the publisher sending
+        throughout, the sanitizer run kept admitting for 15-25 s and accumulated 300-670
+        datagrams; every one of those runs sealed DRAIN_INCOMPLETE, with a 5 s or a 20 s
+        budget. `run_receiver_with_feed` therefore stops the publisher once the receiver
+        has had RECEIVE_NS of feed on bound sockets, and the private binding copy sets
+        the drain budget to DRAIN_TIMEOUT_NS times the scale (exactly the receiver
+        default at scale 1). A drain that stalls still fails, DRAIN_INCOMPLETE is never
+        accepted as a pass, and its message says whether input was still queued or a
+        pool handle was never returned.
 """
 import hashlib
 import json
+import math
+import os
 from pathlib import Path
 import queue
 import shutil
@@ -60,11 +90,76 @@ AUXILIARY_STREAMS = 4
 # Six sockets per selected native owner: incremental, definition and snapshot, each on
 # an A and a B path. The committed companion selects the energy and equity owners.
 EXPECTED_SOCKETS = 12
+# The receiver's own default drain budget (ReceiverTimers::drain_timeout_ns). The test
+# binds it explicitly, multiplied by the timeout scale; see "Timing policy" above.
+DRAIN_TIMEOUT_NS = 5_000_000_000
+# Native-host bounds, in seconds, before scaling. A contract-only probe (`--identity`,
+# `--admit`) or the publisher's readiness banner takes well under a second natively, so
+# 60 s is already a wide margin there. A receiver run or replay also covers its listening
+# window, the drain and a journal of a few hundred records, hence the larger bound.
+PROBE_TIMEOUT_S = 60
+RUN_TIMEOUT_S = 300
+# The largest accepted scale. A larger value would turn a hang into an hours-long wait
+# instead of a failure, which is the opposite of what a bound is for.
+MAX_TIMEOUT_SCALE = 20
+# How long the publisher keeps sending beyond RECEIVE_NS once every receiver socket is
+# bound. Early datagrams wait in the kernel socket buffers until the receiver's window
+# opens, so this only has to cover the polling granularity below.
+FEED_MARGIN_S = 0.5
+# How often the receiver's bound sockets are polled while it starts up.
+POLL_S = 0.05
 
 
 def stage(message):
     """Print one progress marker to stderr at once, so a timed-out run shows how far it got."""
     print('[live] ' + message, file=sys.stderr, flush=True)
+
+
+def timeout_scale():
+    """Return the validated ATLAS_TEST_TIMEOUT_SCALE multiplier for every bound here.
+
+    Unset means 1, the native-host bounds. A value that is not a finite number in
+    [1, MAX_TIMEOUT_SCALE] fails the test at once rather than silently falling back,
+    so a typo can never shrink or remove a bound.
+    """
+    text = os.environ.get('ATLAS_TEST_TIMEOUT_SCALE', '1')
+    try:
+        value = float(text)
+    except ValueError:
+        raise AssertionError(f'ATLAS_TEST_TIMEOUT_SCALE={text!r} is not a number') from None
+    assert math.isfinite(value) and 1 <= value <= MAX_TIMEOUT_SCALE, \
+        f'ATLAS_TEST_TIMEOUT_SCALE={text!r} must be between 1 and {MAX_TIMEOUT_SCALE}'
+    return value
+
+
+def bound(seconds):
+    """Scale one native-host bound, in seconds, by ATLAS_TEST_TIMEOUT_SCALE."""
+    return seconds * timeout_scale()
+
+
+def run_step(name, command, seconds):
+    """Run one subprocess step under its scaled bound and report how long it took.
+
+    A step that outlives its bound is killed (by `subprocess.run`) and fails the test
+    with an AssertionError naming the step, the bound, the scale that produced it and
+    whatever the process had written to stderr, so a slow host is distinguishable from
+    a hang or a wrong result. The elapsed time of a completed step is printed, which is
+    the evidence a scale choice is made from.
+    """
+    limit = bound(seconds)
+    begin = time.monotonic()
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired as expired:
+        partial = expired.stderr or b''
+        if isinstance(partial, bytes):
+            partial = partial.decode(errors='replace')
+        raise AssertionError(
+            f'{name}: timed out after {time.monotonic() - begin:.1f} s; bound {limit:.0f} s '
+            f'= {seconds} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; command '
+            f'{command}; stderr so far: {partial[-2000:]!r}') from None
+    stage(f'{name}: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
+    return completed
 
 
 def compact(value):
@@ -74,22 +169,27 @@ def compact(value):
 
 def measured_identity(receiver):
     """Return the receiver's own measured (binary, build) identity from `--identity`."""
-    run = subprocess.run([receiver, '--identity'], capture_output=True, text=True, timeout=60)
+    run = run_step('identity ' + Path(receiver).name, [receiver, '--identity'], PROBE_TIMEOUT_S)
     assert run.returncode == 0, run.stderr
     identity = json.loads(run.stdout)
     return identity['receiver_binary_sha256'], identity['receiver_build_sha256']
 
 
-def provenance_binding(receiver, folder):
+def provenance_binding(receiver, folder, identity=None):
     """Copy the committed companion and bind it to this receiver's measured identity.
 
     The committed fixture carries fixture identities, which no real binary has, and it is
     preserved unchanged as historical evidence. A run binds the binary actually under
     test: the capability evidence and the binding are rewritten in a private copy with
     the measured hashes, and the binding's reference to the evidence is resealed with
-    the new length and SHA-256. Nothing else changes.
+    the new length and SHA-256. `identity` is the receiver's already measured
+    (binary, build) pair, measured here when not supplied.
+
+    The only other change is the drain budget: `timers.drain_timeout_ns` is set to the
+    receiver's default multiplied by ATLAS_TEST_TIMEOUT_SCALE (see "Timing policy"), so
+    at scale 1 the binding means exactly what the committed one does.
     """
-    binary, build = measured_identity(receiver)
+    binary, build = identity or measured_identity(receiver)
     copy = folder / 'publisher'
     shutil.copytree(BASE, copy)
     evidence = json.loads((copy / 'receiver-capability-evidence.json').read_text())
@@ -100,40 +200,46 @@ def provenance_binding(receiver, folder):
     binding['receiver_binary_sha256'], binding['receiver_build_sha256'] = binary, build
     binding['capability_evidence']['length'] = str(len(evidence_bytes))
     binding['capability_evidence']['sha256'] = hashlib.sha256(evidence_bytes).hexdigest()
+    # An integer nanosecond count, rendered as the schema's PositiveU64S string. The
+    # committed binding leaves `timers` empty, so only this one field is ever set.
+    binding.setdefault('timers', {})['drain_timeout_ns'] = \
+        str(int(DRAIN_TIMEOUT_NS * timeout_scale()))
     (copy / 'receiver-binding.json').write_bytes(compact(binding) + b'\n')
     return copy / 'receiver-binding.json'
 
 
-def identity_rejections(receiver, binding, folder):
+def identity_rejections(receiver, identity, binding, folder):
     """Admission refuses any binding that does not name the executing binary and build.
 
     The committed fixture binding (fixture identities) is refused, and so is the measured
     binding when run by a copy of the receiver whose image differs by one trailing byte
-    (still a runnable executable, a different binary).
+    (still a runnable executable, a different binary). `identity` is the receiver's
+    measured (binary, build) pair, reused rather than hashed a second time.
     """
     stage('identity mismatch rejection')
-    fixture = subprocess.run([receiver, '--admit', str(BASE / 'receiver-binding.json')],
-                             capture_output=True, text=True, timeout=60)
+    fixture = run_step('admit fixture binding',
+                       [receiver, '--admit', str(BASE / 'receiver-binding.json')],
+                       PROBE_TIMEOUT_S)
     assert fixture.returncode != 0, fixture.stdout
     assert fixture.stderr.startswith('CAPABILITY_UNAVAILABLE:/receiver_binary_sha256'), \
         fixture.stderr
-    accepted = subprocess.run([receiver, '--admit', str(binding)], capture_output=True,
-                              text=True, timeout=60)
+    accepted = run_step('admit measured binding', [receiver, '--admit', str(binding)],
+                        PROBE_TIMEOUT_S)
     assert accepted.returncode == 0, accepted.stderr
     altered = folder / 'altered-receiver'
     shutil.copy2(receiver, altered)
     with open(altered, 'ab') as image:
         image.write(b'\0')
-    assert measured_identity(str(altered))[0] != measured_identity(receiver)[0]
-    refused = subprocess.run([str(altered), '--admit', str(binding)], capture_output=True,
-                             text=True, timeout=60)
+    assert measured_identity(str(altered))[0] != identity[0]
+    refused = run_step('admit by altered binary', [str(altered), '--admit', str(binding)],
+                       PROBE_TIMEOUT_S)
     assert refused.returncode != 0, refused.stdout
     assert refused.stderr.startswith('CAPABILITY_UNAVAILABLE:/receiver_binary_sha256'), \
         refused.stderr
 
 
 def start_publisher(marketlab, journal, result):
-    """Launch the shipping publisher and wait, at most 60 s, for its ready banner."""
+    """Launch the shipping publisher and wait, within the scaled probe bound, for its banner."""
     command = [marketlab, '--bundle', str(BASE / 'bundle.json'), '--port-offset', '0',
                '--journal', str(journal), '--result', str(result)]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -152,18 +258,125 @@ def start_publisher(marketlab, journal, result):
         lines.put(None)
 
     threading.Thread(target=read_lines, daemon=True).start()
-    deadline = time.monotonic() + 60
+    limit = bound(PROBE_TIMEOUT_S)
+    begin = time.monotonic()
+    deadline = begin + limit
     while True:
         try:
             line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
         except queue.Empty:
             process.kill()
-            raise AssertionError('publisher not ready within 60 s: ' + process.stderr.read())
+            raise AssertionError(f'publisher not ready within {limit:.0f} s (= {PROBE_TIMEOUT_S} s '
+                                 f'x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}): ' +
+                                 process.stderr.read())
         if line is None:
             process.kill()
             raise AssertionError('publisher did not become ready: ' + process.stderr.read())
         if 'atlas-marketlab ready:' in line:
+            stage(f'publisher ready: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
             return process
+
+
+def stop_publisher(publisher):
+    """Stop the publisher with SIGINT, its clean shutdown that writes the sealed result.
+
+    The wait is the scaled probe bound; a publisher still running after it is killed,
+    and its missing or unsuccessful result then fails the final publisher check. Safe to
+    call again once the publisher has exited.
+    """
+    if publisher.poll() is not None:
+        return
+    publisher.send_signal(signal.SIGINT)
+    try:
+        publisher.communicate(timeout=bound(PROBE_TIMEOUT_S))
+    except subprocess.TimeoutExpired:
+        publisher.kill()
+        publisher.wait()
+
+
+def bound_udp_sockets(pid):
+    """Return how many UDP sockets process `pid` currently holds (Linux /proc only).
+
+    The socket inodes listed in /proc/<pid>/fd are matched against the UDP tables of
+    the network namespace the test runs in. A process that has exited holds none.
+    """
+    inodes = set()
+    try:
+        for entry in Path(f'/proc/{pid}/fd').iterdir():
+            try:
+                target = os.readlink(entry)
+            except OSError:
+                # The descriptor closed between listing the directory and reading it.
+                continue
+            if target.startswith('socket:['):
+                inodes.add(target[len('socket:['):-1])
+    except OSError:
+        return 0
+    count = 0
+    for table in ('/proc/net/udp', '/proc/net/udp6'):
+        try:
+            rows = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        # Column 9 of each row is the socket inode (after sl, local, remote, state,
+        # tx:rx queue, timer, retransmits, uid and timeout).
+        count += sum(1 for row in rows if row.split()[9] in inodes)
+    return count
+
+
+def run_receiver_with_feed(command, publisher, folder):
+    """Run `atlas-md-receiver --run` while the publisher feeds it, then stop the feed.
+
+    Why the feed is stopped: the receiver checks its RECEIVE_NS deadline only between
+    core batches of up to 64 datagrams. Under emulation the sanitizer build's core
+    applied one datagram per ~200 ms, so its first batch alone overran the deadline by
+    ~13 s, and with the publisher still sending, the reactor kept admitting all that
+    time: ~390 datagrams were admitted where ~70 arrive in RECEIVE_NS, and draining that
+    backlog needed about a minute, far beyond the drain budget. Stopping the publisher
+    once the receiver has had RECEIVE_NS (plus FEED_MARGIN_S) of feed on all
+    EXPECTED_SOCKETS bound sockets caps admitted input at what the window needs,
+    whatever the core's speed. The receiver still gets a full RECEIVE_NS of live feed,
+    which covers a complete definition and snapshot loop. Datagrams that arrive between
+    the bind and the start of its listening window wait in the kernel socket buffers,
+    so they are not lost to the schedule.
+
+    The whole run, including the receiver's own startup, is bounded by the scaled
+    RUN_TIMEOUT_S; overrunning it kills the receiver and fails with a clear message.
+    If the receiver exits before binding (a refused admission, say), its output is
+    returned unchanged for the assertions to report. Returns a CompletedProcess.
+    """
+    limit = bound(RUN_TIMEOUT_S)
+    begin = time.monotonic()
+    deadline = begin + limit
+    out_path, err_path = folder / 'receiver-run.stdout', folder / 'receiver-run.stderr'
+    # Files rather than pipes: nothing has to read them while the feed is scheduled.
+    with open(out_path, 'w') as out, open(err_path, 'w') as err:
+        process = subprocess.Popen(command, stdout=out, stderr=err, text=True)
+    try:
+        while process.poll() is None and bound_udp_sockets(process.pid) < EXPECTED_SOCKETS:
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(command, limit)
+            time.sleep(POLL_S)
+        if process.poll() is None:
+            bound_at = time.monotonic()
+            stage(f'receiver sockets bound after {bound_at - begin:.1f} s; feeding for '
+                  f'{RECEIVE_NS / 1e9 + FEED_MARGIN_S:.1f} s')
+            feed_until = bound_at + RECEIVE_NS / 1e9 + FEED_MARGIN_S
+            while process.poll() is None and time.monotonic() < feed_until:
+                time.sleep(POLL_S)
+            stop_publisher(publisher)
+            stage(f'publisher stopped {time.monotonic() - bound_at:.1f} s after the bind')
+        process.wait(timeout=max(0.0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError(
+            f'receiver run: timed out after {time.monotonic() - begin:.1f} s; bound '
+            f'{limit:.0f} s = {RUN_TIMEOUT_S} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; '
+            f'command {command}; stderr so far: {err_path.read_text()[-2000:]!r}') from None
+    stage(f'receiver run: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
+    return subprocess.CompletedProcess(command, process.returncode, out_path.read_text(),
+                                       err_path.read_text())
 
 
 def main():
@@ -177,22 +390,27 @@ def main():
     # library at all.
     consumer = sys.argv[4] if len(sys.argv) > 4 else None
     assert (BASE / 'receiver-binding.json').is_file(), 'the committed receiver companion is required'
+    began = time.monotonic()
+    drain_ns = int(DRAIN_TIMEOUT_NS * timeout_scale())
+    stage(f'ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; bound drain_timeout_ns={drain_ns}')
 
     with tempfile.TemporaryDirectory(prefix='atlas-receiver-live-') as temporary:
         folder = Path(temporary)
-        binding = provenance_binding(receiver, folder)
-        identity_rejections(receiver, binding, folder)
+        identity = measured_identity(receiver)
+        binding = provenance_binding(receiver, folder, identity)
+        identity_rejections(receiver, identity, binding, folder)
         journal, result = folder / 'publisher.journal', folder / 'publisher-result.json'
         stage('starting publisher')
         publisher = start_publisher(marketlab, journal, result)
         try:
             # The receiver binds the manifest's destination ports, which is why the
-            # publisher runs with no port offset here.
-            stage('publisher ready; running receiver')
-            run = subprocess.run([receiver, '--run', str(binding),
-                                  '--duration-ns', str(RECEIVE_NS),
-                                  '--journal', str(folder / 'receiver.atjr')],
-                                 capture_output=True, text=True, timeout=300)
+            # publisher runs with no port offset here. The publisher is stopped once
+            # the receiver has had RECEIVE_NS of feed on bound sockets; see
+            # `run_receiver_with_feed` for why that bounds the drain.
+            stage('running receiver')
+            run = run_receiver_with_feed(
+                [receiver, '--run', str(binding), '--duration-ns', str(RECEIVE_NS),
+                 '--journal', str(folder / 'receiver.atjr')], publisher, folder)
             # The runner's exit status mirrors its seal: a failed or incomplete seal is a
             # failed run, so a nonzero status is only acceptable alongside a reported
             # drop, which the evidence assertions below then require.
@@ -201,13 +419,7 @@ def main():
             assert len(lines) == 2, run.stdout
             admission, evidence = json.loads(lines[0]), json.loads(lines[1])
         finally:
-            if publisher.poll() is None:
-                publisher.send_signal(signal.SIGINT)
-                try:
-                    publisher.communicate(timeout=60)
-                except subprocess.TimeoutExpired:
-                    publisher.kill()
-                    publisher.wait()
+            stop_publisher(publisher)
 
         # Readiness honesty: the component is admitted and living but explicitly not
         # receiver ready, and full engine trading is never available from this runner.
@@ -226,6 +438,21 @@ def main():
         # and the receiver admitted real datagrams through its ingress lane.
         assert evidence['bound_sockets'] == EXPECTED_SOCKETS, evidence
         assert evidence['received_observations'] > 0, evidence
+        # Every input the core dequeued released its pool slot, so nothing is left
+        # outstanding at the seal. This is checked before the accounting below, which
+        # cannot balance while admitted input is still queued. A failure here is the
+        # receiver's DRAIN_INCOMPLETE seal, and the message says which of its two causes
+        # the counters point to: equal nonzero counts are admitted descriptors still
+        # queued when the bound drain ran out of time; more handles than queued
+        # descriptors means a pool slot was never returned (SLOT_LEAKED), which no drain
+        # budget can fix.
+        drained = evidence['outstanding_inputs'] == 0 and evidence['outstanding_handles'] == 0
+        assert drained, (
+            f"DRAIN_INCOMPLETE: {evidence['outstanding_inputs']} admitted descriptors still "
+            f"queued and {evidence['outstanding_handles']} pool handles not returned at the "
+            f'seal, with drain_timeout_ns={drain_ns} (queue_high_water '
+            f"{evidence['queue_high_water']}, received {evidence['received_observations']}, "
+            f"applied {evidence['inputs']})", evidence, run.stderr)
         # Every received observation is accounted for exactly once: applied by an owner,
         # belonging to no selected owner, or refused as a stale handle. Nothing
         # disappears between the reactor's count and the core's.
@@ -233,10 +460,6 @@ def main():
             evidence['unreadable_handles'] == evidence['received_observations'], evidence
         assert evidence['inputs'] > 0, evidence
         assert evidence['selections'] > 0, evidence
-        # Every input the core dequeued released its pool slot, so nothing is left
-        # outstanding at the seal.
-        assert evidence['outstanding_inputs'] == 0, evidence
-        assert evidence['outstanding_handles'] == 0, evidence
         # The seal is honest either way. A clean drain with no dropped observation is a
         # successful seal whose packet completeness is still UNKNOWN, because an
         # application socket cannot observe kernel or network loss; any dropped
@@ -292,9 +515,8 @@ def main():
         # disabled, re-records every input and effect, and requires the regenerated
         # logical record sequence to equal the recorded one exactly up to the seal.
         stage('replaying recorded journal')
-        replayed = subprocess.run([receiver, '--replay', str(recorded),
-                                   '--binding', str(binding)],
-                                  capture_output=True, text=True, timeout=300)
+        replayed = run_step('replay', [receiver, '--replay', str(recorded),
+                                       '--binding', str(binding)], RUN_TIMEOUT_S)
         assert replayed.returncode == 0, (replayed.stdout, replayed.stderr)
         replay = json.loads(replayed.stdout.splitlines()[-1])
         # Replay re-executed every observation the core admitted, from the journal alone.
@@ -319,8 +541,7 @@ def main():
             # version-one datasets are not produced for it.
             exported = folder / 'export'
             stage('exporting journal')
-            scan = subprocess.run([exporter, str(recorded), str(exported)],
-                                  capture_output=True, text=True, timeout=300)
+            scan = run_step('export', [exporter, str(recorded), str(exported)], RUN_TIMEOUT_S)
             assert scan.returncode == 0, (scan.stdout, scan.stderr)
             assert 'format=ATJR_V2_RECEIVER' in scan.stdout, scan.stdout
             sidecar = exported / 'receiver_events.jsonl'
@@ -347,8 +568,8 @@ def main():
             # same journal. If the journal needed a receiver header to be read, it would
             # not be a contract.
             stage('independent consumer read')
-            read = subprocess.run([consumer, str(binding), str(recorded)],
-                                  capture_output=True, text=True, timeout=300)
+            read = run_step('consumer read', [consumer, str(binding), str(recorded)],
+                            RUN_TIMEOUT_S)
             assert read.returncode == 0, (read.stdout, read.stderr)
             projection = json.loads(read.stdout.splitlines()[-1])
             assert projection['journal_complete'] is True, projection
@@ -371,6 +592,7 @@ def main():
         silent_feed(receiver, binding, folder)
         journal_failure(receiver, binding)
 
+    stage(f'all steps: {time.monotonic() - began:.1f} s')
     print('PASS actual concurrent energy/equity native sockets; '
           f"{EXPECTED_SOCKETS} bound destination endpoints; real A/B datagrams admitted "
           'through bounded lanes; complete definition loops verified against the immutable '
@@ -395,9 +617,8 @@ def silent_feed(receiver, binding, folder):
     """
     journal = folder / 'silent.atjr'
     stage('silent feed run')
-    run = subprocess.run([receiver, '--run', str(binding), '--duration-ns', str(SILENT_NS),
-                          '--journal', str(journal)],
-                         capture_output=True, text=True, timeout=300)
+    run = run_step('silent run', [receiver, '--run', str(binding), '--duration-ns',
+                                  str(SILENT_NS), '--journal', str(journal)], RUN_TIMEOUT_S)
     assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
     evidence = json.loads([line for line in run.stdout.splitlines() if line.strip()][-1])
     assert evidence['received_observations'] == 0, evidence
@@ -418,8 +639,9 @@ def silent_feed(receiver, binding, folder):
     assert evidence['seal_success'] is True, evidence
 
     stage('silent feed replay')
-    replayed = subprocess.run([receiver, '--replay', str(journal), '--binding', str(binding)],
-                              capture_output=True, text=True, timeout=300)
+    replayed = run_step('silent replay',
+                        [receiver, '--replay', str(journal), '--binding', str(binding)],
+                        RUN_TIMEOUT_S)
     assert replayed.returncode == 0, (replayed.stdout, replayed.stderr)
     replay = json.loads(replayed.stdout.splitlines()[-1])
     assert replay['replayed_timers'] == evidence['timers_fired'], (replay, evidence)
@@ -430,8 +652,9 @@ def silent_feed(receiver, binding, folder):
 
     # Without a journal, no trace was captured at all, which is known trace loss.
     stage('run without journal')
-    bare = subprocess.run([receiver, '--run', str(binding), '--duration-ns', '200000000'],
-                          capture_output=True, text=True, timeout=300)
+    bare = run_step('run without journal',
+                    [receiver, '--run', str(binding), '--duration-ns', '200000000'],
+                    RUN_TIMEOUT_S)
     assert bare.returncode == 0, (bare.stdout, bare.stderr)
     bare_evidence = json.loads([line for line in bare.stdout.splitlines() if line.strip()][-1])
     assert bare_evidence['trace_completeness'] == 'INCOMPLETE', bare_evidence
@@ -446,9 +669,9 @@ def journal_failure(receiver, binding):
     without filling any disk.
     """
     stage('journal on /dev/full')
-    run = subprocess.run([receiver, '--run', str(binding), '--duration-ns', '300000000',
-                          '--journal', '/dev/full'],
-                         capture_output=True, text=True, timeout=300)
+    run = run_step('run with journal on /dev/full',
+                   [receiver, '--run', str(binding), '--duration-ns', '300000000',
+                    '--journal', '/dev/full'], RUN_TIMEOUT_S)
     evidence = json.loads([line for line in run.stdout.splitlines() if line.strip()][-1])
     assert run.returncode == 1, (run.returncode, run.stdout, run.stderr)
     assert evidence['journal_failed'] is True, evidence
