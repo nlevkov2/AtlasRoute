@@ -476,10 +476,19 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
-- T10p RUNNING (engine-runtime worker, branch engine/core-t10p, base ed90504, owned path
-  tests/execution/oms_transitions.cpp only): T7t-2 nit — assert the late group beyond a
-  native-terminal cumulative leaves the excess uncredited and the wave state correct, with a
-  discriminating control case and a source-mutation negative control.
+- T10p DONE `569bd47` (merged at 64989e0; test-only, tests/execution/oms_transitions.cpp):
+  new case group_beyond_native_terminal_cumulative_credits_nothing closes the T7t-2 nit — the
+  late group's fence is not recorded, no ApplyNativeState release, U = 1 and UNKNOWN, wave
+  OPEN with locks and open_wave through a covering cut and a full lifetime; a control group
+  within the cumulative records the fence, releases once, reconciles and regrants. Negative
+  controls: fence credited → 2 failures; integrity_fault removed → 18; both → 20. Worker:
+  core suites Debug/ASan 7/7, format + contracts PASS. Review T7x: NO DEMO-PATH BLOCKER, no
+  defect; its findings applied by the lead (two never-failing holds checks dropped — WaveRow
+  holds are fixed at creation; header says which checks detect a wave advance; const
+  lambda). Lead: core suites Debug/Release/ASan 7/7 at 64989e0 (atlas-engine hash
+  unchanged, 290eb36f…), core-oms-transitions Debug/ASan pass after the edits. Noted by T7x
+  (deferred scope): after a late group, the wave can only be recovered by the snapshot/rebase
+  path, which is not implemented (documented in INTEGRATION.md).
 - Release acceptance @1d1c032 (product C++ identical to 4acba6f; atlas-engine hash
   unchanged): 15/15 scenarios, 802/802 checks, journal replay VERIFIED and mutation
   self-test PASS in all 15; every receiver seal successful; only fault one CONNECT_FAILED on

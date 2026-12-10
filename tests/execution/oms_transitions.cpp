@@ -1937,14 +1937,18 @@ BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_fails_closed) {
 // public cut follows, so a credited fence or an advancing wave would show. The group is
 // posted (parent confirmed 3) but credits nothing: its fence is not recorded (no covered
 // history, no required cut), no terminal native state reaches finance (the 4-lot
-// commitment stays, U = Q - H = 1) and the wave stays OPEN with its source holds and
-// component locks through the covering cut and a full wave lifetime, the parent keeping
-// that wave and getting no new grant or activation. The control group within the
-// reported cumulative records the same fence, releases the commitment and reconciles
-// its wave on the same cut, after which the parent receives its next grant.
+// commitment stays, U = Q - H = 1) and the wave stays OPEN, so its source holds still
+// count, with its component locks through the covering cut and a full wave lifetime, the
+// parent keeping that wave. The wave state, locks and `open_wave` are what detect a wave
+// that wrongly advances; the "no new grant or activation" checks are fail-closed claims
+// that the account fence, frozen session and risk blocker also guarantee on their own.
+// (`WaveRow::holds` is fixed at wave creation; holds stop counting only through the wave
+// state, so the state checks are the hold checks.) The control group within the reported
+// cumulative records the same fence, releases the commitment and reconciles its wave on
+// the same cut, after which the parent receives its next grant.
 BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_credits_nothing) {
   // Committed events of `kind`, whatever their detail.
-  const auto events_kind = [](Harness &h, const std::string &kind) {
+  const auto events_kind = [](const Harness &h, const std::string &kind) {
     const auto &events = h.state().events;
     return std::count_if(events.begin(), events.end(),
                          [&](const auto &e) { return e.kind == kind; });
@@ -1998,7 +2002,6 @@ BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_credits_nothing) {
     BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
                static_cast<int>(c::WaveReconciliation::open));
     BOOST_TEST(h.state().component_locks.size() == locks);
-    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
     BOOST_TEST(h.parent(id).grants.size() == grants);
     BOOST_TEST(h.gateway.activations.size() == activations);
     // Elapsed time never releases: at lifetime expiry the unresolved wave is re-armed,
@@ -2008,7 +2011,6 @@ BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_credits_nothing) {
     BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
                static_cast<int>(c::WaveReconciliation::open));
     BOOST_TEST(h.state().component_locks.size() == locks);
-    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
     BOOST_TEST((h.parent(id).open_wave == std::optional<WaveId>{wave}));
     BOOST_TEST(h.parent(id).grants.size() == grants);
     BOOST_TEST(h.gateway.activations.size() == activations);
