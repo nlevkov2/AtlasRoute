@@ -1236,11 +1236,33 @@ def receiver_integrity_checks(spec, status, run_dir, checks):
     # sealed) carry the same fault fields; both must hold the same rule.
     for label, block in (('status', receiver), ('stop seal', seal)):
         io_fault_checks(label, block, allowed, checks)
+    release_deferral_check(receiver, seal, checks)
     checks.append((f"receiver: capture sealed (success {seal.get('success')}, reason "
                    f"{seal.get('reason')}) and core journal ok "
                    f"({run.get('core_journal', {}).get('ok')})",
                    seal.get('success') is True and
                    run.get('core_journal', {}).get('ok') is True))
+
+
+def release_deferral_check(receiver, seal, checks):
+    """Core pool releases deferred under contention (T10o) are exported consistently.
+
+    Expected: the status block carries `releases_deferred` (every deferral so far) and
+    `releases_pending` (those not yet completed) as non-negative integers with pending no
+    larger than deferred, and the stop seal carries the whole run's `releases_deferred`,
+    which cannot be smaller than the count at the last status poll. A nonzero count is
+    healthy (the release completed later); one that never completed is a SLOT_LEAKED
+    fault, which io_fault_checks rejects. Pending is not required to be 0 in the status
+    poll: a contended release can legitimately be queued at that instant.
+    """
+    deferred, pending = receiver.get('releases_deferred'), receiver.get('releases_pending')
+    sealed = seal.get('releases_deferred')
+    counts = (deferred, pending, sealed)
+    checks.append((f'receiver: release deferral exported (status deferred {deferred}, '
+                   f'pending {pending}; seal deferred {sealed})',
+                   all(isinstance(value, int) and not isinstance(value, bool) and value >= 0
+                       for value in counts) and
+                   pending <= deferred <= sealed))
 
 
 def io_fault_checks(label, block, allowed, checks):

@@ -206,7 +206,9 @@ unreadable payload, refused release or ingress loss, and in both the last status
 stop seal (`run.json` `receiver_seal`) every `io_fault_counts` entry is zero, except
 CONNECT_FAILED on the recovering owner's channel in the two gap scenarios (a refused
 recovery attempt ending on its transport deadline). Book rows must carry their owner's
-`withdrawal` and `cause`, and no receiver `RECOVERY_RESULT` may be OK.
+`withdrawal` and `cause`, and no receiver `RECOVERY_RESULT` may be OK. Releases deferred
+under pool contention are allowed but must be exported consistently: status
+`releases_pending` ≤ `releases_deferred` ≤ the stop seal's `releases_deferred`.
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \
