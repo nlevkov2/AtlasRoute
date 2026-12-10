@@ -200,10 +200,35 @@ The host moves the core to READY then RUNNING only when, simultaneously: every r
 owner publishes an available (VALID/LIVE) generation; every ticker plant has published;
 every configured gateway session is READY in the core (reconciled, no gap, not frozen)
 and READY_NEW in the gateway; and no durable writer has failed. Submissions before that
-are refused by the core (`RUN_NOT_RUNNING`). The gates are exported as `readiness.gates`
-lines whenever they change before RUNNING; after RUNNING they are read through `status`
-(and the CLI `gates` command), and the final owner rows are saved as `markets` in
-`projection.json`.
+are refused by the core (`RUN_NOT_RUNNING`). The final owner rows are also saved as
+`markets` in `projection.json`.
+
+After RUNNING the core stays RUNNING whatever the gates show: other owners and segments
+keep trading, a lost owner's candidates are withdrawn by the bridge and the publisher,
+and nothing is revoked or stopped by the readiness report. The report tells the truth,
+though. The gates snapshot (`status.gates`, the `wait-ready` reply and `readiness.gates`
+lines) carries:
+
+| Field | Meaning |
+|---|---|
+| `reached_running` | latched: the host moved the core to RUNNING through every gate at some point; never cleared |
+| `trading_ready` | live: `reached_running`, the core lifecycle is still `RUNNING` (not stopping, draining, sealed or failed) and every startup gate above holds now. It goes false when a required owner withdraws or fails after RUNNING (or a session or writer gate breaks) and true again if the gate recovers. `wait-ready` waits on this value |
+| `failed_required_owners` | owner ids whose market gate does not hold (`available` false), in owner order. Every configured receiver owner is required, the same rule as startup readiness; `[]` when every owner holds. `trading_ready` can still be false with `[]` when a non-market gate (session, plant, writer, lifecycle) breaks |
+
+`readiness.gates` lines are emitted when the gate signature changes, before and after
+RUNNING; the gates are checked every 20 ms. Before RUNNING the signature is the whole
+snapshot, with each plant's publication revision reduced to "has published" (unchanged
+rule). After RUNNING it also ignores the fields that move with steady market and order
+flow: owner `cut`, the withdrawal's `applied_ns`, plant `direct_rows`, and session
+`applied`/`acked`. A line therefore records a state change (availability,
+synchronization, gap list, withdrawal reason or state, session state, writers,
+lifecycle, readiness), never a packet. A same-reason withdrawal re-record while an owner
+is already down (for example repeated `AUX_FRESHNESS` while FAILED) only moves
+`applied_ns`, so it emits nothing. After RUNNING lines are also spaced at least 250 ms
+apart. A change inside that window is deferred to the next check after the window,
+not dropped, so a flapping owner yields a few lines per second at most. A change that
+reverts within the window is not reported as a readiness line, but its withdrawal stays
+in its `market.commit` line.
 
 Each `markets` row (one per receiver owner) is
 `{owner, available, validity, synchronization, synchronization_state, cut,
@@ -275,7 +300,7 @@ are integer coefficients at the instrument's catalog scale; money is
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core accepted the event's input as, decided from the core decision for that input and never from the events it happened to cause: a report frame the core committed, or matched as a duplicate of history it already applied (a repeated report, fence or execution, `LATE_FENCE_DUPLICATE`), exports the child its payload names when the core knows that child on the frame's session (an execution fragment exports the child of the economic group it completes, nothing while the group is incomplete); a transport outcome exports the child of its activation. Refused, quarantined (`UNKNOWN_CHILD`, `GROUP_OWNER_MISMATCH`, `REPORT_IDENTITY_CONFLICT`, any session freeze), buffered (`BUFFERED`) and no-op (`FENCE_UNKNOWN_CHILD`, `SESSION_FROZEN`, non-material) inputs export an empty `child`, even when a freeze withdraws another undelivered child (`child.withdrawn`); the fence frame that closes a wave exports the fenced child; events with no core input (gateway duplicates, deadlines) export none. `decisions` = the core decision of each input (`kind`, `code`), `gateway_child` = the raw gateway payload child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
-| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability, `synchronization_state`, `unrecovered_gaps` as on `market.commit` and `withdrawal` (see Readiness), plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
+| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability, `synchronization_state`, `unrecovered_gaps` as on `market.commit` and `withdrawal` (see Readiness), plants with owners, selection, matcher depth and publication, sessions, writers, lifecycle, live `trading_ready`, latched `reached_running`, `failed_required_owners`), emitted on change before and after RUNNING (see Readiness); whether RUNNING was reached |
 | `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
 
@@ -288,7 +313,11 @@ child.fill` -> `market.commit` whose cut covers the wave's publication fence ->
 `status` additionally reports, for diagnosis only: the receiver's books, every basic
 ticker instrument's plant copy (presence, definition version, state, validity,
 synchronization, level counts by side, current direct-row gate) next to the receiver's
-own published row, and the quarantined instruments.
+own published row, and the quarantined instruments. Its `receiver` block counts
+`datagrams`, `unowned` (datagrams no owner applied), `unreadable` (ingress datagrams or
+recovery frames whose payload could not be read back from the descriptor pool),
+`recovery_frames` (recovery frames applied to an owner), `commits`, `invalidations`,
+`recovery_requests`, `ingress_faults` and `bound_sockets`.
 
 ## Receiver-gap quarantine (fail closed)
 
