@@ -27,7 +27,11 @@
 //   generation, every ticker plant has published, every configured gateway session is
 //   READY in the core (reconciled, not frozen, no gap) and READY_NEW in the gateway, and
 //   no durable writer has failed. A later loss of market data withdraws candidates (the
-//   bridge and the publisher), so no new order can be authorized on stale data.
+//   bridge and the publisher), so no new order can be authorized on stale data. The core
+//   stays RUNNING then (other segments keep trading), but readiness reports the truth:
+//   `reached_running` is latched while `trading_ready` is live (every gate holds now) and
+//   `failed_required_owners` names the owners breaking it; `readiness.gates` lines keep
+//   recording gate changes after RUNNING (bounded, see ReadinessLinePolicy).
 //
 // Clock scope
 //   Every engine timestamp (core admission, adapter clock, receiver reactor, export t_ns)
@@ -153,6 +157,50 @@ nlohmann::json market_gate_row(ChannelId owner, const market_data::BookStore *st
                                const market_data::ReceiverReducer *reducer,
                                const std::optional<OwnerWithdrawal> &withdrawal);
 
+// Whether trading is ready now, as opposed to whether RUNNING was ever reached: the host
+// has moved the core to RUNNING (`reached_running`, latched), the core is still RUNNING
+// (not stopping, draining, sealed or failed) and every startup readiness gate holds
+// again at this moment (`gates_hold`, the same rule that admitted RUNNING). Observability
+// only: the core lifecycle, dispatch gating and per-instrument withdrawal are unchanged.
+bool live_trading_ready(bool reached_running, execution::RunLifecycle lifecycle,
+                        bool gates_hold) noexcept;
+// Owner ids of the `markets` gate rows whose gate does not hold (`available` false), in
+// row order. Every configured receiver owner is required, the same rule as startup
+// readiness, so a non-empty list alone makes `trading_ready` false.
+nlohmann::json failed_required_owners(const nlohmann::json &markets);
+// The readiness gates snapshot (`gates()`) from its parts: adds `trading_ready`,
+// `reached_running` and `failed_required_owners` (derived from `markets`).
+nlohmann::json compose_gates(nlohmann::json markets, nlohmann::json tickers,
+                             nlohmann::json sessions, bool writers_ok, std::string lifecycle,
+                             bool reached_running, bool trading_ready);
+// Change signature of one gates snapshot, deciding when a `readiness.gates` line is due.
+// Before RUNNING it is the snapshot itself with each plant's publication revision reduced
+// to "has published" (the rule since the first readiness export). Once `reached_running`
+// it also drops every per-packet or per-report field -- owner `cut`, the withdrawal's
+// `applied_ns`, plant `direct_rows`, session `applied`/`acked` -- so a line records a
+// state change (availability, synchronization, gap list, withdrawal reason or state,
+// session state, writers, lifecycle, readiness) and never steady market or order flow.
+// A same-reason withdrawal re-record (e.g. repeated AUX_FRESHNESS while FAILED) only
+// moves `applied_ns`, so it does not change the signature after RUNNING.
+std::string readiness_signature(const nlohmann::json &gates);
+
+// When a `readiness.gates` line is emitted. Before RUNNING: on every signature change, at
+// the host's gate-check cadence (unchanged behaviour). After RUNNING: on a signature
+// change too, but at most one line per kPostRunningSpacingNs; a change inside the window
+// is deferred, not dropped (the last emitted signature is kept, so the next offer after
+// the window emits the then-current state). This bounds a flapping owner (repeated
+// hole/repair cycles on a lossy feed) to a few lines per second.
+class ReadinessLinePolicy {
+public:
+  static constexpr std::int64_t kPostRunningSpacingNs = 250'000'000;
+  // Whether a line carrying `signature` is due at `now_ns`; records it if so.
+  bool offer(const std::string &signature, bool post_running, std::int64_t now_ns);
+
+private:
+  std::string last_signature_;
+  std::optional<std::int64_t> last_emit_ns_;
+};
+
 class EngineHost {
 public:
   struct Options {
@@ -175,8 +223,12 @@ public:
   bool connect();
   // One bounded core-thread turn; returns whether anything was applied.
   bool turn();
-  // Whether the host has moved the core to RUNNING through every readiness gate.
-  bool trading_ready() const noexcept { return running_; }
+  // Whether trading is ready now (live_trading_ready): RUNNING was reached, the core is
+  // still RUNNING and every readiness gate holds at this moment. The CLI's `wait-ready`
+  // waits on this.
+  bool trading_ready() const;
+  // Whether the host has ever moved the core to RUNNING (latched; never cleared).
+  bool reached_running() const noexcept { return running_; }
   // Current gate states (for status and the readiness export).
   nlohmann::json gates() const;
 
@@ -202,8 +254,11 @@ private:
   void publish_candidates();
   // Install the committed source-hold overlay into every plant when it changed.
   void publish_holds();
-  // Move the core to READY/RUNNING once every gate holds.
+  // Export a `readiness.gates` line when the gate signature changes (also after RUNNING,
+  // bounded by ReadinessLinePolicy); before RUNNING, move the core to READY/RUNNING once
+  // every gate holds.
   void check_readiness();
+  // Every startup readiness gate holds at this moment (owners, plants, sessions, writers).
   bool gates_hold() const;
   // Exact projection of positions, fees, reservations, orders and books.
   nlohmann::json projection() const;
@@ -260,7 +315,8 @@ private:
   std::deque<nlohmann::json> parent_references_;
   std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
   std::uint64_t gateway_events_ = 0;
-  std::string last_gate_signature_;
+  // When the next `readiness.gates` line is due (signature changes, spaced after RUNNING).
+  ReadinessLinePolicy gate_lines_;
   // Retained withdrawal of every currently unavailable receiver owner that has one
   // (next_owner_withdrawal); at most one entry per configured owner.
   std::map<ChannelId, OwnerWithdrawal> withdrawals_;

@@ -733,6 +733,9 @@ void EngineHost::publish_holds() {
   candidates_dirty_ = true;
 }
 
+// Every startup readiness gate at this moment: every configured receiver owner available,
+// every plant published, every session READY in the core and READY_NEW in the gateway, no
+// failed writer. Admits RUNNING, and after RUNNING feeds the live `trading_ready`.
 bool EngineHost::gates_hold() const {
   const auto &root = state();
   for (const auto owner : feed_->owners()) {
@@ -781,29 +784,28 @@ json EngineHost::gates() const {
                         {"applied", row != root.sessions.end() ? row->second->applied : 0},
                         {"acked", acked_[slot]}});
   }
-  return {{"markets", markets},
-          {"tickers", plants},
-          {"sessions", sessions},
-          {"writers_ok", !journal_->failed() && !export_->failed()},
-          {"lifecycle", run_lifecycle_name(root.lifecycle)},
-          {"trading_ready", running_}};
+  return compose_gates(std::move(markets), std::move(plants), std::move(sessions),
+                       !journal_->failed() && !export_->failed(),
+                       run_lifecycle_name(root.lifecycle), running_, trading_ready());
 }
 
-// READY then RUNNING, only once every gate holds simultaneously (never forced).
+// Live readiness of this host (see live_trading_ready).
+bool EngineHost::trading_ready() const {
+  // Short-circuit before RUNNING: gates_hold walks every owner and session.
+  return running_ && live_trading_ready(running_, state().lifecycle, gates_hold());
+}
+
+// Readiness export on every gate change (before and after RUNNING); READY then RUNNING,
+// only once every gate holds simultaneously (never forced). After RUNNING this only
+// reports: the core stays RUNNING whatever the gates show.
 void EngineHost::check_readiness() {
-  if (running_ || stopped_)
+  if (stopped_)
     return;
+  const auto now = monotonic_ns();
   auto snapshot = gates();
-  // The plants republish on every lifecycle tick; only "has published" matters here.
-  auto stable = snapshot;
-  for (auto &ticker : stable["tickers"])
-    ticker["publication_revision"] = ticker["publication_revision"].get<std::uint64_t>() > 0;
-  auto signature = stable.dump();
-  if (signature != last_gate_signature_) {
-    last_gate_signature_ = signature;
-    export_->emit("readiness.gates", monotonic_ns(), snapshot);
-  }
-  if (!gates_hold())
+  if (gate_lines_.offer(readiness_signature(snapshot), running_, now))
+    export_->emit("readiness.gates", now, snapshot);
+  if (running_ || !gates_hold())
     return;
   auto ready =
       apply(ex::AdminInput{ex::AdminKind::ready, {}, 0, "ENGINE_GATES_HELD"}, ex::Producer::admin);
@@ -1030,6 +1032,69 @@ json market_gate_row(ChannelId owner, const md::BookStore *store,
           {"withdrawal", owner_withdrawal_json(withdrawal)}};
 }
 
+// Live readiness from its three inputs (see host.hpp).
+bool live_trading_ready(bool reached_running, ex::RunLifecycle lifecycle,
+                        bool gates_hold) noexcept {
+  return reached_running && lifecycle == ex::RunLifecycle::running && gates_hold;
+}
+
+// Owners whose market gate does not hold, in row order (see host.hpp).
+json failed_required_owners(const json &markets) {
+  json failed = json::array();
+  for (const auto &row : markets)
+    if (!row.at("available").get<bool>())
+      failed.push_back(row.at("owner"));
+  return failed;
+}
+
+// The gates snapshot from its parts (see host.hpp).
+json compose_gates(json markets, json tickers, json sessions, bool writers_ok,
+                   std::string lifecycle, bool reached_running, bool trading_ready) {
+  auto failed = failed_required_owners(markets);
+  return {{"markets", std::move(markets)},      {"tickers", std::move(tickers)},
+          {"sessions", std::move(sessions)},    {"writers_ok", writers_ok},
+          {"lifecycle", std::move(lifecycle)},  {"trading_ready", trading_ready},
+          {"reached_running", reached_running}, {"failed_required_owners", std::move(failed)}};
+}
+
+// Change signature of a gates snapshot (see host.hpp).
+std::string readiness_signature(const json &gates) {
+  auto stable = gates;
+  // The plants republish on every lifecycle tick; only "has published" matters.
+  for (auto &ticker : stable["tickers"])
+    ticker["publication_revision"] = ticker["publication_revision"].get<std::uint64_t>() > 0;
+  // Before RUNNING the signature is otherwise the whole snapshot, as it always was.
+  if (!stable.value("reached_running", false))
+    return stable.dump();
+  // After RUNNING market and order flow never stops: fields that move with every packet
+  // or report would make every gate check a "change".
+  for (auto &row : stable["markets"]) {
+    row.erase("cut");
+    if (row["withdrawal"].is_object())
+      row["withdrawal"].erase("applied_ns");
+  }
+  for (auto &ticker : stable["tickers"])
+    ticker.erase("direct_rows");
+  for (auto &session : stable["sessions"]) {
+    session.erase("applied");
+    session.erase("acked");
+  }
+  return stable.dump();
+}
+
+// Whether a readiness line carrying `signature` is due now (see host.hpp).
+bool ReadinessLinePolicy::offer(const std::string &signature, bool post_running,
+                                std::int64_t now_ns) {
+  if (signature == last_signature_)
+    return false;
+  // Deferred, not dropped: last_signature_ stays, so a later offer emits the change.
+  if (post_running && last_emit_ns_ && now_ns - *last_emit_ns_ < kPostRunningSpacingNs)
+    return false;
+  last_signature_ = signature;
+  last_emit_ns_ = now_ns;
+  return true;
+}
+
 // Retained withdrawal of one owner, if it has one.
 std::optional<OwnerWithdrawal> EngineHost::withdrawal(ChannelId owner) const {
   const auto found = withdrawals_.find(owner);
@@ -1165,8 +1230,9 @@ bool EngineHost::turn() {
     publish_candidates();
   }
   core_->retry_outbox(monotonic_ns());
-  // Gate evaluation walks every owner and session; a bounded cadence is enough.
-  if (!running_ && monotonic_ns() - last_gate_check_ns_ >= kGateIntervalNs) {
+  // Gate evaluation walks every owner and session; a bounded cadence is enough. It goes
+  // on after RUNNING so a later degradation (or recovery) reaches the readiness export.
+  if (monotonic_ns() - last_gate_check_ns_ >= kGateIntervalNs) {
     last_gate_check_ns_ = monotonic_ns();
     check_readiness();
   }
@@ -1485,7 +1551,13 @@ json EngineHost::status() const {
     quarantined.push_back({{"instrument", target.hex()}, {"owner", owner.value()}});
   body["quarantined"] = quarantined;
   const auto &evidence = feed_->evidence();
+  // Ingest counters (read-only copies of MarketFeed's evidence): datagrams no owner
+  // applied, ingress datagrams or recovery frames whose payload could not be read back
+  // from the descriptor pool, and recovery frames applied to an owner.
   body["receiver"] = {{"datagrams", evidence.datagrams},
+                      {"unowned", evidence.unowned},
+                      {"unreadable", evidence.unreadable},
+                      {"recovery_frames", evidence.recovery_frames},
                       {"commits", evidence.commits},
                       {"invalidations", evidence.invalidations},
                       {"recovery_requests", evidence.recovery_requests},

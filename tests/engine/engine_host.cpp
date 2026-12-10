@@ -1393,10 +1393,10 @@ struct TrackedOwner {
                                      receiver.store->available());
     return output;
   }
-  // The owner's readiness `markets` row.
-  nlohmann::json row() const {
-    return market_gate_row(ChannelId(GapReceiver::kIncremental), receiver.store.get(),
-                           receiver.reducer.get(), retained);
+  // The owner's readiness `markets` row, exported under owner id `id` (two fixtures share
+  // the receiver's channel numbering, so a second owner is told apart by its row id).
+  nlohmann::json row(std::uint32_t id = GapReceiver::kIncremental) const {
+    return market_gate_row(ChannelId(id), receiver.store.get(), receiver.reducer.get(), retained);
   }
 };
 } // namespace
@@ -1535,4 +1535,235 @@ BOOST_AUTO_TEST_CASE(owner_withdrawal_rule_and_absent_owner_row) {
   const auto with = market_gate_row(ChannelId(7), nullptr, nullptr, recorded);
   BOOST_TEST(with["withdrawal"]["clock"].get<std::string>() == "LOCAL_MONOTONIC");
   BOOST_TEST(with["withdrawal"]["synchronization_state"].get<std::string>() == "FAILED");
+}
+
+namespace {
+// The host's readiness reporting over two REAL receiver owners (101 and 102), composed
+// with the functions EngineHost::gates()/check_readiness() use: market_gate_row,
+// failed_required_owners, live_trading_ready, compose_gates, readiness_signature and
+// ReadinessLinePolicy. The plant, session and writer gates are held (a published plant,
+// one READY_NEW session, writers ok) but their per-flow fields move like a live run's,
+// so steady flow can be told apart from a gate change. One check() is one gate check:
+// offer the snapshot to the line policy, and before RUNNING admit RUNNING once every
+// gate holds, as check_readiness does (the host's own core transitions are covered by
+// the demo scenarios, which need a live simulator).
+struct ReadinessHarness {
+  TrackedOwner a{8}, b{8};
+  bool reached = false;
+  ex::RunLifecycle lifecycle = ex::RunLifecycle::synchronizing;
+  ReadinessLinePolicy lines;
+  std::vector<nlohmann::json> emitted;
+  std::int64_t now_ns = 0;
+  // Per-flow counters standing in for plant republication and session traffic.
+  std::uint64_t flow = 1;
+
+  // The gates snapshot as EngineHost::gates() composes it.
+  nlohmann::json gates() const {
+    auto markets = nlohmann::json::array({a.row(101), b.row(102)});
+    const bool owners_hold = failed_required_owners(markets).empty();
+    auto tickers = nlohmann::json::array({{{"owners", {101, 102}},
+                                           {"selection", "demo"},
+                                           {"matching_depth", 1},
+                                           {"publication_revision", flow},
+                                           {"direct_rows", flow % 7}}});
+    auto sessions = nlohmann::json::array({{{"slot", 0},
+                                            {"endpoint", 1},
+                                            {"gateway", "READY_NEW"},
+                                            {"core_ready", true},
+                                            {"applied", flow},
+                                            {"acked", flow}}});
+    const bool running = lifecycle == ex::RunLifecycle::running;
+    return compose_gates(std::move(markets), std::move(tickers), std::move(sessions), true,
+                         running ? "RUNNING" : "SYNCHRONIZING", reached,
+                         reached && live_trading_ready(reached, lifecycle, owners_hold));
+  }
+  // One gate check `advance_ns` after the previous one; returns whether a line was due.
+  bool check(std::int64_t advance_ns) {
+    now_ns += advance_ns;
+    const auto snapshot = gates();
+    const bool due = lines.offer(readiness_signature(snapshot), reached, now_ns);
+    if (due)
+      emitted.push_back(snapshot);
+    if (!reached && failed_required_owners(snapshot["markets"]).empty()) {
+      reached = true;
+      lifecycle = ex::RunLifecycle::running;
+    }
+    return due;
+  }
+};
+
+constexpr std::int64_t kAfterSpacing = ReadinessLinePolicy::kPostRunningSpacingNs + 1;
+} // namespace
+
+// T10i: readiness after RUNNING over two real owners. trading_ready goes true at RUNNING,
+// false when a required owner withdraws (hole) and back to true when it repairs, false
+// again when an owner fails (RECOVERY_EXHAUSTED, unrecoverable); reached_running stays
+// true throughout; failed_required_owners names exactly the broken owner; a
+// readiness.gates line is due after RUNNING on each change, never on steady flow (new
+// commits moving the cut, plant republication, session traffic) and never on a
+// same-reason withdrawal re-record.
+BOOST_AUTO_TEST_CASE(readiness_stays_truthful_after_running) {
+  ReadinessHarness h;
+  (void)h.a.track(h.a.receiver.definitions_complete());
+  (void)h.b.track(h.b.receiver.definitions_complete());
+  BOOST_TEST(h.check(1));
+  BOOST_TEST(h.emitted.back()["failed_required_owners"] == nlohmann::json::array({101, 102}));
+  BOOST_TEST(!h.emitted.back()["trading_ready"].get<bool>());
+  BOOST_TEST(!h.emitted.back()["reached_running"].get<bool>());
+
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_TEST(h.check(1));
+  BOOST_TEST(h.emitted.back()["failed_required_owners"] == nlohmann::json::array({102}));
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  // Every gate holds: this check emits the pre-RUNNING snapshot and admits RUNNING.
+  BOOST_TEST(h.check(1));
+  BOOST_TEST(h.emitted.back()["failed_required_owners"] == nlohmann::json::array());
+  BOOST_REQUIRE(h.reached);
+
+  // The first check after RUNNING records it: live and latched both true.
+  BOOST_TEST(h.check(kAfterSpacing));
+  BOOST_TEST(h.emitted.back()["trading_ready"].get<bool>());
+  BOOST_TEST(h.emitted.back()["reached_running"].get<bool>());
+  BOOST_TEST(h.emitted.back()["failed_required_owners"] == nlohmann::json::array());
+  const auto lines_at_running = h.emitted.size();
+
+  // Steady flow: a new commit on each owner (cut moves), plant and session counters move.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 1u);
+  ++h.flow;
+  BOOST_TEST(!h.check(kAfterSpacing));
+  ++h.flow;
+  BOOST_TEST(!h.check(kAfterSpacing));
+  BOOST_TEST(h.emitted.size() == lines_at_running);
+  BOOST_TEST(h.gates()["trading_ready"].get<bool>());
+
+  // Owner 101 loses packet 3 (4 arrives first): withdrawn, readiness false, one line.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(4, 1, 4, 6993, '0')).invalidations.size(), 1u);
+  BOOST_TEST(h.check(kAfterSpacing));
+  auto line = h.emitted.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == nlohmann::json::array({101}));
+  BOOST_TEST(line["markets"][0]["withdrawal"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(line["markets"][1]["withdrawal"].is_null());
+  BOOST_TEST(!h.check(kAfterSpacing)); // unchanged: no second line
+
+  // Packet 3 repairs it: readiness true again, one line.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(3, 1, 3, 6992, '0')).commits.size(), 2u);
+  BOOST_TEST(h.check(kAfterSpacing));
+  line = h.emitted.back();
+  BOOST_TEST(line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == nlohmann::json::array());
+  BOOST_TEST(line["markets"][0]["withdrawal"].is_null());
+
+  // Owner 102 loses packet 3 and its recovery is exhausted. The FAILED transition comes
+  // inside the spacing window, so it is deferred to the next check, not dropped.
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(4, 1, 4, 6993, '0')).invalidations.size(), 1u);
+  BOOST_TEST(h.check(kAfterSpacing));
+  BOOST_TEST(h.emitted.back()["markets"][1]["synchronization_state"].get<std::string>() ==
+             "GAP_DETECTED");
+  md::ReducerOutput failed;
+  h.b.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", h.b.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(h.b.track(failed).invalidations.size(), 1u);
+  BOOST_TEST(!h.check(1'000'000));
+  BOOST_TEST(h.check(kAfterSpacing));
+  line = h.emitted.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == nlohmann::json::array({102}));
+  BOOST_TEST(line["markets"][1]["synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(line["markets"][1]["withdrawal"]["reason"].get<std::string>() == "RECOVERY_EXHAUSTED");
+  BOOST_TEST(line["markets"][1]["unrecovered_gaps"] == nlohmann::json::array());
+  const auto lines_at_failure = h.emitted.size();
+
+  // A same-reason re-record while FAILED moves only applied_ns; owner 101 keeps trading
+  // flow. Neither is a readiness change.
+  md::ReducerOutput again;
+  h.b.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", h.b.receiver.stamp(), again);
+  BOOST_REQUIRE_EQUAL(h.b.track(again).invalidations.size(), 1u);
+  BOOST_REQUIRE(h.b.retained.has_value());
+  BOOST_TEST(h.b.retained->applied_ns == h.b.last_applied_ns);
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(5, 1, 5, 6994, '0')).commits.size(), 1u);
+  ++h.flow;
+  for (int n = 0; n < 5; ++n)
+    BOOST_TEST(!h.check(kAfterSpacing));
+  BOOST_TEST(h.emitted.size() == lines_at_failure);
+  BOOST_TEST(!h.gates()["trading_ready"].get<bool>());
+  BOOST_TEST(h.gates()["reached_running"].get<bool>());
+}
+
+// T10i: the live value needs RUNNING reached, the core still RUNNING and the gates now.
+BOOST_AUTO_TEST_CASE(live_trading_ready_needs_running_lifecycle_and_gates) {
+  using L = ex::RunLifecycle;
+  BOOST_TEST(live_trading_ready(true, L::running, true));
+  BOOST_TEST(!live_trading_ready(true, L::running, false));
+  BOOST_TEST(!live_trading_ready(false, L::running, true));
+  BOOST_TEST(!live_trading_ready(false, L::ready, true));
+  for (const auto after : {L::stopping, L::draining, L::sealed, L::failed})
+    BOOST_TEST(!live_trading_ready(true, after, true));
+}
+
+// T10i: before RUNNING the signature keeps its original rule (a moving cut is a change,
+// publication revisions only count as "has published"); after RUNNING per-flow fields
+// are ignored while every state field still counts. The line policy defers a change
+// inside the post-RUNNING window, emits it after, and never emits an unchanged state.
+BOOST_AUTO_TEST_CASE(readiness_signature_and_line_policy) {
+  const auto row = [](std::uint64_t packet, bool available, nlohmann::json withdrawal) {
+    return nlohmann::json{{"owner", 101},
+                          {"available", available},
+                          {"validity", available ? 1 : 2},
+                          {"synchronization", available ? 2 : 3},
+                          {"synchronization_state", available ? "LIVE" : "GAP_DETECTED"},
+                          {"cut", {{"channel", 101}, {"packet", packet}}},
+                          {"unrecovered_gaps", nlohmann::json::array()},
+                          {"withdrawal", withdrawal}};
+  };
+  const auto snapshot = [&](bool reached, nlohmann::json market, std::uint64_t revision,
+                            std::uint64_t applied) {
+    return compose_gates(
+        nlohmann::json::array({market}),
+        nlohmann::json::array(
+            {{{"owners", {101}}, {"publication_revision", revision}, {"direct_rows", applied}}}),
+        nlohmann::json::array(
+            {{{"slot", 0}, {"gateway", "READY_NEW"}, {"applied", applied}, {"acked", applied}}}),
+        true, reached ? "RUNNING" : "SYNCHRONIZING", reached,
+        reached && market["available"].get<bool>());
+  };
+  const auto gap = [](std::int64_t at) {
+    return nlohmann::json{{"reason", "GAP_DETECTED"},
+                          {"applied_ns", at},
+                          {"clock", "LOCAL_MONOTONIC"},
+                          {"synchronization_state", "GAP_DETECTED"}};
+  };
+  // Before RUNNING: unchanged rule.
+  BOOST_TEST(readiness_signature(snapshot(false, row(1, true, nullptr), 1, 0)) ==
+             readiness_signature(snapshot(false, row(1, true, nullptr), 9, 0)));
+  BOOST_TEST(readiness_signature(snapshot(false, row(1, true, nullptr), 1, 0)) !=
+             readiness_signature(snapshot(false, row(2, true, nullptr), 1, 0)));
+  // After RUNNING: cut, direct_rows, applied/acked and withdrawal time are flow, not state.
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1)) ==
+             readiness_signature(snapshot(true, row(2, true, nullptr), 5, 9)));
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)) ==
+             readiness_signature(snapshot(true, row(3, false, gap(99)), 2, 4)));
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1)) !=
+             readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)));
+  auto other_reason = gap(10);
+  other_reason["reason"] = "AUX_FRESHNESS";
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)) !=
+             readiness_signature(snapshot(true, row(1, false, other_reason), 1, 1)));
+
+  ReadinessLinePolicy policy;
+  constexpr auto spacing = ReadinessLinePolicy::kPostRunningSpacingNs;
+  // Before RUNNING every change is due at once, however close together.
+  BOOST_TEST(policy.offer("a", false, 0));
+  BOOST_TEST(policy.offer("b", false, 1));
+  BOOST_TEST(!policy.offer("b", false, 2));
+  // After RUNNING: a change inside the window is deferred, then emitted after it.
+  BOOST_TEST(!policy.offer("c", true, 1 + spacing - 1));
+  BOOST_TEST(policy.offer("c", true, 1 + spacing));
+  BOOST_TEST(!policy.offer("c", true, 1 + 3 * spacing));
+  // A change that reverts inside the window leaves nothing to report.
+  BOOST_TEST(!policy.offer("d", true, 1 + spacing + 1));
+  BOOST_TEST(!policy.offer("c", true, 1 + 3 * spacing));
 }
