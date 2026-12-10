@@ -1719,11 +1719,10 @@ json EngineHost::status() const {
   json fault_rows = json::array();
   for (std::size_t i = 0; i < faults.size() && i < kStatusIoFaults; ++i) {
     const auto &fault = faults[i];
-    fault_rows.push_back(
-        {{"error", md::io_error_name(fault.error)},
-         {"detail", fault.detail},
-         {"channel", fault.channel ? json(fault.channel->value()) : json()},
-         {"loss_generation", fault.loss_generation}});
+    fault_rows.push_back({{"error", md::io_error_name(fault.error)},
+                          {"detail", fault.detail},
+                          {"channel", fault.channel ? json(fault.channel->value()) : json()},
+                          {"loss_generation", fault.loss_generation}});
   }
   body["receiver"]["io_fault_count"] = faults.size();
   body["receiver"]["io_faults"] = std::move(fault_rows);
