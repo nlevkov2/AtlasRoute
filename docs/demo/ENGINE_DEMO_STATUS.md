@@ -361,7 +361,19 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   contracts PASS. Merged at 1c3d0c4. Follow-up T10i (same branch) RUNNING: live
   `trading_ready` + latched `reached_running` + `failed_required_owners`, readiness.gates
   lines after RUNNING on change, status receiver counters unowned/unreadable/recovery_frames.
-  Independent review of T10f+T10i after T10i lands.
+  T10i DONE `c221e16` (merged at 7483838): live `trading_ready` (= reached RUNNING &&
+  lifecycle RUNNING && gates_hold()), latched `reached_running`, `failed_required_owners`,
+  post-RUNNING readiness.gates lines on state change (flow fields excluded, ≥ 250 ms apart,
+  deferred not dropped), status receiver unowned/unreadable/recovery_frames. Worker: Debug
+  77/77, Release engine-* 2/2, Release two-segment 47/47.
+  Review T7o (T10f+T10i): NO DEMO-PATH BLOCKER (no dispatch/startup gating change; single
+  core thread; bounded; clock LOCAL_MONOTONIC). Follow-ups as T10j (same branch) RUNNING:
+  keep root `cause` + worst sync state (AUX_FRESHNESS / FAILED→GAP_DETECTED re-records
+  overwrite RECOVERY_EXHAUSTED); export session `frozen`/`gap` and a `failed_gates` list;
+  test the real host glue; flush a deferred line at stop; README/comment fixes. Lead adds
+  run_demo invariants (post-RUNNING readiness line, final trading_ready, projection
+  `markets`) and RUNBOOK observability text at integration; full 15-scenario acceptance
+  covers the reruns T7o asked for (gap-unrecovered, fence-uncovered).
 - T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
   lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
   available again; no dispatch/authorization/gateway send after the withdrawal; simulator
