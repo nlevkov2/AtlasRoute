@@ -25,9 +25,36 @@ c::WaveReconciliation reconciliation_of(const CoreState &state, const ParentRow 
   auto found = state.waves.find(*parent.open_wave);
   return found == state.waves.end() ? c::WaveReconciliation::reconciled : found->second->state;
 }
+// True when every live child of the parent whose cancel the venue REJECTED is already
+// venue-proven terminal (native_terminal, no integrity fault): it stays non-terminal only
+// because an economic group of its reported cumulative is still missing, so the rejected
+// cancel ("order already terminal", marketlab's normal race) has nothing left to cancel
+// and the parent is really waiting for the fill group. False when any such child may
+// still be live at the venue (a genuinely stuck rejected cancel) or when none is found.
+bool cancel_rejections_await_fill_group(const CoreState &state, const ParentRow &parent) {
+  bool proven_terminal = false;
+  for (const auto &id : parent.children) {
+    auto found = state.children.find(id);
+    if (found == state.children.end())
+      continue;
+    const auto &child = *found->second;
+    if (child.lifecycle == c::ChildLifecycle::terminal ||
+        child.cancellation != c::Cancellation::rejected)
+      continue;
+    // An integrity fault keeps the child UNKNOWN whatever the venue said: treat as stuck.
+    if (!child.native_terminal || child.integrity_fault)
+      return false;
+    proven_terminal = true;
+  }
+  return proven_terminal;
+}
 // Stable reason text for the parent's lifecycle and blockers; a BLOCKED open wave
 // names its reason (WAVE_BLOCKED:<reason>), then a live child whose cancel the venue
-// rejected (CANCEL_REJECTED), ahead of control reasons such as PAUSE/CANCEL.
+// rejected (CANCEL_REJECTED), ahead of control reasons such as PAUSE/CANCEL. When every
+// such child is already venue-proven terminal and only awaits a missing economic group,
+// the reason is AWAITING_FILL_GROUP instead (T10m-1). Only the text differs: the
+// cancel_rejected blocker, and so primary_condition (recorded in digested API outcomes),
+// is unchanged.
 std::string reason_of(const CoreState &state, const ParentRow &parent) {
   if (parent.lifecycle == c::ParentLifecycle::terminal)
     return parent.terminal_reason;
@@ -36,7 +63,8 @@ std::string reason_of(const CoreState &state, const ParentRow &parent) {
         found != state.waves.end() && found->second->state == c::WaveReconciliation::blocked)
       return "WAVE_BLOCKED:" + found->second->blocked_reason;
   if (parent.blockers.contains(Blocker::cancel_rejected))
-    return "CANCEL_REJECTED";
+    return cancel_rejections_await_fill_group(state, parent) ? "AWAITING_FILL_GROUP"
+                                                             : "CANCEL_REJECTED";
   if (!parent.control_reason.empty())
     return parent.control_reason;
   return parent.blockers.empty() ? "READY" : "BLOCKED";

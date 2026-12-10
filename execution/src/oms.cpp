@@ -647,7 +647,9 @@ FenceRecord record_fence(CoreTransaction &txn, const SessionKey &key, const Chil
   refresh_wave(txn, wave_id);
   return changed ? FenceRecord::changed : FenceRecord::unchanged;
 }
-// Apply a validated order report to native facts (no economic posting).
+// Apply a validated order report to native facts (no economic posting). A REJECTED
+// cancel state ties to a cancel request only as far as the report's fields allow: one
+// naming a retired cancel request is a superseded rejection (T10m-2, below).
 void apply_order_report(CoreTransaction &txn, const SessionKey &key,
                         const wire::OrderReport &report) {
   auto id = from_wire<ChildId>(report.child_id);
@@ -743,9 +745,22 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   }
   auto cancel = static_cast<wire::CancellationCode>(st.cancel_state);
   const auto prior_cancellation = child.cancellation;
+  // Request tie of a report-carried REJECTED (T10m-2). The report names the command that
+  // elicited it (originating_request), not the cancel its cancel state describes. When
+  // that command is one of this child's RETIRED cancel requests, the rejection provably
+  // belongs to a superseded cancel: request_cancel issues a new cancel only once the
+  // previous one is resolved, so a late report for it must not reject the current
+  // outstanding cancel (or overwrite a CONFIRMED one). The current cancellation is left
+  // unchanged (no release, no escalation change). A report naming the current cancel,
+  // a status/new-order request, an unretained id or nothing is order-level state that
+  // cannot be tied more exactly and keeps the rule below (see INTEGRATION.md T10m-2).
+  const bool superseded_reject =
+      cancel == wire::CancellationCode::rejected_value && report.originating_request &&
+      std::find(child.retired_requests.begin(), child.retired_requests.end(),
+                from_wire<CommandId>(*report.originating_request)) != child.retired_requests.end();
   if (cancel == wire::CancellationCode::confirmed_value && child.native_terminal)
     child.cancellation = c::Cancellation::confirmed;
-  else if (cancel == wire::CancellationCode::rejected_value)
+  else if (cancel == wire::CancellationCode::rejected_value && !superseded_reject)
     child.cancellation = c::Cancellation::rejected;
   else if (cancel == wire::CancellationCode::pending_value &&
            child.cancellation == c::Cancellation::requested)
@@ -757,7 +772,7 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   const auto parent = child.parent;
   if (report.publication_fence)
     (void)record_fence(txn, key, id, *report.publication_fence, filled);
-  txn.event("child.report", parent, id);
+  txn.event("child.report", parent, id, superseded_reject ? "CANCEL_REJECT_SUPERSEDED" : "");
   refresh_child(txn, id);
   // Same escalation and event as a Reject frame for a child still live after the
   // report. No extra status query: this report is the authoritative status.
@@ -962,6 +977,14 @@ void apply_reject(CoreTransaction &txn, const SessionKey &key, const wire::Rejec
   if (request && existing->cancel_request && *request == *existing->cancel_request) {
     // A reject of the cancel of a child already proven terminal is a too-late result
     // (core-oms §5.2): the terminal facts stand, so nothing is changed, queried or armed.
+    // No status query is needed (T10m-3): lifecycle TERMINAL already requires every unit
+    // of the venue's native cumulative to have a validated economic group (refresh_child)
+    // or a certified never-sent withdrawal (withdraw_child), so no fill can be missing,
+    // and a status reply cannot supply one anyway (a status with no new execution posts
+    // nothing, core-oms §8.2). A fence still missing for such a child is owned by the
+    // wave-lifetime backstop (BLOCKED FENCE_MISSING, holds kept), not by this incidental
+    // reject. A child that is natively terminal but still missing a group is not
+    // TERMINAL: it takes the branch below and does get the status query.
     if (existing->lifecycle == c::ChildLifecycle::terminal) {
       txn.kind = DecisionKind::noop;
       txn.code = "CANCEL_REJECT_AFTER_TERMINAL";
@@ -1779,7 +1802,8 @@ c::OperationalCondition primary_condition(const ParentRow &parent) noexcept {
   if (parent.blockers.contains(Blocker::unknown_child))
     return c::OperationalCondition::blocked_unknown_child;
   // A live child whose cancel was rejected awaits status/reconciliation; its specific
-  // reason (CANCEL_REJECTED) is carried by the projection's reason text.
+  // reason (CANCEL_REJECTED, or AWAITING_FILL_GROUP for a venue-proven terminal child)
+  // is carried by the projection's reason text.
   if (parent.blockers.contains(Blocker::cancel_rejected) ||
       parent.blockers.contains(Blocker::reconciliation))
     return c::OperationalCondition::waiting_for_reconciliation;
@@ -1806,7 +1830,10 @@ void refresh_parent(CoreTransaction &txn, const ParentId &id) {
       unknown = true;
     if (child && child->status_attempts >= txn.policy().status_attempts)
       unknown = true;
-    // A still-live child whose latest cancel the venue rejected.
+    // A still-live child whose latest cancel the venue rejected. This includes a
+    // venue-proven terminal child awaiting a missing group: the blocker set feeds
+    // primary_condition, which is recorded in digested API outcomes, so it is kept
+    // as is; the projection's reason text tells the two cases apart (T10m-1).
     if (child && child->lifecycle != c::ChildLifecycle::terminal &&
         child->cancellation == c::Cancellation::rejected)
       cancel_rejected = true;
