@@ -9,15 +9,23 @@
 //   * §6.4 RptSeq continuity as one per-instrument revision across trade and book rows
 //     in a multi-instrument event, and a never-updated (baseline zero) instrument whose
 //     first report is a trade;
-//   * every reachable material discard reason in `ReceiverReducer`, each asserted to fail
-//     closed precisely: the scoped INVALID/GAP_DETECTED invalidation with its reason,
-//     the receiver fault, the whole-owner recovery request, the `unrecovered_gaps()`
-//     entries (instrument or channel, packet, reason) and the store's unavailability,
-//     and then that only a recovery whose cut reaches the discarded packet restores
-//     VALID/LIVE while a lower candidate is refused with nothing changed;
+//   * every reachable reason that goes through `discard_material` (the discards that
+//     record an unrecovered gap), each asserted to fail closed precisely: the scoped
+//     INVALID/GAP_DETECTED invalidation with its reason, the receiver fault, the
+//     whole-owner recovery request, the `unrecovered_gaps()` entries (instrument or
+//     channel, packet, reason) and the store's unavailability, and then that only a
+//     recovery whose cut reaches the discarded packet restores VALID/LIVE while a lower
+//     candidate is refused with nothing changed. EVENT_TIMEOUT also discards staged rows
+//     but records no gap entry; it fails closed through the recovery floor alone, which
+//     a separate test pins down;
 //   * the contents and keying of `unrecovered_gaps()`: one entry per affected instrument
 //     in InstrumentId order (or one channel entry), the earliest discard kept while
-//     later packets are retained, and the list cleared only by a covering installation.
+//     later packets are retained, and the list cleared only by a covering installation;
+//   * the real publisher's event shape (cme_publisher.cpp finish()): trades, explicit and
+//     implied quotes each chunked into several messages with the category-final bit only
+//     on the last chunk, packed across several packets, committing exactly once; and the
+//     §6.4 category-final rule in its multi-packet, cross-template, status and recovery
+//     replay forms.
 //
 // Role in the architecture
 //   Like `native_state.cpp`, these tests are the fake core owner (`state_harness.hpp`):
@@ -286,6 +294,20 @@ BOOST_AUTO_TEST_CASE(every_discard_reason_holds_a_gap_until_covering_recovery) {
        {book_message(0x10, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, 'E'}}),
         book_message(0x90, {{mantissa(7001), 4, kWireM01, 2, {}, 1, 0, 'F'}})},
        channel("CATEGORY_AFTER_FINAL", "EVENT_INDICATOR")},
+      // A final marker counts from whichever message carries it: a trade message's bit 2
+      // ends the explicit category, and a book message's bit 0 ends the trade category.
+      {"explicit after a trade message's explicit-final bit",
+       {trade_message(0x05, {{mantissa(7000), 1, kWireM01, 1}}),
+        book_message(0x84, {{mantissa(6999), 4, kWireM01, 2, {}, 1, 0, '0'}})},
+       channel("CATEGORY_AFTER_FINAL", "EVENT_INDICATOR")},
+      {"trade after a book message's trade-final bit",
+       {book_message(0x05, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}}),
+        trade_message(0x81, {{mantissa(7000), 1, kWireM01, 2}})},
+       channel("CATEGORY_AFTER_FINAL", "EVENT_INDICATOR")},
+      // A status message permits only its end bit.
+      {"status with a category-final bit",
+       {status_message(0x84, kWireM01, 17)},
+       channel("EVENT_INDICATOR", "EVENT_INDICATOR")},
       // Rows for the known instrument M01 that the reducer cannot normalize.
       {"entry type",
        {book_message(0x84, {{mantissa(7000), 5, kWireM01, 1, {}, 1, 0, 'J'}})},
@@ -990,4 +1012,340 @@ BOOST_AUTO_TEST_CASE(hole_expiring_while_events_are_held_requires_recovery) {
   BOOST_CHECK(core.store->current()->cut == cut(3, 0, 3));
   expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy),
                 {{6999, 4}, {6998, 2}, {6997, 1}}, true);
+}
+
+// --- §6.4 category-final markers: multi-packet, recovery replay and other categories ---
+
+// The multi-packet form: the final-trade marker arrives in packet 11 and trade rows of the
+// same event continue in packet 12. The event is discarded at packet 12 with channel
+// scope; packet 11's rows are lost with it, and a candidate must reach packet 12.
+BOOST_AUTO_TEST_CASE(category_after_final_across_packets_is_discarded) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  const auto opened = core.deliver(
+      datagram(11, 50, {trade_message(0x01, {{mantissa(7000), 1, kWireM01, 1}})}), kIncremental);
+  BOOST_CHECK(opened.commits.empty());
+  BOOST_CHECK(opened.invalidations.empty());
+  BOOST_CHECK(opened.faults.empty());
+  const auto continued = core.deliver(
+      datagram(12, 60, {trade_message(0x81, {{mantissa(7000), 1, kWireM01, 2}})}), kIncremental);
+  expect_fail_closed(core, continued,
+                     {{}, "CATEGORY_AFTER_FINAL", "EVENT_INDICATOR", 12, cut(10, 0, 7)});
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 0u);
+
+  // The next valid event (packet 13) is retained; cut 10 is refused, cut 12 installs it.
+  BOOST_CHECK(core.deliver(datagram(13, 70,
+                                    {book_message(
+                                        0x84, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}})}),
+                           kIncremental)
+                  .commits.empty());
+  const auto before = core.store->current();
+  auto short_cut =
+      core.try_anchor(10, 0, 7, 1, core.zero_baselines(), core.reducer->loss_generation());
+  BOOST_REQUIRE(!short_cut);
+  BOOST_CHECK_EQUAL(short_cut.error().field, "/install/known_loss");
+  BOOST_CHECK(core.store->current() == before);
+  auto covering =
+      core.try_anchor(12, 0, 8, 1, core.zero_baselines(), core.reducer->loss_generation());
+  if (!covering)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(covering.error().error) +
+               " " + covering.error().field);
+  BOOST_CHECK_EQUAL(covering.value().replayed_events, 1u);
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(core.store->available());
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 4}}, true);
+}
+
+// A retained successor that continues a category after its final marker makes the
+// installation replay fail: the candidate at the gap packet is refused RECOVERY_COVERAGE
+// with the published generation, gaps, cut and recovery state unchanged, and a cut
+// covering the defective successor installs.
+BOOST_AUTO_TEST_CASE(category_after_final_successor_fails_installation_replay) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  const auto first = core.deliver(
+      datagram(11, 50, {book_message(0x84, {{mantissa(7000), 5, kWireM01, 0, {}, 1, 0, '0'}})}),
+      kIncremental);
+  expect_fail_closed(core, first, m01("REPORT_ZERO", "REPORT_CONTINUITY"));
+  // Packet 12: one event of two explicit messages, both carrying the explicit-final bit.
+  const auto defective = core.deliver(
+      datagram(12, 60,
+               {book_message(0x04, {{mantissa(6999), 4, kWireM01, 1, {}, 1, 0, '0'}}),
+                book_message(0x84, {{mantissa(7001), 3, kWireM01, 2, {}, 1, 0, '1'}})}),
+      kIncremental);
+  BOOST_CHECK(defective.commits.empty());
+  BOOST_CHECK(defective.invalidations.empty());
+  BOOST_CHECK(defective.faults.empty());
+
+  const auto before = core.store->current();
+  auto replay_fails =
+      core.try_anchor(11, 0, 8, 1, core.zero_baselines(), core.reducer->loss_generation());
+  BOOST_REQUIRE(!replay_fails);
+  BOOST_CHECK_EQUAL(receiver_error_name(replay_fails.error().error), "RECOVERY_COVERAGE");
+  BOOST_CHECK_EQUAL(replay_fails.error().field, "CATEGORY_AFTER_FINAL");
+  BOOST_CHECK(core.store->current() == before);
+  BOOST_CHECK(core.installed.commits.empty());
+  BOOST_CHECK(core.reducer->committed_cut() == cut(10, 0, 7));
+  BOOST_CHECK(core.reducer->needs_recovery());
+  BOOST_REQUIRE_EQUAL(core.reducer->unrecovered_gaps().size(), 1u);
+  BOOST_CHECK_EQUAL(core.reducer->unrecovered_gaps().front().packet, 11u);
+  BOOST_CHECK(!core.store->available());
+  BOOST_CHECK_EQUAL(core.side(kM01, c::BookDomain::explicit_book, Side::buy).levels.size(), 0u);
+
+  // The snapshot at the end of packet 12 (two messages) covers both defective packets.
+  auto covering =
+      core.try_anchor(12, 1, 9, 2, core.zero_baselines(), core.reducer->loss_generation());
+  if (!covering)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(covering.error().error) +
+               " " + covering.error().field);
+  BOOST_CHECK_EQUAL(covering.value().replayed_events, 0u);
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK(core.store->current()->cut == cut(12, 1, 9));
+}
+
+// Positive half of the uniform rule: a final marker ends only its own category. Explicit
+// rows after the trade-final bit, implied rows after the explicit-final bit, and explicit
+// rows after a trade message carrying the implied-final bit all commit.
+BOOST_AUTO_TEST_CASE(final_markers_end_only_their_own_category) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  const auto mixed = core.deliver(
+      datagram(11, 50,
+               {trade_message(0x01, {{mantissa(7000), 1, kWireM01, 1}}),
+                book_message(0x04, {{mantissa(6999), 4, kWireM01, 2, {}, 1, 0, '0'}}),
+                book_message(0x90, {{mantissa(6998), 2, kWireM01, 3, {}, 1, 0, 'E'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(mixed.commits.size(), 1u);
+  BOOST_CHECK(mixed.faults.empty());
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 3u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 4}}, true);
+  expect_prices(core.side(kM01, c::BookDomain::disseminated_implied, Side::buy), {{6998, 2}});
+
+  const auto implied_marker_on_trade = core.deliver(
+      datagram(12, 60,
+               {trade_message(0x11, {{mantissa(6999), 1, kWireM01, 4}}),
+                book_message(0x84, {{mantissa(6999), 3, kWireM01, 5, {}, 1, 1, '0'}})}),
+      kIncremental);
+  BOOST_REQUIRE_EQUAL(implied_marker_on_trade.commits.size(), 1u);
+  BOOST_CHECK(implied_marker_on_trade.faults.empty());
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 5u);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{6999, 3}}, true);
+  BOOST_CHECK(core.store->available());
+}
+
+// --- EVENT_TIMEOUT: fails closed through the recovery floor, without a gap entry ---
+
+// An event whose end never arrives is discarded when its timeout fires. Unlike the
+// discard_material reasons it records no `unrecovered_gaps()` entry, but it still fails
+// closed: the channel is INVALID/GAP_DETECTED with EVENT_TIMEOUT, recovery is requested
+// with the event's first packet as the floor, a late end is retained rather than applied,
+// a candidate at the last committed cut is refused and only one covering the event
+// installs.
+BOOST_AUTO_TEST_CASE(event_timeout_fails_closed_through_the_recovery_floor) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  const auto opened = core.deliver(
+      datagram(11, 50, {book_message(0x04, {{mantissa(7000), 5, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  const auto armed = timer(opened, TimerKind::event_timeout, true);
+  BOOST_REQUIRE(armed.has_value());
+  TimerFired fired;
+  fired.timer = armed->timer;
+  fired.kind = TimerKind::event_timeout;
+  fired.channel = ChannelId(kIncremental);
+  fired.epoch = ChannelEpoch::make(1).value();
+  fired.processing_generation = armed->processing_generation;
+  fired.scheduled = armed->deadline;
+  fired.fired = armed->deadline;
+  const auto expired = core.reducer->apply(fired);
+  BOOST_REQUIRE_EQUAL(expired.invalidations.size(), 1u);
+  BOOST_CHECK(expired.invalidations.front().instruments.empty());
+  BOOST_CHECK_EQUAL(expired.invalidations.front().reason, "EVENT_TIMEOUT");
+  BOOST_CHECK(expired.invalidations.front().validity == c::Validity::invalid);
+  BOOST_CHECK(expired.invalidations.front().synchronization ==
+              c::SynchronizationState::gap_detected);
+  BOOST_CHECK(has_fault(expired, "EVENT_BOUNDS", {}));
+  BOOST_REQUIRE_EQUAL(expired.requests.size(), 1u);
+  BOOST_CHECK_EQUAL(expired.requests.front().reason, "EVENT_TIMEOUT");
+  BOOST_CHECK(expired.requests.front().after_cut == cut(10, 0, 7));
+  BOOST_CHECK(core.reducer->needs_recovery());
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(!core.store->available());
+  BOOST_CHECK_EQUAL(core.side(kM01, c::BookDomain::explicit_book, Side::buy).levels.size(), 0u);
+
+  // A late end for the discarded event does not revive it: packet 12 is retained.
+  BOOST_CHECK(core.deliver(datagram(12, 60,
+                                    {book_message(
+                                        0x84, {{mantissa(6999), 4, kWireM01, 2, {}, 2, 0, '0'}})}),
+                           kIncremental)
+                  .commits.empty());
+  BOOST_CHECK(!core.store->available());
+
+  const auto before = core.store->current();
+  auto short_cut =
+      core.try_anchor(10, 0, 7, 1, core.zero_baselines(), core.reducer->loss_generation());
+  BOOST_REQUIRE(!short_cut);
+  BOOST_CHECK_EQUAL(short_cut.error().field, "/install/known_loss");
+  BOOST_CHECK(core.store->current() == before);
+
+  // The snapshot after the completed event (its end is in packet 12) installs.
+  auto covering = core.try_anchor(12, 0, 8, 1, {{id(kM01), 2}, {id(kM02), 0}, {id(kM03), 0}},
+                                  core.reducer->loss_generation(),
+                                  {snapshot_level(core, kM01, Side::buy, 7000, 5, 2),
+                                   snapshot_level(core, kM01, Side::buy, 6999, 4, 2)});
+  if (!covering)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(covering.error().error) +
+               " " + covering.error().field);
+  BOOST_CHECK(core.store->available());
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 5}, {6999, 4}},
+                true);
+}
+
+// --- The real publisher's event shape (cme_publisher.cpp finish(), lines 324-396) ---
+
+namespace {
+
+// Rows per publisher message: (kMaxPacket 1420 - packet header 12 - message header 10 -
+// root 11 - dimension 3 - empty order group 8) / entry 32, transcribed from finish().
+constexpr std::size_t kPublisherFit = 43;
+// The publisher's largest packet, header included (CmePublisher::kMaxPacket).
+constexpr std::size_t kPublisherPacket = 1420;
+
+// Chunk one category's rows into messages of at most kPublisherFit rows, as finish()
+// does: only the last chunk carries `last_bit`, plus the event end when `ends_event`.
+template <class Row, class Build>
+void chunk(std::vector<std::vector<std::uint8_t>> &messages, const std::vector<Row> &rows,
+           std::uint8_t last_bit, bool ends_event, Build build) {
+  for (std::size_t from = 0; from < rows.size(); from += kPublisherFit) {
+    const auto count = std::min(kPublisherFit, rows.size() - from);
+    const bool last = from + count == rows.size();
+    const auto indicator = static_cast<std::uint8_t>(last ? last_bit | (ends_event ? 0x80 : 0) : 0);
+    const auto begin = rows.begin() + static_cast<std::ptrdiff_t>(from);
+    messages.push_back(
+        build(indicator, std::vector<Row>(begin, begin + static_cast<std::ptrdiff_t>(count))));
+  }
+}
+
+// Pack messages into datagrams as pack() does: a new packet starts when the next message
+// would push the current one past kPublisherPacket bytes, header included.
+std::vector<std::vector<std::uint8_t>> pack(const std::vector<std::vector<std::uint8_t>> &messages,
+                                            std::uint32_t first_sequence) {
+  std::vector<std::vector<std::vector<std::uint8_t>>> grouped;
+  std::size_t size = 0;
+  for (const auto &m : messages) {
+    if (grouped.empty() || size + m.size() > kPublisherPacket) {
+      grouped.emplace_back();
+      size = 12;
+    }
+    grouped.back().push_back(m);
+    size += m.size();
+  }
+  std::vector<std::vector<std::uint8_t>> packets;
+  for (std::size_t i = 0; i < grouped.size(); ++i)
+    packets.push_back(datagram(first_sequence + static_cast<std::uint32_t>(i), 50, grouped[i]));
+  return packets;
+}
+
+} // namespace
+
+// One event shaped exactly as the publisher emits it: 45 trades (two messages, bit 0 on the
+// second), 44 explicit rows (two messages, bit 2 on the second) and 45 implied rows (two
+// messages, bits 4 and 7 on the second), packed into six packets 11..16:
+//   P11 trades 1-43 (1420 bytes), P12 trades 44-45, P13 explicit 1-43, P14 explicit 44,
+//   P15 implied 1-43, P16 implied 44-45.
+// Reports are numbered per instrument in source order before category packing, as the
+// publisher does, so M01's explicit rows (1-20) precede its implied rows (21-65) and M02's
+// trades (1-45) precede its quotes (46-65). Nothing commits before packet 16; then exactly
+// one generation commits with the books, trades and baselines written below, no fault,
+// no recovery request and no unrecovered gap.
+BOOST_AUTO_TEST_CASE(publisher_shaped_multi_packet_event_commits_exactly) {
+  FakeCore core;
+  core.anchor(10, 0, 7, 1, core.zero_baselines());
+  std::vector<TradeRow> trades;
+  for (std::uint32_t k = 0; k < 45; ++k)
+    trades.push_back({mantissa(6950), 1, kWireM02, k + 1});
+  // One side of `count` explicit levels, best first, quantities 1..count, inserted at the
+  // next rank each time and numbered from `first_report`.
+  std::vector<BookRow> quotes;
+  const auto side = [&quotes](std::int64_t best, std::int64_t step, std::int32_t security,
+                              std::uint32_t first_report, std::uint32_t count, char type) {
+    for (std::uint32_t k = 0; k < count; ++k)
+      quotes.push_back({mantissa(best + step * static_cast<std::int64_t>(k)),
+                        static_cast<std::int32_t>(k + 1),
+                        security,
+                        first_report + k,
+                        {},
+                        static_cast<std::uint8_t>(k + 1),
+                        0,
+                        type});
+  };
+  side(7000, -1, kWireM01, 1, 10, '0');
+  side(7001, 1, kWireM01, 11, 10, '1');
+  side(6950, -1, kWireM02, 46, 10, '0');
+  side(6951, 1, kWireM02, 56, 10, '1');
+  side(6800, -1, kWireM03, 1, 4, '0');
+  // M01's implied bid: one insert and 43 same-rank quantity changes, then an implied ask.
+  std::vector<BookRow> implied;
+  implied.push_back({mantissa(6998), 1, kWireM01, 21, {}, 1, 0, 'E'});
+  for (std::uint32_t k = 0; k < 43; ++k)
+    implied.push_back(
+        {mantissa(6998), static_cast<std::int32_t>(k + 2), kWireM01, 22 + k, {}, 1, 1, 'E'});
+  implied.push_back({mantissa(7003), 1, kWireM01, 65, {}, 1, 0, 'F'});
+  BOOST_REQUIRE_EQUAL(quotes.size(), 44u);
+  BOOST_REQUIRE_EQUAL(implied.size(), 45u);
+
+  std::vector<std::vector<std::uint8_t>> messages;
+  chunk(messages, trades, 0x01, false, trade_message);
+  chunk(messages, quotes, 0x04, false, book_message);
+  chunk(messages, implied, 0x10, true, book_message);
+  BOOST_REQUIRE_EQUAL(messages.size(), 6u);
+  const auto packets = pack(messages, 11);
+  BOOST_REQUIRE_EQUAL(packets.size(), 6u);
+  BOOST_CHECK_EQUAL(packets.front().size(), kPublisherPacket);
+
+  ReducerOutput last;
+  for (std::size_t i = 0; i < packets.size(); ++i) {
+    auto output = core.deliver(packets[i], kIncremental);
+    BOOST_CHECK(output.faults.empty());
+    BOOST_CHECK(output.invalidations.empty());
+    BOOST_CHECK(output.requests.empty());
+    if (i + 1 < packets.size())
+      BOOST_CHECK(output.commits.empty());
+    else
+      last = std::move(output);
+  }
+  BOOST_REQUIRE_EQUAL(last.commits.size(), 1u);
+  BOOST_CHECK(last.commits.front()->cut == cut(16, 0, 8));
+  BOOST_CHECK(last.commits.front()->available);
+  BOOST_REQUIRE_EQUAL(last.trades.size(), 45u);
+  for (std::uint32_t k = 0; k < 45; ++k) {
+    BOOST_CHECK(last.trades[k].instrument == id(kM02));
+    BOOST_CHECK_EQUAL(last.trades[k].key.sequence.value(), k + 1);
+    BOOST_CHECK_EQUAL(last.trades[k].price.coefficient, 6950);
+    BOOST_CHECK_EQUAL(last.trades[k].native_quantity, 1);
+    BOOST_CHECK(last.trades[k].cut == cut(16, 0, 8));
+  }
+  BOOST_CHECK(core.reducer->unrecovered_gaps().empty());
+  BOOST_CHECK(!core.reducer->needs_recovery());
+  BOOST_CHECK(core.store->available());
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 65u);
+  BOOST_CHECK_EQUAL(baseline(core, kM02), 65u);
+  BOOST_CHECK_EQUAL(baseline(core, kM03), 4u);
+  std::vector<ExpectedLevel> m01_bids, m01_asks, m02_bids, m02_asks, m03_bids;
+  for (std::int64_t k = 0; k < 10; ++k) {
+    m01_bids.push_back({7000 - k, k + 1});
+    m01_asks.push_back({7001 + k, k + 1});
+    m02_bids.push_back({6950 - k, k + 1});
+    m02_asks.push_back({6951 + k, k + 1});
+  }
+  for (std::int64_t k = 0; k < 4; ++k)
+    m03_bids.push_back({6800 - k, k + 1});
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), m01_bids, true);
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::sell), m01_asks, true);
+  expect_levels(core.side(kM02, c::BookDomain::explicit_book, Side::buy), m02_bids, true);
+  expect_levels(core.side(kM02, c::BookDomain::explicit_book, Side::sell), m02_asks, true);
+  expect_levels(core.side(kM03, c::BookDomain::explicit_book, Side::buy), m03_bids, true);
+  expect_prices(core.side(kM01, c::BookDomain::disseminated_implied, Side::buy), {{6998, 44}});
+  expect_prices(core.side(kM01, c::BookDomain::disseminated_implied, Side::sell), {{7003, 1}});
 }
