@@ -521,16 +521,19 @@ public:
   //
   // FAILED is sticky (§7.3, §8.5). Later hole or loss evidence (an unrepaired gap, a
   // late unverifiable copy, a reorder or malformed bound, ingress loss, unsupported
-  // material, a definition quarantine) is still recorded: its fault, its recovery floor
-  // and replay-target evidence, and one INVALID/FAILED availability change carrying its
-  // own reason. It never moves the owner back to GAP_DETECTED, SNAPSHOT_PENDING or
-  // UNSYNCHRONIZED, and the exhausted runtime starts no attempt for it. The only exit
-  // within a run is a successful `install` (§7.3 "snapshot plus contiguous replay ...
-  // validates"): a passively received native snapshot loop anchored at the committed
-  // cut that passes every installation check, which also resets the episode (§8.5). The
-  // exhausted runtime sends no ALRC request, so no ALRC candidate can arrive. STOP keeps
-  // FAILED and is terminal; a new run starts from a new owner. An integrity conflict is
-  // FAILED the same way, but `install` refuses it (§8.5 "explicit review/barrier").
+  // material) is still recorded: its fault, its recovery floor and replay-target
+  // evidence, and one INVALID/FAILED availability change carrying its own reason. A
+  // definition quarantine records its fault and an INVALID/FAILED change for its
+  // instrument (it has no floor or replay-target position). None of them moves the
+  // owner back to GAP_DETECTED, SNAPSHOT_PENDING or UNSYNCHRONIZED, the availability
+  // gates refuse a FAILED owner whatever else is repaired, and the exhausted runtime
+  // starts no attempt. There is no exit within the run: `install` refuses a FAILED
+  // owner, the exhausted runtime sends no ALRC request and offers no anchored native
+  // snapshot loop for installation (it still takes the loop's freshness and tail
+  // evidence). The only exit §8.5 allows is an explicit operator/core restart of the
+  // synchronization episode, which is not implemented, so FAILED lasts until STOP,
+  // which keeps FAILED and is terminal; a new run starts from a new owner. An integrity
+  // conflict is FAILED the same way (§8.5 "explicit review/barrier").
   void fail_recovery(std::string reason, const contracts::ClockStamp &stamp, ReducerOutput &output);
   // Record that a provably complete auxiliary loop was accepted on `channel` at `stamp`.
   //

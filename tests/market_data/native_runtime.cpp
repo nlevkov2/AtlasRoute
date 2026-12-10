@@ -16,10 +16,11 @@
 //     6. installation is one transaction with successor replay and full rollback;
 //     7. ALRC frames and transport outcomes are journaled and replay exactly;
 //     8. completeness labels are honest;
-//     9. (T9f) FAILED is sticky: after exhaustion new hole evidence is recorded as
-//        INVALID/FAILED changes with their own reasons and starts nothing; the only exit
-//        within a run is a validated installation (a native snapshot loop anchored at
-//        the committed cut), which resets the episode; and a journal holding these
+//     9. (T9f/T9g) FAILED is sticky: after exhaustion new hole evidence is recorded as
+//        INVALID/FAILED changes with their own reasons and starts nothing, and even a
+//        matching anchored native snapshot loop is not installed (§8.5 requires an
+//        explicit restart); between retries such a loop still installs and resets the
+//        episode; and a journal holding these
 //        transitions replays exactly.
 //
 // Role in the architecture
@@ -876,18 +877,17 @@ std::vector<std::uint8_t> delete_packet() {
                   {book_message(0x84, {{std::nullopt, std::nullopt, kWireM01, 5, {}, 1, 2, '0'}})});
 }
 
-// Bring an owner (built with `one_packet_cache`, after `anchor_open`) to FAILED with its
-// recovery floor at or below the committed cut, so that a native snapshot loop anchored
-// at that cut can cover the episode:
+// Start a recovery episode whose floor is at or below the committed cut, so that a native
+// snapshot loop anchored at that cut can cover it. The owner is built with
+// `one_packet_cache` and `anchor_open`:
 //   * packet 11 (event 8, the prior depth) and packet 12 (event 9) commit; with a
 //     one-packet comparison cache, packet 11's bytes have left the cache;
 //   * a late copy of packet 11 cannot be compared and is not snapshot-covered (the anchor
 //     covers only through 10): LATE_UNVERIFIABLE withdraws the owner and starts recovery
-//     with floor 11 (§6.3);
-//   * all three attempts time out: RECOVERY_EXHAUSTED, FAILED.
+//     with floor 11 (§6.3). Returns the first attempt, now in flight.
 // Published afterwards: committed cut (12,0,9); CL:M01 bid 7000x6 ask 7002x4 report 3;
 // CL:M02 bid 6900x3 ask 6905x2 report 2; CL:M03 empty, never updated.
-void fail_behind_committed_cut(RuntimeHarness &harness) {
+RecoveryRequest start_behind_committed_cut(RuntimeHarness &harness) {
   BOOST_REQUIRE_EQUAL(harness.deliver(prior_depth_packet()).reducer.commits.size(), 1u);
   BOOST_REQUIRE_EQUAL(harness.deliver(change_packet()).reducer.commits.size(), 1u);
   const auto late = harness.deliver(prior_depth_packet(), kIncremental, c::ObservationPath::b);
@@ -897,11 +897,18 @@ void fail_behind_committed_cut(RuntimeHarness &harness) {
   BOOST_REQUIRE_EQUAL(late.reducer.invalidations.size(), 1u);
   BOOST_REQUIRE_EQUAL(late.reducer.invalidations.front().reason, "LATE_UNVERIFIABLE");
   BOOST_REQUIRE_EQUAL(late.attempts.size(), 1u);
-  require_exhausted(harness, exhaust_episode(harness));
   BOOST_REQUIRE(*harness.runtime->reducer().committed_cut() == RuntimeHarness::cut(12, 0, 9));
+  return late.attempts.front();
 }
 
-// The rows `fail_behind_committed_cut` leaves published, as native snapshot rows.
+// Start the episode of `start_behind_committed_cut` and let all three attempts time out:
+// RECOVERY_EXHAUSTED, FAILED, with the published state that helper describes.
+void fail_behind_committed_cut(RuntimeHarness &harness) {
+  start_behind_committed_cut(harness);
+  require_exhausted(harness, exhaust_episode(harness));
+}
+
+// The rows `start_behind_committed_cut` leaves published, as native snapshot rows.
 const std::vector<SnapshotRow> kM01Rows{{mantissa(7000), 6, 1, '0'}, {mantissa(7002), 4, 1, '1'}};
 const std::vector<SnapshotRow> kM02Rows{{mantissa(6900), 3, 1, '0'}, {mantissa(6905), 2, 1, '1'}};
 
@@ -984,78 +991,134 @@ BOOST_AUTO_TEST_CASE(failed_owner_stays_failed_on_new_hole_evidence) {
   expect_levels(harness.side(kM02, c::BookDomain::explicit_book, Side::buy), {{6900, 3}});
 }
 
-// The exit from FAILED that §7.3 allows within a run is a validated snapshot
-// installation. The exhausted runtime sends no ALRC request, but a passively received
-// native snapshot loop anchored at the committed cut (12,0,9) (§8.2 (a)) still reaches
-// `install`:
-//   * a loop whose rows differ from the published state at that identical cut is refused
-//     (§8.1 "must reproduce the same state/report baselines"); the owner stays FAILED;
-//   * a loop reproducing the published state installs and covers the floor 11: the owner
-//     is VALID/LIVE again with the same books under a new lineage;
-//   * the installation reset the episode (§8.5), so a later hole gets attempts again.
-BOOST_AUTO_TEST_CASE(anchored_snapshot_loop_restores_a_failed_owner) {
+// After exhaustion even a matching anchored native snapshot loop leaves the owner FAILED
+// (T9g, strict §8.5: "require explicit operator/core restart of the synchronization
+// episode"). The loop at the committed cut (12,0,9) reproduces the published state and
+// covers the floor 11, so before exhaustion it would install (see
+// `anchored_snapshot_loop_installs_between_retries`). Here the exhausted runtime takes
+// its freshness and tail evidence but offers no candidate: no RECOVERY_RESULT, no commit,
+// no attempt, owner still FAILED and unavailable. The reducer refuses a direct
+// installation of a FAILED owner as well (`/install/failed`).
+BOOST_AUTO_TEST_CASE(anchored_snapshot_loop_does_not_restore_an_exhausted_owner) {
   RuntimeHarness harness(one_packet_cache());
   anchor_open(harness);
   fail_behind_committed_cut(harness);
   require_failed(harness);
-  const auto lineage = harness.runtime->store().current()->lineage_epoch;
+  const auto before = harness.runtime->store().current();
 
-  // CL:M01 bid 7000x7 instead of 7000x6 at the identical cut: refused.
-  const std::vector<SnapshotRow> wrong{{mantissa(7000), 7, 1, '0'}, {mantissa(7002), 4, 1, '1'}};
-  const auto refused = snapshot_loop(harness, 900, 12, 5000, wrong);
-  BOOST_REQUIRE_EQUAL(refused.results.size(), 1u);
-  BOOST_CHECK(refused.results.front().result == RecoveryResultKind::rejected);
-  BOOST_CHECK_EQUAL(refused.results.front().reason, "INTEGRITY_CONFLICT:/install/identical_cut");
-  BOOST_CHECK(refused.reducer.commits.empty());
-  BOOST_CHECK(refused.attempts.empty());
+  const auto loop = snapshot_loop(harness, 900, 12, 5000, kM01Rows);
+  BOOST_CHECK(loop.results.empty());
+  BOOST_CHECK(loop.reducer.commits.empty());
+  BOOST_CHECK(loop.reducer.invalidations.empty());
+  BOOST_CHECK(loop.attempts.empty());
+  BOOST_CHECK(loop.sends.empty());
+  BOOST_CHECK_EQUAL(loop.coordinator_faults, 0u);
+  BOOST_CHECK(harness.runtime->store().current() == before);
   require_failed(harness);
+  // The loop's freshness deadline is armed: the snapshot stream is alive, which is all
+  // an exhausted owner takes from it.
+  BOOST_CHECK_EQUAL(harness.runtime->armed_timers(), 1u);
 
-  // The published state at the same cut, under a fresh loop key: installed.
-  const auto installed = snapshot_loop(harness, 903, 12, 5001, kM01Rows);
-  BOOST_REQUIRE_EQUAL(installed.results.size(), 1u);
-  const auto &result = installed.results.front();
-  BOOST_REQUIRE_MESSAGE(result.result == RecoveryResultKind::ok, result.reason);
-  BOOST_CHECK(result.source == SnapshotSource::native_sbe);
-  // No ALRC attempt is in flight, so the runtime names the result itself (never zero,
-  // which the receiver journal refuses), distinct from the refused loop's identity.
-  BOOST_CHECK(result.attempt.valid());
-  BOOST_CHECK(refused.results.front().attempt.valid());
-  BOOST_CHECK(result.attempt != refused.results.front().attempt);
-  BOOST_REQUIRE(result.final_cut.has_value());
-  BOOST_CHECK(*result.final_cut == RuntimeHarness::cut(12, 0, 9));
-  BOOST_REQUIRE_EQUAL(installed.reducer.commits.size(), 1u);
-  BOOST_CHECK(installed.attempts.empty());
-  const auto generation = harness.runtime->store().current();
-  BOOST_CHECK(generation->synchronization == c::SynchronizationState::live);
-  BOOST_CHECK(generation->validity == c::Validity::valid);
-  BOOST_CHECK_GT(generation->lineage_epoch, lineage);
-  BOOST_CHECK(harness.runtime->store().available());
-  BOOST_CHECK(harness.runtime->reducer().synchronization() == c::SynchronizationState::live);
-  BOOST_CHECK(!harness.runtime->reducer().needs_recovery());
-  expect_levels(harness.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 6}});
-  expect_levels(harness.side(kM01, c::BookDomain::explicit_book, Side::sell), {{7002, 4}});
-  BOOST_CHECK_EQUAL(harness.published(kM01).report_baseline->value(), 3u);
-
-  // A later hole (13 lost, 14 buffered) starts a fresh episode: one attempt is sent, and
-  // the ordinary state machine applies again (GAP_DETECTED, not FAILED).
-  harness.deliver(delete_packet());
-  auto [expired, firings] = harness.fire(2'000'001);
-  BOOST_REQUIRE_EQUAL(firings.size(), 1u);
-  BOOST_CHECK_EQUAL(expired.attempts.size(), 1u);
-  BOOST_CHECK_EQUAL(expired.sends.size(), 1u);
-  BOOST_REQUIRE_EQUAL(expired.reducer.invalidations.size(), 1u);
-  BOOST_CHECK(expired.reducer.invalidations.front().synchronization ==
-              c::SynchronizationState::gap_detected);
+  // The reducer refuses an otherwise valid candidate at the identical cut directly.
+  BaselineCandidate candidate;
+  candidate.source = SnapshotSource::alrc;
+  candidate.attempt = c::AttemptId::generated(9, 902).value();
+  candidate.snapshot = c::SnapshotId::generated(9, 902).value();
+  candidate.snapshot_sha256 = sha256("runtime-failed-direct");
+  candidate.cut = RuntimeHarness::cut(12, 0, 9);
+  candidate.cut_packet_message_count = 1;
+  candidate.loss_generation = harness.runtime->reducer().loss_generation();
+  ReducerOutput output;
+  const auto direct = harness.runtime->reducer().install(candidate, harness.parts.stamp(), output);
+  BOOST_REQUIRE(!direct);
+  BOOST_CHECK_EQUAL(direct.error().field, "/install/failed");
+  BOOST_CHECK(output.commits.empty());
+  require_failed(harness);
 }
 
-// A journal holding these transitions replays exactly. The live run reaches FAILED
-// (LATE_UNVERIFIABLE, three timeouts), then records new hole evidence held at FAILED
-// (packet 14 buffered, UNREPAIRED_GAP), an anchored loop refused while that hole is open
-// (`/install/successor_hole`: W = 14 and 13 is missing), the hole filled by packet 13
-// (13 and 14 retained as recovery successors), and an anchored loop at (12,0,9) that
-// installs and replays events 10 and 11 from the retained bytes: LIVE at (14,0,11),
-// CL:M01 bid back to 7000x6 at report 5. A fresh runtime replays the journal record for
-// record and reaches the same final state digest.
+// Before exhaustion an anchored native snapshot loop still wins (§8.1, §8.2 (a)) and the
+// successful installation resets the episode (§8.5).
+//   * During the backoff (no ALRC attempt in flight): one OK result whose attempt
+//     identity the runtime generated (never zero), LIVE again with the same books, the
+//     pending retry withdrawn, and a later hole starting a fresh episode (GAP_DETECTED,
+//     one attempt sent).
+//   * With the ALRC attempt in flight: that attempt is CANCELED under its own request,
+//     then the SBE result is OK under the same attempt identity (the coordinator names
+//     the candidate after the attempt in flight) and a different request identity.
+BOOST_AUTO_TEST_CASE(anchored_snapshot_loop_installs_between_retries) {
+  {
+    RuntimeHarness harness(one_packet_cache());
+    anchor_open(harness);
+    start_behind_committed_cut(harness);
+    auto [timeout, fired] = harness.fire(2'000'000'000);
+    BOOST_REQUIRE_EQUAL(timeout.results.size(), 1u);
+    BOOST_REQUIRE(timeout.results.front().result == RecoveryResultKind::failed);
+    // Only the 100 ms backoff is armed.
+    BOOST_REQUIRE_EQUAL(harness.runtime->armed_timers(), 1u);
+
+    const auto installed = snapshot_loop(harness, 900, 12, 5000, kM01Rows);
+    BOOST_REQUIRE_EQUAL(installed.results.size(), 1u);
+    const auto &result = installed.results.front();
+    BOOST_REQUIRE_MESSAGE(result.result == RecoveryResultKind::ok, result.reason);
+    BOOST_CHECK(result.source == SnapshotSource::native_sbe);
+    BOOST_CHECK(result.attempt.valid());
+    BOOST_REQUIRE(result.final_cut.has_value());
+    BOOST_CHECK(*result.final_cut == RuntimeHarness::cut(12, 0, 9));
+    BOOST_CHECK(installed.attempts.empty());
+    BOOST_CHECK(harness.runtime->store().available());
+    BOOST_CHECK(harness.runtime->store().current()->synchronization ==
+                c::SynchronizationState::live);
+    BOOST_CHECK(harness.runtime->reducer().synchronization() == c::SynchronizationState::live);
+    expect_levels(harness.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 6}});
+    // The backoff is withdrawn; only the loop's freshness deadline remains.
+    BOOST_CHECK_EQUAL(harness.runtime->armed_timers(), 1u);
+    auto [quiet, none] = harness.fire(200'000'000);
+    BOOST_CHECK(none.empty());
+    BOOST_CHECK(quiet.attempts.empty());
+
+    // A later hole (13 lost, 14 buffered) starts a fresh episode.
+    harness.deliver(delete_packet());
+    auto [expired, firings] = harness.fire(2'000'001);
+    BOOST_REQUIRE_EQUAL(firings.size(), 1u);
+    BOOST_CHECK_EQUAL(expired.attempts.size(), 1u);
+    BOOST_CHECK_EQUAL(expired.sends.size(), 1u);
+    BOOST_REQUIRE_EQUAL(expired.reducer.invalidations.size(), 1u);
+    BOOST_CHECK(expired.reducer.invalidations.front().synchronization ==
+                c::SynchronizationState::gap_detected);
+  }
+  {
+    RuntimeHarness harness(one_packet_cache());
+    anchor_open(harness);
+    const auto attempt = start_behind_committed_cut(harness);
+    const auto installed = snapshot_loop(harness, 900, 12, 5000, kM01Rows);
+    BOOST_REQUIRE_EQUAL(installed.results.size(), 2u);
+    BOOST_CHECK(installed.results[0].result == RecoveryResultKind::canceled);
+    BOOST_CHECK(installed.results[0].attempt == attempt.attempt);
+    BOOST_CHECK(installed.results[0].request == attempt.request);
+    BOOST_REQUIRE_MESSAGE(installed.results[1].result == RecoveryResultKind::ok,
+                          installed.results[1].reason);
+    BOOST_CHECK(installed.results[1].source == SnapshotSource::native_sbe);
+    BOOST_CHECK(installed.results[1].attempt == attempt.attempt);
+    BOOST_CHECK(installed.results[1].request != attempt.request);
+    BOOST_CHECK(harness.runtime->store().available());
+    // The attempt's deadline is gone with it; only the loop's freshness remains.
+    BOOST_CHECK_EQUAL(harness.runtime->armed_timers(), 1u);
+  }
+}
+
+// A journal holding these transitions replays exactly. The live run:
+//   * starts an episode (LATE_UNVERIFIABLE, floor 11), lets the first attempt time out
+//     and, during the backoff, installs an anchored native snapshot loop at (12,0,9): an
+//     SBE RECOVERY_RESULT with a runtime-generated attempt identity;
+//   * loses packet 13 (14 buffered), so a fresh episode starts and exhausts: FAILED (the
+//     loop's freshness deadline also expires on the way, AUX_FRESHNESS);
+//   * records new hole evidence held at FAILED (16 buffered behind the still-missing 13
+//     and 15: UNREPAIRED_GAP);
+//   * receives a matching anchored loop at (12,0,9) that is not offered for installation,
+//     the late packet 13 (13 and 14 retained as successors), and a second such loop;
+//   * stops.
+// A fresh runtime replays the journal record for record, computes the same four requests
+// (none after exhaustion) and reaches the same final state digest.
 BOOST_AUTO_TEST_CASE(failed_owner_journal_replays_exactly) {
   ReceiverJournalIdentity identity;
   identity.run = RecoveryHarness().run;
@@ -1073,35 +1136,43 @@ BOOST_AUTO_TEST_CASE(failed_owner_journal_replays_exactly) {
   // and the replay installs the identical anchor before its first input.
   anchor_open(live);
   live.journal = writer.value().get();
-  fail_behind_committed_cut(live);
 
-  BOOST_REQUIRE(live.deliver(delete_packet()).reducer.invalidations.empty());
-  auto [expired, firings] = live.fire(2'000'001);
-  BOOST_REQUIRE_EQUAL(firings.size(), 1u);
-  require_held_failed(expired, "UNREPAIRED_GAP");
-  require_failed(live);
-
-  const auto refused = snapshot_loop(live, 900, 12, 5000, kM01Rows);
-  BOOST_REQUIRE_EQUAL(refused.results.size(), 1u);
-  BOOST_CHECK(refused.results.front().result == RecoveryResultKind::rejected);
-  BOOST_CHECK_EQUAL(refused.results.front().reason, "RECOVERY_COVERAGE:/install/successor_hole");
-  require_failed(live);
-
-  const auto filled = live.deliver(successor_packet());
-  BOOST_CHECK(filled.reducer.commits.empty());
-  BOOST_CHECK(filled.reducer.invalidations.empty());
-  require_failed(live);
-
-  const auto installed = snapshot_loop(live, 903, 12, 5001, kM01Rows);
+  start_behind_committed_cut(live);
+  auto [timeout, timed_out] = live.fire(2'000'000'000);
+  BOOST_REQUIRE_EQUAL(timeout.results.size(), 1u);
+  const auto installed = snapshot_loop(live, 900, 12, 5000, kM01Rows);
   BOOST_REQUIRE_EQUAL(installed.results.size(), 1u);
   BOOST_REQUIRE_MESSAGE(installed.results.front().result == RecoveryResultKind::ok,
                         installed.results.front().reason);
-  BOOST_REQUIRE(installed.results.front().final_cut.has_value());
-  BOOST_CHECK(*installed.results.front().final_cut == RuntimeHarness::cut(14, 0, 11));
-  BOOST_CHECK(live.runtime->store().current()->synchronization == c::SynchronizationState::live);
-  BOOST_CHECK(live.runtime->store().available());
-  expect_levels(live.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 6}});
-  BOOST_CHECK_EQUAL(live.published(kM01).report_baseline->value(), 5u);
+  BOOST_REQUIRE(live.runtime->store().available());
+
+  BOOST_REQUIRE_EQUAL(live.deliver(delete_packet()).reducer.invalidations.size(), 1u);
+  auto [gap, gap_firings] = live.fire(2'000'001);
+  BOOST_REQUIRE_EQUAL(gap.attempts.size(), 1u);
+  require_exhausted(live, exhaust_episode(live));
+  require_failed(live);
+
+  BOOST_REQUIRE(
+      live
+          .deliver(datagram(
+              16, 95, {book_message(0x84, {{mantissa(6998), 1, kWireM01, 7, {}, 2, 0, '0'}})}))
+          .reducer.invalidations.empty());
+  auto [held, held_firings] = live.fire(2'000'001);
+  BOOST_REQUIRE_EQUAL(held_firings.size(), 1u);
+  require_held_failed(held, "UNREPAIRED_GAP");
+  require_failed(live);
+
+  const auto ignored = snapshot_loop(live, 903, 12, 5001, kM01Rows);
+  BOOST_CHECK(ignored.results.empty());
+  BOOST_CHECK(ignored.reducer.commits.empty());
+  require_failed(live);
+  const auto filled = live.deliver(successor_packet());
+  BOOST_CHECK(filled.reducer.commits.empty());
+  BOOST_CHECK(filled.reducer.invalidations.empty());
+  const auto again = snapshot_loop(live, 906, 12, 5002, kM01Rows);
+  BOOST_CHECK(again.results.empty());
+  BOOST_CHECK(again.reducer.commits.empty());
+  require_failed(live);
   live.barrier(false);
   const auto live_digest = live.runtime->store().current()->state_digest;
 
@@ -1115,8 +1186,9 @@ BOOST_AUTO_TEST_CASE(failed_owner_journal_replays_exactly) {
   std::size_t timers = 0;
   for (const auto &input : program.value().inputs)
     timers += input.timer ? 1 : 0;
-  // Five recovery timers of the exhausted episode plus the second hole's repair window.
-  BOOST_CHECK_EQUAL(timers, 6u);
+  // The first attempt's timeout, the 13-hole repair window, the exhausted episode's five
+  // recovery timers, the first loop's freshness expiry and the 15-hole repair window.
+  BOOST_CHECK_EQUAL(timers, 9u);
 
   auto rerecorder = ReceiverTraceAdapter::create(identity);
   BOOST_REQUIRE(bool(rerecorder));
@@ -1151,8 +1223,8 @@ BOOST_AUTO_TEST_CASE(failed_owner_journal_replays_exactly) {
     sends += output.sends.size();
     BOOST_REQUIRE(bool(adapter->record_effects(output, ChannelId(kIncremental))));
   }
-  // The replay computed the episode's three requests and none after exhaustion.
-  BOOST_CHECK_EQUAL(sends, 3u);
+  // The first episode's one request and the exhausted episode's three; none after.
+  BOOST_CHECK_EQUAL(sends, 4u);
   const auto mismatch = first_record_mismatch(program.value().records, produced);
   BOOST_CHECK_MESSAGE(!mismatch, mismatch.value_or(""));
   BOOST_CHECK(replayed.runtime->store().current()->state_digest == live_digest);

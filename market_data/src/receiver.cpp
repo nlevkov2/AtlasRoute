@@ -479,12 +479,18 @@ std::uint64_t ReceiverReducer::processing_generation() const noexcept {
 // These are the §7.3/§9.2 conditions under which a committed generation may be
 // VALID/LIVE: verified definitions, an exact anchor, no pending recovery, no unresolved
 // hole or malformed observation on any of the owner's streams, current auxiliary
-// freshness, and no integrity failure or stop.
+// freshness, no integrity failure or stop, and an owner that is not FAILED.
 bool ReceiverReducer::availability_gates_pass() const noexcept {
   // A discarded material event is lost data until a covering recovery installs; it is
   // checked separately from `needs_recovery_` so the loss alone keeps the owner closed.
   if (stopped_ || integrity_failed_ || needs_recovery_ || !next_event_ordinal_ ||
       !definitions_ready() || !unrecovered_gaps_.empty())
+    return false;
+  // FAILED is closed on its own terms (§7.3, §8.5: only an explicit restart leaves it),
+  // not merely because a recovery is still pending: a FAILED owner whose hole is later
+  // repaired, or whose events keep committing, must not be republished as available.
+  // `install` checks `post_install_gates_pass` instead and is never entered FAILED.
+  if (synchronization_ == contracts::SynchronizationState::failed)
     return false;
   for (const auto &[channel, target] : by_channel_) {
     (void)channel;
@@ -1169,6 +1175,11 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   // Integrity conflicts fail closed; no candidate may paper over disputed provenance.
   if (integrity_failed_)
     return refuse(ReceiverError::integrity_conflict, "/install/integrity");
+  // An exhausted episode is FAILED until an explicit operator/core restart (§8.5); no
+  // candidate, however valid, restores it inside the run. (The owner runtime does not
+  // offer one; this keeps the reducer closed for any other caller.)
+  if (synchronization_ == contracts::SynchronizationState::failed)
+    return refuse(ReceiverError::recovery_coverage, "/install/failed");
   // The candidate's *frozen* loss generation, not the current one, is what is checked:
   // a newer ingress fault after the attempt froze its generation aborts installation.
   if (candidate.loss_generation != loss_generation_)
@@ -1259,11 +1270,13 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
     // A missing interior-cut packet cannot be skipped: its uncovered suffix must be
     // applied, so installation waits for a later candidate instead.
     return refuse(ReceiverError::recovery_coverage, "/install/cut_packet_absent");
-  if (q == UINT32_MAX && !interior && target > q)
-    return refuse(ReceiverError::counter_exhausted, "/install/packet_sequence");
   // A complete received successor path strictly after the cut through W is required.
-  // A later hole must be filled or covered by a newer snapshot.
-  const std::uint32_t resume = interior ? q : q + 1;
+  // A later hole must be filled or covered by a newer snapshot. `resume` is 64-bit: a
+  // full cut at the domain's last packet (q = u32 max, not interior) resumes past the
+  // domain, so no successor exists or is needed and the cursor stays exhausted (§6.3)
+  // instead of wrapping to packet 0. W is itself a u32, so it can never lie beyond such
+  // a cut; there is nothing to refuse there.
+  const std::uint64_t resume = interior ? std::uint64_t{q} : std::uint64_t{q} + 1;
   for (std::uint64_t sequence = resume; sequence <= target; ++sequence)
     if (!bytes_of(static_cast<std::uint32_t>(sequence)))
       return refuse(ReceiverError::recovery_coverage, "/install/successor_hole");
@@ -1351,8 +1364,12 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   needs_recovery_ = false;
   ++incremental->cursors.processing_generation;
   incremental->cursors.cut_packet_suffix_next.reset();
-  incremental->cursors.processing_exhausted = false;
-  incremental->cursors.processing_next = resume;
+  // Past u32 max the domain has no next packet: the exhausted state, never a wrap.
+  incremental->cursors.processing_exhausted = resume > UINT32_MAX;
+  if (incremental->cursors.processing_exhausted)
+    incremental->cursors.processing_next.reset();
+  else
+    incremental->cursors.processing_next = static_cast<std::uint32_t>(resume);
   installing_ = true;
   install_failure_.reset();
   ReducerOutput replay;
@@ -2396,9 +2413,12 @@ void ReceiverReducer::rebase_auxiliary(Stream &target, const contracts::ClockSta
 // Fail the owner's recovery episode closed; see the header.
 void ReceiverReducer::fail_recovery(std::string reason, const contracts::ClockStamp &stamp,
                                     ReducerOutput &output) {
-  // From here `invalidate` holds INVALID/FAILED for every later piece of evidence, and
-  // `needs_recovery_` stays set, so availability gates cannot pass again either: only a
-  // successful installation leaves this state (see the header).
+  // From here `invalidate` holds INVALID/FAILED for every later piece of evidence, the
+  // availability gates refuse the FAILED owner and `install` refuses it too, so nothing
+  // in the run leaves this state (see the header). `needs_recovery_` is deliberately not
+  // forced here: it means "awaiting an installation", which can no longer come, and
+  // setting it on an owner that was not recovering would make the next incremental
+  // packet signal a STARTUP_SNAPSHOT recovery request that nothing will act on.
   invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::failed,
              std::move(reason), stamp, output);
 }
