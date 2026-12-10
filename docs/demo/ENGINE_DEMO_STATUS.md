@@ -476,6 +476,18 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
+- Validation part A @4acba6f (atlas-int2-build, ATLAS_TEST_TIMEOUT_SCALE=4): Debug full
+  80/80, Release full 80/80, ASan targeted 32/32, format-check and check_contracts PASS.
+  Release atlas-engine 290eb36f…, atlas-marketlab 502fec03….
+- Integrated review T7w (0ceb7ed..4acba6f): NO DEMO-PATH BLOCKER. Follow-ups applied by the
+  lead: docs (7f1ab0a: engine README cause rule, HANDOFFS NONE note, RUNBOOK receiver
+  checks, receiver README evidence fields); run_demo receiver_recovery_records arity when
+  the receiver journal is missing; md-native-live scale cap 5 inside the 2400 s backstop and
+  exact io-fault assertions; stale FAILED-regression comments. Watch item: a starved
+  reactor at stop records SOCKET_FAILED "did not acknowledge shutdown", which the stop-seal
+  rule rejects; if it appears in acceptance it is attributed to the environment, not
+  loosened. Open nits: no host-level test of releases_deferred/releases_pending (F4 of
+  T7r-2).
 - T10o DONE `1174b7a` (merged at abe76dd; conflicts in io.hpp/README resolved, c281dc4):
   a core-side release that exhausts its contention retry is queued inside NativeReceiverIo
   (bounded by pool slots; still core-owned and counted outstanding), retried at every
