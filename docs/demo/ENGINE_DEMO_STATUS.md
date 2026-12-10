@@ -349,7 +349,10 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   staging: market_data/README.md documents the test-only in-process marketlab_core link.
   md-native-live has a second load-sensitive failure mode (DRAIN_INCOMPLETE at load 9–11,
   distinct from the `--admit` timeout); native CI ASan should confirm. T9e (same branch)
-  RUNNING: status message in the real-publisher test, configure-time guard, SHA-bound logs.
+  DONE `39e6686`: real-publisher test now includes a status (template-30 indicator 0x00;
+  status-only event 0x80) and still commits exactly; FATAL_ERROR guard if marketlab_core
+  is missing; SHA-bound logs. Worker: Debug md-* 13/13, full 79/79, format + contracts
+  exit 0. Merged at cd1b94a (test/CMake only; covered by the final integrated review).
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
@@ -393,7 +396,17 @@ from local engine/integration 99f8094; nothing pushed from it yet):
      (core/include/atlas/queues/pool.hpp:62), `NativeReceiverIo::read` (io.cpp:1003) does
      not retry, market_feed.cpp drops the frame/datagram as `unreadable` (not exported).
      Can also drop live datagrams → spurious gaps on a healthy feed (fail-closed but false).
-     → T10h runtime fix (`engine/runtime-t10h` from f799e58) RUNNING.
+     → T10h DONE `bd5aa98`: confirmed and reproduced (base: 3/3 stress runs lose a 60 KB
+     frame; 57/3979 datagrams unreadable). Pool mutex now guards metadata only (pin
+     protocol; fill/copy outside the lock); every receiver io pool op retries contention
+     ≥ 8 attempts and 10 ms; residual failures reported (INGRESS_HANDLE_UNREADABLE latch /
+     recovery-frame fault) instead of silently dropped; new evidence unreadable_recovery,
+     unreleased, io_faults. New md-native-pool suite. Worker: Debug 78/79 (tcp_server
+     emulation timeout, passes alone), ASan md-|engine- 15/15, gap-post-running 12/12
+     with no CHUNK_CONFLICT. TSan NOT run. Merged at 049a224. Review T7p RUNNING.
+     Lead to add at integration: status receiver `unreadable_recovery`, `unreleased`,
+     io_faults list; market_data/src/main.cpp standalone runner still drops unreadable
+     handles silently (should call `io.report_unreadable`).
   2. `status.gates.trading_ready` latches true after RUNNING even when a required owner
      FAILS; no readiness.gates lines after RUNNING. Dispatch is still gated per owner.
      Decision (lead, per T7n): keep core lifecycle RUNNING (other segments keep trading);
