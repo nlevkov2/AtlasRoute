@@ -48,3 +48,23 @@ Results land in `runs/<time>-<scenario>/` (git-ignored): the scenario's own chec
 - Mirrored frames larger than about 1,450 bytes (full-size TCP segments) arrive at the collector
   as outer IP fragments; the audit checks the market-data feeds, which fit.
 - One scenario at a time: the bundle ports are fixed.
+
+## Results, Dec 10 2026 (home lab: three Proxmox LXC hosts, Ubuntu 24.04 x86-64, 4 vCPU, 9 GB each)
+
+Build: `engine/demo-baseline` `8ffa61f` (merged into this branch), Release, pinned Clang 18.1.8,
+built natively on EXEC in about 5 minutes. EXEC 10.0.0.243, MARKET 10.0.0.38, COLLECTOR 10.0.0.85.
+Every check is `run_demo.py`'s own (hand-computed expectations, core-journal verification and
+`atlas-engine --replay`).
+
+| Scenario | Demo point | run_demo checks | Collector capture (mirrored) | A/B audit |
+|---|---|---|---|---|
+| first-trade | order → ack → fill → ledger | 36/36 | 786 packets, 0 dropped | 7/7 channels complete |
+| two-segment | two independent segment gateways (CL + ES) | 47/47 | 811, 0 dropped | 7/7 |
+| denomination | ES/MES/NES planner: 1 ES + 2 MES + 7 NES, friction 26.75 vs 37.00 | 54/54 | 826, 0 dropped | 7/7 |
+| deep-depth2 | depth-2 implied: 2 M01 @ 70.00 via recipe 7 over 47 | 36/36 | 816, 0 dropped | 7/7 |
+| twap-nes | TWAP 27 NES in 4 children, releases [6,7,7,7] | 43/43 | 1,065, 0 dropped | 7/7 |
+| vwap-nes | static VWAP 27 NES, releases [2,6,10,9] | 43/43 | 1,101, 0 dropped | 7/7 |
+| refusal | pre-ready, guard and HALTED refusals, no order sent | 39/39 | 1,094, 0 dropped | 7/7 |
+
+The audit covers the four LAB ALMD channels and the three native CME MDP 3.0 incremental channels
+(101–103). Every sequence was present on both A and B, with no duplicates or reordering.
