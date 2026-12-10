@@ -345,9 +345,14 @@ ticker instrument's plant copy (presence, definition version, state, validity,
 synchronization, level counts by side, current direct-row gate) next to the receiver's
 own published row, and the quarantined instruments. Its `receiver` block counts
 `datagrams`, `unowned` (datagrams no owner applied), `unreadable` (ingress datagrams or
-recovery frames whose payload could not be read back from the descriptor pool),
-`recovery_frames` (recovery frames applied to an owner), `commits`, `invalidations`,
-`recovery_requests`, `ingress_faults` and `bound_sockets`.
+recovery frames whose payload could not be read back from the descriptor pool after the
+bounded contention retry; each is reported, never silently dropped: a datagram as an
+INGRESS_HANDLE_UNREADABLE ingress loss, a recovery frame as a HANDLE_UNREADABLE fault),
+`unreadable_recovery` (the recovery-lane part of `unreadable`), `unreleased` (pool
+handles whose release was refused), `recovery_frames` (recovery frames applied to an
+owner), `commits`, `invalidations`, `recovery_requests`, `ingress_faults`,
+`bound_sockets`, `io_fault_count` and `io_faults` (the first 16 receiver I/O faults as
+`{error, detail, channel|null, loss_generation}`; the stop seal carries the full list).
 
 ## Receiver-gap quarantine (fail closed)
 

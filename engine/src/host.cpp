@@ -1697,16 +1697,36 @@ json EngineHost::status() const {
   const auto &evidence = feed_->evidence();
   // Ingest counters (read-only copies of MarketFeed's evidence): datagrams no owner
   // applied, ingress datagrams or recovery frames whose payload could not be read back
-  // from the descriptor pool, and recovery frames applied to an owner.
+  // from the descriptor pool (`unreadable` is the total, `unreadable_recovery` the
+  // recovery-lane part), pool handles whose release was refused (`unreleased`), and
+  // recovery frames applied to an owner.
   body["receiver"] = {{"datagrams", evidence.datagrams},
                       {"unowned", evidence.unowned},
                       {"unreadable", evidence.unreadable},
+                      {"unreadable_recovery", evidence.unreadable_recovery},
+                      {"unreleased", evidence.unreleased},
                       {"recovery_frames", evidence.recovery_frames},
                       {"commits", evidence.commits},
                       {"invalidations", evidence.invalidations},
                       {"recovery_requests", evidence.recovery_requests},
                       {"ingress_faults", evidence.ingress_faults},
                       {"bound_sockets", feed_->bound_sockets()}};
+  // Receiver I/O faults (e.g. HANDLE_UNREADABLE): the total count, plus the first
+  // kStatusIoFaults in recording order so a status reply stays bounded however many
+  // faults a long run accumulates. The seal at stop carries the same list.
+  constexpr std::size_t kStatusIoFaults = 16;
+  const auto faults = feed_->io_faults();
+  json fault_rows = json::array();
+  for (std::size_t i = 0; i < faults.size() && i < kStatusIoFaults; ++i) {
+    const auto &fault = faults[i];
+    fault_rows.push_back(
+        {{"error", md::io_error_name(fault.error)},
+         {"detail", fault.detail},
+         {"channel", fault.channel ? json(fault.channel->value()) : json()},
+         {"loss_generation", fault.loss_generation}});
+  }
+  body["receiver"]["io_fault_count"] = faults.size();
+  body["receiver"]["io_faults"] = std::move(fault_rows);
   body["gateway_events"] = gateway_events_;
   body["export_lines"] = export_->lines();
   body["worker_computed"] = worker_->computed();
