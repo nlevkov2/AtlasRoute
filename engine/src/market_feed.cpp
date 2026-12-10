@@ -460,14 +460,19 @@ bool MarketFeed::turn(std::uint32_t batch, const Sink &sink) {
     progressed = true;
     payload_.clear();
     if (frame.length != 0 && !io_->read(frame.payload, payload_)) {
-      // Genuinely lost after the bounded retry: recorded as a HANDLE_UNREADABLE reactor
-      // fault and counted. Its attempt fails closed on its own (a missing chunk is a
-      // CHUNK_CONFLICT), and no transport event is fabricated for it.
+      // The bytes are genuinely lost after the bounded retry: recorded as a
+      // HANDLE_UNREADABLE reactor fault and counted. A lost ALRC frame is dropped and its
+      // attempt fails closed on its own (a missing chunk is a CHUNK_CONFLICT). A
+      // transport outcome is still delivered, honestly without a range, so the attempt
+      // sees SEND_COMPLETE/READ_FAILED/CLOSED now rather than failing at its deadline.
       ++evidence_.unreadable;
       ++evidence_.unreadable_recovery;
       io_->report_unreadable(frame);
       release_handle(frame.payload);
-      continue;
+      payload_.clear();
+      // Clears length, so the handle is not released a second time below.
+      if (!md::strip_unreadable_payload(frame))
+        continue;
     }
     md::RecoveryConnection connection;
     connection.incarnation = frame.incarnation;
