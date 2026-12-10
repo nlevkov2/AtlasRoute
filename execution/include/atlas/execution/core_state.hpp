@@ -48,7 +48,9 @@ enum class Blocker : std::uint8_t {
   deadline = 4,
   data = 5,
   // A live child's latest cancel was rejected by the venue (core-oms §5.2); derived in
-  // refresh_parent and shown as the parent reason CANCEL_REJECTED. Not digested.
+  // refresh_parent and shown as the parent reason CANCEL_REJECTED, or AWAITING_FILL_GROUP
+  // when every such child is already venue-proven terminal (projection only; the blocker
+  // and primary condition are the same either way). Not digested.
   cancel_rejected = 6
 };
 
