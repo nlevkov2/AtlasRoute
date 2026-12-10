@@ -383,6 +383,11 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   - Not run: TSan (emulation; native TSan of md-native-pool, shared contracts and gateway io
     is still REQUIRED before calling the pool race-free); full ASan; hosted CI (PENDING,
     budget).
+- Checkpoint: local engine/integration fast-forwarded 99f8094 → 9721b24 (staging 43e8a25 +
+  status/evidence). Pushed to origin engine/demo-baseline 8ffa61f → 9721b24: workflow
+  pushes trigger only main/engine/integration, and no PR has demo-baseline as head, so no
+  hosted run was created (checked). Origin engine/integration stays 9c6e611: hosted
+  validation PENDING.
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
