@@ -495,8 +495,21 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contract change (core parser, schemas, bundle reseal). Decision: released contract bytes
   (scenario-v1 / shared-v2, released evidence) are not edited in place; the new faults go
   into a new version. T11a RUNNING (engine-runtime worker, branch engine/scenario-faults,
-  base 43afebb, read-only design study): exact files/hashes per option (v3 owning schema vs
-  a new scenario tag), whether a v3 bundle runs end to end today, plan and tests.
+  base 43afebb, read-only design study) DONE: the fault vocabulary is one $defs set copied
+  into 7 v2 schemas plus v3; adding in place would rehash ~50 released/bundle pins. No v3
+  bundle can load today (validate_native_artifacts hard-codes the v2 SHARED_SCHEMA while
+  load_shared_bundle requires v3 for tag 3). Demo rejection point: atlas-engine's
+  load_shared_bundle (SCHEMA_VARIANT) before the simulator starts. Engine/execution need no
+  change (FENCE_MISSING and late-group quarantine already come from wire reports).
+  Decision (lead): option B+C — new tag `atlas-scenario/2` only in the unreleased v3
+  vocabulary with contracts/scenario-v2.schema.json; no released hash changes; `count`
+  follows v1 (0 allowed); marketlab adapter mapping (~6 lines) included as a minimal
+  compatibility fix, Richard informed. Prototype: v3+/2 with both faults loads, 9/9
+  negatives refused, all existing bundles still load.
+- T11b RUNNING (same worker, phase 1): v3 generator + scenario-v2 schema, core loader
+  (scenario_format, tag-aware native artifacts, two kinds), marketlab adapter, tests, Proposed
+  ownership.md row. Phase 2 (after review): tag-3 demo bundles `fence-missing` and
+  `late-group`, run_demo checks, real runs.
   HANDOFFS corrected: late-group code depends on timing (two codes); the stale "ownership.md
   pin" is the release-evidence hash of that file; V2 manifest format already proposed in
   spec 02.
