@@ -411,7 +411,12 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   `receiver_seal` (and run.stop) export io_fault_count/io_fault_counts/io_faults; runner
   applies the latch immediately like MarketFeed; dead gates_hold removed; book rows carry
   `cause`; gates() cadence checked (no change). Worker: Debug full 80/80, ASan targeted
-  4/4, format + contracts PASS, cap mutation caught. Review T7r RUNNING. Lead 524dab1:
+  4/4, format + contracts PASS, cap mutation caught. Review T7r: NO DEMO-PATH BLOCKER
+  (single add_fault path under bookkeeping; no lock nesting; seal honest; runner reorder
+  matches MarketFeed). F1 (seal faults unchecked) already covered by 524dab1; nits fixed in
+  cbd90f8 (out-of-range IoError counted under NONE, comments, README). Noted: the stress
+  helper recovery_frame_drops hard-fails above 64 faults (only under catastrophic
+  contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
 - T9f DONE `044a17a` (merged at 9f3795a): FAILED is sticky (§7.3/§8.5) — new hole
