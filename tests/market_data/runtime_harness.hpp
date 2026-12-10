@@ -100,7 +100,9 @@ struct RuntimeHarness {
   RuntimeOutput journal_effects(RuntimeOutput output) {
     if (journal) {
       auto recorded = journal->record_effects(output, ChannelId(kIncremental));
-      BOOST_REQUIRE_MESSAGE(bool(recorded), "journal refused an effect");
+      BOOST_REQUIRE_MESSAGE(bool(recorded),
+                            "journal refused an effect: " +
+                                (recorded ? std::string() : recorded.error().detail));
       for (auto &record : recorded.value())
         physical.push_back(std::move(record));
     }

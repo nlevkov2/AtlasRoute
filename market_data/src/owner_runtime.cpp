@@ -355,6 +355,15 @@ bool OwnerRuntime::install(BaselineCandidate candidate, const contracts::ClockSt
   // so both causal histories stay distinct).
   const bool alrc = candidate.source == SnapshotSource::alrc && attempt_ && request_;
   result.attempt = alrc ? *attempt_ : candidate.attempt;
+  // The coordinator names an SBE candidate after the ALRC attempt in flight, if any. With
+  // none (between attempts, or after the episode is exhausted) the candidate has no
+  // attempt identity, and a zero one cannot be journaled, so the runtime generates one
+  // here from its own deterministic counter (T9f).
+  if (!alrc && !result.attempt.valid() && id_counter_ != UINT64_MAX) {
+    auto generated = contracts::AttemptId::generated(id_prefix_, ++id_counter_);
+    if (generated)
+      result.attempt = generated.value();
+  }
   if (alrc)
     result.request = *request_;
   else if (id_counter_ != UINT64_MAX) {

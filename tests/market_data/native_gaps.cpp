@@ -25,7 +25,9 @@
 //     implied quotes each chunked into several messages with the category-final bit only
 //     on the last chunk, packed across several packets, committing exactly once; and the
 //     §6.4 category-final rule in its multi-packet, cross-template, status and recovery
-//     replay forms.
+//     replay forms;
+//   * (T9f) the replay target W of an exhausted u32 delivery domain reaching its last
+//     admitted packet, so an installation below it cannot reopen the domain.
 //
 // Role in the architecture
 //   Like `native_state.cpp`, these tests are the fake core owner (`state_harness.hpp`):
@@ -1200,6 +1202,64 @@ BOOST_AUTO_TEST_CASE(event_timeout_fails_closed_through_the_recovery_floor) {
   BOOST_CHECK(core.store->available());
   expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 5}, {6999, 4}},
                 true);
+}
+
+// The replay target W of an exhausted delivery domain (T9f). §6.3: "at u32 max, use an
+// explicit exhausted state rather than wrapping next"; §8.1: W covers "the highest already
+// admitted incremental packet". Anchor at (MAX-2,0,7); packet MAX-1 opens event 8 (M01
+// report 1, no end) and packet MAX continues it (M01 report 2, no end), exhausting the
+// cursor. The event times out with floor MAX-1. A candidate at (MAX-1,0,8) reaches that
+// floor, but packet MAX was already admitted, so W is MAX: installation replays MAX from
+// its retained bytes (report 2 continues the snapshot's baseline 1 as a trailing open
+// event, invisible) and the cursor stays exhausted. Before T9f, W stopped at MAX-1 and the
+// installation reopened the exhausted domain at processing_next = MAX.
+BOOST_AUTO_TEST_CASE(exhausted_domain_replay_target_reaches_the_last_packet) {
+  constexpr std::uint32_t kMax = UINT32_MAX;
+  FakeCore core;
+  core.anchor(kMax - 2, 0, 7, 1, core.zero_baselines());
+  // No category-final bit yet: the book category continues in packet MAX (§6.4).
+  const auto opened = core.deliver(
+      datagram(kMax - 1, 50,
+               {book_message(0x00, {{mantissa(7000), 5, kWireM01, 1, {}, 1, 0, '0'}})}),
+      kIncremental);
+  BOOST_CHECK(opened.commits.empty());
+  const auto armed = timer(opened, TimerKind::event_timeout, true);
+  BOOST_REQUIRE(armed.has_value());
+  BOOST_CHECK(core.deliver(datagram(kMax, 60,
+                                    {book_message(
+                                        0x04, {{mantissa(6999), 4, kWireM01, 2, {}, 2, 0, '0'}})}),
+                           kIncremental)
+                  .commits.empty());
+  BOOST_REQUIRE(core.reducer->cursors(ChannelId(kIncremental))->processing_exhausted);
+
+  TimerFired fired;
+  fired.timer = armed->timer;
+  fired.kind = TimerKind::event_timeout;
+  fired.channel = ChannelId(kIncremental);
+  fired.epoch = ChannelEpoch::make(1).value();
+  fired.processing_generation = armed->processing_generation;
+  fired.scheduled = armed->deadline;
+  fired.fired = armed->deadline;
+  const auto expired = core.reducer->apply(fired);
+  BOOST_REQUIRE_EQUAL(expired.requests.size(), 1u);
+  BOOST_CHECK_EQUAL(expired.requests.front().reason, "EVENT_TIMEOUT");
+  BOOST_CHECK(!core.store->available());
+
+  auto installed = core.try_anchor(kMax - 1, 0, 8, 1, {{id(kM01), 1}, {id(kM02), 0}, {id(kM03), 0}},
+                                   core.reducer->loss_generation(),
+                                   {snapshot_level(core, kM01, Side::buy, 7000, 5, 1)});
+  if (!installed)
+    BOOST_FAIL(std::string("install refused: ") + receiver_error_name(installed.error().error) +
+               " " + installed.error().field);
+  BOOST_CHECK(installed.value().final_cut == cut(kMax - 1, 0, 8));
+  BOOST_CHECK_EQUAL(installed.value().replayed_events, 0u);
+  const auto *cursors = core.reducer->cursors(ChannelId(kIncremental));
+  BOOST_CHECK(cursors->processing_exhausted);
+  BOOST_CHECK(!cursors->processing_next.has_value());
+  BOOST_CHECK(core.store->available());
+  // The trailing event's report 2 stays staged: only the snapshot's level is published.
+  expect_levels(core.side(kM01, c::BookDomain::explicit_book, Side::buy), {{7000, 5}}, true);
+  BOOST_CHECK_EQUAL(baseline(core, kM01), 1u);
 }
 
 // --- The real publisher's event shape (cme_publisher.cpp finish(), lines 324-396) ---
