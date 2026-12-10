@@ -717,6 +717,22 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
     txn.code = "STALE_REPORT";
     return;
   }
+  // T10n-5: a child the venue already reported natively terminal (terminal report, or a
+  // complete-fill group) but still non-TERMINAL because a group of that history is
+  // missing has a fixed final cumulative `known`. A later report stating more, or a
+  // later terminal report stating less, contradicts the venue's own terminal fact
+  // (core-oms §5.1 "conflicting counter": no speculative mutation, quarantine). Checked
+  // before any mutation; integrity_fault keeps the commitment and holds (refresh_child
+  // treats the child as UNKNOWN), like REPORT_IDENTITY_CONFLICT above.
+  if (existing->native_terminal) {
+    const bool terminal_report =
+        st.lifecycle == static_cast<std::uint8_t>(wire::GatewayLifecycleCode::terminal_value);
+    if (filled > known || (terminal_report && filled < known)) {
+      txn.child(id).integrity_fault = true;
+      freeze_session(txn, key, "NATIVE_TERMINAL_HISTORY_CONFLICT", {});
+      return;
+    }
+  }
   auto &child = txn.child(id);
   // Native cumulative is corroboration; a lower count is an old report, not a reversal.
   child.native_cumulative = std::max(known, filled);
@@ -832,6 +848,8 @@ assemble_fragment(CoreTransaction &txn, const SessionKey &key, const wire::Execu
   return std::pair{std::move(*decoded.frame), computed};
 }
 // Post one complete economic group through finance and update native/economic state.
+// A group beyond the final cumulative of a TERMINAL or natively terminal child is still
+// posted, then fails closed (T10c-5, T10n-5).
 void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::EconomicGroup &group,
                  const ContentHash &content) {
   auto id = from_wire<ChildId>(group.child_id);
@@ -844,8 +862,13 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   // A terminal child's execution is bounded by what was known when it became terminal
   // (its reported cumulative or posted history); a group that raises the history or
   // the native cumulative above that bound contradicts the terminal facts (§5.1). It is
-  // still posted (a valid financial fact is never dropped), then handled below.
+  // still posted (a valid financial fact is never dropped), then handled below. The
+  // same bound applies once the venue reported the child natively terminal while a
+  // group of that history is still missing (T10n-5): only groups within the reported
+  // final cumulative belong to it (§5.1 "late economic group belonging to the terminal
+  // cumulative history").
   const bool was_terminal = existing->lifecycle == c::ChildLifecycle::terminal;
+  const bool was_native_terminal = !was_terminal && existing->native_terminal;
   const auto terminal_accounted =
       std::max(existing->native_cumulative.value_or(0), existing->historical);
   // Finance posts once by execution identity/version/content and classifies
@@ -880,21 +903,31 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   retire_activation(txn, child.activation);
   child.last_private_ns = txn.now();
   txn.wave(child.wave).any_execution = true;
-  if (was_terminal && std::max(child.historical, cumulative) > terminal_accounted) {
+  if ((was_terminal || was_native_terminal) &&
+      std::max(child.historical, cumulative) > terminal_accounted) {
     // Execution beyond a terminal child's known cumulative: its wave may already have
     // released source holds and locks, and nothing held this depletion. Fail closed:
     // record a deficit, fence the account and quarantine the session (§5.1 conflicting
     // counter; §5.3 unknown native source). The group's fence is not credited: it
     // cannot prove a depletion the core never held. Restating groups (cumulative and
     // history within the terminal bound) are unaffected.
+    // A natively terminal (not yet TERMINAL) child still holds its commitment and its
+    // wave cannot have reconciled; integrity_fault keeps it so (refresh_child below
+    // treats the child as UNKNOWN instead of completing terminal proof and releasing).
     const auto parent_id = child.parent;
     const auto *wave = txn.find_wave(child.wave);
+    if (was_native_terminal)
+      child.integrity_fault = true;
     txn.event("wave.late_execution", parent_id, id,
-              wave && wave->state == c::WaveReconciliation::reconciled ? "AFTER_RECONCILED"
-                                                                       : "AFTER_TERMINAL");
+              was_native_terminal                                        ? "AFTER_NATIVE_TERMINAL"
+              : wave && wave->state == c::WaveReconciliation::reconciled ? "AFTER_RECONCILED"
+                                                                         : "AFTER_TERMINAL");
     txn.parent(parent_id).deficit = true;
     fence_account(txn, "TERMINAL_HISTORY_EXCEEDED");
-    freeze_session(txn, key, "LATE_GROUP_AFTER_TERMINAL", content);
+    freeze_session(txn, key,
+                   was_native_terminal ? "LATE_GROUP_AFTER_NATIVE_TERMINAL"
+                                       : "LATE_GROUP_AFTER_TERMINAL",
+                   content);
   } else if (group.public_fence) {
     // A fence on the group covers this child's native cumulative through this group.
     (void)record_fence(txn, key, id, *group.public_fence, std::max(child.historical, cumulative));

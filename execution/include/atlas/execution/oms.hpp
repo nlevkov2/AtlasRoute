@@ -50,8 +50,9 @@ void request_cancel(CoreTransaction &txn, const ChildId &id);
 // lifetime while a child is unresolved, so without a ceiling a venue that keeps
 // rejecting would grow the child's retired requests without bound. 3 = the original
 // cancel plus at most two lifetime retries. Past it the child stays live with every
-// hold and lock kept, the parent shows CANCEL_REJECTED and the child-status escalation
-// owns it (fail closed). Explicit operator/deadline/stop cancels are not limited by it
+// hold and lock kept, the parent shows CANCEL_REJECTED (AWAITING_FILL_GROUP once the
+// venue proves the child terminal and nothing else is in flight) and the child-status
+// escalation owns it (fail closed). Explicit operator/deadline/stop cancels are not limited by it
 // (each is one request per bounded external event).
 inline constexpr std::size_t kLifetimeCancelCeiling = 3;
 // Cancel requests ever allocated for a child: its current request plus retired ones

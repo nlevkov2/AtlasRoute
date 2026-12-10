@@ -460,8 +460,9 @@ void CoreRuntime::reduce_timer(CoreTransaction &txn, const TimerFired &fired) {
     // requests forever. A natively terminal or cancel-CONFIRMED child (non-terminal only
     // because economic groups are missing) is never re-cancelled. Past the ceiling the
     // reject's status query and the child-status escalation (status attempts, then
-    // BLOCKED_UNKNOWN_CHILD) own it, the parent shows CANCEL_REJECTED and its holds stay
-    // in place (fail closed).
+    // BLOCKED_UNKNOWN_CHILD) own it, the parent shows CANCEL_REJECTED (AWAITING_FILL_GROUP
+    // once the venue proves the child terminal and nothing else is in flight; see
+    // projection.cpp) and its holds stay in place (fail closed).
     if (auto id = entity_id<WaveId>(fired.entity); id && txn.find_wave(*id)) {
       const auto children = txn.find_wave(*id)->children;
       for (const auto &child : children)
