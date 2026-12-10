@@ -380,8 +380,10 @@ public:
   // still cannot be released at the seal is recorded as SLOT_LEAKED. Returns true when
   // the slot was released or deferred: either way the caller must not use or release the
   // handle again. Returns false, records RELEASE_REFUSED and releases nothing when the
-  // pool refuses the handle (wrong pool, slot, owner or generation, e.g. already
-  // released) or the same handle is already deferred.
+  // pool refuses the handle at once (wrong pool, slot, owner or generation, e.g. already
+  // released) or the same handle is already deferred. Under contention the pool reports
+  // contention before it validates, so such a refusal may instead surface at the deferred
+  // retry (still RELEASE_REFUSED) after this returned true.
   bool release(const contracts::PoolHandle &handle);
   // Core release deferral counters (see `release`): `deferred` counts every release
   // that had to be deferred since the reactor was created, `pending` the handles still

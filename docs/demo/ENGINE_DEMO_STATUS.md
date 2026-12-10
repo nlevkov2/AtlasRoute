@@ -486,7 +486,12 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   evidence gains unreleased_handles/releases_deferred/io fault fields. Test-only seam
   Settings::test_contended_releases. Worker: Debug full 80/80, ASan targeted 4/4, format +
   contracts PASS, mutation caught; T6f repro saw no leak before or after (24 runs each).
-  Delta review T7r-2 RUNNING.
+  Delta review T7r-2: NO DEMO-PATH BLOCKER (no double release possible — pool generations
+  plus the duplicate check; lock order true; seal honest; seam unreachable from
+  production; a healthy run never records RELEASE_REFUSED). Evidence caveat: the fix is
+  validated by the test seam and mutation only — the live repro showed no leak before or
+  after, and the deferral path was never taken live. Comment precision (F2) fixed by the
+  lead.
 - T9f DONE `044a17a` (merged at 9f3795a): FAILED is sticky (§7.3/§8.5) — new hole
   evidence after exhaustion is recorded with the owner held at FAILED; the only in-run
   exit is a validated anchored installation. Real defect found by its replay test: an SBE

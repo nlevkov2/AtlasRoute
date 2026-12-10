@@ -286,9 +286,12 @@ struct NativeReceiverIo::State {
   std::uint64_t queue_high_water = 0, pool_high_water = 0;
   std::uint64_t outstanding_handles = 0;
 
-  // Core releases deferred after the contention bounds (see `release`). The handles are
-  // still owned by the core and counted in `outstanding_handles`; each core-owned slot
-  // appears at most once, so the queue is bounded by the two core-receiving pools.
+  // Core releases deferred after the contention bounds (see `release`). A legitimate
+  // entry is still owned by the core and counted in `outstanding_handles`, and each
+  // core-owned slot appears at most once, so legitimate entries are bounded by the two
+  // core-receiving pools. Contention is reported before the pool validates a handle, so
+  // a stale or foreign handle (a caller bug) can also be queued; it is refused at its
+  // next retry, recorded RELEASE_REFUSED, and never stays queued past an uncontended one.
   // Lock order: `deferred_mutex` is never held while a pool lock or `bookkeeping` is
   // taken. Entries are moved out under it, retried without it, and the survivors put
   // back under it, so no thread ever waits on a pool while holding this mutex.
@@ -343,8 +346,10 @@ struct NativeReceiverIo::State {
 
   // Retry every deferred core release once (`bounded` as in `release_core`). A released
   // handle leaves `outstanding_handles`; a still-contended one stays queued; a refused
-  // one (only possible if something else retired the slot) is recorded RELEASE_REFUSED
-  // and stays outstanding, so the seal cannot claim a clean drain.
+  // one is recorded RELEASE_REFUSED and leaves the queue. For a legitimate handle that
+  // means something else retired its slot and it stays outstanding (DRAIN_INCOMPLETE); a
+  // stale handle queued by a caller bug has no outstanding count behind it, so the seal
+  // may be clean while the RELEASE_REFUSED fault records the bug.
   void retry_deferred(bool bounded) {
     if (deferred_pending.load(std::memory_order_acquire) == 0)
       return;
