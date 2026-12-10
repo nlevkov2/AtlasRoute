@@ -155,10 +155,10 @@ def run_step(name, command, seconds):
         if isinstance(partial, bytes):
             partial = partial.decode(errors='replace')
         raise AssertionError(
-            f'{name}: timed out after {time.monotonic() - begin:.1f} s; bound {limit:.0f} s '
+            f'{name}: timed out after {time.monotonic() - begin:.1f} s; bound {limit:g} s '
             f'= {seconds} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; command '
             f'{command}; stderr so far: {partial[-2000:]!r}') from None
-    stage(f'{name}: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
+    stage(f'{name}: {time.monotonic() - begin:.1f} s (bound {limit:g} s)')
     return completed
 
 
@@ -266,14 +266,14 @@ def start_publisher(marketlab, journal, result):
             line = lines.get(timeout=max(0.0, deadline - time.monotonic()))
         except queue.Empty:
             process.kill()
-            raise AssertionError(f'publisher not ready within {limit:.0f} s (= {PROBE_TIMEOUT_S} s '
+            raise AssertionError(f'publisher not ready within {limit:g} s (= {PROBE_TIMEOUT_S} s '
                                  f'x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}): ' +
                                  process.stderr.read())
         if line is None:
             process.kill()
             raise AssertionError('publisher did not become ready: ' + process.stderr.read())
         if 'atlas-marketlab ready:' in line:
-            stage(f'publisher ready: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
+            stage(f'publisher ready: {time.monotonic() - begin:.1f} s (bound {limit:g} s)')
             return process
 
 
@@ -372,9 +372,9 @@ def run_receiver_with_feed(command, publisher, folder):
         process.wait()
         raise AssertionError(
             f'receiver run: timed out after {time.monotonic() - begin:.1f} s; bound '
-            f'{limit:.0f} s = {RUN_TIMEOUT_S} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; '
+            f'{limit:g} s = {RUN_TIMEOUT_S} s x ATLAS_TEST_TIMEOUT_SCALE={timeout_scale():g}; '
             f'command {command}; stderr so far: {err_path.read_text()[-2000:]!r}') from None
-    stage(f'receiver run: {time.monotonic() - begin:.1f} s (bound {limit:.0f} s)')
+    stage(f'receiver run: {time.monotonic() - begin:.1f} s (bound {limit:g} s)')
     return subprocess.CompletedProcess(command, process.returncode, out_path.read_text(),
                                        err_path.read_text())
 
