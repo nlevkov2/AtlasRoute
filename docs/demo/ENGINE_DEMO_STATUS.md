@@ -403,7 +403,14 @@ from local engine/integration 99f8094; nothing pushed from it yet):
      recovery-frame fault) instead of silently dropped; new evidence unreadable_recovery,
      unreleased, io_faults. New md-native-pool suite. Worker: Debug 78/79 (tcp_server
      emulation timeout, passes alone), ASan md-|engine- 15/15, gap-post-running 12/12
-     with no CHUNK_CONFLICT. TSan NOT run. Merged at 049a224. Review T7p RUNNING.
+     with no CHUNK_CONFLICT. TSan NOT run. Merged at 049a224. Review T7p: NO DEMO-PATH
+     BLOCKER (happens-before through the mutex; pinned slots exclusive and not
+     recyclable; refusals win over contention; gateway semantics unchanged, risk lower).
+     TSan not a hard gate for the demo, but REQUIRED before calling the pool race-free:
+     md-native-pool, shared contracts and gateway io tests on native x86-64 (tracked).
+     Follow-ups as T10k (same branch) RUNNING: nothrow/RAII pin guard; deliver transport
+     events without a span when bytes are unreadable; fault on hand_over release leak;
+     stress-test robustness.
      Lead to add at integration: status receiver `unreadable_recovery`, `unreleased`,
      io_faults list; market_data/src/main.cpp standalone runner still drops unreadable
      handles silently (should call `io.report_unreadable`).
