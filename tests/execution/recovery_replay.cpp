@@ -168,6 +168,289 @@ BOOST_AUTO_TEST_CASE(journal_fragments_large_records) {
   BOOST_TEST(partial.entries.empty());
 }
 
+// T10b item 2: the composed-chain payload fields round-trip exactly through the
+// journal codec (CandidateView.composed_recipes inside MarketUpdate.candidates and
+// CandidateKey.composed inside MarketUpdate.withdrawn), and a run that uses them plus
+// per-child fence coverage (fenced_through, terminal_reported) replays to identical
+// digests. Journals of every previous file version are refused explicitly: v3
+// (pre-chain), v4 (digest layout 2) and v5 (digest layout 3).
+BOOST_AUTO_TEST_CASE(journal_v6_carries_chain_and_refuses_older) {
+  Harness h;
+  auto composed = h.candidate(10, 98);
+  composed.kind = c::OpportunityKind::local_derived;
+  composed.recipe = RecipeId(7);
+  composed.recipe_version = 1;
+  composed.composition_depth = 2;
+  composed.composed_recipes = {RecipeId(7), RecipeId(47)};
+  composed.conflict = make_id<ConflictId>(0x66, 8);
+  CoreInput input;
+  input.id = make_id<CommandId>(0xE7, 1);
+  input.producer = Producer::market;
+  input.owner_sequence = 1;
+  input.body = MarketUpdate{{composed}, {}, {}, {candidate_key(composed)}};
+  auto bytes = encode_input(input).value();
+  auto decoded = decode_input(bytes).value();
+  const auto &update = std::get<MarketUpdate>(decoded.body);
+  BOOST_REQUIRE(update.candidates.size() == 1u);
+  BOOST_TEST(update.candidates[0].composed_recipes.size() == 2u);
+  BOOST_TEST(update.candidates[0].composed_recipes[1].value() == 47u);
+  BOOST_REQUIRE(update.withdrawn.size() == 1u);
+  BOOST_TEST((update.withdrawn[0].composed == std::vector<std::uint32_t>{7, 47}));
+  BOOST_TEST((update.withdrawn[0] == candidate_key(composed)));
+
+  // A live run over the composed row with a fenced fill and a terminal confirmation.
+  h.start();
+  h.market({composed});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 2);
+  h.report(h.fill(child, 1, 2, 2, 0));
+  h.report(h.order_report(child, 2, 2, 3));
+  wire::PublicationFence fence;
+  fence.child_id = child.bytes();
+  fence.terminal_report_seq = 2;
+  fence.fence = fence_at(10);
+  h.report(fence);
+  h.market({composed}, {cut_at(10)});
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+  BOOST_TEST(h.child(child).terminal_reported);
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+
+  // Previous file versions are refused, never decoded with the new layout or compared
+  // against digests of another layout.
+  BOOST_REQUIRE(h.journal->bytes()[4] == kCoreJournalVersion && kCoreJournalVersion == 6);
+  for (std::uint8_t old : {std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{5}}) {
+    auto journal = h.journal->bytes();
+    journal[4] = old;
+    auto refused = read_journal(journal);
+    BOOST_TEST(static_cast<int>(refused.status) == static_cast<int>(JournalStatus::unsupported));
+    BOOST_TEST(refused.reason == "UNSUPPORTED_VERSION");
+    BOOST_TEST(refused.entries.empty());
+  }
+}
+
+// T10c item 3: each listed field, absent from the digest before layout 3, changes the
+// digest when a copy of a live state is mutated there (so a replay diverging only in it
+// is no longer reported deterministic). The test proves exactly the listed fields; the
+// layout-4 content fields are covered by digest_layout4_hashes_view_hash_effect_outcome.
+BOOST_AUTO_TEST_CASE(digest_changes_with_each_layout3_field) {
+  Harness h;
+  scenario(h);
+  BOOST_REQUIRE(kStateDigestLayout == 4);
+  const CoreState base = h.state();
+  const auto reference = digest(base);
+  BOOST_TEST(digest(CoreState(base)) == reference); // copies hash identically
+  const auto changes = [&](const char *what, auto mutate) {
+    CoreState copy = base;
+    mutate(copy);
+    BOOST_TEST(digest(copy) != reference, what);
+  };
+  changes("market_generation", [](CoreState &s) { ++s.market_generation; });
+  changes("public_cuts", [](CoreState &s) { s.public_cuts[{9, 1}] = cut_at(3); });
+  changes("public_cut value", [](CoreState &s) {
+    BOOST_REQUIRE(!s.public_cuts.empty());
+    s.public_cuts.begin()->second = cut_at(99);
+  });
+  changes("fragments", [](CoreState &s) {
+    FragmentState f;
+    f.child = s.children.begin()->first;
+    f.version = 1;
+    f.parts.resize(2);
+    s.fragments.emplace(make_id<ExecutionId>(0x88, 77), f);
+  });
+  changes("quarantine", [](CoreState &s) { s.quarantine.push_back({1, "X", {}}); });
+  changes("fence_generation", [](CoreState &s) { ++s.fence_generation; });
+  changes("instructions",
+          [&](CoreState &s) { s.instructions[{h.client, "extra"}] = s.parents.begin()->first; });
+  changes("safety_keys_used", [](CoreState &s) { ++s.safety_keys_used; });
+  changes("timer counter", [](CoreState &s) { ++s.ids.timer; });
+  changes("prior_run_unresolved",
+          [](CoreState &s) { s.prior_run_unresolved.insert(s.children.begin()->first); });
+  changes("drain_deadline", [](CoreState &s) { s.drain_deadline_ns = 42; });
+  changes("session window", [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->window[99] = PendingReport{sha256("frame"), {}, 98};
+    s.sessions[h.session] = row;
+  });
+  changes("session failed report", [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->failed_report = 7;
+    s.sessions[h.session] = row;
+  });
+  changes("wave blocked reason", [](CoreState &s) {
+    auto row = std::make_shared<WaveRow>(*s.waves.begin()->second);
+    row->blocked_reason = "FENCE_MISSING";
+    s.waves[row->id] = row;
+  });
+}
+
+// T10d item 1: state digest layout 4 hashes by content what layout 3 hashed only by key,
+// id or status, or not at all: current candidate views (prices, quantities, capacity;
+// they decide gate outcomes and planning snapshots), each session's applied report
+// hashes (they decide DUPLICATE_REPORT versus a conflicting report), committed outbox
+// effect bodies of every kind, and the full recorded idempotent outcome. Each mutation
+// keeps every key, id and HTTP status unchanged, so only content can move the digest;
+// the same mutation applied to two fresh copies hashes identically (determinism).
+BOOST_AUTO_TEST_CASE(digest_layout4_hashes_view_hash_effect_outcome) {
+  Harness h;
+  scenario(h);
+  BOOST_REQUIRE(kStateDigestLayout == 4);
+  const CoreState base = h.state();
+  BOOST_REQUIRE(!base.candidates.empty());
+  BOOST_REQUIRE(!base.idempotency.empty());
+  BOOST_REQUIRE(!base.sessions.at(h.session)->applied_hashes.empty());
+  const auto reference = digest(base);
+  // `mutate` on a copy of `from` must change its digest; the same mutation of a second
+  // copy must give the same digest.
+  const auto changes = [](const char *what, const CoreState &from, auto mutate) {
+    CoreState copy = from, again = from;
+    mutate(copy);
+    mutate(again);
+    BOOST_TEST(digest(copy) != digest(from), what);
+    BOOST_TEST(digest(copy) == digest(again), what);
+  };
+  // Replace the view of the first key with a modified copy under the same key.
+  const auto view_change = [&](const char *what, auto edit) {
+    changes(what, base, [&](CoreState &s) {
+      auto view = *s.candidates.begin()->second;
+      edit(view);
+      BOOST_REQUIRE(candidate_key(view) == s.candidates.begin()->first);
+      s.candidates.begin()->second = std::make_shared<const c::CandidateView>(view);
+    });
+  };
+  view_change("view limit price", [](c::CandidateView &v) { v.limit.coefficient += 1; });
+  view_change("view maximum bundles",
+              [](c::CandidateView &v) { v.maximum_bundles = must(BundleCount::make(11)); });
+  view_change("view consumed capacity", [](c::CandidateView &v) {
+    v.consumption.at(0).lots_per_bundle = must(ContractQty::make(2));
+  });
+  view_change("view consumed price level",
+              [](c::CandidateView &v) { v.consumption.at(0).key.price.coefficient += 1; });
+  view_change("view conflict",
+              [](c::CandidateView &v) { v.conflict = make_id<ConflictId>(0x66, 99); });
+  changes("view removed", base, [](CoreState &s) { s.candidates.erase(s.candidates.begin()); });
+  changes("applied report hash", base, [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->applied_hashes.begin()->second = sha256("other content");
+    s.sessions[h.session] = row;
+  });
+  changes("applied report position", base, [&](CoreState &s) {
+    auto row = std::make_shared<SessionRow>(*s.sessions.at(h.session));
+    row->applied_hashes.emplace(row->applied_hashes.rbegin()->first + 1, sha256("next"));
+    s.sessions[h.session] = row;
+  });
+  changes("idempotent outcome code", base,
+          [](CoreState &s) { s.idempotency.begin()->second.outcome.code += "-DIFFERENT"; });
+  changes("idempotent outcome command", base, [](CoreState &s) {
+    s.idempotency.begin()->second.outcome.command = make_id<CommandId>(0xC2, 1);
+  });
+  // The last entry re-keyed under another (greater) client: same key string, outcome and
+  // table position, so only the key's client component differs.
+  changes("idempotency key client", base, [](CoreState &s) {
+    auto node = s.idempotency.extract(std::prev(s.idempotency.end()));
+    node.key().client = make_id<ClientId>(0x22, 99);
+    BOOST_REQUIRE(s.idempotency.empty() || s.idempotency.rbegin()->first < node.key());
+    s.idempotency.insert(std::move(node));
+  });
+  // One pending effect of each kind under a fixed id, commit and ordinal; only its body
+  // content differs between the two hashed states.
+  const auto effect_change = [&](const char *what, EffectBody body, auto edit) {
+    CoreState with = base;
+    with.outbox.push_back(Effect{999, 77, 0, body});
+    BOOST_TEST(digest(with) != reference, what);
+    changes(what, with, [&](CoreState &s) {
+      std::visit(
+          [&](auto &value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_invocable_v<decltype(edit) &, T &>)
+              edit(value);
+          },
+          s.outbox.back().body);
+    });
+  };
+  effect_change("control child",
+                ControlIntent{ControlKind::cancel, make_id<CommandId>(0xC1, 1), h.session,
+                              base.children.begin()->first, 0, 0},
+                [](ControlIntent &v) { v.child = make_id<ChildId>(0x7A, 4242); });
+  ActivationEnvelopeV1 activation;
+  activation.order.quantity = 1;
+  effect_change("activation order quantity", activation,
+                [](ActivationEnvelopeV1 &v) { v.order.quantity = 2; });
+  effect_change("activation order limit", activation,
+                [](ActivationEnvelopeV1 &v) { v.order.limit_price = 7; });
+  PlanningJobEffect job;
+  job.job.actions.push_back(h.candidate());
+  effect_change("planning job action", job,
+                [](PlanningJobEffect &v) { v.job.actions.at(0).limit.coefficient += 1; });
+  effect_change("supersede lease", SupersedeJobEffect{},
+                [](SupersedeJobEffect &v) { v.lease_generation = 5; });
+  ApiOutcomeEffect outcome;
+  outcome.outcome.http_status = 200;
+  effect_change("api outcome code", outcome, [](ApiOutcomeEffect &v) { v.outcome.code = "OTHER"; });
+  // Two fresh timers armed in opposite orders: same keys, generations and deadlines,
+  // so only their ids and arm ordinals (the firing order at an equal deadline) differ.
+  const TimerKey first{TimerKind::grant_retry, make_id<GrantId>(0xA1, 1).bytes()};
+  const TimerKey second{TimerKind::grant_retry, make_id<GrantId>(0xA1, 2).bytes()};
+  CoreState forward = base, backward = base;
+  BOOST_REQUIRE(forward.timers.arm(first, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(forward.timers.arm(second, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(backward.timers.arm(second, h.now + 7, 0x7A, 1024));
+  BOOST_REQUIRE(backward.timers.arm(first, h.now + 7, 0x7A, 1024));
+  BOOST_TEST(digest(forward) != digest(backward), "timer arm order");
+}
+
+// T10c item 5 (demo-mirrored replay): the Release demo's per-wave sequence on the
+// harness. Wave 1: acknowledgement, a fill group with no fence, the terminal report,
+// then the venue's separate type-14 fence after terminal and a covering public cut.
+// Wave 2 of the same parent: its fence never arrives, so lifetime expiry BLOCKS it
+// (FENCE_MISSING); the late fence and a covering cut reconcile it and the parent
+// fills. Replay of the whole journal reproduces every decision digest (state digest layout 4).
+BOOST_AUTO_TEST_CASE(demo_mirrored_journal_replays_deterministically) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto first = h.authorize(id, 2);
+  h.report(h.order_report(first, 2, 0, 1));
+  h.report(h.fill(first, 1, 2, 2, 0));
+  h.report(h.order_report(first, 2, 2, 3));
+  wire::PublicationFence fence;
+  fence.child_id = first.bytes();
+  fence.terminal_report_seq = 3;
+  fence.fence = fence_at(10);
+  h.report(fence);
+  h.market({h.candidate()}, {cut_at(10)});
+  BOOST_REQUIRE(!h.parent(id).open_wave.has_value());
+  auto second = h.authorize(id, 3);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(second, 3, 0, 1));
+  h.report(h.fill(second, 2, 3, 3, 0));
+  h.report(h.order_report(second, 3, 3, 3));
+  h.now += h.policy.wave_lifetime_ns;
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, Producer::timer);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().waves.at(wave)->blocked_reason == "FENCE_MISSING");
+  fence.child_id = second.bytes();
+  fence.fence = fence_at(12);
+  h.report(fence);
+  h.market({h.candidate()}, {cut_at(12)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.applied == h.runtime->decisions().size());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+}
+
 // A gap buffers later reports, fences the session and requests replay; the missing
 // report drains the buffer in original order.
 BOOST_AUTO_TEST_CASE(report_gap_buffers_and_drains) {

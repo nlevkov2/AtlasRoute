@@ -1,0 +1,56 @@
+[demo     0.8s] starting engine
+[demo     1.8s] > submit early-1 BUY LAB:CL:M03 1 immediate 4
+[demo     1.8s] < {"code": "RUN_NOT_RUNNING", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "REFUSED", "http_status": 503, "instrument": "01000000000000000300000000000000"}, "ok": false}
+[demo     1.8s] starting simulator
+[demo     2.0s] > connect
+[demo     2.0s] < {"command": "connect", "ok": true}
+[demo     2.0s] > wait-ready 90
+[demo     2.0s] < {"command": "wait-ready", "ok": true}
+[demo     2.0s] > status
+[demo     2.1s] < {"command": "status"}
+[demo     2.1s] > sleep 0.25
+[demo     2.3s] < {"command": "sleep", "ok": true}
+[demo     2.3s] > status
+[demo     2.3s] < {"command": "status"}
+[demo     2.3s] > sleep 0.25
+[demo     2.6s] < {"command": "sleep", "ok": true}
+[demo     2.6s] > status
+[demo     2.6s] < {"command": "status"}
+[demo     2.6s] > sleep 0.25
+[demo     2.8s] < {"command": "sleep", "ok": true}
+[demo     2.8s] > status
+[demo     2.8s] < {"command": "status"}
+[demo     2.8s] > sleep 0.25
+[demo     3.1s] < {"command": "sleep", "ok": true}
+[demo     3.1s] > status
+[demo     3.1s] < {"command": "status"}
+[demo     3.1s] > sleep 0.25
+[demo     3.3s] < {"command": "sleep", "ok": true}
+[demo     3.3s] > status
+[demo     3.3s] < {"command": "status"}
+[demo     3.3s] > sleep 0.25
+[demo     3.6s] < {"command": "sleep", "ok": true}
+[demo     3.6s] > status
+[demo     3.6s] < {"command": "status"}
+[demo     3.6s] > submit guard-1 BUY LAB:CL:M03 1 immediate 2 6999
+[demo     3.6s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     3.6s] > sleep 3
+[demo     6.6s] < {"command": "sleep", "ok": true}
+[demo     6.6s] > cancel guard-1
+[demo     6.6s] < {"code": "CANCEL_REQUESTED", "command": "cancel", "ok": true}
+[demo     6.6s] > wait-terminal guard-1 20
+[demo     6.6s] < {"command": "wait-terminal", "instruction": "guard-1", "ok": true, "outcome": "CANCELLED_WITH_RESIDUAL"}
+[demo     6.6s] > status
+[demo     6.6s] < {"command": "status"}
+[demo     6.6s] > submit halt-1 BUY LAB:CL:M02 1 immediate 2
+[demo     6.6s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000000200000000000000"], "basis": 2, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000200000000000000", "parent": "01110000000000000200000000000000"}, "ok": true}
+[demo     6.6s] > sleep 3
+[demo     9.6s] < {"command": "sleep", "ok": true}
+[demo     9.6s] > cancel halt-1
+[demo     9.6s] < {"code": "CANCEL_REQUESTED", "command": "cancel", "ok": true}
+[demo     9.6s] > wait-terminal halt-1 20
+[demo     9.6s] < {"command": "wait-terminal", "instruction": "halt-1", "ok": true, "outcome": "CANCELLED_WITH_RESIDUAL"}
+[demo     9.6s] > status
+[demo     9.6s] < {"command": "status"}
+[demo     9.6s] > stop 10
+[demo    10.2s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 72}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 85, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdown

@@ -1,0 +1,218 @@
+// AtlasRoute engine host: composition, readiness, command handling and shutdown.
+//
+// Purpose and responsibilities
+//   EngineHost assembles the real engine components for one run and drives them from a
+//   single core thread (the core policy and initial ledger state come from
+//   assemble_core, assembly.hpp, shared with journal replay):
+//     * configuration: the engine config (config.hpp), the shared contract bundle the
+//       simulator publishes under, and the receiver run binding (which must name this
+//       executing binary/build);
+//     * market data: the embedded receiver (MarketFeed) bound to the simulator's native
+//       multicast/unicast feed, its committed outputs feeding (a) the ticker plant(s) and
+//       (b) the receiver->core bridge (public cuts and availability withdrawals);
+//     * candidates: CandidatePublisher projects every live parent through the plant and
+//       publishes trusted CandidateViews into the core (withdrawals in their own input);
+//     * core: CoreRuntime with the REAL LedgerFinancialPort, a file-backed core journal,
+//       the gateway port over the real order-gateway Client (one Client, one session per
+//       configured segment endpoint, each sequenced independently by the gateway);
+//     * planning: PlannerWorker on its own thread with bounded job/result lanes;
+//     * timers: core due timers, receiver timers (inside MarketFeed::turn) and the plant's
+//       lifecycle (UTC) clock;
+//     * observability: JSONL export, receiver journal (ATJR v2), core journal (ATJR v6
+//       kind 4), and final projections written to the run directory.
+//
+// Readiness (fail closed)
+//   The host never forces readiness. The core is moved to READY then RUNNING only after
+//   every gate holds at once: every receiver owner publishes an available (VALID/LIVE)
+//   generation, every ticker plant has published, every configured gateway session is
+//   READY in the core (reconciled, not frozen, no gap) and READY_NEW in the gateway, and
+//   no durable writer has failed. A later loss of market data withdraws candidates (the
+//   bridge and the publisher), so no new order can be authorized on stale data.
+//
+// Clock scope
+//   Every engine timestamp (core admission, adapter clock, receiver reactor, export t_ns)
+//   is the same steady clock (clock id 3, epoch 1, LOCAL_MONOTONIC). The core computes
+//   activation `not_after_ns` from its admission time and the gateway adapter compares it
+//   with the same clock, as the gateway seam requires. The plant's lifecycle clock is host
+//   CLOCK_REALTIME, recorded in the export as a labelled UTC reading.
+//
+// Threads
+//   Core thread: every public method. Other threads: the receiver reactor, the engine I/O
+//   reactor (gateway), the planner worker and the bounded file writers -- each internal
+//   to its component and communicating through bounded lanes.
+#pragma once
+#include <atlas/engine/assembly.hpp>
+#include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
+#include <atlas/engine/config.hpp>
+#include <atlas/engine/export.hpp>
+#include <atlas/engine/market_feed.hpp>
+#include <atlas/engine/planner_worker.hpp>
+#include <atlas/engine/writer.hpp>
+#include <atlas/engine_io/host.hpp>
+#include <atlas/execution/core_runtime.hpp>
+#include <atlas/execution/ledger_financial_port.hpp>
+#include <atlas/order_gateway/client.hpp>
+#include <atlas/order_gateway/core_port.hpp>
+#include <deque>
+#include <integration/core_gateway_port.hpp>
+
+namespace atlas::engine {
+
+// One parent submission from the CLI.
+
+// Result of one command, printed by the CLI as one JSON line.
+struct CommandReply {
+  bool ok = false;
+  std::string code;
+  nlohmann::json detail;
+};
+
+// What one gateway-originated core input names, captured before the core applies it
+// (the core may erase the state needed to read it, e.g. a completed fragment group).
+struct GatewayInputIdentity {
+  // Report frame: its session and the child its payload names (for an execution
+  // fragment, the child of the economic group this fragment completes; none otherwise).
+  std::optional<SessionKey> session;
+  std::optional<ChildId> claimed;
+  // Transport outcome: the activation it reports on.
+  std::optional<execution::ActivationId> activation;
+};
+// Identity of `body` against the core state it is about to be applied to.
+GatewayInputIdentity gateway_input_identity(const execution::CoreState &state,
+                                            const execution::CoreInputBody &body);
+// The child the core accepted one gateway input as, from the decision for that input
+// and the state after it: a report frame the core applied (or recognized as already
+// applied) for a child it knows on that session, or a transport outcome of a known
+// activation. Refused, quarantined, buffered and no-op decisions resolve to none, as do
+// events the input caused for other children (for example a session freeze withdrawing
+// an undelivered child).
+std::optional<ChildId> core_input_child(const execution::CoreState &state,
+                                        const GatewayInputIdentity &identity,
+                                        const execution::CoreDecision &decision);
+// Export `child` of one gateway event: the single child its inputs resolved to, else "".
+std::string resolved_child_hex(std::span<const std::optional<ChildId>> children);
+
+// One discarded material receiver event no installed recovery has covered yet (read-only
+// view of the receiver's own record; see market_data/receiver.hpp).
+using UnrecoveredGap = market_data::ReceiverReducer::UnrecoveredGap;
+// Export form of one receiver owner's unrecovered gaps, in the receiver's discard order:
+// `[{instrument: hex | null, packet, reason}]`, a null instrument naming the whole
+// channel. An empty array means the receiver holds no gap. Observability only: the
+// owner's availability is decided by the receiver, never by this list.
+nlohmann::json unrecovered_gaps_json(std::span<const UnrecoveredGap> gaps);
+// Reason code of the gap that makes `instrument`'s book unproven: its own gap, else a
+// channel-wide gap; none when neither exists. The first matching gap in discard order
+// wins, which is the earliest loss a covering recovery must reach.
+std::optional<std::string> unrecovered_gap_reason(std::span<const UnrecoveredGap> gaps,
+                                                  const InstrumentId &instrument);
+
+class EngineHost {
+public:
+  struct Options {
+    EngineConfig config;
+    std::filesystem::path run_dir;
+    PlannerFactory planner;
+    std::string invoked; // argv[0], identity fallback when /proc is absent
+  };
+
+  // Load, admit and assemble every component; opens no socket.
+  static Result<std::unique_ptr<EngineHost>, std::string> create(Options options);
+  ~EngineHost();
+  EngineHost(const EngineHost &) = delete;
+  EngineHost &operator=(const EngineHost &) = delete;
+
+  // Start writers, the planner worker, the receiver (binds market sockets) and the I/O
+  // reactor. Gateway sessions are not connected yet (see connect()).
+  Result<bool, std::string> start();
+  // Enqueue the gateway connects for every configured session.
+  bool connect();
+  // One bounded core-thread turn; returns whether anything was applied.
+  bool turn();
+  // Whether the host has moved the core to RUNNING through every readiness gate.
+  bool trading_ready() const noexcept { return running_; }
+  // Current gate states (for status and the readiness export).
+  nlohmann::json gates() const;
+
+  CommandReply submit(const SubmitCommand &command);
+  CommandReply cancel(const std::string &instruction);
+  // Terminal state of a parent by instruction id, if it exists and is terminal.
+  std::optional<std::string> terminal_outcome(const std::string &instruction) const;
+  nlohmann::json status() const;
+  // Bounded stop: shutdown the core (cancel/fence), drain, stop gateway and receiver,
+  // seal journals, write projections and run.json. Returns the run summary.
+  nlohmann::json stop(std::int64_t drain_ns);
+
+private:
+  explicit EngineHost(Options options);
+  // Apply one core input stamped with the shared monotonic clock; post-commit duties.
+  execution::CoreDecision apply(execution::CoreInputBody body, execution::Producer producer,
+                                std::int64_t first_byte_ns = 0, std::int64_t final_byte_ns = 0);
+  // Post-commit: gateway ack, jobs to the worker, export decision and public events.
+  void after_commit(const execution::CoreInput &input, const execution::CoreDecision &decision);
+  // Receiver application: plant ingestion, bridge cut/withdrawal into the core, export.
+  void on_market(const OwnerApplication &application);
+  // Republish candidates from the plants for every live parent.
+  void publish_candidates();
+  // Install the committed source-hold overlay into every plant when it changed.
+  void publish_holds();
+  // Move the core to READY/RUNNING once every gate holds.
+  void check_readiness();
+  bool gates_hold() const;
+  // Exact projection of positions, fees, reservations, orders and books.
+  nlohmann::json projection() const;
+  nlohmann::json books() const;
+  // Export rows of a dispatched job's actions (see host.cpp).
+  nlohmann::json dispatched_actions(const contracts::PlanningJob &job) const;
+  // Export and retain one planner explanation (worker output).
+  void on_planner_decision(const PlannerDecision &decision);
+  // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).
+  nlohmann::json ticker_inputs() const;
+  const execution::CoreState &state() const;
+
+  Options options_;
+  std::shared_ptr<const SharedContractBundle> bundle_;
+  std::shared_ptr<const Catalog> catalog_;
+  std::shared_ptr<order_gateway::ClientSettings> settings_;
+  std::unique_ptr<execution::PermitTable> permits_;
+  std::unique_ptr<order_gateway::integration::CorePermitClaimer> claimer_;
+  // The reactor host outlives the client attached to it.
+  std::unique_ptr<engine_io::EngineIoHost> io_host_;
+  std::unique_ptr<order_gateway::Client> client_;
+  std::unique_ptr<order_gateway::core_port::CorePortAdapter> adapter_;
+  std::unique_ptr<order_gateway::integration::CoreGatewayPort> port_;
+  execution::LedgerFinancialPort finance_;
+  execution::RuntimePolicyV1 policy_;
+  // Planner the worker runs: "direct", "denomination" or "injected" (tests).
+  std::string planner_name_;
+  // Configured schedule plus the catalog's volume profiles (resolve_schedule).
+  ScheduleConfig schedule_;
+  std::unique_ptr<FileCoreJournal> journal_;
+  std::unique_ptr<execution::CoreRuntime> core_;
+  std::unique_ptr<MarketFeed> feed_;
+  std::vector<std::unique_ptr<TickerService>> tickers_;
+  std::unique_ptr<CandidatePublisher> publisher_;
+  std::unique_ptr<PlannerWorker> worker_;
+  std::unique_ptr<Exporter> export_;
+  mutable std::shared_ptr<const execution::CoreState> held_root_;
+
+  std::uint64_t input_counter_ = 0, plant_sequence_ = 0, hold_revision_ = 0;
+  std::map<execution::Producer, std::uint64_t> owner_sequences_;
+  std::vector<std::uint64_t> acked_;
+  std::deque<execution::PlanningJobEffect> pending_jobs_;
+  std::vector<contracts::CoreOutcome> outcomes_;
+  std::uint64_t exported_events_ = 0;
+  std::string hold_signature_;
+  bool started_ = false, connected_ = false, running_ = false, stopped_ = false;
+  bool candidates_dirty_ = false, plants_dirty_ = true, holds_dirty_ = true;
+  std::int64_t last_gate_check_ns_ = 0;
+  // Most recent planner explanations, oldest first (bounded).
+  std::deque<nlohmann::json> planner_decisions_;
+  // Exported `parent.references` bodies (frozen Pref per parent), bounded.
+  std::deque<nlohmann::json> parent_references_;
+  std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
+  std::uint64_t gateway_events_ = 0;
+  std::string last_gate_signature_;
+};
+
+} // namespace atlas::engine

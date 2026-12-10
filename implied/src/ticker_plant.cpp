@@ -45,6 +45,9 @@ bool row_less(const OpportunityRecord &a, const OpportunityRecord &b) {
     return ra < rb;
   if (a.recipe_version != b.recipe_version)
     return a.recipe_version < b.recipe_version;
+  // A composed row shares its outer recipe's ID; depth one sorts first.
+  if (a.composition_depth != b.composition_depth)
+    return a.composition_depth < b.composition_depth;
   if (a.level_rank != b.level_rank)
     return a.level_rank < b.level_rank;
   return a.tuple_ordinal < b.tuple_ordinal;
@@ -55,7 +58,8 @@ bool row_less(const OpportunityRecord &a, const OpportunityRecord &b) {
 bool equivalent(const OpportunityRecord &a, const OpportunityRecord &b) {
   if (!(a.target == b.target) || a.side != b.side || a.target_quantum != b.target_quantum ||
       a.theoretical != b.theoretical || a.limit != b.limit || a.recipe != b.recipe ||
-      a.recipe_version != b.recipe_version || a.consumption.size() != b.consumption.size() ||
+      a.recipe_version != b.recipe_version || a.composition_depth != b.composition_depth ||
+      a.consumption.size() != b.consumption.size() ||
       a.witness.target_leaves.size() != b.witness.target_leaves.size())
     return false;
   for (std::size_t i = 0; i < a.consumption.size(); ++i)
@@ -131,6 +135,12 @@ void write_row(CanonicalWriter &w, const OpportunityRecord &row) {
     w.end_object();
   }
   w.end_array();
+  // Only composed rows carry a depth key, so depth-one digests are byte-identical to
+  // the BASIC_CL_DEPTH1_V1 projection.
+  if (row.composition_depth > 1) {
+    w.key("depth");
+    w.unsigned_integer(row.composition_depth);
+  }
   w.key("displayed");
   if (row.displayed)
     w.integer(*row.displayed);
@@ -218,9 +228,15 @@ bool TickerPlant::account(const CompiledUniverse &universe, MemoryEnvelope &env)
                           env.recipe_table_bytes, env.hold_bytes, env.handle_bytes, env.trace_bytes,
                           env.scratch_bytes, env.adapter_bytes, env.object_bytes, digest})
     ok = ok && !__builtin_add_overflow(env.plant_reserved_bytes, item, &env.plant_reserved_bytes);
-  // Compiled tables (reverse adjacency is inline in CompiledInstrument).
+  // Compiled tables (reverse adjacency is inline in CompiledInstrument), including the
+  // exact exposure conversions (a handful of members each).
   env.universe_bytes = sizeof(CompiledUniverse) + instruments * sizeof(CompiledInstrument) +
                        recipes * sizeof(CompiledBasicRecipe) + owners * sizeof(CompiledOwner);
+  for (const auto &conversion : universe.conversions)
+    ok = ok && mul_add(env.universe_bytes, 1, sizeof(CompiledConversion)) &&
+         mul_add(env.universe_bytes, conversion.members.size(),
+                 sizeof(CompiledConversion::Member)) &&
+         mul_add(env.universe_bytes, conversion.profile.size(), 1);
   // Admitted concurrently live planner job copies: each is one owned projection of at
   // most `native_choices` actions (view, constraints, record, up to kMaxSlices resources)
   // plus the owner stamps. Allocated by the job owner, accounted here.
@@ -282,6 +298,7 @@ TickerPlant::create(std::shared_ptr<const CompiledUniverse> universe) {
     const auto &compiled = universe->recipes[r];
     auto &rt = plant->recipes_[r];
     rt.coverage.recipe = compiled.id;
+    rt.coverage.composition_depth = compiled.composition_depth;
     rt.state = compiled.eligibility_ok ? RecipeState::unavailable_input : RecipeState::disabled;
     rt.reason = compiled.eligibility_ok ? Reason::owner_unavailable : Reason::eligibility_disabled;
     rt.coverage.state = rt.state;
@@ -328,13 +345,21 @@ TickerPlant::create(std::shared_ptr<const CompiledUniverse> universe) {
 
 // Recipe input gates (§5.1 runtime gate, §8.1): target needs OPEN with order and
 // implication permission; every source needs OPEN with order/implication permission and
-// must not be crossed. Static LAB eligibility disables the recipe entirely.
+// must not be crossed. Static LAB eligibility disables the recipe entirely. A composed
+// recipe also needs its intermediate (the inner recipe's target) OPEN with implication
+// permission: the matcher does not consume that book, so this is deliberately more
+// conservative than the simulator and can only withhold, never add, liquidity.
 Reason TickerPlant::recipe_gate(const CompiledBasicRecipe &recipe) const {
   if (!recipe.eligibility_ok)
     return Reason::eligibility_disabled;
   if (const auto r = instrument_gate(*universe_, recipe.target_slot, *adapter_, gates_, true, true);
       r != Reason::none)
     return r;
+  if (recipe.intermediate_slot)
+    if (const auto r =
+            instrument_gate(*universe_, *recipe.intermediate_slot, *adapter_, gates_, false, true);
+        r != Reason::none)
+      return r;
   for (const auto &source : recipe.sources.values()) {
     if (const auto r = instrument_gate(*universe_, source.slot, *adapter_, gates_, true, true);
         r != Reason::none)
@@ -500,6 +525,10 @@ void TickerPlant::digest(PlantSnapshot &snapshot) {
     w.begin_array();
     for (const auto &coverage : snapshot.recipes) {
       w.begin_object();
+      if (coverage.composition_depth > 1) { // depth-one coverage digests unchanged
+        w.key("depth");
+        w.unsigned_integer(coverage.composition_depth);
+      }
       w.key("id");
       w.unsigned_integer(coverage.recipe.value());
       w.key("retained");
@@ -559,6 +588,10 @@ void TickerPlant::digest(PlantSnapshot &snapshot) {
     w.begin_object();
     w.key("dependency_revision");
     w.unsigned_integer(coverage.dependency_revision);
+    if (coverage.composition_depth > 1) { // depth-one digests unchanged
+      w.key("depth");
+      w.unsigned_integer(coverage.composition_depth);
+    }
     w.key("examined");
     w.unsigned_integer(coverage.examined_tuples);
     w.key("id");
@@ -657,10 +690,13 @@ bool TickerPlant::publish(CoreSeq applied_at, PlantEffects &effects) {
     complete += rt.state == RecipeState::ready_complete ? 1u : 0u;
     ready += is_ready ? 1u : 0u;
   }
-  snapshot.aggregate = enabled != 0 && complete == enabled && !snapshot.partial_universe
-                           ? contracts::Coverage::complete
-                       : ready != 0 ? contracts::Coverage::partial
-                                    : contracts::Coverage::unavailable;
+  // A recipe-free (LAB_EQUITY_DIRECT_V1-only) universe has no local discovery to do, so
+  // its discovery coverage is complete; direct rows still carry their own gates.
+  snapshot.aggregate =
+      (recipes_.empty() || (enabled != 0 && complete == enabled)) && !snapshot.partial_universe
+          ? contracts::Coverage::complete
+      : ready != 0 ? contracts::Coverage::partial
+                   : contracts::Coverage::unavailable;
 
   // Owner and component masks.
   const auto mask = [&](std::vector<OpportunityRecord> &rows) {
@@ -1132,6 +1168,22 @@ RecipeState TickerPlant::recipe_state(RecipeId id) const noexcept {
 const RecipeCoverage *TickerPlant::coverage(RecipeId id) const noexcept {
   for (std::size_t r = 0; r < recipes_.size(); ++r)
     if (universe_->recipes[r].id == id)
+      return &recipes_[r].coverage;
+  return nullptr;
+}
+
+// Look up one construction's state by (outer recipe identity, composition depth).
+RecipeState TickerPlant::recipe_state(RecipeId id, std::uint32_t depth) const noexcept {
+  for (std::size_t r = 0; r < recipes_.size(); ++r)
+    if (universe_->recipes[r].id == id && universe_->recipes[r].composition_depth == depth)
+      return recipes_[r].state;
+  return RecipeState::disabled;
+}
+
+// Look up one construction's coverage by (outer recipe identity, composition depth).
+const RecipeCoverage *TickerPlant::coverage(RecipeId id, std::uint32_t depth) const noexcept {
+  for (std::size_t r = 0; r < recipes_.size(); ++r)
+    if (universe_->recipes[r].id == id && universe_->recipes[r].composition_depth == depth)
       return &recipes_[r].coverage;
   return nullptr;
 }

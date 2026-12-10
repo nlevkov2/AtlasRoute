@@ -1,0 +1,6 @@
+{
+  "scenario": "vwap-nes",
+  "bundle": "scenarios/engine-demo/bundles/schedule-nes",
+  "planner": "direct",
+  "bundle_root": "39f254edb37f98baece4726076f548c73aad939d65e2ef18cf418a4567dede2d"
+}

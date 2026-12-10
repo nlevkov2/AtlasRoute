@@ -1,0 +1,1 @@
+{"description":"Engine demo TWAP/static-VWAP E=27 on LAB:NES:DEC26 (segment 2): SELL 60 @ 7000.50 from t=1.5 s, enough for a 27-lot TWAP and a 27-lot VWAP parent.","events":[{"instrument":"01000000000000001d00000000000000","price":"7000.50","quantity":"60","ref":"nes-ask","side":"SELL","tif":"DAY","time_ns":"1500000000","type":"PLACE"}],"schema_version":"atlas-scenario/1"}

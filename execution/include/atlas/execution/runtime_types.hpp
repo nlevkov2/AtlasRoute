@@ -74,6 +74,13 @@ struct RuntimePolicyV1 {
   ContentHash config_hash, catalog_hash, profile_hash;
   std::uint64_t id_prefix{};
   std::vector<InstrumentRoute> routes;
+  // Public market channels this engine actually receives (core-oms spec: a publication
+  // fence is covered by the RELEVANT channels' cuts). A wave's fence watermarks on other
+  // channels (for example the LAB source channel the simulator also names next to the
+  // native channel) are not waited for. A fence naming none of these channels never
+  // reconciles (fail closed). Empty keeps the strict legacy rule: every watermark of the
+  // fence must be covered.
+  std::vector<ChannelId> public_channels;
   // Table bounds (spec §13 additional retained bounds).
   std::uint32_t lifetime_parents = 10000, live_parents = 64, active_children = 256,
                 wave_children = 12, unresolved_waves = 64, live_grants = 64;
@@ -287,11 +294,43 @@ struct WorkerNotice {
   JobId job;
   std::uint64_t lease_generation{};
 };
+// Identity of one current candidate view: its construction. Direct, disseminated,
+// depth-one recipe and depth-two composed rows for the same target and side coexist; a
+// composed row shares its outer recipe id with the depth-one row and differs in depth.
+// `kind` separates a direct row from a disseminated (opaque) row, both recipe-free.
+// `composed` is the composition chain (CandidateView::composed_recipes as raw recipe
+// values, outer first): two depth-two compositions with the same outer recipe and
+// different inner recipes are different constructions and never replace each other.
+// Producers building a key without a view (the engine publisher's ticker
+// ConstructionKey) must fill `composed` from the same chain, or keys diverge.
+struct CandidateKey {
+  InstrumentId target;
+  Side side{};
+  c::OpportunityKind kind{};
+  std::uint32_t recipe = 0; // 0 = no recipe
+  std::uint32_t composition_depth = 0;
+  std::vector<std::uint32_t> composed{}; // empty = no stated chain
+  auto operator<=>(const CandidateKey &) const = default;
+};
+// The key of a view, from its own fields.
+CandidateKey candidate_key(const c::CandidateView &view);
+// Hash consistent with CandidateKey equality (every field, the chain in order), for
+// unordered containers keyed by construction.
+struct CandidateKeyHash {
+  std::size_t operator()(const CandidateKey &key) const noexcept;
+};
+
 // Trusted candidate update from the ticker/implied port plus complete channel cuts.
+// Applied in order: `invalidated` (every view depending on each instrument as its
+// target, a consumed resource or a source book, e.g. a receiver withdrawal; jobs that
+// captured such a view are superseded and older snapshots/views are refused by the
+// gate), then `withdrawn` (exactly these constructions), then `candidates` (each
+// replaces the view with its key), so a combined update keeps its fresh views.
 struct MarketUpdate {
   std::vector<c::CandidateView> candidates;
   std::vector<c::ChannelCut> committed_cuts;
   std::vector<InstrumentId> invalidated;
+  std::vector<CandidateKey> withdrawn;
 };
 enum class AdminKind : std::uint8_t {
   ready = 1,

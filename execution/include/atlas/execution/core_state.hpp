@@ -16,8 +16,10 @@
 // Units/identity: Rational progress in the parent basis; integer native steps;
 // nanoseconds in the run clock domain; IDs from one run/boot prefix, never reused.
 // Bounds: RuntimePolicyV1 table caps are checked at admission/authorization.
-// Replay: digest() is a canonical SHA-256 over every decision-relevant field and is
-// compared by replay after each decision.
+// Replay: digest() is a canonical SHA-256 over every decision-relevant field (candidate
+// views, applied report hashes, outbox effects and idempotent outcomes by full content)
+// and is compared by replay after each decision. The public event queue is a bounded
+// projection output covered only through api_event_seq.
 #pragma once
 #include <atlas/execution/financial_port.hpp>
 #include <atlas/execution/gateway_port.hpp>
@@ -26,6 +28,8 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
+#include <string>
 
 namespace atlas::execution {
 
@@ -68,6 +72,10 @@ struct ParentRow {
   std::uint64_t fence_generation{};
   std::uint32_t retry_attempts{};
   bool parked = false;
+  // A wave of this parent reconciled with no execution (for example an unfilled IOC):
+  // no new grant is released until a market update changes the candidate view of one of
+  // its allowed instruments, so a zero-fill wave cannot be retried against the same view.
+  bool awaiting_fresh_view = false;
   std::set<Blocker> blockers;
   std::vector<std::uint64_t> bins; // schedule bins resolved at admission
 };
@@ -112,6 +120,12 @@ struct ChildRow {
   std::uint32_t status_attempts{};
   std::int64_t authorized_ns{}, last_private_ns{};
   std::uint32_t transport_revision{}; // highest applied gateway outcome revision
+  // Native cumulative covered by the latest publication fence received for this child
+  // (on its economic group, an OrderReport or a standalone PublicationFence). Its wave
+  // reconciles only when every executed child's accounted history is covered.
+  std::optional<std::int64_t> fenced_through;
+  // A terminal OrderReport has been applied (later identical ones are duplicates).
+  bool terminal_reported = false;
 };
 
 struct WaveRow {
@@ -125,6 +139,9 @@ struct WaveRow {
   std::vector<c::ChannelCut> required_fence;
   bool any_execution = false, opaque = false;
   std::int64_t authorized_ns{};
+  // Why the wave is BLOCKED (empty otherwise): FENCE_MISSING or FENCE_NOT_COVERED at
+  // lifetime expiry after private resolution.
+  std::string blocked_reason;
 };
 
 struct GrantRow {
@@ -251,8 +268,16 @@ struct CoreState {
   std::map<IdempotencyKey, IdempotencyEntry> idempotency;
   std::uint32_t safety_keys_used{};
   std::map<std::pair<ClientId, std::string>, ParentId> instructions;
-  std::map<InstrumentId, std::shared_ptr<const c::CandidateView>> candidates;
+  // Current views by construction (target first, so one target's views are contiguous).
+  std::map<CandidateKey, std::shared_ptr<const c::CandidateView>> candidates;
+  // Market generation at which the current view of each key was installed (same keys
+  // as `candidates`).
+  std::map<CandidateKey, std::uint64_t> candidate_generations;
   std::uint64_t market_generation{};
+  // Market generation of the latest receiver invalidation of each instrument. A view or
+  // job snapshot older than it may not authorize a child that depends on the instrument.
+  // Bounded by the routed/received instrument universe (one entry per instrument).
+  std::map<InstrumentId, std::uint64_t> source_withdrawals;
   std::map<std::pair<std::uint32_t, std::uint64_t>, c::ChannelCut> public_cuts;
   std::map<ExecutionId, FragmentState> fragments;
   TimerRegistry timers;
@@ -269,8 +294,28 @@ struct CoreState {
   std::uint64_t correction_generation{};
 };
 
+// Layout version of `digest` (see its first hashed field).
+inline constexpr std::uint16_t kStateDigestLayout = 4;
 // Canonical decision digest of a committed root (finance contributes its own digest).
 ContentHash digest(const CoreState &state);
+// Every current candidate view of `target` (all constructions), in key order.
+std::vector<std::shared_ptr<const c::CandidateView>> target_views(const CoreState &state,
+                                                                  const InstrumentId &target);
+// Whether any current candidate view names `target`.
+bool has_target_view(const CoreState &state, const InstrumentId &target);
+// Whether `view` names any of the sorted, unique `instruments` as target, consumed
+// primitive resource or source book.
+bool view_references_any(const c::CandidateView &view, std::span<const InstrumentId> instruments);
+// Drop every candidate view depending on any of the sorted, unique `instruments`;
+// returns the erased keys in key order.
+std::vector<CandidateKey> erase_dependent_views(CoreState &state,
+                                                std::span<const InstrumentId> instruments);
+// Public-source refusal of one action view ("SOURCE_INVALIDATED" when an instrument it
+// depends on was invalidated after `captured_generation` or after `installed_generation`,
+// "SOURCE_UNAVAILABLE" for a dirty/unavailable source book), or empty when usable.
+std::string source_refusal(const CoreState &state, const c::CandidateView &view,
+                           std::uint64_t captured_generation,
+                           std::optional<std::uint64_t> installed_generation);
 // Exact unresolved progress U of a parent: sum of child U times frozen progress/step.
 Rational unresolved_progress(const CoreState &state, const ParentRow &parent);
 // Live unspent grant authority G of a parent.

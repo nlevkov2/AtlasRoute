@@ -1,0 +1,1693 @@
+{
+ "schema_id": 1,
+ "schema_version": 13,
+ "source": {
+  "url": "https://www.cmegroup.com/ftp/SBEFix/Production/Templates/templates_v13.xml",
+  "sha256": "f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60",
+  "length": 146935
+ },
+ "messages": {
+  "30": {
+   "name": "SecurityStatus30",
+   "block_length": 30,
+   "fields": [
+    {
+     "name": "TransactTime",
+     "offset": 0,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "SecurityGroup",
+     "offset": 8,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Asset",
+     "offset": 14,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "SecurityID",
+     "offset": 20,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "TradeDate",
+     "offset": 24,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "MatchEventIndicator",
+     "offset": 26,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "SecurityTradingStatus",
+     "offset": 27,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "HaltReason",
+     "offset": 28,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "SecurityTradingEvent",
+     "offset": 29,
+     "type": "uint8",
+     "length": 1
+    }
+   ],
+   "groups": []
+  },
+  "46": {
+   "name": "MDIncrementalRefreshBook46",
+   "block_length": 11,
+   "fields": [
+    {
+     "name": "TransactTime",
+     "offset": 0,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "MatchEventIndicator",
+     "offset": 8,
+     "type": "uint8",
+     "length": 1
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoMDEntries",
+     "count_offset": 2,
+     "block_length": 32,
+     "fields": [
+      {
+       "name": "MDEntryPx",
+       "offset": 0,
+       "type": "int64",
+       "length": 1,
+       "null": 9223372036854775807,
+       "exponent": -9
+      },
+      {
+       "name": "MDEntrySize",
+       "offset": 8,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      },
+      {
+       "name": "SecurityID",
+       "offset": 12,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "RptSeq",
+       "offset": 16,
+       "type": "uint32",
+       "length": 1
+      },
+      {
+       "name": "NumberOfOrders",
+       "offset": 20,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      },
+      {
+       "name": "MDPriceLevel",
+       "offset": 24,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "MDUpdateAction",
+       "offset": 25,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "MDEntryType",
+       "offset": 26,
+       "type": "char",
+       "length": 1
+      },
+      {
+       "name": "TradeableSize",
+       "offset": 27,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      }
+     ]
+    },
+    {
+     "name": "NoOrderIDEntries",
+     "count_offset": 7,
+     "block_length": 24,
+     "fields": [
+      {
+       "name": "OrderID",
+       "offset": 0,
+       "type": "uint64",
+       "length": 1
+      },
+      {
+       "name": "MDOrderPriority",
+       "offset": 8,
+       "type": "uint64",
+       "length": 1,
+       "null": 18446744073709551615
+      },
+      {
+       "name": "MDDisplayQty",
+       "offset": 16,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      },
+      {
+       "name": "ReferenceID",
+       "offset": 20,
+       "type": "uint8",
+       "length": 1,
+       "null": 255
+      },
+      {
+       "name": "OrderUpdateAction",
+       "offset": 21,
+       "type": "uint8",
+       "length": 1
+      }
+     ]
+    }
+   ]
+  },
+  "48": {
+   "name": "MDIncrementalRefreshTradeSummary48",
+   "block_length": 11,
+   "fields": [
+    {
+     "name": "TransactTime",
+     "offset": 0,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "MatchEventIndicator",
+     "offset": 8,
+     "type": "uint8",
+     "length": 1
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoMDEntries",
+     "count_offset": 2,
+     "block_length": 32,
+     "fields": [
+      {
+       "name": "MDEntryPx",
+       "offset": 0,
+       "type": "int64",
+       "length": 1,
+       "exponent": -9
+      },
+      {
+       "name": "MDEntrySize",
+       "offset": 8,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "SecurityID",
+       "offset": 12,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "RptSeq",
+       "offset": 16,
+       "type": "uint32",
+       "length": 1
+      },
+      {
+       "name": "NumberOfOrders",
+       "offset": 20,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "AggressorSide",
+       "offset": 24,
+       "type": "uint8",
+       "length": 1,
+       "null": 255
+      },
+      {
+       "name": "MDUpdateAction",
+       "offset": 25,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "MDTradeEntryID",
+       "offset": 26,
+       "type": "uint32",
+       "length": 1,
+       "null": 4294967295
+      }
+     ]
+    },
+    {
+     "name": "NoOrderIDEntries",
+     "count_offset": 7,
+     "block_length": 16,
+     "fields": [
+      {
+       "name": "OrderID",
+       "offset": 0,
+       "type": "uint64",
+       "length": 1
+      },
+      {
+       "name": "LastQty",
+       "offset": 8,
+       "type": "int32",
+       "length": 1
+      }
+     ]
+    }
+   ]
+  },
+  "52": {
+   "name": "SnapshotFullRefresh52",
+   "block_length": 59,
+   "fields": [
+    {
+     "name": "LastMsgSeqNumProcessed",
+     "offset": 0,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "TotNumReports",
+     "offset": 4,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "SecurityID",
+     "offset": 8,
+     "type": "int32",
+     "length": 1
+    },
+    {
+     "name": "RptSeq",
+     "offset": 12,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "TransactTime",
+     "offset": 16,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "LastUpdateTime",
+     "offset": 24,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "TradeDate",
+     "offset": 32,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "MDSecurityTradingStatus",
+     "offset": 34,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "HighLimitPrice",
+     "offset": 35,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "LowLimitPrice",
+     "offset": 43,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MaxPriceVariation",
+     "offset": 51,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoMDEntries",
+     "count_offset": 2,
+     "block_length": 22,
+     "fields": [
+      {
+       "name": "MDEntryPx",
+       "offset": 0,
+       "type": "int64",
+       "length": 1,
+       "null": 9223372036854775807,
+       "exponent": -9
+      },
+      {
+       "name": "MDEntrySize",
+       "offset": 8,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      },
+      {
+       "name": "NumberOfOrders",
+       "offset": 12,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647
+      },
+      {
+       "name": "MDPriceLevel",
+       "offset": 16,
+       "type": "int8",
+       "length": 1,
+       "null": 127
+      },
+      {
+       "name": "TradingReferenceDate",
+       "offset": 17,
+       "type": "uint16",
+       "length": 1,
+       "null": 65535
+      },
+      {
+       "name": "OpenCloseSettlFlag",
+       "offset": 19,
+       "type": "uint8",
+       "length": 1,
+       "null": 255
+      },
+      {
+       "name": "SettlPriceType",
+       "offset": 20,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "MDEntryType",
+       "offset": 21,
+       "type": "char",
+       "length": 1
+      }
+     ]
+    }
+   ]
+  },
+  "54": {
+   "name": "MDInstrumentDefinitionFuture54",
+   "block_length": 224,
+   "fields": [
+    {
+     "name": "MatchEventIndicator",
+     "offset": 0,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "TotNumReports",
+     "offset": 1,
+     "type": "uint32",
+     "length": 1,
+     "null": 4294967295
+    },
+    {
+     "name": "SecurityUpdateAction",
+     "offset": 5,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "LastUpdateTime",
+     "offset": 6,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "MDSecurityTradingStatus",
+     "offset": 14,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "ApplID",
+     "offset": 15,
+     "type": "int16",
+     "length": 1
+    },
+    {
+     "name": "MarketSegmentID",
+     "offset": 17,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "UnderlyingProduct",
+     "offset": 18,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "SecurityExchange",
+     "offset": 19,
+     "type": "char",
+     "length": 4
+    },
+    {
+     "name": "SecurityGroup",
+     "offset": 23,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Asset",
+     "offset": 29,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Symbol",
+     "offset": 35,
+     "type": "char",
+     "length": 20
+    },
+    {
+     "name": "SecurityID",
+     "offset": 55,
+     "type": "int32",
+     "length": 1
+    },
+    {
+     "name": "SecurityType",
+     "offset": 59,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "CFICode",
+     "offset": 65,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "MaturityMonthYear.year",
+     "offset": 71,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "MaturityMonthYear.month",
+     "offset": 73,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.day",
+     "offset": 74,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.week",
+     "offset": 75,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "Currency",
+     "offset": 76,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "SettlCurrency",
+     "offset": 79,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "MatchAlgorithm",
+     "offset": 82,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "MinTradeVol",
+     "offset": 83,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MaxTradeVol",
+     "offset": 87,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MinPriceIncrement",
+     "offset": 91,
+     "type": "int64",
+     "length": 1,
+     "exponent": -9
+    },
+    {
+     "name": "DisplayFactor",
+     "offset": 99,
+     "type": "int64",
+     "length": 1,
+     "exponent": -9
+    },
+    {
+     "name": "MainFraction",
+     "offset": 107,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "SubFraction",
+     "offset": 108,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "PriceDisplayFormat",
+     "offset": 109,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "UnitOfMeasure",
+     "offset": 110,
+     "type": "char",
+     "length": 30
+    },
+    {
+     "name": "UnitOfMeasureQty",
+     "offset": 140,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "TradingReferencePrice",
+     "offset": 148,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "SettlPriceType",
+     "offset": 156,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "OpenInterestQty",
+     "offset": 157,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "ClearedVolume",
+     "offset": 161,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "HighLimitPrice",
+     "offset": 165,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "LowLimitPrice",
+     "offset": 173,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MaxPriceVariation",
+     "offset": 181,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "DecayQuantity",
+     "offset": 189,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "DecayStartDate",
+     "offset": 193,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "OriginalContractSize",
+     "offset": 195,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "ContractMultiplier",
+     "offset": 199,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "ContractMultiplierUnit",
+     "offset": 203,
+     "type": "int8",
+     "length": 1,
+     "null": 127
+    },
+    {
+     "name": "FlowScheduleType",
+     "offset": 204,
+     "type": "int8",
+     "length": 1,
+     "null": 127
+    },
+    {
+     "name": "MinPriceIncrementAmount",
+     "offset": 205,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "UserDefinedInstrument",
+     "offset": 213,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "TradingReferenceDate",
+     "offset": 214,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "InstrumentGUID",
+     "offset": 216,
+     "type": "uint64",
+     "length": 1,
+     "null": 18446744073709551615
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoEvents",
+     "count_offset": 2,
+     "block_length": 9,
+     "fields": [
+      {
+       "name": "EventType",
+       "offset": 0,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "EventTime",
+       "offset": 1,
+       "type": "uint64",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoMDFeedTypes",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "MDFeedType",
+       "offset": 0,
+       "type": "char",
+       "length": 3
+      },
+      {
+       "name": "MarketDepth",
+       "offset": 3,
+       "type": "int8",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoInstAttrib",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "InstAttribValue",
+       "offset": 0,
+       "type": "uint32",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoLotTypeRules",
+     "count_offset": 2,
+     "block_length": 5,
+     "fields": [
+      {
+       "name": "LotType",
+       "offset": 0,
+       "type": "int8",
+       "length": 1
+      },
+      {
+       "name": "MinLotSize",
+       "offset": 1,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647,
+       "exponent": -4
+      }
+     ]
+    }
+   ]
+  },
+  "55": {
+   "name": "MDInstrumentDefinitionOption55",
+   "block_length": 221,
+   "fields": [
+    {
+     "name": "MatchEventIndicator",
+     "offset": 0,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "TotNumReports",
+     "offset": 1,
+     "type": "uint32",
+     "length": 1,
+     "null": 4294967295
+    },
+    {
+     "name": "SecurityUpdateAction",
+     "offset": 5,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "LastUpdateTime",
+     "offset": 6,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "MDSecurityTradingStatus",
+     "offset": 14,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "ApplID",
+     "offset": 15,
+     "type": "int16",
+     "length": 1
+    },
+    {
+     "name": "MarketSegmentID",
+     "offset": 17,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "UnderlyingProduct",
+     "offset": 18,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "SecurityExchange",
+     "offset": 19,
+     "type": "char",
+     "length": 4
+    },
+    {
+     "name": "SecurityGroup",
+     "offset": 23,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Asset",
+     "offset": 29,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Symbol",
+     "offset": 35,
+     "type": "char",
+     "length": 20
+    },
+    {
+     "name": "SecurityID",
+     "offset": 55,
+     "type": "int32",
+     "length": 1
+    },
+    {
+     "name": "SecurityType",
+     "offset": 59,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "CFICode",
+     "offset": 65,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "PutOrCall",
+     "offset": 71,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "MaturityMonthYear.year",
+     "offset": 72,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "MaturityMonthYear.month",
+     "offset": 74,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.day",
+     "offset": 75,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.week",
+     "offset": 76,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "Currency",
+     "offset": 77,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "StrikePrice",
+     "offset": 80,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "StrikeCurrency",
+     "offset": 88,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "SettlCurrency",
+     "offset": 91,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "MinCabPrice",
+     "offset": 94,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MatchAlgorithm",
+     "offset": 102,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "MinTradeVol",
+     "offset": 103,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MaxTradeVol",
+     "offset": 107,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MinPriceIncrement",
+     "offset": 111,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MinPriceIncrementAmount",
+     "offset": 119,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "DisplayFactor",
+     "offset": 127,
+     "type": "int64",
+     "length": 1,
+     "exponent": -9
+    },
+    {
+     "name": "TickRule",
+     "offset": 135,
+     "type": "int8",
+     "length": 1,
+     "null": 127
+    },
+    {
+     "name": "MainFraction",
+     "offset": 136,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "SubFraction",
+     "offset": 137,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "PriceDisplayFormat",
+     "offset": 138,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "UnitOfMeasure",
+     "offset": 139,
+     "type": "char",
+     "length": 30
+    },
+    {
+     "name": "UnitOfMeasureQty",
+     "offset": 169,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "TradingReferencePrice",
+     "offset": 177,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "SettlPriceType",
+     "offset": 185,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "ClearedVolume",
+     "offset": 186,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "OpenInterestQty",
+     "offset": 190,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "LowLimitPrice",
+     "offset": 194,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "HighLimitPrice",
+     "offset": 202,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "UserDefinedInstrument",
+     "offset": 210,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "TradingReferenceDate",
+     "offset": 211,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "InstrumentGUID",
+     "offset": 213,
+     "type": "uint64",
+     "length": 1,
+     "null": 18446744073709551615
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoEvents",
+     "count_offset": 2,
+     "block_length": 9,
+     "fields": [
+      {
+       "name": "EventType",
+       "offset": 0,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "EventTime",
+       "offset": 1,
+       "type": "uint64",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoMDFeedTypes",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "MDFeedType",
+       "offset": 0,
+       "type": "char",
+       "length": 3
+      },
+      {
+       "name": "MarketDepth",
+       "offset": 3,
+       "type": "int8",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoInstAttrib",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "InstAttribValue",
+       "offset": 0,
+       "type": "uint32",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoLotTypeRules",
+     "count_offset": 2,
+     "block_length": 5,
+     "fields": [
+      {
+       "name": "LotType",
+       "offset": 0,
+       "type": "int8",
+       "length": 1
+      },
+      {
+       "name": "MinLotSize",
+       "offset": 1,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647,
+       "exponent": -4
+      }
+     ]
+    },
+    {
+     "name": "NoUnderlyings",
+     "count_offset": 2,
+     "block_length": 24,
+     "fields": [
+      {
+       "name": "UnderlyingSecurityID",
+       "offset": 0,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "UnderlyingSymbol",
+       "offset": 4,
+       "type": "char",
+       "length": 20
+      }
+     ]
+    },
+    {
+     "name": "NoRelatedInstruments",
+     "count_offset": 2,
+     "block_length": 24,
+     "fields": [
+      {
+       "name": "RelatedSecurityID",
+       "offset": 0,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "RelatedSymbol",
+       "offset": 4,
+       "type": "char",
+       "length": 20
+      }
+     ]
+    }
+   ]
+  },
+  "56": {
+   "name": "MDInstrumentDefinitionSpread56",
+   "block_length": 255,
+   "fields": [
+    {
+     "name": "MatchEventIndicator",
+     "offset": 0,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "TotNumReports",
+     "offset": 1,
+     "type": "uint32",
+     "length": 1,
+     "null": 4294967295
+    },
+    {
+     "name": "SecurityUpdateAction",
+     "offset": 5,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "LastUpdateTime",
+     "offset": 6,
+     "type": "uint64",
+     "length": 1
+    },
+    {
+     "name": "MDSecurityTradingStatus",
+     "offset": 14,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "ApplID",
+     "offset": 15,
+     "type": "int16",
+     "length": 1
+    },
+    {
+     "name": "MarketSegmentID",
+     "offset": 17,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "UnderlyingProduct",
+     "offset": 18,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "SecurityExchange",
+     "offset": 19,
+     "type": "char",
+     "length": 4
+    },
+    {
+     "name": "SecurityGroup",
+     "offset": 23,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Asset",
+     "offset": 29,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "Symbol",
+     "offset": 35,
+     "type": "char",
+     "length": 20
+    },
+    {
+     "name": "SecurityID",
+     "offset": 55,
+     "type": "int32",
+     "length": 1
+    },
+    {
+     "name": "SecurityType",
+     "offset": 59,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "CFICode",
+     "offset": 65,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "MaturityMonthYear.year",
+     "offset": 71,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "MaturityMonthYear.month",
+     "offset": 73,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.day",
+     "offset": 74,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "MaturityMonthYear.week",
+     "offset": 75,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "Currency",
+     "offset": 76,
+     "type": "char",
+     "length": 3
+    },
+    {
+     "name": "SecuritySubType",
+     "offset": 79,
+     "type": "char",
+     "length": 5
+    },
+    {
+     "name": "UserDefinedInstrument",
+     "offset": 84,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "MatchAlgorithm",
+     "offset": 85,
+     "type": "char",
+     "length": 1
+    },
+    {
+     "name": "MinTradeVol",
+     "offset": 86,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MaxTradeVol",
+     "offset": 90,
+     "type": "uint32",
+     "length": 1
+    },
+    {
+     "name": "MinPriceIncrement",
+     "offset": 94,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "DisplayFactor",
+     "offset": 102,
+     "type": "int64",
+     "length": 1,
+     "exponent": -9
+    },
+    {
+     "name": "PriceDisplayFormat",
+     "offset": 110,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "PriceRatio",
+     "offset": 111,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "TickRule",
+     "offset": 119,
+     "type": "int8",
+     "length": 1,
+     "null": 127
+    },
+    {
+     "name": "UnitOfMeasure",
+     "offset": 120,
+     "type": "char",
+     "length": 30
+    },
+    {
+     "name": "TradingReferencePrice",
+     "offset": 150,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "SettlPriceType",
+     "offset": 158,
+     "type": "uint8",
+     "length": 1
+    },
+    {
+     "name": "OpenInterestQty",
+     "offset": 159,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "ClearedVolume",
+     "offset": 163,
+     "type": "int32",
+     "length": 1,
+     "null": 2147483647
+    },
+    {
+     "name": "HighLimitPrice",
+     "offset": 167,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "LowLimitPrice",
+     "offset": 175,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MaxPriceVariation",
+     "offset": 183,
+     "type": "int64",
+     "length": 1,
+     "null": 9223372036854775807,
+     "exponent": -9
+    },
+    {
+     "name": "MainFraction",
+     "offset": 191,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "SubFraction",
+     "offset": 192,
+     "type": "uint8",
+     "length": 1,
+     "null": 255
+    },
+    {
+     "name": "TradingReferenceDate",
+     "offset": 193,
+     "type": "uint16",
+     "length": 1,
+     "null": 65535
+    },
+    {
+     "name": "PriceQuoteMethod",
+     "offset": 195,
+     "type": "char",
+     "length": 5
+    },
+    {
+     "name": "RiskSet",
+     "offset": 200,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "MarketSet",
+     "offset": 206,
+     "type": "char",
+     "length": 6
+    },
+    {
+     "name": "InstrumentGUID",
+     "offset": 212,
+     "type": "uint64",
+     "length": 1,
+     "null": 18446744073709551615
+    },
+    {
+     "name": "FinancialInstrumentFullName",
+     "offset": 220,
+     "type": "char",
+     "length": 35
+    }
+   ],
+   "groups": [
+    {
+     "name": "NoEvents",
+     "count_offset": 2,
+     "block_length": 9,
+     "fields": [
+      {
+       "name": "EventType",
+       "offset": 0,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "EventTime",
+       "offset": 1,
+       "type": "uint64",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoMDFeedTypes",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "MDFeedType",
+       "offset": 0,
+       "type": "char",
+       "length": 3
+      },
+      {
+       "name": "MarketDepth",
+       "offset": 3,
+       "type": "int8",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoInstAttrib",
+     "count_offset": 2,
+     "block_length": 4,
+     "fields": [
+      {
+       "name": "InstAttribValue",
+       "offset": 0,
+       "type": "uint32",
+       "length": 1
+      }
+     ]
+    },
+    {
+     "name": "NoLotTypeRules",
+     "count_offset": 2,
+     "block_length": 5,
+     "fields": [
+      {
+       "name": "LotType",
+       "offset": 0,
+       "type": "int8",
+       "length": 1
+      },
+      {
+       "name": "MinLotSize",
+       "offset": 1,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647,
+       "exponent": -4
+      }
+     ]
+    },
+    {
+     "name": "NoLegs",
+     "count_offset": 2,
+     "block_length": 18,
+     "fields": [
+      {
+       "name": "LegSecurityID",
+       "offset": 0,
+       "type": "int32",
+       "length": 1
+      },
+      {
+       "name": "LegSide",
+       "offset": 4,
+       "type": "uint8",
+       "length": 1
+      },
+      {
+       "name": "LegRatioQty",
+       "offset": 5,
+       "type": "int8",
+       "length": 1
+      },
+      {
+       "name": "LegPrice",
+       "offset": 6,
+       "type": "int64",
+       "length": 1,
+       "null": 9223372036854775807,
+       "exponent": -9
+      },
+      {
+       "name": "LegOptionDelta",
+       "offset": 14,
+       "type": "int32",
+       "length": 1,
+       "null": 2147483647,
+       "exponent": -4
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

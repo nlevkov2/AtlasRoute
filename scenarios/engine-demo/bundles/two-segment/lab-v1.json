@@ -1,0 +1,3345 @@
+{
+  "lab_product_groups": {
+    "1": "ENERGY",
+    "2": "EQUITY",
+    "3": "RATES",
+    "4": "FX",
+    "5": "BROKER"
+  },
+  "group_registry_scope": "LAB fixture catalog groups only; native product groups require their audited source/catalog mapping",
+  "package": "atlas-contracts/1.0.0",
+  "wire_version": 1,
+  "encoding": "little-endian; no padding; reduced i64/i64 Rat; strict UTF-8; fields consume all bytes",
+  "headers": {
+    "gateway": {
+      "bytes": 44,
+      "fields": [
+        [
+          "total_length",
+          0,
+          "u32"
+        ],
+        [
+          "version",
+          4,
+          "u16"
+        ],
+        [
+          "type",
+          6,
+          "u16"
+        ],
+        [
+          "run_id",
+          8,
+          "Id"
+        ],
+        [
+          "session_epoch",
+          24,
+          "u64"
+        ],
+        [
+          "wire_sequence",
+          32,
+          "u64"
+        ],
+        [
+          "endpoint_id",
+          40,
+          "u32"
+        ]
+      ]
+    },
+    "market": {
+      "magic": "ALMD",
+      "bytes": 50,
+      "maximum_bytes": 1200,
+      "fields": [
+        [
+          "length",
+          4,
+          "u32"
+        ],
+        [
+          "version",
+          8,
+          "u16"
+        ],
+        [
+          "flags",
+          10,
+          "u16"
+        ],
+        [
+          "run_id",
+          12,
+          "Id"
+        ],
+        [
+          "channel_id",
+          28,
+          "u32"
+        ],
+        [
+          "channel_epoch",
+          32,
+          "u64"
+        ],
+        [
+          "packet_sequence",
+          40,
+          "u64"
+        ],
+        [
+          "message_count",
+          48,
+          "u16"
+        ]
+      ]
+    },
+    "recovery": {
+      "magic": "ALRC",
+      "bytes": 56,
+      "maximum_bytes": 65536
+    },
+    "journal": {
+      "magic": "ATJR",
+      "bytes": 92,
+      "maximum_record_bytes": 65536,
+      "crc32c": "82f63b78; init ffffffff; xor ffffffff"
+    }
+  },
+  "records": {
+    "MoneyRecord": [
+      {
+        "order": 0,
+        "name": "currency_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "amount",
+        "type": "i64",
+        "unit": "signed coefficient in 10^-8 currency_id units",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      }
+    ],
+    "SessionLimits": [
+      {
+        "order": 0,
+        "name": "heartbeat_interval_ns",
+        "type": "u64",
+        "unit": "nanoseconds in named clock domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "missed_intervals",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "new_rate",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "new_burst",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "control_rate",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "control_burst",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "command_capacity",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 7,
+        "name": "retained_reports",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "replay_max_records",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 9,
+        "name": "max_frame_bytes",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      }
+    ],
+    "ChannelCut": [
+      {
+        "order": 0,
+        "name": "channel_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "channel_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "packet_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "message_ordinal",
+        "type": "u32",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "event_ordinal",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "Fence": [
+      {
+        "order": 0,
+        "name": "fence_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "1..128 watermarks; at most one per channel; no hidden origins/prices; all committed public cuts must cover before holds release; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "watermarks",
+        "type": "Vec<ChannelCut,128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "1..128 watermarks; at most one per channel; no hidden origins/prices; all committed public cuts must cover before holds release; bounded unsigned/signed primitive or recursively validated named record: Vec<ChannelCut,128>",
+        "bound": 128
+      }
+    ],
+    "RecoveryCut": [
+      {
+        "order": 0,
+        "name": "session_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "session_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "applied_command_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "included_report_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "account_revision",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "OrderState": [
+      {
+        "order": 0,
+        "name": "original",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "filled",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "leaves",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "lifecycle",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/GatewayLifecycle"
+      },
+      {
+        "order": 4,
+        "name": "terminal_reason",
+        "type": "Opt<u16>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: Opt<u16>",
+        "bound": {
+          "minimum": 1,
+          "maximum": 7
+        },
+        "enum_ref": "#/enums/TerminalReason"
+      },
+      {
+        "order": 5,
+        "name": "cancel_state",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 5
+        },
+        "enum_ref": "#/enums/Cancellation"
+      },
+      {
+        "order": 6,
+        "name": "cumulative_fee",
+        "type": "MoneyRecord",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero; bounded unsigned/signed primitive or recursively validated named record: MoneyRecord",
+        "bound": null
+      }
+    ],
+    "UDSLeg": [
+      {
+        "order": 0,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "side",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "enum_ref": "#/enums/Side"
+      },
+      {
+        "order": 2,
+        "name": "ratio",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "OriginalReport": [
+      {
+        "order": 0,
+        "name": "wire_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "original wire sequence >0; report types only; nested replay forbidden; nested body receives the same strict decoder; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "type",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "original wire sequence >0; report types only; nested replay forbidden; nested body receives the same strict decoder; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "body",
+        "type": "Blob<60000>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "original wire sequence >0; report types only; nested replay forbidden; nested body receives the same strict decoder; bounded unsigned/signed primitive or recursively validated named record: Blob<60000>",
+        "bound": 60000
+      }
+    ],
+    "PostingLeg": [
+      {
+        "order": 0,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "position_change",
+        "type": "i64",
+        "unit": "signed native position steps of instrument_id",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "allocated_price",
+        "type": "Rat",
+        "unit": "exact whole units in referenced instrument/currency domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; strict reduced signed i64/positive i64 rational",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "policy_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      }
+    ],
+    "Settlement": [
+      {
+        "order": 0,
+        "name": "currency_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "exact",
+        "type": "Rat",
+        "unit": "exact whole units in referenced instrument/currency domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; strict reduced signed i64/positive i64 rational",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "rounded",
+        "type": "MoneyRecord",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: MoneyRecord",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "residual",
+        "type": "Rat",
+        "unit": "exact whole units in referenced instrument/currency domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; strict reduced signed i64/positive i64 rational",
+        "bound": null
+      }
+    ],
+    "AllocationView": [
+      {
+        "order": 0,
+        "name": "group_ordinal",
+        "type": "u16",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "signed_quantity",
+        "type": "i64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "price",
+        "type": "Rat",
+        "unit": "exact whole units in referenced instrument/currency domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; strict reduced signed i64/positive i64 rational",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "policy_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "role",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/AllocationRole"
+      }
+    ],
+    "EconomicGroup": [
+      {
+        "order": 0,
+        "name": "execution_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "group_version",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "target_quantity",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "target_price",
+        "type": "Rat",
+        "unit": "exact whole units in referenced instrument/currency domain",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; strict reduced signed i64/positive i64 rational",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "cumulative_target_quantity",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 7,
+        "name": "target_leaves",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "postings",
+        "type": "Vec<PostingLeg,128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: Vec<PostingLeg,128>",
+        "bound": 128
+      },
+      {
+        "order": 9,
+        "name": "settlements",
+        "type": "Vec<Settlement,64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: Vec<Settlement,64>",
+        "bound": 64
+      },
+      {
+        "order": 10,
+        "name": "cumulative_fees",
+        "type": "Vec<MoneyRecord,8>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: Vec<MoneyRecord,8>",
+        "bound": 8
+      },
+      {
+        "order": 11,
+        "name": "public_fence",
+        "type": "Opt<Fence>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: Opt<Fence>",
+        "bound": null
+      },
+      {
+        "order": 12,
+        "name": "views",
+        "type": "Vec<AllocationView,128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post; bounded unsigned/signed primitive or recursively validated named record: Vec<AllocationView,128>",
+        "bound": 128
+      }
+    ],
+    "SourceTime": [
+      {
+        "order": 0,
+        "name": "source_clock_id",
+        "type": "u32",
+        "unit": "ClockRegistry.source_clocks source identity; clock semantics pinned in run manifest",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "clock_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "domain",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/ClockDomain"
+      },
+      {
+        "order": 3,
+        "name": "value_ns",
+        "type": "i64",
+        "unit": "nanoseconds in named clock domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      }
+    ],
+    "Connect": [
+      {
+        "order": 0,
+        "name": "session_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "client_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "requested_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "last_report_applied",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "config_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "catalog_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "credential",
+        "type": "Blob<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Blob<256>",
+        "bound": 256
+      }
+    ],
+    "SessionReady": [
+      {
+        "order": 0,
+        "name": "session_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "account_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "next_command_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "latest_report_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "catalog_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "capabilities_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "limits",
+        "type": "SessionLimits",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: SessionLimits",
+        "bound": null
+      }
+    ],
+    "NewOrder": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "catalog_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "definition_version",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "side",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "enum_ref": "#/enums/Side"
+      },
+      {
+        "order": 6,
+        "name": "order_type",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 1
+        },
+        "enum_ref": "#/enums/OrderType"
+      },
+      {
+        "order": 7,
+        "name": "tif",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "enum_ref": "#/enums/TIF"
+      },
+      {
+        "order": 8,
+        "name": "quantity",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 9,
+        "name": "limit_price",
+        "type": "i64",
+        "unit": "catalog quote-scale coefficient",
+        "optional": false,
+        "validator": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      }
+    ],
+    "CancelOrder": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      }
+    ],
+    "OrderStatus": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      }
+    ],
+    "ReplayReports": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "first_report_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "last_report_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "max_records",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      }
+    ],
+    "Heartbeat": [
+      {
+        "order": 0,
+        "name": "heartbeat_id",
+        "type": "u64",
+        "unit": "opaque u64 heartbeat token; zero is a valid token, absence uses Opt",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "echo_id",
+        "type": "Opt<u64>",
+        "unit": "opaque u64 heartbeat token; zero is a valid token, absence uses Opt",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      }
+    ],
+    "Reject": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "original_command_seq",
+        "type": "Opt<u64>",
+        "unit": "named sequence/ordinal domain",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "reason",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 20
+        },
+        "enum_ref": "#/enums/Reason"
+      },
+      {
+        "order": 4,
+        "name": "detail",
+        "type": "Text<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Text<256>",
+        "bound": 256
+      }
+    ],
+    "OrderReport": [
+      {
+        "order": 0,
+        "name": "report_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "originating_request",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "original_command_seq",
+        "type": "Opt<u64>",
+        "unit": "named sequence/ordinal domain",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "state",
+        "type": "OrderState",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: OrderState",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "publication_fence",
+        "type": "Opt<Fence>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Fence>",
+        "bound": null
+      }
+    ],
+    "ExecutionFragment": [
+      {
+        "order": 0,
+        "name": "report_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "execution_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "group_version",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "fragment_index",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "fragment_count",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "group_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 7,
+        "name": "fragment",
+        "type": "Blob<60000>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting; bounded unsigned/signed primitive or recursively validated named record: Blob<60000>",
+        "bound": 60000
+      }
+    ],
+    "Correction": [
+      {
+        "order": 0,
+        "name": "report_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "correction_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "prior_execution_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "prior_group_version",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "replacement_execution",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "reason",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/CorrectionReason"
+      }
+    ],
+    "ReplayBatch": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "first_original_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "last_original_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "records",
+        "type": "Vec<OriginalReport,1024>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Vec<OriginalReport,1024>",
+        "bound": 1024
+      },
+      {
+        "order": 4,
+        "name": "complete",
+        "type": "bool",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; 0/1 only",
+        "bound": null
+      }
+    ],
+    "RecoveryRequired": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "reason",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 20
+        },
+        "enum_ref": "#/enums/Reason"
+      },
+      {
+        "order": 2,
+        "name": "snapshot_cut_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      }
+    ],
+    "PublicationFence": [
+      {
+        "order": 0,
+        "name": "child_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "terminal_report_seq",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "fence",
+        "type": "Fence",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Fence",
+        "bound": null
+      }
+    ],
+    "CreateUDS": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "client_definition_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "group_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "shape",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 10
+        },
+        "enum_ref": "#/enums/UDSShape"
+      },
+      {
+        "order": 4,
+        "name": "legs",
+        "type": "Vec<UDSLeg,26>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Vec<UDSLeg,26>",
+        "bound": 26
+      }
+    ],
+    "UDSAcknowledgement": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "definition_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "authoritative_definition_pending",
+        "type": "bool",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; 0/1 only",
+        "bound": null
+      }
+    ],
+    "RFQ": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      }
+    ],
+    "RFQAcknowledgement": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "activation_state",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/Activation"
+      },
+      {
+        "order": 3,
+        "name": "wait_until",
+        "type": "Opt<i64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<i64>",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "active_until",
+        "type": "Opt<i64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<i64>",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "clock_domain",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/ClockDomain"
+      }
+    ],
+    "AccountSnapshotRequest": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "after_report_seq",
+        "type": "Opt<u64>",
+        "unit": "named sequence/ordinal domain",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      }
+    ],
+    "RecoverySnapshotChunk": [
+      {
+        "order": 0,
+        "name": "request_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "snapshot_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "cut",
+        "type": "RecoveryCut",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; bounded unsigned/signed primitive or recursively validated named record: RecoveryCut",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "chunk_index",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "chunk_count",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "total_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "content",
+        "type": "Blob<60000>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency; bounded unsigned/signed primitive or recursively validated named record: Blob<60000>",
+        "bound": 60000
+      }
+    ],
+    "DefinitionChunk": [
+      {
+        "order": 0,
+        "name": "definition_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "index",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "count",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "whole_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "JSON_bytes",
+        "type": "Blob<1024>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication; bounded unsigned/signed primitive or recursively validated named record: Blob<1024>",
+        "bound": 1024
+      }
+    ],
+    "BookDelta": [
+      {
+        "order": 0,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "definition_version",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "instrument_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "domain",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "enum_ref": "#/enums/BookDomain"
+      },
+      {
+        "order": 4,
+        "name": "side",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "enum_ref": "#/enums/Side"
+      },
+      {
+        "order": 5,
+        "name": "action",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 7
+        },
+        "enum_ref": "#/enums/BookOperation"
+      },
+      {
+        "order": 6,
+        "name": "rank",
+        "type": "Opt<u16>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: Opt<u16>",
+        "bound": null
+      },
+      {
+        "order": 7,
+        "name": "price",
+        "type": "Opt<i64>",
+        "unit": "catalog quote-scale coefficient",
+        "optional": true,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: Opt<i64>",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "quantity",
+        "type": "Opt<u64>",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": true,
+        "validator": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      }
+    ],
+    "Trade": [
+      {
+        "order": 0,
+        "name": "instrument_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "definition_version",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "instrument_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "trade_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "price",
+        "type": "i64",
+        "unit": "catalog quote-scale coefficient",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "quantity",
+        "type": "u64",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "quantity_domain",
+        "type": "u8",
+        "unit": "native quantity steps (<= INT64_MAX)",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/QuantityDomain"
+      },
+      {
+        "order": 7,
+        "name": "event_time",
+        "type": "Opt<SourceTime>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<SourceTime>",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "correction_ref",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 9,
+        "name": "volume_role",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/VolumeRole"
+      }
+    ],
+    "SecurityStatus": [
+      {
+        "order": 0,
+        "name": "instrument_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "product_group_id",
+        "type": "Opt<u32>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u32>",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "raw_state",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "normalized_state",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 6
+        },
+        "enum_ref": "#/enums/TradingState"
+      },
+      {
+        "order": 4,
+        "name": "permission_bits",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "activation_state",
+        "type": "Opt<u8>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<u8>",
+        "bound": {
+          "minimum": 1,
+          "maximum": 3
+        },
+        "enum_ref": "#/enums/Activation"
+      },
+      {
+        "order": 6,
+        "name": "capability_version",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "EventEnd": [
+      {
+        "order": 0,
+        "name": "preceding_record_count",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "catalog_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "SnapshotRequest": [
+      {
+        "order": 0,
+        "name": "scope",
+        "type": "Vec<Id,128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Vec<Id,128>",
+        "bound": 128
+      },
+      {
+        "order": 1,
+        "name": "after_cut",
+        "type": "Opt<ChannelCut>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<ChannelCut>",
+        "bound": null
+      }
+    ],
+    "SnapshotChunk": [
+      {
+        "order": 0,
+        "name": "snapshot_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "cut",
+        "type": "ChannelCut",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; bounded unsigned/signed primitive or recursively validated named record: ChannelCut",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "index",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "count",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "whole_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "content",
+        "type": "Blob<60000>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header; bounded unsigned/signed primitive or recursively validated named record: Blob<60000>",
+        "bound": 60000
+      }
+    ],
+    "SnapshotComplete": [
+      {
+        "order": 0,
+        "name": "snapshot_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "cut",
+        "type": "ChannelCut",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ChannelCut",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "whole_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      }
+    ],
+    "RecoveryReject": [
+      {
+        "order": 0,
+        "name": "reason",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 20
+        },
+        "enum_ref": "#/enums/Reason"
+      },
+      {
+        "order": 1,
+        "name": "detail",
+        "type": "Text<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Text<256>",
+        "bound": 256
+      }
+    ],
+    "ClockStamp": [
+      {
+        "order": 0,
+        "name": "host_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "boot_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "clock_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "clock_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "domain",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/ClockDomain"
+      },
+      {
+        "order": 5,
+        "name": "value_ns",
+        "type": "i64",
+        "unit": "nanoseconds in named clock domain",
+        "optional": false,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "mapping_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      }
+    ],
+    "EntityRef": [
+      {
+        "order": 0,
+        "name": "kind",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 11
+        },
+        "enum_ref": "#/enums/EntityKind"
+      },
+      {
+        "order": 1,
+        "name": "id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      }
+    ],
+    "TraceNode": [
+      {
+        "order": 0,
+        "name": "node_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "producer_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "owner_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "trace_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "core_sequence",
+        "type": "Opt<u64>",
+        "unit": "named sequence/ordinal domain",
+        "optional": true,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "stage",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 60
+        },
+        "enum_ref": "#/enums/Stage"
+      },
+      {
+        "order": 6,
+        "name": "stamp",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 7,
+        "name": "entities",
+        "type": "Vec<EntityRef,128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: Vec<EntityRef,128>",
+        "bound": 128
+      },
+      {
+        "order": 8,
+        "name": "outcome",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": {
+          "minimum": 1,
+          "maximum": 9
+        },
+        "enum_ref": "#/enums/TraceOutcome"
+      },
+      {
+        "order": 9,
+        "name": "reason",
+        "type": "Text<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: Text<256>",
+        "bound": 256
+      },
+      {
+        "order": 10,
+        "name": "cut",
+        "type": "Opt<ChannelCut>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: Opt<ChannelCut>",
+        "bound": null
+      },
+      {
+        "order": 11,
+        "name": "value",
+        "type": "Opt<i64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete; bounded unsigned/signed primitive or recursively validated named record: Opt<i64>",
+        "bound": null
+      }
+    ],
+    "TraceEdge": [
+      {
+        "order": 0,
+        "name": "source",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "destination",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "kind",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 8
+        },
+        "enum_ref": "#/enums/TraceEdgeKind"
+      },
+      {
+        "order": 3,
+        "name": "quality",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 5
+        },
+        "enum_ref": "#/enums/CorrelationQuality"
+      },
+      {
+        "order": 4,
+        "name": "reason",
+        "type": "Text<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references; bounded unsigned/signed primitive or recursively validated named record: Text<256>",
+        "bound": 256
+      }
+    ],
+    "ClockMapping": [
+      {
+        "order": 0,
+        "name": "mapping_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "monotonic",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "realtime",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "valid_from",
+        "type": "i64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "valid_until",
+        "type": "i64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: i64",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "timescale",
+        "type": "Text<64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Text<64>",
+        "bound": 64
+      },
+      {
+        "order": 6,
+        "name": "leap_smear",
+        "type": "Text<64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Text<64>",
+        "bound": 64
+      },
+      {
+        "order": 7,
+        "name": "offset_error_ns",
+        "type": "u64",
+        "unit": "nanoseconds in named clock domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "drift_error_ns",
+        "type": "u64",
+        "unit": "nanoseconds in named clock domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 9,
+        "name": "mapping_version",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      }
+    ],
+    "Health": [
+      {
+        "order": 0,
+        "name": "producer_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "health_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "stamp",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "component",
+        "type": "Text<64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Text<64>",
+        "bound": 64
+      },
+      {
+        "order": 4,
+        "name": "scope",
+        "type": "Text<128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Text<128>",
+        "bound": 128
+      },
+      {
+        "order": 5,
+        "name": "state",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/HealthState"
+      },
+      {
+        "order": 6,
+        "name": "reason",
+        "type": "Text<256>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Text<256>",
+        "bound": 256
+      },
+      {
+        "order": 7,
+        "name": "queue_high_water",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 8,
+        "name": "pool_high_water",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 9,
+        "name": "loss_count",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 10,
+        "name": "sealed_watermark",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 11,
+        "name": "spool_bytes",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 12,
+        "name": "upload_state",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/UploadState"
+      },
+      {
+        "order": 13,
+        "name": "captured_length",
+        "type": "Opt<u64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 14,
+        "name": "original_length",
+        "type": "Opt<u64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 15,
+        "name": "capture_drops",
+        "type": "Opt<u64>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Opt<u64>",
+        "bound": null
+      },
+      {
+        "order": 16,
+        "name": "unavailable_reason",
+        "type": "Text<128>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: Text<128>",
+        "bound": 128
+      },
+      {
+        "order": 17,
+        "name": "clock_quality",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 4
+        },
+        "enum_ref": "#/enums/ClockQuality"
+      }
+    ],
+    "JournalInput": [
+      {
+        "order": 0,
+        "name": "schema_kind",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "schema_kind 1..6; aggregate <=32 MiB including its 6-byte prefix; canonical typed JSON must validate against named shared-v1 definitions; no credentials/truth fields; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "canonical_json",
+        "type": "Blob<33554426>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "schema_kind 1..6; aggregate <=32 MiB including its 6-byte prefix; canonical typed JSON must validate against named shared-v1 definitions; no credentials/truth fields; bounded unsigned/signed primitive or recursively validated named record: Blob<33554426>",
+        "bound": 33554426
+      }
+    ],
+    "JournalFragment": [
+      {
+        "order": 0,
+        "name": "group_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "group_version",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "index",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "count",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "logical_type",
+        "type": "u16",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u16",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "whole_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 6,
+        "name": "fragment",
+        "type": "Blob<60000>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Blob<60000>",
+        "bound": 60000
+      }
+    ],
+    "Dequeue": [
+      {
+        "order": 0,
+        "name": "core_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "producer_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "input_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "owner_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "applied_at",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      }
+    ],
+    "Timer": [
+      {
+        "order": 0,
+        "name": "timer_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "scheduled",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "fired",
+        "type": "ClockStamp",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: ClockStamp",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "parent_id",
+        "type": "Opt<Id>",
+        "unit": "dimensionless or named registry reference",
+        "optional": true,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Opt<Id>",
+        "bound": null
+      }
+    ],
+    "ChosenCopy": [
+      {
+        "order": 0,
+        "name": "channel_id",
+        "type": "u32",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "channel_epoch",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "packet_sequence",
+        "type": "u64",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "message_ordinal",
+        "type": "u32",
+        "unit": "named sequence/ordinal domain",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u32",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "chosen_observation",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 5,
+        "name": "all_observations",
+        "type": "Vec<Id,16>",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: Vec<Id,16>",
+        "bound": 16
+      },
+      {
+        "order": 6,
+        "name": "canonical_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      }
+    ],
+    "WorkerResult": [
+      {
+        "order": 0,
+        "name": "job_id",
+        "type": "Id",
+        "unit": "Task 1A canonical 16-byte opaque identity",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero canonical identity",
+        "bound": null
+      },
+      {
+        "order": 1,
+        "name": "result_hash",
+        "type": "Hash",
+        "unit": "SHA-256 exact content bytes",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; nonzero SHA-256 content identity",
+        "bound": null
+      },
+      {
+        "order": 2,
+        "name": "examined",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 3,
+        "name": "remaining",
+        "type": "u64",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u64",
+        "bound": null
+      },
+      {
+        "order": 4,
+        "name": "status",
+        "type": "u8",
+        "unit": "dimensionless or named registry reference",
+        "optional": false,
+        "validator": "closed material record; exact field order; no trailing bytes; bounded unsigned/signed primitive or recursively validated named record: u8",
+        "bound": {
+          "minimum": 1,
+          "maximum": 6
+        },
+        "enum_ref": "#/enums/SearchStatus"
+      }
+    ]
+  },
+  "semantic_validators": {
+    "NewOrder": "nonzero catalog/definition versions; Side 1..2, OrderType 1, TIF 1..2; positive quantity <=INT64_MAX; immutable catalog supplies units/steps/ticks/endpoint permissions",
+    "BookDelta": "strict operation field presence/absence per \u00a77.4; one-based rank 1..10; LAB insert/change/upsert quantity >0; domain 1..2",
+    "OrderState": "0 <= filled <= original <=INT64_MAX; leaves <= original-filled; lifecycle 1..3; cancellation 1..5; terminal_reason exists exactly for terminal and leaves is zero",
+    "EconomicGroup": "positive target quantity; cumulative >= target fill; posting/view/settlement row bounds; settlement exact=rounded+residual; allocation views never post",
+    "OriginalReport": "original wire sequence >0; report types only; nested replay forbidden; nested body receives the same strict decoder",
+    "ExecutionFragment": "group version >0; fragment_count 1..64; index<count; hash-verified full group required before posting",
+    "ChannelCut": "channel/epoch/packet/event all nonzero; ordinal zero-based; caller must identify authoritative event end; compare only within same channel/reset epoch",
+    "Fence": "1..128 watermarks; at most one per channel; no hidden origins/prices; all committed public cuts must cover before holds release",
+    "RecoverySnapshotChunk": "count 1..1024; index<count; <=32MiB full aggregate; exact RecoveryCut and hash consistency",
+    "SnapshotChunk": "count 1..1024; index<count; <=32MiB full aggregate; channel and epoch match recovery header",
+    "DefinitionChunk": "count 1..1024; index<count; <=1MiB full aggregate; validate canonical InstrumentSpec before publication",
+    "ClockStamp": "nonzero host/boot/clock/epoch; domain 1..4; mappings required for cross-clock measurement",
+    "TraceNode": "nonzero owner sequence/producer; stage in fixed registry; optional core sequence positive; all entity refs resolved or explicitly incomplete",
+    "TraceEdge": "different endpoints; kind 1..8; quality 1..5; sealed DAG acyclic with all required references",
+    "JournalInput": "schema_kind 1..6; aggregate <=32 MiB including its 6-byte prefix; canonical typed JSON must validate against named shared-v1 definitions; no credentials/truth fields",
+    "Health": "explicit absent unsupported counters with reason; captured_length<=original_length; loss changes evidence quality"
+  },
+  "enums": {
+    "Side": {
+      "BUY": 1,
+      "SELL": 2
+    },
+    "OrderType": {
+      "LIMIT": 1
+    },
+    "TIF": {
+      "IOC": 1,
+      "DAY": 2
+    },
+    "BookDomain": {
+      "EXPLICIT": 1,
+      "DISSEMINATED_IMPLIED": 2
+    },
+    "BookOperation": {
+      "INSERT_RANK": 1,
+      "CHANGE_RANK": 2,
+      "DELETE_RANK": 3,
+      "DELETE_FROM_RANK": 4,
+      "CLEAR_SIDE": 5,
+      "UPSERT_PRICE": 6,
+      "DELETE_PRICE": 7
+    },
+    "ClockDomain": {
+      "LOCAL_MONOTONIC": 1,
+      "UTC_REALTIME": 2,
+      "EXCHANGE_REPORTED": 3,
+      "VIRTUAL_LOGICAL": 4
+    },
+    "VolumeRole": {
+      "CANONICAL_NATIVE": 1,
+      "LEG_REPRESENTATION": 2,
+      "NON_BENCHMARK": 3
+    },
+    "GatewayLifecycle": {
+      "ACCEPTED": 1,
+      "WORKING": 2,
+      "TERMINAL": 3
+    },
+    "Cancellation": {
+      "NONE": 1,
+      "REQUESTED": 2,
+      "PENDING": 3,
+      "CONFIRMED": 4,
+      "REJECTED": 5
+    },
+    "Activation": {
+      "INACTIVE": 1,
+      "WAITING": 2,
+      "ACTIVE": 3
+    },
+    "TradingState": {
+      "UNKNOWN": 1,
+      "CLOSED": 2,
+      "PREOPEN": 3,
+      "OPEN": 4,
+      "HALTED": 5,
+      "EXPIRED": 6
+    },
+    "AllocationRole": {
+      "SUMMARY": 1,
+      "LEG": 2,
+      "GROUP": 3
+    },
+    "Stage": {
+      "first_fragment": 1,
+      "final_required_byte": 2,
+      "decode": 3,
+      "event_assembly_ready": 4,
+      "complete_event_commit": 5,
+      "invalidation": 6,
+      "direct_publication": 7,
+      "implied_refresh_start": 8,
+      "implied_refresh_end": 9,
+      "coverage_publication": 10,
+      "callback_receive": 11,
+      "strategy_emit_direct": 12,
+      "strategy_emit_normalized": 13,
+      "api_receive": 14,
+      "api_queue": 15,
+      "core_apply": 16,
+      "parent_create": 17,
+      "response_delivery": 18,
+      "timer_fire": 19,
+      "grant_create": 20,
+      "grant_return": 21,
+      "worker_enqueue": 22,
+      "worker_start": 23,
+      "worker_end": 24,
+      "result_receive": 25,
+      "revalidation": 26,
+      "reservation_accept": 27,
+      "reservation_reject": 28,
+      "journal_enqueue": 29,
+      "session_enqueue": 30,
+      "send_call_begin": 31,
+      "send_call_end": 32,
+      "partial_range": 33,
+      "software_tx": 34,
+      "private_final_byte": 35,
+      "private_decode": 36,
+      "ack_receipt": 37,
+      "fill": 38,
+      "correction": 39,
+      "cancellation": 40,
+      "child_terminal": 41,
+      "public_fence_satisfied": 42,
+      "g0": 43,
+      "g1": 44,
+      "o0": 45,
+      "o1": 46,
+      "a0": 47,
+      "a1": 48,
+      "m0": 49,
+      "m1": 50,
+      "capture_probe": 51,
+      "capture_heartbeat": 52,
+      "capture_fault": 53,
+      "queue_loss": 54,
+      "stop_request": 55,
+      "fence_ack": 56,
+      "stop_commit": 57,
+      "seal_watermark": 58,
+      "drain_watermark": 59,
+      "clock_mapping_change": 60
+    },
+    "QuantityDomain": {
+      "CONTRACT": 1,
+      "SHARE_STEP": 2,
+      "SPOT_BASE_STEP": 3
+    },
+    "UDSShape": {
+      "OPTION_CALENDAR": 1,
+      "VERTICAL": 2,
+      "DIAGONAL": 3,
+      "STRADDLE": 4,
+      "STRANGLE": 5,
+      "DOUBLE": 6,
+      "GUTS": 7,
+      "RISK_REVERSAL": 8,
+      "SA": 9,
+      "GD": 10
+    },
+    "EntityKind": {
+      "EVENT": 1,
+      "VIEW": 2,
+      "COMMAND": 3,
+      "PARENT": 4,
+      "CHILD": 5,
+      "GRANT": 6,
+      "JOB": 7,
+      "RESERVATION": 8,
+      "EXECUTION": 9,
+      "PACKET": 10,
+      "SPAN": 11
+    },
+    "TraceEdgeKind": {
+      "CAUSES": 1,
+      "USES_VIEW": 2,
+      "AUTHORIZES": 3,
+      "DELIVERS": 4,
+      "POSTS": 5,
+      "OBSERVES": 6,
+      "CORRECTION": 7,
+      "PUBLICATION": 8
+    },
+    "CorrelationQuality": {
+      "EXACT": 1,
+      "AGGREGATED": 2,
+      "INFERRED": 3,
+      "AMBIGUOUS": 4,
+      "UNMATCHED": 5
+    },
+    "TraceOutcome": {
+      "OK": 1,
+      "REJECTED": 2,
+      "UNSENT": 3,
+      "PARTIAL_POSSIBLY_SENT": 4,
+      "UNKNOWN": 5,
+      "INVALIDATED": 6,
+      "SUPERSEDED": 7,
+      "FAILED": 8,
+      "WAITING": 9
+    },
+    "HealthState": {
+      "READY": 1,
+      "DEGRADED": 2,
+      "FAILED": 3,
+      "STOPPING": 4
+    },
+    "UploadState": {
+      "IDLE": 1,
+      "PENDING": 2,
+      "COMPLETE": 3,
+      "FAILED": 4
+    },
+    "ClockQuality": {
+      "EXACT_LOCAL": 1,
+      "MAPPED": 2,
+      "UNAVAILABLE": 3,
+      "INVALID": 4
+    },
+    "SearchStatus": {
+      "OPTIMAL_IN_STATED_UNIVERSE": 1,
+      "INFEASIBLE_IN_STATED_UNIVERSE": 2,
+      "FEASIBLE_BUDGET_LIMIT": 3,
+      "NO_FEASIBLE_FOUND_WITHIN_BUDGET": 4,
+      "STALE_INPUT": 5,
+      "INVALID_INPUT": 6
+    },
+    "Reason": {
+      "INVALID_REQUEST": 1,
+      "WRONG_SEGMENT": 2,
+      "INVALID_QUANTITY": 3,
+      "INVALID_PRICE": 4,
+      "UNSUPPORTED_TIF": 5,
+      "UNSUPPORTED_DEFINITION": 6,
+      "SESSION_NOT_READY": 7,
+      "SEQUENCE_GAP": 8,
+      "INTEGRITY_FAULT": 9,
+      "SNAPSHOT_REQUIRED": 10,
+      "SIMULATOR_CAPACITY_EXCEEDED": 11,
+      "CAPACITY_EXCEEDED": 12,
+      "UNKNOWN_CHILD": 13,
+      "RISK_REFUSED": 14,
+      "NOT_OPEN": 15,
+      "UNSUPPORTED_VERSION": 16,
+      "CONFIG_MISMATCH": 17,
+      "CANCEL_REJECTED": 18,
+      "INVALID_CORRECTION": 19,
+      "RECOVERY_INCOMPLETE": 20
+    },
+    "TerminalReason": {
+      "FILLED": 1,
+      "IOC_REMAINDER_CANCELLED": 2,
+      "USER_CANCELLED": 3,
+      "DAY_EXPIRED": 4,
+      "REJECTED": 5,
+      "SESSION_RESET": 6,
+      "INSTRUMENT_CLOSED": 7
+    },
+    "CorrectionReason": {
+      "TRADE_BUST": 1,
+      "PRICE_ADJUSTMENT": 2,
+      "QUANTITY_ADJUSTMENT": 3,
+      "ALLOCATION_ADJUSTMENT": 4
+    }
+  },
+  "messages": {
+    "gateway": {
+      "1": "Connect",
+      "2": "SessionReady",
+      "3": "NewOrder",
+      "4": "CancelOrder",
+      "5": "OrderStatus",
+      "6": "ReplayReports",
+      "7": "Heartbeat",
+      "8": "Reject",
+      "9": "OrderReport",
+      "10": "ExecutionFragment",
+      "11": "Correction",
+      "12": "ReplayBatch",
+      "13": "RecoveryRequired",
+      "14": "PublicationFence",
+      "15": "CreateUDS",
+      "16": "UDSAcknowledgement",
+      "17": "RFQ",
+      "18": "RFQAcknowledgement",
+      "19": "AccountSnapshotRequest",
+      "20": "RecoverySnapshotChunk"
+    },
+    "market": {
+      "1": "DefinitionChunk",
+      "2": "BookDelta",
+      "3": "Trade",
+      "4": "SecurityStatus",
+      "5": "EventEnd"
+    },
+    "recovery": {
+      "1": "SnapshotRequest",
+      "2": "SnapshotChunk",
+      "3": "SnapshotComplete",
+      "4": "RecoveryReject"
+    },
+    "journal": {
+      "1": "JournalInput",
+      "2": "TraceNode",
+      "3": "TraceEdge",
+      "4": "ClockMapping",
+      "5": "Health",
+      "6": "Dequeue",
+      "7": "Timer",
+      "8": "ChosenCopy",
+      "9": "WorkerResult",
+      "10": "JournalFragment"
+    }
+  },
+  "json_payload_schemas": {
+    "1": "complete-market-event",
+    "2": "core-command",
+    "3": "execution-report",
+    "4": "physical-observation",
+    "5": "planning-job",
+    "6": "planning-result"
+  },
+  "limits": {
+    "definition_chunks": 1024,
+    "definition_bytes": 1048576,
+    "snapshot_chunks": 1024,
+    "snapshot_bytes": 33554432,
+    "execution_fragments": 64,
+    "execution_bytes": 33554432,
+    "journal_group_bytes": 33554432,
+    "journal_fragments": 1024
+  }
+}

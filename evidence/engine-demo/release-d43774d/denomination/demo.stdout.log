@@ -1,0 +1,33 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 2 @ 7000.25 on 01000000000000001b00000000000000
+PASS await: receiver book shows SELL 5 @ 7000.25 on 01000000000000001c00000000000000
+PASS await: receiver book shows SELL 20 @ 7000.50 on 01000000000000001d00000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+FAIL nano-127 accepted by the core (UNKNOWN_INSTRUMENT)
+FAIL nano-127: parent exists
+PASS no child order on any other instrument (0 found)
+FAIL 01000000000000001b00000000000000: children filled 1 (got 0 in 0 children)
+FAIL 01000000000000001b00000000000000: every child BUY on endpoint 2
+FAIL 01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [])
+FAIL 01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots
+FAIL 01000000000000001c00000000000000: children filled 2 (got 0 in 0 children)
+FAIL 01000000000000001c00000000000000: every child BUY on endpoint 2
+FAIL 01000000000000001c00000000000000: every child limit 7000.25 (coefficient 700025; got [])
+FAIL 01000000000000001c00000000000000: child cumulative fees == fee policy 1 on its lots
+FAIL 01000000000000001d00000000000000: children filled 7 (got 0 in 0 children)
+FAIL 01000000000000001d00000000000000: every child BUY on endpoint 2
+FAIL 01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])
+FAIL 01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS futures wallet (scope 1) present
+FAIL futures positions {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7} (got {}): no other exposure
+FAIL futures fees == 10 USD (coefficient 1000000000; got 0)
+FAIL futures cash == 999990 USD (coefficient 99999000000000; got 100000000000000)
+FAIL futures held_margin == 12700 USD (coefficient 1270000000000; got 0)
+FAIL futures reference_gross == 444500 USD (coefficient 44450000000000; got 0)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop sealed the core

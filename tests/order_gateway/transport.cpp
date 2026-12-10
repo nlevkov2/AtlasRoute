@@ -69,6 +69,8 @@ BOOST_AUTO_TEST_CASE(handshake_order_outcome_and_report_roundtrip) {
   BOOST_TEST_REQUIRE(report.has_value());
   BOOST_TEST(report->original_sequence == 1u);
   BOOST_TEST(!report->via_replay);
+  // The report event names the child its payload carries (host gateway.event linkage).
+  BOOST_TEST((report->child_id == request.order.child_id));
   BOOST_TEST(h.client->ack_applied(0, 1));
 
   const auto stopped = h.stop();

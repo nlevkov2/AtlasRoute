@@ -551,6 +551,28 @@ public:
   // Return whether every required native definition has been verified.
   bool definitions_ready() const noexcept;
 
+  // One discarded material incremental event that no installed recovery has covered yet.
+  //
+  // A row or status the receiver cannot apply (for example a book row for an instrument
+  // whose definition is not yet verified, §5 "unknown updates invalidate the whole event
+  // and identifiable scope") discards the whole event (§6.4). The data it carried is
+  // lost, so the named scope has an unrecovered gap: an empty book there is not a proven
+  // empty book. The gap is held until a recovery installation whose cut and replayed
+  // successors reach `packet` is published; nothing else (a later definition loop, a
+  // later valid event, freshness refresh) can make the owner VALID/LIVE meanwhile.
+  struct UnrecoveredGap {
+    // The affected instrument, or absent when the discarded scope is the whole channel.
+    std::optional<InstrumentId> instrument;
+    // Incremental packet whose event was discarded; a recovery must cover it.
+    std::uint32_t packet = 0;
+    // Stable reason code, the same one the invalidation and recovery request carry.
+    std::string reason;
+  };
+  // Return the unrecovered gaps of the current recovery episode, in discard order. Empty
+  // once a covering recovery installs; readiness reporting uses it as the availability
+  // reason when the configured recovery mode cannot recover.
+  const std::vector<UnrecoveredGap> &unrecovered_gaps() const noexcept { return unrecovered_gaps_; }
+
 private:
   // Only `create` constructs a validated reducer.
   ReceiverReducer() = default;
@@ -681,6 +703,28 @@ private:
   void publish_withdrawal(contracts::Validity validity,
                           contracts::SynchronizationState synchronization, std::string reason,
                           const contracts::ClockStamp &stamp, ReducerOutput &output);
+  // Discard the open event because one of its material rows or statuses cannot be
+  // applied, and keep the loss fail-closed: the identifiable scope (the offending
+  // instrument plus every instrument the discarded event had already staged; the whole
+  // channel when the offender is unidentifiable) is invalidated with `reason`, an
+  // `UnrecoveredGap` is recorded for it at the current packet, and whole-owner recovery
+  // is requested with that packet as the floor a candidate must cover (§6.4, §7.3).
+  void discard_material(const std::optional<InstrumentId> &offender, ReceiverError error,
+                        const char *field, const char *reason, const DatagramInput &input,
+                        ReducerOutput &output);
+  // Hold one selected incremental packet while a FROM_PACKET_ONE owner's startup
+  // definitions are unresolved (§5 "at startup buffer incrementals within successor
+  // bounds while definitions are unresolved"). Returns true when the packet is held. When
+  // the successor bound is reached, the oldest held packets can no longer all be kept, so
+  // the owner records a channel-wide unrecovered gap (`DEFINITION_STARTUP_BOUND`) and
+  // falls back to recovery; the held packets then become ordinary recovery successors and
+  // false is returned so the caller retains this packet the same way.
+  bool hold_for_startup_definitions(const CachedPacket &packet, const DatagramInput &input,
+                                    ReducerOutput &output);
+  // Apply the packets held for startup definitions, in sequence order, once every required
+  // definition is verified. Stops early if an applied event enters recovery: the rest stay
+  // retained as recovery successors.
+  void drain_startup_buffer(const contracts::ClockStamp &stamp, ReducerOutput &output);
   // Enter the owner's recovery episode; `floor` is the triggering failed or known-lost
   // incremental packet, defaulting to the packet currently being applied.
   void request_recovery(std::string reason, const contracts::ClockStamp &stamp,
@@ -720,7 +764,10 @@ private:
   // Highest packet position known to exist in this episode without having been
   // admitted (an unverified header or a loss latch); part of the replay target W.
   std::optional<std::uint32_t> known_position_;
-  // Selected incremental packets retained while recovery is pending.
+  // Selected incremental packets retained while recovery is pending, or, before
+  // `startup_definitions_resolved_`, held for a FROM_PACKET_ONE owner's startup
+  // definitions. One bounded container serves both, so a startup buffer that falls back to
+  // recovery keeps every held packet as a successor.
   std::map<std::uint32_t, CachedPacket> successors_;
   std::uint64_t successor_bytes_ = 0;
   // Highest successor dropped by the bound; a candidate must cover it.
@@ -735,6 +782,11 @@ private:
   bool recovery_requested_ = false;
   // FROM_PACKET_ONE inspected its first incremental packet already.
   bool anchored_once_ = false;
+  // Every required definition has been verified at least once (or a recovery installed),
+  // so startup buffering is over for the receiver lifetime. A later quarantine makes
+  // `definitions_ready()` false again but must not restart buffering: it is handled by
+  // the quarantine path instead.
+  bool startup_definitions_resolved_ = false;
   // Incremental packet currently being applied, the default failed position.
   std::optional<std::uint32_t> current_packet_;
   // Verified definitions by instrument, with the fingerprint that was accepted.
@@ -742,6 +794,9 @@ private:
   // Instruments quarantined by a conflicting definition until a reference barrier,
   // keyed by canonical bytes; presence means quarantined.
   std::map<std::array<std::uint8_t, 16>, InstrumentId> quarantined_;
+  // Discarded material events not yet covered by an installed recovery; nonempty means
+  // no availability gate can pass.
+  std::vector<UnrecoveredGap> unrecovered_gaps_;
 };
 
 } // namespace atlas::market_data

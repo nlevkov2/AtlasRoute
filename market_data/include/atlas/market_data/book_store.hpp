@@ -234,6 +234,11 @@ struct StagedEvent {
   contracts::ChannelCut cut;
   std::vector<StatusOperation> statuses;
   std::vector<BookOperation> operations;
+  // Report numbers consumed by the event's trade-summary rows, one entry per trade row
+  // (instrument, RptSeq). `RptSeq` is one per-instrument revision across trade and book
+  // rows (§6.4), and the publisher numbers a trade before the book rows it causes, so
+  // continuity is checked over these together with `operations`. They change no depth.
+  std::vector<contracts::InstrumentCut> trade_reports;
   // Instruments whose report baselines this event advances, with the final report
   // number of the event. Status-only instruments are absent: they are never assigned a
   // fake revision.

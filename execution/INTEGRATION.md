@@ -1,20 +1,19 @@
 # Core integration contracts and adapter obligations
 
-This file covers the finance, gateway and receiver seams of the core runtime and
-compares each one with the sibling implementations as they exist today:
+This file covers the finance, gateway and receiver seams of the core runtime. The
+ledger adapter (`core/src/execution/ledger_financial_port.cpp`), the gateway client and
+adapter (`execution/order_gateway/`), the ticker plant (`implied/`) and the receiver
+(`market_data/`) are all merged in this tree.
 
-- ledger-risk: `worktrees/ledger-risk/core/include/atlas/execution/`
-- gateway: `worktrees/gateway/execution/order_gateway/`
-- ticker plant: `worktrees/ticker/implied/`
-
-None of those trees is compiled, linked or copied into this module. Every test labelled
-`isolated` runs against `FakeFinance` and `RecordingGateway`, which are test doubles, not
-adapters.
-
-The one exception is the gateway seam. The gateway worktree's
-`order-gateway-core-integration` suite compiles this runtime from a core-oms checkout and
-drives it through the real gateway Client and adapter (§2.7, §2.8). Finance in that suite
-is still `FakeFinance`. No integrated finance or receiver behaviour is claimed.
+* Every core suite labelled `isolated` still runs against `FakeFinance` and
+  `RecordingGateway`, which are test doubles, not adapters.
+* `order-gateway-core-integration` drives this runtime through the real gateway Client
+  and adapter over loopback to a scripted peer, with `FakeFinance` (§2.7, §2.8).
+* The engine host (`engine/`, `atlas-engine`) composes this runtime with the REAL
+  `LedgerFinancialPort`, the real gateway Client, the embedded receiver, the receiver
+  bridge and the ticker plant (§4, §5). Its live evidence is produced by
+  `scenarios/engine-demo/run_demo.py` against `atlas-marketlab`; the suites here prove
+  only the reducer rules.
 
 ## 1. Financial seam
 
@@ -36,10 +35,10 @@ During this review the ledger workstream changed course:
   `LedgerFinanceState` that derives from **this** header and already consumes the
   corrections in §1.2.
 
-That tree was still changing while it was inspected. It is not built, linked or
-tested here, so integrated finance behaviour remains **unverified**. The core-owned
-contract below is the version the adapter must compile against. The remaining rows of
-§1.3 are what it must still satisfy.
+That adapter is now merged (`atlas_ledger_financial_port`, tested by
+`ledger-financial-port`) and composed with `CoreRuntime` by the engine host. The table
+in §1.3 records the obligations as first inspected; the "Ledger at first inspection"
+column is historical and the merged adapter wraps those differences.
 
 ### 1.2 Core-owned corrections made in this review
 
@@ -59,7 +58,7 @@ contract below is the version the adapter must compile against. The remaining ro
 
 These obligations fall on the finance adapter or ledger after the collision is removed:
 
-| Core seam | Ledger today | Obligation |
+| Core seam | Ledger at first inspection | Obligation |
 |---|---|---|
 | `prepare(base, key, expected, ops, ctx)`: virtual, ops as a span | Static, ops as a vector | Wrap it. Unwrap the core handle to the ledger handle and re-wrap `next`. |
 | `FinancialTxnKey.input` is a 16-byte `CommandId`; `kind` is an enum | `input_id` is `u64`; `operation` is a string | Widen the ledger key, or bind the full id into `semantic_digest`. Never truncate the id silently. |
@@ -81,8 +80,8 @@ These obligations fall on the finance adapter or ledger after the collision is r
 The core keeps the per-activation permits that core-oms §9.2 selects. The gateway
 client implements a cell-wide `DispatchGate` (view revision plus claim bit, with
 parent slots carrying `parent_version` / `reservation` / `dispatch_fence_generation`).
-The two compose safely only as follows. The adapter is the reactor-side owner and does
-not exist yet.
+The two compose safely only as follows. The adapter (`core_port` and
+`integration/core_gateway_port.hpp`) is the reactor-side owner.
 
 ### 2.1 Start claim: both CASes must succeed
 
@@ -233,10 +232,12 @@ Transport outcome mapping (§2.4):
 - `transport_outcome` maps to `TransportObserved{outcome_revision, provisional = !final}`.
 - `unsent` maps to a final `REJECTED_BEFORE_SEND`.
 
-The boundary is exercised end to end by `order-gateway-core-integration` in the gateway
-worktree. It runs this runtime and these reducers with the real Client, the real adapter
-and `integration/core_gateway_port.hpp`, over loopback to a scripted peer, with
-`FakeFinance` as the finance port.
+The boundary is exercised end to end by `order-gateway-core-integration`. It runs this
+runtime and these reducers with the real Client, the real adapter and
+`integration/core_gateway_port.hpp`, over loopback to a scripted peer, with
+`FakeFinance` as the finance port. The engine host performs the same wiring with the
+real ledger adapter and calls `ack_applied` after every commit; the adapter clock and the
+core's admission clock are the same steady clock, as `not_after_ns` requires.
 
 ### 2.9 Descriptor limits
 
@@ -254,24 +255,64 @@ isolation. It translates a committed `market_data::OwnerRuntime` output into a c
 - withdrawals invalidate named instruments, or the whole channel scope;
 - receiver-local `core_sequence` is ignored.
 
+Candidate views come from the ticker plant: the engine host projects every live parent
+through `implied::project_for_parent` and publishes the result as separate `MarketUpdate`
+inputs (withdrawals first, then installations; see §5 F2).
+
 Still missing:
 
-- **Candidate views.** These come from valuation, e.g. the ticker plant's `implied/`.
-  The receiver does not produce `CandidateView`s, so the bridge carries none.
 - **Unified CoreSeq.** The `PublicationSequencer` receiver API change (core-oms §3.2)
   belongs to the receiver owner.
 - **Cross-vector ordering.** An ordered publication list across `ReducerOutput`'s
   vectors is also a receiver change. Without it, one receiver output is applied as one
   core input, with invalidation winning inside it.
-- **Embedding.** Running `OwnerRuntime` on the core thread needs a host (§4).
+- **Embedding.** Done by the engine host (`engine/src/market_feed.cpp`).
 
 ## 4. Absent runtime components (not complete)
 
 | Component | State |
 |---|---|
-| Runnable engine host / `atlas-engine` executable (core thread, SPSC lanes, reactor wiring, timer polling, journal writer thread) | **Absent.** `CoreRuntime` is driven only by tests. |
+| Runnable engine host / `atlas-engine` executable (core thread, SPSC lanes, reactor wiring, timer polling, journal writer thread) | **Implemented** in `engine/` (engine/runtime-host). |
 | Account-recovery reducer | **Absent.** The core emits `account_recovery` control intents and fences the account. Nothing consumes a `RecoveryCandidate`, and `FinancialPort::recover` is never called. The ledger has no `recover` either. |
-| Journal registration | **Absent.** atlas-core-journal/1 (ATJR v3, kind 4, tags 14/15/16, schemas 10/11) is proposed, not registered. `TransportObserved` and `ChildRow` gained fields, so any journal written before this review is not compatible. |
-| Production finance adapter | **In progress in the ledger worktree** (`LedgerFinancialPort`). Not built or verified here. Its `recover()` is documented as fail-closed. |
-| Production gateway adapter | **Implemented in the gateway worktree** (`core_port` + `integration/core_gateway_port.hpp`). It is exercised against this runtime by the gateway's `order-gateway-core-integration` suite, with FakeFinance as the finance port. The engine host that wires it to a real ledger adapter is still absent. |
-| Candidate producer, HTTP/SSE API adapter, adaptive VWAP | **Absent.** These belong to other workstreams. |
+| Journal registration | **Absent.** atlas-core-journal/1 (ATJR v6, kind 4, tags 14/15/16, schemas 13/11) is proposed, not registered. `TransportObserved`, `ChildRow`, `CandidateView` and `CandidateKey` gained fields (v4); decision digests use state digest layout 3 (v5), then layout 4 (v6). v3, v4 and v5 journals are refused (`UNSUPPORTED_VERSION`). |
+| Production finance adapter | **Merged** (`LedgerFinancialPort`), composed by the engine host. Its `recover()` is fail-closed. |
+| Production gateway adapter | **Merged** (`core_port` + `integration/core_gateway_port.hpp`), composed by the engine host with the real ledger adapter. |
+| Candidate producer | **Ticker plant**, composed by the engine host (`engine/src/candidates.cpp`). |
+| HTTP/SSE API adapter, adaptive VWAP | **Absent.** These belong to other workstreams. |
+
+## 5. Core changes made for the engine host (engine/runtime-host)
+
+Each change is minimal and covered by a core-harness case with an independently stated
+expectation.
+
+| Id | Change | Test |
+|---|---|---|
+| F1 | `RuntimePolicyV1.public_channels`: a wave's publication fence requires only the watermarks on subscribed public channels. The simulator's fence names both the LAB source channel and the native channel (independent epochs) while the receiver publishes native cuts only, so a filled wave previously stayed `PRIVATE_RESOLVED_PUBLIC_PENDING` forever (parent never FILLED, locks held, no next wave, drain timeout). A fence naming none of the subscribed channels never reconciles (fail closed). Empty keeps the strict rule (every watermark). The host sets the receiver's selected native owners. | `core-oms-transitions`: `fence_requires_only_subscribed_channels`, `fence_without_subscribed_channel_stays_pending`, `fence_without_policy_requires_every_watermark` |
+| F2 | `apply_market_update` applies `invalidated` before `candidates`, so one update that withdraws and re-installs a target keeps the fresh view. Candidates are still keyed by target only: the host publishes exactly one DIRECT row per target (one parent per target) and sends withdrawals as a separate input. Superseded by R1 (construction keys). | `core-oms-transitions`: `combined_update_keeps_fresh_candidate` |
+| F3 | `delta.account_fence` is honored on the quarantine path of `apply_group`, in `apply_correction`, on the `ApplyTransport` latch and on the terminal `ApplyNativeState` release (it was honored only on the ordinary group path). The adapter-side split of quarantine kinds belongs to the ledger workstream. | `core-dispatch-fences`: `finance_account_fence_honored_on_transport_and_native_state` (new `FakeFinance::account_fence_next` knob) |
+| F6 | The acceptance gate refuses a selected view whose `delivered_progress` basis differs from the parent's exposure basis (`PROGRESS_BASIS_MISMATCH`) before summing progress. | `core-oms-transitions`: `progress_basis_mismatch_refused` |
+| F7 | A wave that reconciles with no execution (an unfilled IOC) sets `ParentRow.awaiting_fresh_view`; `release_grants` issues no new grant until a market update changes a present candidate of one of the parent's allowed instruments. A cut-only update does not release it. | `core-oms-transitions`: `zero_fill_wave_waits_for_fresh_view` |
+| P1 | `DirectActionPlanner` capacity: repeated resource rows of one key (one per candidate consuming it) describe one capacity, so the smallest advertised availability is used, never the sum; repeated uses of one key within an action add their per-bundle requirement before dividing. | `core-grants-jobs`: `direct_planner_capacity_per_key` |
+| P2 | `DirectActionPlanner` reports the selection's total predicted friction (per-bundle friction x bundles, overflow-checked; overflow makes the job infeasible). | `core-grants-jobs`: `direct_planner_friction_is_total` |
+| P3 | `dispatch_jobs` does not offer a candidate whose limit violates the parent's price guard, so the gate no longer refuses the whole wave (`PRICE_GUARD`) on every retry; the gate check stays as defence. | `core-grants-jobs`: `dispatch_skips_guard_violating_candidate` |
+| P4 | Documented, not filled: `PlanningJob.risk`, `scenario_risk` and account balances stay empty beyond the account revision; finance is authoritative at reservation (`ReserveWave` refuses what account or risk limits cannot carry). | (comment in `dispatch_jobs`) |
+| R1 | Candidates are keyed by construction: `CandidateKey{target, side, kind, recipe id (0 = none), composition depth}` (`kind` added to the lead's four-tuple so a direct and a disseminated row, both recipe-free at depth 0, cannot collide). Direct, depth-one recipe and depth-two composed rows of one target and side coexist. `MarketUpdate.withdrawn` removes exactly the named constructions; `invalidated` still removes every view of a target (receiver withdrawals); order is invalidated, withdrawn, then candidates (invalidate before insert). Dispatch offers every current construction of each allowed instrument; the gate revalidates the planned construction by its own key; a withdrawn key supersedes jobs that captured it. `MarketUpdate` gains a journaled field (`withdrawn`). | `core-grants-jobs`: `constructions_coexist_and_withdraw_individually`, `dispatch_offers_every_construction`, `plan_survives_new_construction_of_same_target`, `withdrawn_construction_supersedes_dependent_job`; `core-oms-transitions`: `combined_update_keeps_fresh_candidate` (extended to key-level withdrawal) |
+| T10-F1 | Source invalidation (review T7c F1). `MarketUpdate.invalidated` removes every view that depends on an invalidated instrument as its target, a consumed resource (`consumption[].key.instrument`) or a source book (`sources[].instrument`), not only views targeting it: a depth-one M01 recipe row consuming M02 was kept, its job was not superseded, and a late worker result passed the gate with resource capacity still read from the stale view. Jobs whose captured actions depend on an invalidated instrument are superseded (`SOURCE_INVALIDATED`). `CoreState.source_withdrawals` records the market generation of each instrument's latest invalidation and `candidate_generations` each view's install generation; the gate refuses an action (snapshot or current view) depending on an instrument invalidated after the job's `eligibility_generation` or after the view's install (`SOURCE_INVALIDATED`), and one whose source book is not VALID or is UNAVAILABLE (`SOURCE_UNAVAILABLE`), even if a view survived. Invalidate-before-insert is kept: a view installed by the invalidating update itself is fresh. The view check is install-time based: it compares the instrument's latest invalidation generation with the generation at which the core installed the view, not with the source books' own receiver cuts. | `core-grants-jobs`: `recipe_and_composed_rows_authorize_without_invalidation`, `source_invalidation_erases_recipe_row`, `source_invalidation_erases_composed_row`, `target_invalidation_keeps_independent_views`, `republished_row_after_invalidation_authorizes`, `gate_refuses_unavailable_source_book`, `source_refusal_rule` |
+| T10-F9 | `CandidateKey.composed` (`std::vector<std::uint32_t>`, recipe values outer first) from the new `CandidateView.composed_recipes` (`std::vector<RecipeId>`, shared contract, empty unless stated): two depth-two compositions sharing an outer recipe no longer collide. `CandidateKeyHash` hashes every key field. `validate(CandidateView)` checks a stated chain (local row, one nonzero recipe per level, outer first). An empty chain keeps the R1 identity in the core key. (Validation tightened by T10b-4: depth >= 2 rows must state the chain.) | `core-grants-jobs`: `compositions_sharing_outer_recipe_are_distinct`; `shared-contracts`: `direct_candidates_have_no_fabricated_recipe_identity` (chain cases) |
+| T10-F7 | A compatible terminal OrderReport for a child already terminal by a complete fill is applied (`TERMINAL_REPORT_CONFIRMED`, committed, `child.report` event): its publication fence merges into an unreconciled wave and the wave is re-evaluated; lifecycle and quantities never change. It was classified `STALE_REPORT` (duplicate) and its fence dropped. The demo impact was small: marketlab sends a separate type-14 PublicationFence per traded terminal order (`marketlab/src/gateway.cpp` `Gateway::fence`, `marketlab/tests/gateway_test.cpp`), which supplied the fence; only a venue that attaches the fence to the terminal report alone would have left the wave pending. Older non-terminal reports after terminal proof remain `STALE_REPORT`; T10b narrowed the confirmation (below). Gateway report and duplicate events now carry the child/request their payload names (`order_gateway::report_identity`). | `core-oms-transitions`: `terminal_report_after_fill_is_applied_not_stale`; `order-gateway-session`: `report_outputs_carry_payload_identity`; `order-gateway-transport`: live report event child |
+| T10b-1 | Per-child wave fences (review T7d, demo evidence `release-f85a6c6/denomination`: a 3-child wave reconciled at export seq 99 before child 3's type-14 fence arrived at 101-105). `ChildRow.fenced_through` records the native cumulative covered by the latest fence received for the child (execution-group fence, OrderReport fence, standalone PublicationFence); `refresh_wave` requires `fenced_through >= historical` for every child with execution before the union can cover the wave, so the wave stays PRIVATE_RESOLVED_PUBLIC_PENDING. (Corrected by T10c-1: at T10b the wave-lifetime timer only requested cancels and nothing set BLOCKED, so a missing fence held the wave pending forever; T10c-1 adds the BLOCKED backstop.) A child with zero execution needs no fence. A fence for a child of an already reconciled wave emits `wave.late_fence`: a repeat of an already covered history is `LATE_FENCE_DUPLICATE` (duplicate); anything else (e.g. a fence naming an unexecuted child) means holds were released before its depletion was proven and quarantines the session (`LATE_FENCE_CONFLICT`). A repeated standalone fence is `DUPLICATE_FENCE`; one naming an unknown child is a `FENCE_UNKNOWN_CHILD` no-op. That no-op also covers a known child named on a different session (T10b requires the fence's session to equal the child's session; before T10b such a fence was merged into the child's wave). See T10c-4 for the epoch-change consequence. | `core-oms-transitions`: `wave_waits_for_every_executed_child_fence`, `unexecuted_child_needs_no_fence` |
+| T10b-2 | Journal ATJR file version 3 -> 4 and input schema 10 -> 13 (12 stays reserved for the checkpoint) for the T10 payload fields; v3 journals are refused with `UNSUPPORTED_VERSION`. The state digest starts with a layout tag (`kStateDigestLayout = 2`) and covers `source_withdrawals`, `candidate_generations` and the new ChildRow fields. | `core-recovery-replay`: `journal_v5_carries_chain_and_refuses_older` (renamed by T10c-3) |
+| T10b-3 | `TERMINAL_REPORT_CONFIRMED` narrowed: a report naming a child certified NOT_SENT quarantines (`NOT_SENT_CHILD_REPORTED`); a terminal report below the accounted history quarantines (`TERMINAL_HISTORY_CONFLICT`, the terminal report is the definitive cumulative); a terminal report that changes nothing (`ChildRow.terminal_reported` already set and no new fence coverage) is a benign `DUPLICATE_TERMINAL_REPORT` without a second `child.report` event. | `core-oms-transitions`: `terminal_report_repeats_and_lower_counts`, `report_for_not_sent_child_quarantines`, `terminal_report_after_fill_is_applied_not_stale` |
+| T10b-4 | Chain rule: `composed_recipes` is empty for `composition_depth <= 1`; for depth >= 2 the row is local, the chain has `composition_depth` nonzero entries and its first equals `recipe` (required, not optional). | `shared-contracts`: `direct_candidates_have_no_fabricated_recipe_identity` |
+| T10c-1 | Wave-lifetime backstop (core-oms §5.3 reconcile timeout; review T7e). At wave-lifetime expiry the timer still requests cancels of live children; then `expire_wave`: while any child is unresolved or has a pending fragment, the timer is re-armed for another lifetime (the child escalation path, status attempts then `BLOCKED_UNKNOWN_CHILD`, owns that wave); once privately resolved, an unreconciled wave becomes `BLOCKED` with `WaveRow.blocked_reason` and event `wave.blocked`: `FENCE_MISSING` (an executed child's `fenced_through` is below its history) or `FENCE_NOT_COVERED` (fences present, committed cuts do not cover them). Source holds and component locks stay held, the parent keeps `open_wave` and its reconciliation blocker (so it cannot reach terminal), and the parent projection reason is `WAVE_BLOCKED:<reason>` with reconciliation `BLOCKED`. Elapsed time never clears it; a later fence plus covering cut reconciles from BLOCKED (`refresh_wave`) and clears the reason. **Not implemented:** the spec's authoritative snapshot/rebase request on BLOCKED (no public-snapshot request path into the receiver exists); an operator sees the blocked wave and reason instead. | `core-oms-transitions`: `lifetime_expiry_blocks_unfenced_wave_and_keeps_holds`, `lifetime_expiry_rearms_while_children_live`; `core-recovery-replay`: `demo_mirrored_journal_replays_deterministically` |
+| T10c-2 | `record_fence` credits exactly the `through` its caller states: a fence on a non-terminal OrderReport covers that report's `filled`, which can lag the accounted history (an old working report). It stored `max(through, historical)`, crediting such a fence with the whole history. Group fences still cover `max(historical, group cumulative)`; standalone fences `max(historical, native cumulative)` (the venue sends them once terminal, after the child's trades). | `core-oms-transitions`: `report_fence_credits_only_its_filled_count`, `fence_on_early_group_does_not_cover_later_groups`, `standalone_fence_with_pending_fragment_covers_native` |
+| T10c-3 | State digest layout 3 (`kStateDigestLayout = 3`): every table is count-prefixed (parents, children, waves, grants, jobs included) and the digest now covers `market_generation`, `public_cuts`, `fragments`, `quarantine`, `fence_generation`, `instructions`, `safety_keys_used`, the timer id counter, `prior_run_unresolved`, `drain_deadline_ns`, idempotency safety flags, session incarnation/window/gap/replay/failed-report fields and `WaveRow.blocked_reason`. Journal ATJR file version 4 -> 5 (record layouts and schemas 13/11 unchanged): decisions embed the state digest, so a v4 journal would replay as a false divergence at its first decision; v4 is refused with `UNSUPPORTED_VERSION` instead. | `core-recovery-replay`: `digest_layout3_covers_every_decision_table` (renamed by T10d-1), `journal_v5_carries_chain_and_refuses_older` (renamed by T10d-1) |
+| T10d-1 | State digest layout 4 (`kStateDigestLayout = 4`; review T7f). Layout 3 omitted `CoreState.candidates` (view content: prices, quantities, capacity, sources, which decide gate outcomes and planning snapshots) and `SessionRow.applied_hashes` (decides `DUPLICATE_REPORT` versus a conflicting report), hashed outbox effects by id only and idempotency outcomes by HTTP status only. Layout 4 hashes each current view by key and full content, each session's applied position hashes, every outbox effect by id, commit, ordinal and full body (activation envelope, control, fence, planning job snapshot, supersession, API outcome), every idempotency key component (layout 3 hashed only the key string) and the full recorded `CoreOutcome` of each entry, and each armed timer's id and arm ordinal (firing order at equal deadlines). Digest-only archive field lists were added for those records (none is a journal payload). The bounded public event queue is not hashed by content (projection output; covered through `api_event_seq`). Journal ATJR file version 5 -> 6 (record layouts and schemas unchanged); v5 is refused with `UNSUPPORTED_VERSION`. The T10c-3 test was renamed `digest_changes_with_each_layout3_field` to match what it proves. | `core-recovery-replay`: `digest_layout4_hashes_view_hash_effect_outcome`, `digest_changes_with_each_layout3_field`, `journal_v6_carries_chain_and_refuses_older` |
+| T10d-2 | Wave-lifetime re-arm no longer re-cancels a child whose cancel the venue REJECTED. The timer re-arms every lifetime while a child is unresolved and called `request_cancel` on every live child, so a rejected child got a new cancel request (and one more `retired_requests` entry) every 5 s without bound. The reject already issues a status query and the child-status escalation owns the child; holds and locks stay held. Explicit cancel and deadline revocation still request a cancel. | `core-oms-transitions`: `lifetime_rearm_does_not_recancel_rejected_cancel` |
+| T10d-3 | `expire_wave` first re-evaluates the wave with `refresh_wave`, so a wave that is privately resolved, fenced and covered by a committed cut but was never refreshed (for example a redelivered execution pending as a fragment when the covering cut arrived, completing as `DUPLICATE_EXECUTION`) reconciles at expiry instead of being `BLOCKED` as `FENCE_NOT_COVERED`. | `core-oms-transitions`: `lifetime_expiry_reconciles_wave_with_covering_cut` |
+| T10c-4 | Session/epoch consequence of the T10b fence-session rule: a standalone fence, report or group is attributed only on the child's own session key (run, endpoint, segment, session, epoch). If the gateway reconnects under a new session epoch while a wave is unreconciled and the venue sends the child's type-14 fence on the new epoch, the fence is the `FENCE_UNKNOWN_CHILD` no-op (an OrderReport or group naming the child on the wrong session quarantines as `UNKNOWN_CHILD` / `GROUP_OWNER_MISMATCH`). The wave then reaches the T10c-1 backstop (`BLOCKED`, `FENCE_MISSING`) with holds kept, rather than being reconciled on a fence the core cannot attribute. Cross-epoch mapping/rebase (spec §5.3) is not implemented. | `core-oms-transitions`: `standalone_fence_duplicate_and_unknown_codes` |
+| T10c-5 | Late groups (spec §5.1 conflicting counter, §5.3 unknown native source). `apply_group` had no terminal check. A group for a child already terminal that raises its history or native cumulative above what was known at terminal (`max(native_cumulative, historical)`) is posted through finance (a valid financial fact is never dropped), then fails closed: parent deficit, account fence `TERMINAL_HISTORY_EXCEEDED`, session quarantine `LATE_GROUP_AFTER_TERMINAL`, event `wave.late_execution` (`AFTER_RECONCILED` when the wave had already released its holds, else `AFTER_TERMINAL`); the group's fence is not credited. Groups within the terminal bound (the reported cumulative arriving after the terminal report) are unaffected. | `core-oms-transitions`: `group_after_reconciled_terminal_child_fails_closed`, `standalone_fence_with_pending_fragment_covers_native`, `late_fence_on_terminal_status_reply` |
+
+F5 (capacity as the maximum over current views) is addressed host-side: every ticker
+row that disappears or changes is published as an invalidation before any fresh row.
+

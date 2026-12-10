@@ -6,6 +6,117 @@ support set: exactly the 13 depth-one recipe records 1–7, 27, 28, 47–50 of p
 else (EA, strips, AI, mixed-tick, options, baskets, BF-from-calendars, depth two) is
 named in the support manifest as an exclusion and is not executable.
 
+Two additive, explicitly named profiles extend it. The manifest label is the
+`+`-join of the profiles admitted, and a pure basic selection keeps exactly
+`BASIC_CL_DEPTH1_V1` along with its previous universe digest.
+
+* **`DEEP_CL_DEPTH2_V1`** (`deep_cl_selection(matching_depth)`). This is exactly one
+  composition: recipe 7 whose BUY LAB:CL:M02 source is supplied by recipe 47. That
+  gives BUY 2 M01 = BUY RATIO + BUY CAL:M02_M03 + BUY M03, with
+  Q = (P_R + P_CAL + P_M03)/2, q = 2, and one lot of each source per bundle.
+  * The flattened recipe keeps recipe 7's ID, version, quote and allocation policy. It
+    carries `composition_depth = 2`, `composed = [7, 47]` and `intermediate = M02`.
+  * Exposure, proportionality and the multiplicity limit (1 to 2 lots) are re-proved on
+    the flattened leaves.
+  * Recursion legality requires depth profile 2 (FUTURES_DEEP: native depth 2,
+    recursive, display depth 1).
+  * The row is executable (`LAB_NATIVE`) only when the run's declared matcher depth is
+    2 or more. Otherwise it is `ANALYTICAL_ONLY` and never projected.
+  * It is never disseminated, and its sources are only received explicit levels: no
+    disseminated implied quote is ever re-used as capacity.
+  * The intermediate M02 gate (OPEN with implication permission) is a declared
+    dependency. This is conservative: the matcher never consumes M02.
+  * Every other composition, including any SELL-side mirror, is refused, or named
+    under `analytic_partial`.
+  * Composition depth (how many recipes are chained) is independent of
+    `searched_levels` (displayed levels examined per source) and of the publisher's
+    display depth (always 1).
+* **`LAB_EQUITY_DIRECT_V1`** (`equity_direct_selection(catalog)`). These are the
+  recipe-free direct targets LAB:ES/MES/NES:DEC26 on channel 2, resolved by alias.
+  * Each target uses its own catalog tick grid: 0.25, 0.25 and 0.50. An off-grid level
+    becomes a `PRICE_DOMAIN` diagnostic without a limit.
+  * Multipliers 50, 5 and 0.5, fee policy 1, endpoint 2 and segment 2 come from the
+    definitions.
+  * `exposure_bases = {201}` compiles the exact conversion LAB:SP500:NANO from the
+    catalog substitution profile `LAB:SP500_DENOMINATIONS`:
+    * exposure and progress per contract are 100, 10 and 1;
+    * the checks are that progress equals the functional times the exposure, maturity
+      and settlement equal the factor date, and exposure divided by multiplier is
+      constant with one currency.
+* **`demo_selection(catalog, matching_depth)`** is the union of the two profiles.
+
+### Owner binding: receiver owner channel vs catalog layout channel
+
+The receiver owner channel (the `on_receiver` owner, the `BookStore` channel) and the
+catalog `InstrumentSpec::layout_channel` are different numbering spaces. In the native
+DOCUMENTED_SUBSET streams, owner 101 publishes layout channel 1 (CL), 102 publishes
+layout 2 (ES/MES/NES) and 103 publishes layout 3. `OwnerBinding::layout_channel`
+(optional) states that mapping explicitly. Unset means the owner channel is the layout
+channel, which is the LAB_EXTENSION case (channels 1 to 4) and is how every existing
+caller behaves.
+
+The compiler validates the binding:
+
+* Each layout channel is bound to at most one owner.
+* Owner and layout channels are nonzero.
+* Every allowlisted instrument is on its owner's layout channel.
+* Every recipe or direct target is on a bound layout channel. Otherwise the target is
+  refused with `OWNER_MISMATCH` and the detail "layout channel N has no receiver owner
+  binding".
+
+The compiler never compares an owner channel with a layout channel.
+`CompiledOwner::layout_channel` records the mapping. The universe digest includes it
+only when it differs from the owner channel, so identity bindings keep their previous
+digests.
+
+The owner epoch is not bound at compile time. Every receiver application carries it
+(`OwnerStamp`), and it may advance on receiver recovery.
+
+**How the host builds it** (this replaces `owner_mapped_catalog`):
+
+1. Take the receiver's admitted owner, a `configuration.channels[]` entry with format
+   `DOCUMENTED_SUBSET`. Use its `id` (for example 101) as `OwnerBinding::channel`.
+2. Use its `native.source_channel_id` (for example 1) as `OwnerBinding::layout_channel`.
+3. Use the selected subset of its `native.instrument_ids` as `OwnerBinding::allowlist`,
+   sorted. These must all have that `layout_channel` in the catalog.
+4. Push one binding per receiver owner the plant should read: 101 to 1 for CL, 102 to 2
+   for the equity denominations.
+5. Pass the original catalog to `compile` unchanged.
+6. For a LAB_EXTENSION owner, leave `layout_channel` unset.
+
+`tests/implied/deep_equity.cpp` covers the native binding. Its cases are
+`native_owner_binding_maps_layout_channels` (owners 101/102: the same depth-two row
+with 70.00 and 3 bundles, equity rows on owner 102, segment independence) and
+`mismatched_owner_bindings_are_refused`.
+
+### API additions (all additive)
+
+* `SupportSelection` gains `compositions`, `matching_depth`, `depth_profile`,
+  `direct_instruments` and `exposure_bases`.
+* `CompiledBasicRecipe` gains `composition_depth`, `composed`, `intermediate` and
+  `intermediate_slot`.
+* `CompiledInstrument::own_basis_progress` and
+  `CompiledUniverse::conversions`/`conversion(basis)` are new, as are
+  `SupportManifest::notes`.
+* `OpportunityRecord::composed`, `RecipeCoverage::composition_depth` and
+  `TickerPlant::recipe_state/coverage(RecipeId, composition_depth)` are new. The
+  composed row shares recipe ID 7, and the single-argument lookups return depth one.
+* `ParentContext` gains `mandate` (`target_instrument` or `target_exposure`),
+  `allowed_instruments` and `remaining_progress`. A TARGET_EXPOSURE parent receives
+  every conversion member:
+  * progress per bundle is catalog progress times q;
+  * exposure per bundle is signed catalog exposure times q;
+  * whole bundles never exceed the remaining progress;
+  * actions are ordered by side-adjusted cash per unit of progress.
+* A named-target parent must name either the target's own catalog basis (progress
+  `own_basis_progress · q`) or an exact conversion containing the target. Anything else
+  is refused with `UNIT_MISMATCH`.
+* `ActionConstraints` gains `composition_depth`, `composed_recipes`, `target` and
+  `progress_per_bundle`. `canonical_key` adds the depth and chain for composed rows.
+* `construction_key`, `best_per_target`, `best_per_construction` and
+  `withdrawn_actions(previous, current)` are new. They serve a core that keys one
+  candidate per target, or that needs explicit retractions.
+
 ## Ownership and boundaries
 
 * **Receiver** (`atlas::market_data`) remains the only MBP reconstruction owner. The
@@ -90,8 +201,11 @@ stamps, revisions and the universe digest.
 ## Tests
 
 `implied-reference-compiler`, `implied-basic`, `ticker-state`, `ticker-holds`,
-`ticker-planner-contract`, `ticker-replay`, `ticker-consumer`, `ticker-python-reference`,
-plus one standalone compile target per public header (`header-implied-*`). The shared
-known-answer vectors live in `scenarios/ticker-plant/vectors/` and are checked both by
+`ticker-planner-contract`, `ticker-replay`, `ticker-consumer`, `ticker-deep-equity`
+(two receiver channels: depth two, shared-source joint capacity, withdrawal, matcher
+depth gate, equity exposure candidates, tick guard, segment independence),
+`ticker-python-reference`, plus one standalone compile target per public header
+(`header-implied-*`). The shared known-answer vectors live in
+`scenarios/ticker-plant/vectors/` (`basic.json`, `deep.json`) and are checked both by
 the Python `Fraction` oracle and by the C++ replay test through the real plant. Results
 actually obtained are recorded in `evidence/ticker-plant/README.md`.

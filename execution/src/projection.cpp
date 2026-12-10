@@ -25,10 +25,15 @@ c::WaveReconciliation reconciliation_of(const CoreState &state, const ParentRow 
   auto found = state.waves.find(*parent.open_wave);
   return found == state.waves.end() ? c::WaveReconciliation::reconciled : found->second->state;
 }
-// Stable reason text for the parent's lifecycle and blockers.
-std::string reason_of(const ParentRow &parent) {
+// Stable reason text for the parent's lifecycle and blockers; a BLOCKED open wave
+// names its reason (WAVE_BLOCKED:<reason>) ahead of control reasons.
+std::string reason_of(const CoreState &state, const ParentRow &parent) {
   if (parent.lifecycle == c::ParentLifecycle::terminal)
     return parent.terminal_reason;
+  if (parent.open_wave)
+    if (auto found = state.waves.find(*parent.open_wave);
+        found != state.waves.end() && found->second->state == c::WaveReconciliation::blocked)
+      return "WAVE_BLOCKED:" + found->second->blocked_reason;
   if (!parent.control_reason.empty())
     return parent.control_reason;
   return parent.blockers.empty() ? "READY" : "BLOCKED";
@@ -90,7 +95,7 @@ c::ParentProjectionV2 project_parent(const CoreState &state, const RuntimePolicy
       row.last_public_cursor.sequence = seq.value();
   row.lifecycle = parent.lifecycle;
   row.condition = primary_condition(parent);
-  row.reason = reason_of(parent);
+  row.reason = reason_of(state, parent);
   row.since = stamp_of(parent, parent.since_ns);
   row.outcome = parent.outcome;
   row.admitted = progress_of(parent, parent.target);

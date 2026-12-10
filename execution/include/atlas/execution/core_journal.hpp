@@ -5,12 +5,22 @@
 // in recorded application order. The same closed input codec also serializes owned
 // payloads into pool slots for SPSC lane transfer (engine_host).
 // Format (proposed, NOT a released registry fact): 92-byte file header shaped like
-// ATJR (magic "ATJR", file version 3, file kind 4, run/host/boot ids, producer,
+// ATJR (magic "ATJR", file version 6, file kind 4, run/host/boot ids, producer,
 // config hash, 16 reserved bytes) followed by records:
 //   u32 length | u16 tag (14 CoreInput, 15 CoreDecision, 16 CoreCheckpoint reserved)
-//   | u16 schema (10, 11, 12) | u64 core sequence | payload | u32 CRC32C(tag..payload)
+//   | u16 schema (13 input, 11 decision; 12 reserved for the checkpoint) | u64 core sequence |
+//   payload | u32 CRC32C(tag..payload)
 // Physical record ceiling 32 MiB logical; ordinary transitions are far smaller. Old
-// ATJR v1/v2 readers refuse version 3; this reader refuses every other version.
+// ATJR v1/v2 readers refuse version 3+; this reader refuses every other version.
+// Version history: v3 / input schema 10 predates the T10 payload changes
+// (CandidateView.composed_recipes, CandidateKey.composed); v4 / input schema 13
+// carries them. v5 (T10c) keeps every record layout but changes the meaning of the
+// decision's state_digest (state digest layout 3: complete, count-prefixed tables), so
+// a v4 journal would replay as a false digest divergence; it is refused instead.
+// v6 (T10d) likewise keeps every record layout but embeds state digest layout 4
+// (candidate view content, session applied-report hashes, full outbox effects and
+// idempotent outcomes), so v5 journals are refused for the same reason.
+// Older journals are refused with UNSUPPORTED_VERSION, never misdecoded.
 // Ownership: core owner with shared/API-data owners for registry reservation.
 // Thread/role: encode/decode are pure; the writer is owned by one producer.
 // Failure: a truncated/corrupt/unsupported journal returns the last verified complete
@@ -21,9 +31,9 @@
 
 namespace atlas::execution {
 
-inline constexpr std::uint16_t kCoreJournalVersion = 3, kCoreJournalKind = 4;
+inline constexpr std::uint16_t kCoreJournalVersion = 6, kCoreJournalKind = 4;
 inline constexpr std::uint16_t kTagCoreInput = 14, kTagCoreDecision = 15, kTagCoreCheckpoint = 16;
-inline constexpr std::uint16_t kSchemaCoreInput = 10, kSchemaCoreDecision = 11;
+inline constexpr std::uint16_t kSchemaCoreInput = 13, kSchemaCoreDecision = 11;
 inline constexpr std::size_t kCoreJournalHeaderBytes = 92;
 inline constexpr std::uint32_t kMaxJournalRecordBytes = 32u << 20;
 

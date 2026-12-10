@@ -8,6 +8,7 @@
 #include <atlas/execution/financial_port.hpp>
 #include <atlas/execution/gateway_port.hpp>
 #include <atlas/execution/planner_port.hpp>
+#include <map>
 
 namespace atlas::execution {
 
@@ -144,16 +145,20 @@ c::PlanningResult DirectActionPlanner::choose(const c::PlanningJob &job,
     if (!by_grant)
       continue;
     std::int64_t bundles = std::min(by_grant.value(), action.maximum_bundles.value());
-    // Resource capacity from the snapshotted versions; repeated keys add requirements.
-    for (const auto &use : action.consumption) {
-      auto per = c::native_steps(use.lots_per_bundle);
-      if (per <= 0)
-        continue;
-      std::int64_t available = 0;
+    // Resource capacity from the snapshotted versions. Repeated uses of one key within
+    // the action add their per-bundle requirements; repeated resource rows of one key
+    // (one per candidate that consumes it) describe the same capacity, so the smallest
+    // advertised availability is taken, never their sum.
+    std::map<c::PrimitiveResourceKey, std::int64_t> per_bundle;
+    for (const auto &use : action.consumption)
+      if (auto per = c::native_steps(use.lots_per_bundle); per > 0)
+        per_bundle[use.key] += per;
+    for (const auto &[key, per] : per_bundle) {
+      std::optional<std::int64_t> available;
       for (const auto &resource : job.resources)
-        if (resource.key == use.key)
-          available += c::native_steps(resource.available);
-      bundles = std::min(bundles, available / per);
+        if (resource.key == key)
+          available = std::min(available.value_or(INT64_MAX), c::native_steps(resource.available));
+      bundles = std::min(bundles, available.value_or(0) / per);
     }
     if (bundles <= 0)
       continue;
@@ -185,7 +190,15 @@ c::PlanningResult DirectActionPlanner::choose(const c::PlanningJob &job,
       {static_cast<std::uint32_t>(*best), BundleCount::make(best_bundles).value()});
   auto progress = multiply(chosen.delivered_progress.amount, Rational::make(best_bundles).value());
   result.predicted_progress.amount = progress ? progress.value() : Rational{};
+  // Candidate friction is per bundle; the result reports the whole selection's friction.
   result.predicted_friction = chosen.predicted_friction;
+  if (auto total = checked_mul(chosen.predicted_friction.coefficient, best_bundles))
+    result.predicted_friction.coefficient = total.value();
+  else {
+    result.selected.clear();
+    result.status = c::SearchStatus::infeasible_in_stated_universe;
+    return result;
+  }
   result.incumbent_validated = true;
   result.status = c::SearchStatus::optimal_in_stated_universe;
   result.exhaustive = true;

@@ -414,7 +414,8 @@ Reason begin_tuple(const CompiledUniverse &universe, const CompiledBasicRecipe &
   out.target_quantum = recipe.target_quantum;
   out.recipe = recipe.id;
   out.recipe_version = recipe.version;
-  out.composition_depth = 1;
+  out.composition_depth = recipe.composition_depth;
+  out.composed = recipe.composed;
   out.per_bundle = recipe.per_bundle;
   out.owner_index = recipe.owner_index;
   out.conflict = universe.owners[recipe.owner_index].conflict;
@@ -678,7 +679,16 @@ std::size_t build_direct_rows(const CompiledUniverse &universe, std::uint16_t sl
       predict_legs(universe, target, side, q, row.theoretical, adapter, row.witness);
     row.actionability = target.direct_supported ? contracts::Actionability::lab_native
                                                 : contracts::Actionability::analytical_only;
+    // Price guard: a native level must lie on the target's own catalog tick grid inside
+    // its bands (NES steps 0.50 while ES/MES step 0.25). An off-grid level is never
+    // offered as a limit; it stays a PRICE_DOMAIN diagnostic.
+    const auto on_grid = legal_tick(row.theoretical, target.spec->pricing.bands);
+    const bool grid_ok = on_grid && on_grid.value();
+    row.witness.target_grid_ok = grid_ok;
+    if (!grid_ok)
+      row.limit.reset();
     row.reason = !target.direct_supported ? Reason::unsupported_target
+                 : !grid_ok               ? Reason::price_domain
                  : !domain.executable     ? Reason::insufficient_source
                                           : Reason::none;
     row.eligible = row.reason == Reason::none;

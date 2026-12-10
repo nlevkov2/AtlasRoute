@@ -1,0 +1,222 @@
+{
+  "format": 1,
+  "platform": "linux/amd64",
+  "artifacts": [
+    {
+      "name": "llvm",
+      "version": "18.1.8",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/clang%2Bllvm-18.1.8-x86_64-linux-gnu-ubuntu-18.04.tar.xz",
+      "file": "llvm.tar.xz",
+      "sha256": "54ec30358afcc9fb8aa74307db3046f5187f9fb89fb37064cdde906e062ebf36",
+      "size": 1044930068,
+      "license": "Apache-2.0 WITH LLVM-exception"
+    },
+    {
+      "name": "cmake",
+      "version": "3.30.5",
+      "url": "https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5-linux-x86_64.tar.gz",
+      "file": "cmake.tar.gz",
+      "sha256": "f747d9b23e1a252a8beafb4ed2bc2ddf78cff7f04a8e4de19f4ff88e9b51dc9d",
+      "size": 53653269,
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "ninja",
+      "version": "1.12.1",
+      "url": "https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip",
+      "file": "ninja.zip",
+      "sha256": "6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255",
+      "size": 123084,
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "boost",
+      "version": "1.86.0",
+      "url": "https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.bz2",
+      "file": "boost.tar.bz2",
+      "sha256": "1bed88e40401b2cb7a1f76d4bab499e352fa4d0c5f31c0dbae64e24d34d7513b",
+      "size": 126220652,
+      "license": "BSL-1.0"
+    },
+    {
+      "name": "json",
+      "version": "3.11.3",
+      "url": "https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz",
+      "file": "json.tar.xz",
+      "sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d",
+      "size": 110988,
+      "license": "MIT"
+    },
+    {
+      "name": "python",
+      "version": "3.12.7",
+      "url": "https://www.python.org/ftp/python/3.12.7/Python-3.12.7.tar.xz",
+      "file": "python.tar.xz",
+      "sha256": "24887b92e2afd4a2ac602419ad4b596372f67ac9b077190f459aba390faf5550",
+      "size": 20444032,
+      "license": "PSF-2.0"
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.23.0",
+      "url": "https://files.pythonhosted.org/packages/69/4a/4f9dbeb84e8850557c02365a0eee0649abe5eb1d84af92a25731c6c0f922/jsonschema-4.23.0-py3-none-any.whl",
+      "file": "jsonschema-4.23.0-py3-none-any.whl",
+      "sha256": "fbadb6f8b144a8f8cf9f0b89ba94501d143e50411a1278633f56a7acf7fd5566",
+      "size": 88462,
+      "license": "MIT"
+    },
+    {
+      "name": "attrs",
+      "version": "24.2.0",
+      "url": "https://files.pythonhosted.org/packages/6a/21/5b6702a7f963e95456c0de2d495f67bf5fd62840ac655dc451586d23d39a/attrs-24.2.0-py3-none-any.whl",
+      "file": "attrs-24.2.0-py3-none-any.whl",
+      "sha256": "81921eb96de3191c8258c199618104dd27ac608d9366f5e35d011eae1867ede2",
+      "size": 63001,
+      "license": "None"
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2024.10.1",
+      "url": "https://files.pythonhosted.org/packages/d1/0f/8910b19ac0670a0f80ce1008e5e751c4a57e14d2c4c13a482aa6079fa9d6/jsonschema_specifications-2024.10.1-py3-none-any.whl",
+      "file": "jsonschema_specifications-2024.10.1-py3-none-any.whl",
+      "sha256": "a09a0680616357d9a0ecf05c12ad234479f549239d0f5b55f3deea67475da9bf",
+      "size": 18459,
+      "license": "None"
+    },
+    {
+      "name": "referencing",
+      "version": "0.35.1",
+      "url": "https://files.pythonhosted.org/packages/b7/59/2056f61236782a2c86b33906c025d4f4a0b17be0161b63b70fd9e8775d36/referencing-0.35.1-py3-none-any.whl",
+      "file": "referencing-0.35.1-py3-none-any.whl",
+      "sha256": "eda6d3234d62814d1c64e305c1331c9a3a6132da475ab6382eaa997b21ee75de",
+      "size": 26684,
+      "license": "None"
+    },
+    {
+      "name": "rpds-py",
+      "version": "0.20.0",
+      "url": "https://files.pythonhosted.org/packages/0f/f7/a59a673594e6c2ff2dbc44b00fd4ecdec2fc399bb6a7bd82d612699a0121/rpds_py-0.20.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "file": "rpds_py-0.20.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+      "sha256": "ea438162a9fcbee3ecf36c23e6c68237479f89f962f82dae83dc15feeceb37e4",
+      "size": 357967,
+      "license": "MIT"
+    },
+    {
+      "name": "llvm-source",
+      "version": "18.1.8",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/llvm-project-18.1.8.src.tar.xz",
+      "file": "llvm-source.tar.xz",
+      "sha256": "0b58557a6d32ceee97c8d533a59b9212d87e0fc4d2833924eb6c611247db2f2a",
+      "size": 132067260,
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "cmake-source",
+      "version": "3.30.5",
+      "url": "https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5.tar.gz",
+      "file": "cmake-source.tar.gz",
+      "sha256": "9f55e1a40508f2f29b7e065fa08c29f82c402fa0402da839fffe64a25755a86d",
+      "size": 11502354,
+      "license": "BSD-3-Clause",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "ninja-source",
+      "version": "1.12.1",
+      "url": "https://github.com/ninja-build/ninja/archive/refs/tags/v1.12.1.tar.gz",
+      "file": "ninja-source.tar.gz",
+      "sha256": "821bdff48a3f683bc4bb3b6f0b5fe7b2d647cf65d52aeb63328c91a6c6df285a",
+      "size": 240483,
+      "license": "Apache-2.0",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "jsonschema-source",
+      "version": "4.23.0",
+      "url": "https://files.pythonhosted.org/packages/38/2e/03362ee4034a4c917f697890ccd4aec0800ccf9ded7f511971c75451deec/jsonschema-4.23.0.tar.gz",
+      "file": "jsonschema-4.23.0.tar.gz",
+      "sha256": "d71497fef26351a33265337fa77ffeb82423f3ea21283cd9467bb03999266bc4",
+      "size": 325778,
+      "license": "MIT",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "attrs-source",
+      "version": "24.2.0",
+      "url": "https://files.pythonhosted.org/packages/fc/0f/aafca9af9315aee06a89ffde799a10a582fe8de76c563ee80bbcdc08b3fb/attrs-24.2.0.tar.gz",
+      "file": "attrs-24.2.0.tar.gz",
+      "sha256": "5cfb1b9148b5b086569baec03f20d7b6bf3bcacc9a42bebf87ffaaca362f6346",
+      "size": 792678,
+      "license": "None",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "jsonschema-specifications-source",
+      "version": "2024.10.1",
+      "url": "https://files.pythonhosted.org/packages/10/db/58f950c996c793472e336ff3655b13fbcf1e3b359dcf52dcf3ed3b52c352/jsonschema_specifications-2024.10.1.tar.gz",
+      "file": "jsonschema_specifications-2024.10.1.tar.gz",
+      "sha256": "0f38b83639958ce1152d02a7f062902c41c8fd20d558b0c34344292d417ae272",
+      "size": 15561,
+      "license": "None",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "referencing-source",
+      "version": "0.35.1",
+      "url": "https://files.pythonhosted.org/packages/99/5b/73ca1f8e72fff6fa52119dbd185f73a907b1989428917b24cff660129b6d/referencing-0.35.1.tar.gz",
+      "file": "referencing-0.35.1.tar.gz",
+      "sha256": "25b42124a6c8b632a425174f24087783efb348a6f1e0008e63cd4466fedf703c",
+      "size": 62991,
+      "license": "None",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    },
+    {
+      "name": "rpds-py-source",
+      "version": "0.20.0",
+      "url": "https://files.pythonhosted.org/packages/55/64/b693f262791b818880d17268f3f8181ef799b0d187f6f731b1772e05a29a/rpds_py-0.20.0.tar.gz",
+      "file": "rpds_py-0.20.0.tar.gz",
+      "sha256": "d72a210824facfdaf8768cf2d7ca25a042c30320b3020de2fa04640920d4e121",
+      "size": 25814,
+      "license": "MIT",
+      "purpose": "retained-source-audit; installed binaries remain separately locked"
+    }
+  ],
+  "python_dependencies": {
+    "jsonschema": [
+      "attrs",
+      "jsonschema-specifications",
+      "referencing",
+      "rpds-py"
+    ],
+    "jsonschema-specifications": [
+      "referencing"
+    ],
+    "referencing": [
+      "attrs",
+      "rpds-py"
+    ],
+    "attrs": [],
+    "rpds-py": []
+  },
+  "compiler": "Clang 18.1.8",
+  "linker": "LLD 18.1.8",
+  "stdlib": "Ubuntu libstdc++ (exact dpkg versions in dev/os-packages.lock.json)",
+  "python_build_dependencies": {
+    "pip": {
+      "version": "24.2",
+      "origin": "CPython 3.12.7 Lib/ensurepip/_bundled/pip-24.2-py3-none-any.whl; bytes covered by Python source archive hash",
+      "license": "MIT"
+    },
+    "source_sdists": "Audit only; no sdist build or undeclared Rust build dependencies are used. The locked rpds cp312 manylinux wheel is installed."
+  },
+  "system_package_lock": {
+    "path": "dev/os-packages.lock.json",
+    "sha256": "022f36dedf716af7f186c1fd6a5ba1e469967b2ee0dd59787572ce3f942402be"
+  },
+  "base_image": {
+    "image": "ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b",
+    "platform": "linux/amd64",
+    "release": "24.04"
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "books": [
+    {
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 2,
+        "message": 0,
+        "packet": 2
+      },
+      "instrument": "01000000000000001d00000000000000",
+      "owner": 102,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 700050,
+              "quantity": 60
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    }
+  ],
+  "projection": {
+    "account_fence_reasons": [],
+    "account_fenced": false,
+    "candidates": [],
+    "core_lifecycle": "DRAINING",
+    "core_seq": 122,
+    "fills": [],
+    "finance_revision": 2,
+    "orders": [],
+    "parents": [
+      {
+        "basis": 29,
+        "children": 0,
+        "confirmed": "0",
+        "historical": "0",
+        "instruction": "twap-27",
+        "lifecycle": "ACTIVE",
+        "parent": "01110000000000000100000000000000",
+        "side": "BUY",
+        "target": "27",
+        "terminal_reason": ""
+      }
+    ],
+    "reservations": [],
+    "wallets": [
+      {
+        "cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "executions": 0,
+        "fees": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {},
+        "reference_gross": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "revision": 1,
+        "scope": 1
+      },
+      {
+        "cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "executions": 0,
+        "fees": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {},
+        "reference_gross": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "revision": 1,
+        "scope": 2
+      }
+    ]
+  }
+}

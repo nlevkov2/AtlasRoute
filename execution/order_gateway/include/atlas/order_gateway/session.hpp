@@ -84,7 +84,8 @@ struct SessionOutput {
   wire::Bytes body;
   wire::Bytes frame; // complete canonical frame of the original (direct or replayed)
   std::optional<wire::GatewayPayload> payload;
-  // control proposal
+  // control proposal; for report and duplicate_observed outputs the identity the
+  // original payload names (report_identity), zero when it names none
   ControlKind control{};
   wire::Id request_id{}, child_id{};
   bool has_child = false;
@@ -101,6 +102,17 @@ struct SessionOutput {
 
 // Whether two recovery cuts are identical in every identity field.
 bool same_recovery_cut(const wire::RecoveryCut &a, const wire::RecoveryCut &b) noexcept;
+
+// Child order and originating request named by one original report payload; a zero id
+// means the payload names none. This is the identity the core resolves the frame to (it
+// keys children by the report's own ChildId), so observability can attribute every
+// delivered or duplicate original, including frames the core classifies as stale.
+struct ReportIdentity {
+  wire::Id child{}, request{};
+};
+// OrderReport: child + originating_request; ExecutionFragment, Correction,
+// PublicationFence: child; Reject: optional request + optional child; others: none.
+ReportIdentity report_identity(const wire::GatewayPayload &payload) noexcept;
 
 class SessionReducer {
 public:

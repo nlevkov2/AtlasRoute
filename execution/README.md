@@ -142,8 +142,12 @@ they linearize.
 
 ### Journal — `core_journal.hpp`
 
-Proposed **atlas-core-journal/1**: ATJR file version 3, kind 4, tags 14/15 (16
-reserved), schemas 10/11. These numbers are proposed, **not registered**.
+Proposed **atlas-core-journal/1**: ATJR file version 6, kind 4, tags 14/15 (16
+reserved), schemas 13 (input) / 11 (decision). These numbers are proposed, **not
+registered**. Version 3 / input schema 10 journals predate the composed-chain candidate
+fields; version 4 and 5 journals carry decision digests of state digest layouts 2 and 3.
+All are refused with `UNSUPPORTED_VERSION` (an older journal would otherwise replay as
+a false digest divergence).
 
 * Header: the same 92-byte shape as ATJR.
 * Records: 40-byte record envelope, 65,536-byte physical ceiling, CRC32C.
@@ -160,15 +164,14 @@ See [INTEGRATION.md](INTEGRATION.md) for the finance, gateway and receiver seams
 compared with the sibling implementations, the core-owned seam corrections made in
 review, and the exact adapter obligations. In short:
 
-* **Finance.** `financial_port.hpp` is the canonical core-owned seam. The ledger
-  worktree has since moved its engine into `atlas::execution::ledger` and is adding
-  `LedgerFinancialPort` against this header. That work is unfinished, not linked here
-  and not verified.
+* **Finance.** `financial_port.hpp` is the canonical core-owned seam. The merged
+  `LedgerFinancialPort` implements it and the engine host composes it with this runtime.
 * **Gateway.** Per-activation permits compose with the gateway's `DispatchGate` only
-  if both CASes must succeed. The adapter, and a core resume-authorization effect, are
-  absent.
-* **Receiver.** Cuts and withdrawals are bridged. Candidate views and unified CoreSeq
-  are not.
+  if both CASes must succeed. The merged adapter (`core_port`,
+  `integration/core_gateway_port.hpp`) maps the core's resume control to
+  `authorize_resume`.
+* **Receiver.** Cuts and withdrawals are bridged; candidate views come from the ticker
+  plant through the engine host. Unified CoreSeq is not done.
 * **Path layout.** The gateway plans `execution/order_gateway/` inside this directory.
   This module builds `src/`, `include/` and `bridge/` only, so the paths do not
   collide, but the owners still need to agree on the layout.
@@ -178,11 +181,10 @@ review, and the exact adapter obligations. In short:
 | Area | Status |
 |---|---|
 | Production ledger/risk | Owned by the ledger workstream behind `FinancialPort`. `FinancialPort::recover` (gateway account recovery join) is not yet driven by a core reducer: the core emits `account_recovery` control intents and fences the account. |
-| Gateway adapter and reactor | The live order-gateway client must claim permits and produce `TransportObserved` / `FenceAckV1` / `SessionFactV1` / `GatewayInputV1`. |
-| Receiver integration (C7) | Partial. `atlas_core_receiver_bridge` translates committed receiver output (cuts, withdrawals). Still missing: the PublicationSequencer API change and an ordered publication list (receiver owner), candidate views (valuation), and embedding `OwnerRuntime` on a core-thread host. |
+| Receiver integration (C7) | Partial. `atlas_core_receiver_bridge` translates committed receiver output (cuts, withdrawals) and the engine host embeds `OwnerRuntime`. Still missing: the PublicationSequencer API change and an ordered publication list (receiver owner). |
 | Account-recovery reducer | Absent. Nothing consumes a recovery candidate, and `FinancialPort::recover` is never called. |
-| Production adapters | Finance: being written by the ledger workstream against this header (unverified here). Gateway: absent. |
+| Production adapters | Finance (`LedgerFinancialPort`) and gateway (`core_port`) are merged and composed by `engine/`. |
 | HTTP/SSE API adapter | Commands enter as typed `ApiCommandInput`. Outcomes leave as `ApiOutcomeEffect`. |
 | Adaptive VWAP | Refused with `ADAPTIVE_VWAP_REQUIRES_SCHEDULING_WORKSTREAM`. |
-| Threaded engine host and executables | Not built. `atlas-engine` / `atlas-core-replay` would need the components above to avoid faking them. |
+| Threaded engine host and executables | `atlas-engine` is built by `engine/`. `atlas-core-replay` is not built. |
 | Hand-authored JSON fixtures under `scenarios/core-oms/` and the Python oracle | Not written. G-01/R-01 are encoded as literal expectations in C++ instead. |

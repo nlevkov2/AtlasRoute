@@ -1,0 +1,40 @@
+[demo     1.9s] starting engine
+[demo     4.1s] starting simulator
+[demo     4.5s] > connect
+[demo     4.5s] < {"command": "connect", "ok": true}
+[demo     4.5s] > wait-ready 90
+[demo     4.7s] < {"command": "wait-ready", "ok": true}
+[demo     4.7s] > status
+[demo     4.7s] < {"command": "status"}
+[demo     4.7s] > sleep 0.25
+[demo     5.0s] < {"command": "sleep", "ok": true}
+[demo     5.0s] > status
+[demo     5.0s] < {"command": "status"}
+[demo     5.0s] > sleep 0.25
+[demo     5.2s] < {"command": "sleep", "ok": true}
+[demo     5.2s] > status
+[demo     5.2s] < {"command": "status"}
+[demo     5.2s] > sleep 0.25
+[demo     5.5s] < {"command": "sleep", "ok": true}
+[demo     5.5s] > status
+[demo     5.5s] < {"command": "status"}
+[demo     5.5s] > sleep 0.25
+[demo     5.7s] < {"command": "sleep", "ok": true}
+[demo     5.7s] > status
+[demo     5.7s] < {"command": "status"}
+[demo     5.7s] > sleep 0.25
+[demo     6.0s] < {"command": "sleep", "ok": true}
+[demo     6.0s] > status
+[demo     6.0s] < {"command": "status"}
+[demo     6.0s] > sleep 0.25
+[demo     6.2s] < {"command": "sleep", "ok": true}
+[demo     6.2s] > status
+[demo     6.2s] < {"command": "status"}
+[demo     6.2s] > submit vwap-1 BUY LAB:CL:M03 10 vwap 8
+[demo     6.2s] < {"code": "VOLUME_PROFILE", "command": "submit", "detail": {"decision": "REFUSED", "http_status": 422, "instrument": "01000000000000000300000000000000"}, "ok": false}
+[demo     6.2s] > wait-terminal vwap-1 40
+[demo    46.2s] < {"command": "wait-terminal", "instruction": "vwap-1", "ok": false, "outcome": ""}
+[demo    46.2s] > status
+[demo    46.3s] < {"command": "status"}
+[demo    46.3s] > stop 10
+[demo    51.8s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 34}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 43, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 2, "reason": "DRAIN_INCOMPLETE", "success": false}, "seal": "OK", "shutdown": "OK"}}

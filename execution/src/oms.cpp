@@ -562,6 +562,57 @@ void freeze_session(CoreTransaction &txn, const SessionKey &key, const std::stri
   txn.kind = DecisionKind::fault;
   txn.code = code;
 }
+// Outcome of recording one publication fence for one child.
+enum class FenceRecord : std::uint8_t {
+  changed = 1,   // the wave's required vector or the child's covered history grew
+  unchanged = 2, // already known: a benign repeat
+  late = 3       // the wave was already reconciled; classified here (event + code)
+};
+// Record a publication fence received for one child (on its economic group, an
+// OrderReport or a standalone PublicationFence) that covers its native cumulative
+// `through`: merge the cuts into the child's wave and remember the covered history, so
+// the wave reconciles only once EVERY executed child's depletion is fenced (spec §5.3).
+// A fence for a child of an already reconciled wave is never silently dropped: a repeat
+// of an already covered history is a reported benign duplicate; anything else means the
+// wave released its holds before this child's public depletion was proven, which is a
+// conflicting fact and quarantines the session.
+FenceRecord record_fence(CoreTransaction &txn, const SessionKey &key, const ChildId &id,
+                         const wire::Fence &fence, std::int64_t through) {
+  const auto *existing = txn.find_child(id);
+  if (!existing)
+    return FenceRecord::unchanged;
+  // Copy what is needed first: staging rows below may replace the child's row.
+  const auto parent = existing->parent;
+  const auto wave_id = existing->wave;
+  const auto historical = existing->historical;
+  const auto fenced = existing->fenced_through;
+  const auto *wave = txn.find_wave(wave_id);
+  if (!wave)
+    return FenceRecord::unchanged;
+  auto cuts = cuts_of(fence);
+  if (wave->state == c::WaveReconciliation::reconciled) {
+    const bool covered = historical > 0 && fenced && *fenced >= historical && through <= *fenced;
+    txn.event("wave.late_fence", parent, id, covered ? "DUPLICATE" : "CONFLICT");
+    if (covered) {
+      txn.kind = DecisionKind::duplicate;
+      txn.code = "LATE_FENCE_DUPLICATE";
+    } else {
+      freeze_session(txn, key, "LATE_FENCE_CONFLICT", {});
+    }
+    return FenceRecord::late;
+  }
+  const auto before = wave->required_fence;
+  merge_fence(txn.wave(wave_id), cuts);
+  bool changed = txn.find_wave(wave_id)->required_fence != before;
+  // Credit exactly what this fence covers: the caller states it (a report fence covers
+  // the report's filled count, which may lag the accounted history).
+  if (!fenced || *fenced < through) {
+    txn.child(id).fenced_through = through;
+    changed = true;
+  }
+  refresh_wave(txn, wave_id);
+  return changed ? FenceRecord::changed : FenceRecord::unchanged;
+}
 // Apply a validated order report to native facts (no economic posting).
 void apply_order_report(CoreTransaction &txn, const SessionKey &key,
                         const wire::OrderReport &report) {
@@ -582,13 +633,52 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   auto filled = static_cast<std::int64_t>(st.filled);
   auto known = existing->native_cumulative.value_or(0);
   if (existing->lifecycle == c::ChildLifecycle::terminal) {
-    // Terminal children never regress; incompatible new history is quarantined.
-    if (filled > std::max(known, existing->historical))
-      freeze_session(txn, key, "TERMINAL_HISTORY_CONFLICT", {});
-    else {
-      txn.kind = DecisionKind::duplicate;
-      txn.code = "STALE_REPORT";
+    // A child certified never sent (zero bytes, withdrawn) cannot have a venue report:
+    // any report naming it is a conflicting fact (spec §5.1 last row), never a no-op.
+    if (existing->certainty == c::ExecutionCertainty::not_sent) {
+      freeze_session(txn, key, "NOT_SENT_CHILD_REPORTED", {});
+      return;
     }
+    const auto accounted = std::max(known, existing->historical);
+    const bool terminal_report =
+        st.lifecycle == static_cast<std::uint8_t>(wire::GatewayLifecycleCode::terminal_value);
+    // Terminal children never regress; incompatible new history is quarantined. A
+    // terminal report is the definitive final cumulative, so one stating less than the
+    // accounted history is also incompatible (late groups only ever fill up to it).
+    if (filled > accounted || (terminal_report && filled < accounted)) {
+      freeze_session(txn, key, "TERMINAL_HISTORY_CONFLICT", {});
+      return;
+    }
+    // A child proven terminal by a complete fill (its economic group reached leaves 0)
+    // still receives its definitive terminal OrderReport. That report is a new,
+    // compatible fact, not an old one: it carries the native terminal reason and, when
+    // the venue attaches it, a publication fence. Record the fence; never change
+    // lifecycle or quantities. A repeat (a later status response restating the same
+    // terminal state) that changes nothing is a benign duplicate.
+    if (terminal_report) {
+      const auto parent = existing->parent;
+      bool changed = !existing->terminal_reported;
+      if (changed)
+        txn.child(id).terminal_reported = true;
+      if (report.publication_fence) {
+        const auto recorded = record_fence(txn, key, id, *report.publication_fence, filled);
+        if (recorded == FenceRecord::late)
+          return; // classified by record_fence
+        changed = changed || recorded == FenceRecord::changed;
+      }
+      if (!changed) {
+        txn.kind = DecisionKind::duplicate;
+        txn.code = "DUPLICATE_TERMINAL_REPORT";
+        return;
+      }
+      txn.code = "TERMINAL_REPORT_CONFIRMED";
+      txn.event("child.report", parent, id, "TERMINAL_CONFIRMED");
+      return;
+    }
+    // An older acknowledgement/working report (or a lower cumulative) after terminal
+    // proof: verified no-op (core-oms §5.1 TERMINAL / old ack row).
+    txn.kind = DecisionKind::duplicate;
+    txn.code = "STALE_REPORT";
     return;
   }
   auto &child = txn.child(id);
@@ -607,6 +697,7 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   } else if (lifecycle == wire::GatewayLifecycleCode::terminal_value) {
     child.native_terminal = true;
     child.accepted_seen = true;
+    child.terminal_reported = true;
   }
   auto cancel = static_cast<wire::CancellationCode>(st.cancel_state);
   if (cancel == wire::CancellationCode::confirmed_value && child.native_terminal)
@@ -616,9 +707,10 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
   else if (cancel == wire::CancellationCode::pending_value &&
            child.cancellation == c::Cancellation::requested)
     child.cancellation = c::Cancellation::pending;
+  const auto parent = child.parent;
   if (report.publication_fence)
-    merge_fence(txn.wave(child.wave), cuts_of(*report.publication_fence));
-  txn.event("child.report", child.parent, id);
+    (void)record_fence(txn, key, id, *report.publication_fence, filled);
+  txn.event("child.report", parent, id);
   refresh_child(txn, id);
 }
 // Assemble one execution fragment; returns a complete verified group when available.
@@ -683,6 +775,13 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     freeze_session(txn, key, "GROUP_OWNER_MISMATCH", content);
     return;
   }
+  // A terminal child's execution is bounded by what was known when it became terminal
+  // (its reported cumulative or posted history); a group that raises the history or
+  // the native cumulative above that bound contradicts the terminal facts (§5.1). It is
+  // still posted (a valid financial fact is never dropped), then handled below.
+  const bool was_terminal = existing->lifecycle == c::ChildLifecycle::terminal;
+  const auto terminal_accounted =
+      std::max(existing->native_cumulative.value_or(0), existing->historical);
   // Finance posts once by execution identity/version/content and classifies
   // replacement-first groups; a refusal propagates and aborts the whole transaction.
   const auto &delta = txn.finance({ApplyOriginalGroup{id, group, content, existing->wallet}});
@@ -695,12 +794,15 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   if (delta.quarantined) {
     for (const auto &status : delta.corrections)
       correction_fence(txn, status.parent);
+    // Finance decides whether a quarantine also fences the account; honor it here too.
+    if (delta.account_fence)
+      fence_account(txn, "FINANCE_ACCOUNT_FENCE");
     txn.event("execution.quarantined", existing->parent, id);
     return;
   }
   auto &child = txn.child(id);
-  child.native_cumulative = std::max(child.native_cumulative.value_or(0),
-                                     static_cast<std::int64_t>(group.cumulative_target_quantity));
+  const auto cumulative = static_cast<std::int64_t>(group.cumulative_target_quantity);
+  child.native_cumulative = std::max(child.native_cumulative.value_or(0), cumulative);
   if (group.target_leaves == 0 &&
       group.cumulative_target_quantity >= static_cast<std::uint64_t>(child.original))
     child.native_terminal = true; // a fully filled order cannot fill further
@@ -711,10 +813,26 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     child.send = SendState::frame_submitted;
   retire_activation(txn, child.activation);
   child.last_private_ns = txn.now();
-  auto &wave = txn.wave(child.wave);
-  wave.any_execution = true;
-  if (group.public_fence)
-    merge_fence(wave, cuts_of(*group.public_fence));
+  txn.wave(child.wave).any_execution = true;
+  if (was_terminal && std::max(child.historical, cumulative) > terminal_accounted) {
+    // Execution beyond a terminal child's known cumulative: its wave may already have
+    // released source holds and locks, and nothing held this depletion. Fail closed:
+    // record a deficit, fence the account and quarantine the session (§5.1 conflicting
+    // counter; §5.3 unknown native source). The group's fence is not credited: it
+    // cannot prove a depletion the core never held. Restating groups (cumulative and
+    // history within the terminal bound) are unaffected.
+    const auto parent_id = child.parent;
+    const auto *wave = txn.find_wave(child.wave);
+    txn.event("wave.late_execution", parent_id, id,
+              wave && wave->state == c::WaveReconciliation::reconciled ? "AFTER_RECONCILED"
+                                                                       : "AFTER_TERMINAL");
+    txn.parent(parent_id).deficit = true;
+    fence_account(txn, "TERMINAL_HISTORY_EXCEEDED");
+    freeze_session(txn, key, "LATE_GROUP_AFTER_TERMINAL", content);
+  } else if (group.public_fence) {
+    // A fence on the group covers this child's native cumulative through this group.
+    (void)record_fence(txn, key, id, *group.public_fence, std::max(child.historical, cumulative));
+  }
   // External evidence above authority is preserved as a deficit and stops dispatch.
   if (child.historical > child.original) {
     txn.parent(child.parent).deficit = true;
@@ -750,6 +868,8 @@ void apply_correction(CoreTransaction &txn, const SessionKey &key,
     correction_fence(txn, status.parent);
   for (const auto &deficit : delta.deficits)
     fence_account(txn, deficit);
+  if (delta.account_fence)
+    fence_account(txn, "FINANCE_ACCOUNT_FENCE");
   txn.event("execution.correction", existing->parent, id);
   refresh_child(txn, id);
   refresh_parent(txn, existing->parent);
@@ -855,10 +975,18 @@ void apply_payload(CoreTransaction &txn, const SessionKey &key, const wire::Gate
         else if constexpr (std::is_same_v<T, wire::Reject>)
           apply_reject(txn, key, payload);
         else if constexpr (std::is_same_v<T, wire::PublicationFence>) {
+          // A standalone fence follows the child's trades (the venue sends one per
+          // traded order once terminal), so it covers its whole known cumulative.
           auto id = from_wire<ChildId>(payload.child_id);
-          if (const auto *child = txn.find_child(id)) {
-            merge_fence(txn.wave(child->wave), cuts_of(payload.fence));
-            refresh_wave(txn, child->wave);
+          const auto *child = txn.find_child(id);
+          if (!child || !same_session(child->session, key)) {
+            txn.kind = DecisionKind::noop;
+            txn.code = "FENCE_UNKNOWN_CHILD";
+          } else if (const auto through =
+                         std::max(child->historical, child->native_cumulative.value_or(0));
+                     record_fence(txn, key, id, payload.fence, through) == FenceRecord::unchanged) {
+            txn.kind = DecisionKind::duplicate;
+            txn.code = "DUPLICATE_FENCE";
           }
         } else if constexpr (std::is_same_v<T, wire::RecoveryRequired>) {
           // Replay retention miss: snapshot reconciliation is required, never a skip.
@@ -1077,8 +1205,9 @@ void apply_transport(CoreTransaction &txn, const TransportObserved &observed) {
   // Final possibly-sent facts latch finance's send uncertainty in the same commit, so
   // finance can refuse a later never-sent withdrawal independently of the core.
   if (!observed.provisional && kind != K::rejected_before_send && kind != K::zero_bytes_sent &&
-      child.lifecycle != c::ChildLifecycle::terminal)
-    txn.finance({ApplyTransport{id, observed.attempt.id, kind}});
+      child.lifecycle != c::ChildLifecycle::terminal &&
+      txn.finance({ApplyTransport{id, observed.attempt.id, kind}}).account_fence)
+    fence_account(txn, "FINANCE_ACCOUNT_FENCE");
   switch (kind) {
   case K::rejected_before_send:
   case K::zero_bytes_sent:
@@ -1283,18 +1412,37 @@ void apply_receipt(CoreTransaction &txn, const OutboxReceipt &receipt) {
 }
 
 // Install trusted candidate views and public cuts; reconcile waves whose fences are
-// now covered and wake parked grants on material improvement.
+// now covered and wake parked grants on material improvement. An invalidated instrument
+// removes every view that depends on it (target, consumed resource or source book), not
+// only views targeting it: a recipe or composed row of M01 consuming M02 is stale the
+// moment M02's book is withdrawn.
 void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
   auto &state = txn.next();
   ++state.market_generation;
   std::set<InstrumentId> changed;
-  for (const auto &candidate : update.candidates) {
-    state.candidates[candidate.target] = std::make_shared<const c::CandidateView>(candidate);
-    changed.insert(candidate.target);
-  }
-  for (const auto &instrument : update.invalidated) {
-    state.candidates.erase(instrument);
+  // Canonical (sorted, unique) invalidation set; the bridge already emits it so, but the
+  // input is not trusted to.
+  std::vector<InstrumentId> invalidated(update.invalidated.begin(), update.invalidated.end());
+  std::sort(invalidated.begin(), invalidated.end());
+  invalidated.erase(std::unique(invalidated.begin(), invalidated.end()), invalidated.end());
+  // Withdrawals first: a combined update replaces stale views with the fresh candidates
+  // it carries instead of deleting them.
+  for (const auto &instrument : invalidated) {
+    state.source_withdrawals.insert_or_assign(instrument, state.market_generation);
     changed.insert(instrument);
+  }
+  (void)erase_dependent_views(state, invalidated);
+  for (const auto &key : update.withdrawn) {
+    state.candidates.erase(key);
+    state.candidate_generations.erase(key);
+    changed.insert(key.target);
+  }
+  for (const auto &candidate : update.candidates) {
+    auto key = candidate_key(candidate);
+    state.candidates[key] = std::make_shared<const c::CandidateView>(candidate);
+    // Installed after this update's invalidations, so `source_refusal` treats it fresh.
+    state.candidate_generations[key] = state.market_generation;
+    changed.insert(candidate.target);
   }
   for (const auto &cut : update.committed_cuts) {
     auto key = std::pair{cut.channel.value(), cut.epoch.value()};
@@ -1302,22 +1450,38 @@ void apply_market_update(CoreTransaction &txn, const MarketUpdate &update) {
     if (existing == state.public_cuts.end() || c::covers(cut, existing->second))
       state.public_cuts[key] = cut;
   }
-  // Invalidation supersedes dependent queued/running jobs before any plan can run.
+  // Invalidation supersedes dependent queued/running jobs before any plan can run: a job
+  // is stale when any captured action depends on an invalidated instrument (target,
+  // consumed resource or source book) or is a withdrawn construction.
   std::vector<JobId> stale;
   for (const auto &[id, job] : state.jobs)
     if ((job->state == c::JobState::queued || job->state == c::JobState::running) && job->actions)
       for (const auto &action : *job->actions)
-        if (std::find(update.invalidated.begin(), update.invalidated.end(), action.target) !=
-            update.invalidated.end())
+        if (view_references_any(action, invalidated) ||
+            std::find(update.withdrawn.begin(), update.withdrawn.end(), candidate_key(action)) !=
+                update.withdrawn.end()) {
           stale.push_back(id);
+          break;
+        }
   for (const auto &id : stale)
     supersede_job(txn, id, "SOURCE_INVALIDATED");
+  // A changed, present view of an allowed instrument releases a zero-fill hold.
+  std::vector<ParentId> refreshed;
+  for (const auto &[id, parent] : state.parents)
+    if (parent->awaiting_fresh_view)
+      for (const auto &instrument : parent->spec.allowed_instruments)
+        if (changed.contains(instrument) && has_target_view(state, instrument)) {
+          refreshed.push_back(id);
+          break;
+        }
+  for (const auto &id : refreshed)
+    txn.parent(id).awaiting_fresh_view = false;
   // Material improvement wakes parked AVAILABLE grants (debounced to this input).
   std::vector<ParentId> wake;
   for (const auto &[id, parent] : state.parents)
     if (parent->live_grant && parent->retry_attempts > 0)
       for (const auto &instrument : parent->spec.allowed_instruments)
-        if (changed.contains(instrument) && state.candidates.contains(instrument)) {
+        if (changed.contains(instrument) && has_target_view(state, instrument)) {
           wake.push_back(id);
           break;
         }
@@ -1365,7 +1529,9 @@ void refresh_child(CoreTransaction &txn, const ChildId &id) {
       return;
     }
     if (!child.financial_released) {
-      txn.finance({ApplyNativeState{id, child.historical, 0, true, true, child.wallet}});
+      if (txn.finance({ApplyNativeState{id, child.historical, 0, true, true, child.wallet}})
+              .account_fence)
+        fence_account(txn, "FINANCE_ACCOUNT_FENCE");
       child.financial_released = true;
     }
     child.lifecycle = c::ChildLifecycle::terminal;
@@ -1398,6 +1564,21 @@ void refresh_child(CoreTransaction &txn, const ChildId &id) {
   }
 }
 
+// True once every child of the wave is privately resolved (terminal with complete
+// economics and send resolution) and none has a pending economic-group fragment.
+bool wave_private_resolved(const CoreTransaction &txn, const WaveRow &wave) {
+  for (const auto &child_id : wave.children) {
+    const auto *child = txn.find_child(child_id);
+    if (!child || child_unresolved(*child))
+      return false;
+  }
+  for (const auto &[execution, fragment] : txn.next().fragments)
+    if (std::find(wave.children.begin(), wave.children.end(), fragment.child) !=
+        wave.children.end())
+      return false;
+  return true;
+}
+
 // Advance wave reconciliation: private terminal state alone never proves public
 // depletion; source holds/locks release only on covered fences or proof of no
 // consumption, never on elapsed time.
@@ -1405,27 +1586,36 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
   const auto *existing = txn.find_wave(id);
   if (!existing || existing->state == c::WaveReconciliation::reconciled)
     return;
-  bool resolved = true;
+  if (!wave_private_resolved(txn, *existing))
+    return;
+  // Every executed child must have delivered a fence covering its accounted history.
+  // The union of the fences received so far can already be covered while a later
+  // child's fence (and so its public depletion) is still in flight.
+  bool fenced = true;
   for (const auto &child_id : existing->children) {
     const auto *child = txn.find_child(child_id);
-    if (!child || child_unresolved(*child))
-      resolved = false;
+    if (child && child->historical > 0 &&
+        (!child->fenced_through || *child->fenced_through < child->historical))
+      fenced = false;
   }
-  for (const auto &[execution, fragment] : txn.next().fragments)
-    if (std::find(existing->children.begin(), existing->children.end(), fragment.child) !=
-        existing->children.end())
-      resolved = false;
-  if (!resolved)
-    return;
   auto &wave = txn.wave(id);
   bool covered = !wave.any_execution;
-  if (!covered && !wave.required_fence.empty()) {
+  if (!covered && fenced && !wave.required_fence.empty()) {
+    // Only watermarks on subscribed public channels are required (all of them when the
+    // policy names no channel); a fence with no relevant watermark stays pending.
+    const auto &subscribed = txn.policy().public_channels;
+    bool relevant = false;
     covered = true;
     for (const auto &required : wave.required_fence) {
+      if (!subscribed.empty() &&
+          std::find(subscribed.begin(), subscribed.end(), required.channel) == subscribed.end())
+        continue;
+      relevant = true;
       auto cut = txn.next().public_cuts.find({required.channel.value(), required.epoch.value()});
       if (cut == txn.next().public_cuts.end() || !c::covers(cut->second, required))
         covered = false;
     }
+    covered = covered && relevant;
   }
   if (!covered) {
     if (wave.state == c::WaveReconciliation::open)
@@ -1435,6 +1625,7 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
     return;
   }
   wave.state = c::WaveReconciliation::reconciled;
+  wave.blocked_reason.clear();
   for (const auto &conflict : wave.components) {
     auto lock = txn.next().component_locks.find(conflict);
     if (lock != txn.next().component_locks.end() && lock->second == id)
@@ -1445,7 +1636,56 @@ void refresh_wave(CoreTransaction &txn, const WaveId &id) {
   if (parent.open_wave == id)
     parent.open_wave.reset();
   ++parent.decision_version;
-  txn.event("wave.reconciled", wave.parent, std::nullopt, "");
+  if (!wave.any_execution)
+    parent.awaiting_fresh_view = true;
+  txn.event("wave.reconciled", wave.parent, std::nullopt, wave.any_execution ? "" : "NO_EXECUTION");
+}
+
+// Wave lifetime timer (core-oms §5.3 reconcile timeout; the caller has already
+// requested cancels of live children). While any child is unresolved or has a pending
+// fragment, the child escalation path (status attempts, BLOCKED_UNKNOWN_CHILD) owns the
+// wave and the timer is re-armed for another lifetime, so a fence that never follows
+// the eventual resolution still reaches this backstop. Once privately resolved, an
+// unreconciled wave becomes BLOCKED with an explicit reason and `wave.blocked` event:
+// FENCE_MISSING (an executed child's fence never covered its history) or
+// FENCE_NOT_COVERED (fences present, committed public cuts do not cover them). Source
+// holds and component locks stay held (never released on elapsed time) and the parent
+// keeps its reconciliation blocker and shows WAVE_BLOCKED:<reason>; only a later
+// covering reconciliation in refresh_wave clears it. Before classifying, the wave is
+// re-evaluated by refresh_wave: a wave whose resolution arrived through a path that did
+// not itself refresh it (for example a pending duplicate fragment completing after the
+// covering cut) reconciles here instead of being BLOCKED as FENCE_NOT_COVERED while a
+// committed cut already covers it. The spec's authoritative snapshot/rebase request is
+// not issued: no public-snapshot request path into the receiver exists yet
+// (documented in INTEGRATION.md).
+void expire_wave(CoreTransaction &txn, const WaveId &id) {
+  const auto *before = txn.find_wave(id);
+  if (!before || before->state == c::WaveReconciliation::reconciled ||
+      before->state == c::WaveReconciliation::blocked)
+    return;
+  // Reconcile from committed facts first; the parent is refreshed by maintain().
+  refresh_wave(txn, id);
+  const auto *existing = txn.find_wave(id);
+  if (!existing || existing->state == c::WaveReconciliation::reconciled)
+    return;
+  if (!wave_private_resolved(txn, *existing)) {
+    txn.arm(TimerKind::wave_lifetime, id.bytes(), txn.now() + txn.policy().wave_lifetime_ns);
+    return;
+  }
+  bool unfenced = false;
+  for (const auto &child_id : existing->children) {
+    const auto *child = txn.find_child(child_id);
+    if (child && child->historical > 0 &&
+        (!child->fenced_through || *child->fenced_through < child->historical))
+      unfenced = true;
+  }
+  const std::string reason = unfenced ? "FENCE_MISSING" : "FENCE_NOT_COVERED";
+  const auto parent = existing->parent;
+  auto &wave = txn.wave(id);
+  wave.state = c::WaveReconciliation::blocked;
+  wave.blocked_reason = reason;
+  txn.event("wave.blocked", parent, std::nullopt, reason);
+  refresh_parent(txn, parent);
 }
 
 // Every §4.2 terminal guard: no live/UNKNOWN child, no unprocessed group, no

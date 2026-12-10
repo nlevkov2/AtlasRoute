@@ -62,7 +62,8 @@ BOOST_AUTO_TEST_CASE(worker_selection_revalidates) {
   p.job = JobId::generated(6, 2).value();
   p.target = BF;
   p.side = Side::buy;
-  p.basis = BasisId(1);
+  // The target's own catalog exposure basis: one contract delivers exactly 1 progress.
+  p.basis = h.universe->instruments[*h.universe->slot(p.target)].spec->exposure_basis;
   p.remaining_target_lots = 5;
   p.admission_prices = {{q(100), A, {}}, {q(98), B, {}}, {q(97), C, {}}};
   auto projected = project_for_parent(*h.plant, h.plant->current(), p);

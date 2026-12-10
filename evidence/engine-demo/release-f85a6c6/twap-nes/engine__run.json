@@ -1,0 +1,25 @@
+{
+  "core_journal": {
+    "ok": true,
+    "records": 156
+  },
+  "core_lifecycle": "SEALED",
+  "drained_lifecycle": "DRAINING",
+  "export": {
+    "lines": 173,
+    "ok": true
+  },
+  "gateway_shutdown_ack": true,
+  "io_stopped": {
+    "deadline_hit": false,
+    "quiesced": true,
+    "retired": true
+  },
+  "receiver_seal": {
+    "packets": 3,
+    "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+    "success": true
+  },
+  "seal": "OK",
+  "shutdown": "OK"
+}

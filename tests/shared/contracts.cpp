@@ -472,6 +472,27 @@ BOOST_AUTO_TEST_CASE(direct_candidates_have_no_fabricated_recipe_identity) {
   BOOST_CHECK(c::validate(candidate, {}));
   candidate.consumption[0].key.instrument = {};
   BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.consumption[0].key.instrument = candidate.target;
+  // The composition chain: none at depth <= 1; at depth 2 one registered recipe per
+  // level, outer recipe first, and only on local rows.
+  candidate.composition_depth = 1;
+  BOOST_CHECK(c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(1)}; // a depth-one row carries no chain
+  BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.composed_recipes.clear();
+  candidate.composition_depth = 2;
+  BOOST_CHECK(!c::validate(candidate, {})); // a composed row must state its chain
+  candidate.composed_recipes = {RecipeId(1), RecipeId(47)};
+  BOOST_CHECK(c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(47), RecipeId(1)}; // outer recipe not first
+  BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(1)}; // one level short of the depth
+  BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(1), RecipeId(0)}; // unregistered inner recipe
+  BOOST_CHECK(!c::validate(candidate, {}));
+  candidate.composed_recipes = {RecipeId(1), RecipeId(47)};
+  candidate.kind = c::OpportunityKind::direct; // only local rows compose
+  BOOST_CHECK(!c::validate(candidate, {}));
 }
 
 BOOST_AUTO_TEST_CASE(proxy_and_zero_incumbents_do_not_consume_native_choice_slots) {

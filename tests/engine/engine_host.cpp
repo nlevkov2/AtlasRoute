@@ -1,0 +1,1374 @@
+// Engine host unit tests (engine-host).
+//
+// Purpose
+//   Focused, socket-free checks of the engine host's own pieces, each against an
+//   independently stated expectation:
+//     * configuration: closed-schema parsing, required identities, prefix separation,
+//       segment endpoint bounds and duplicates;
+//     * SpscLane: FIFO order, bounded capacity and full refusal;
+//     * FileCoreJournal: byte-identical to one in-memory MemoryJournal over the same
+//       records, and readable by the core's own journal reader;
+//     * PlannerWorker: started -> result -> released for a computed job, released only
+//       for a job superseded before it started, the core DirectActionPlanner's choice, and
+//       the DenominationPlanner factory bound to catalog economics, whose diagnostics are
+//       published before the result (one note per action, the same choice);
+//     * owner bindings: the bundle's native bindings map receiver owners to catalog
+//       layout channels (101 -> 1, 102 -> 2, none for a non-native channel); the real
+//       ticker compiler accepts the basic CL plant and the two-owner demo plant at matcher
+//       depth 2 and 1 against the original catalog, and refuses a wrong layout binding;
+//     * configuration: the multi-owner ticker form, selection and matching depth, and the
+//       schedule block (TWAP bins, VWAP profiles) with its refusals; the catalog's
+//       LAB:STATIC_VWAP resolved into exact weights 1:2:4:3;
+//     * CandidatePublisher: no live parent publishes nothing; a receiver-gap quarantine
+//       is released only by a recovery of the owner that withdrew the instrument.
+//     * submission targets: instrument aliases and the LAB:SP500:NANO basis label with its
+//       substitution-profile denominations;
+//     * review T7c: catalog admission references as Pref (ES/MES/NES 7000) and the
+//       reviewer's denomination counterexample (10 NES at 12.50 USD, not 1 MES at 51.00);
+//       recipe and composed rows withdrawn when a SOURCE instrument is quarantined;
+//       capacity/cut-only refreshes installed in place without superseding a dispatched
+//       job on a real CoreRuntime, decision changes withdrawn; basis-target routing of a
+//       single-member profile; matcher depth 0 refused; fail-closed CLI parsing;
+//     * CLI schedules: a `twap` submission built by the engine's own translation releases
+//       grants bin by bin into separate child waves on a real CoreRuntime (the execution
+//       harness supplies only the finance/gateway doubles), and a `vwap` submission uses
+//       the configured profile's weights (or is refused without one);
+//     * T3f receiver-gap export: a real ReceiverReducer that lost a startup event exports
+//       its channel-wide gap reason (and every book reports it) while staying unavailable;
+//       a healthy one exports `[]` and no reason; instrument/channel scope matching;
+//   The live receiver/gateway/simulator path is covered by the acceptance script
+//   (scenarios/engine-demo/run_demo.py), never by doubles here.
+#define BOOST_TEST_MODULE AtlasEngineHost
+#include "../execution/harness.hpp"
+#include "../market_data/native_vectors.hpp"
+#include <atlas/engine/candidates.hpp>
+#include <atlas/engine/commands.hpp>
+#include <atlas/engine/config.hpp>
+#include <atlas/engine/host.hpp>
+#include <atlas/engine/planner_worker.hpp>
+#include <atlas/engine/writer.hpp>
+#include <atlas/planner/denomination_planner.hpp>
+#include <boost/test/included/unit_test.hpp>
+#include <fstream>
+
+using namespace atlas;
+using namespace atlas::engine;
+namespace c = atlas::contracts;
+namespace ex = atlas::execution;
+
+namespace {
+const std::string kValid = R"({
+  "schema": "atlas-engine-config/1",
+  "shared_bundle": "bundle.json",
+  "receiver_binding": "binding.json",
+  "engine": {"host_id": "0e000000000000000100000000000000",
+             "boot_id": "0e000000000000000200000000000000",
+             "gateway_client_id": "0e000000000000000300000000000000",
+             "api_client_id": "0e000000000000000400000000000000",
+             "core_id_prefix": 17, "gateway_id_prefix": 18, "command_id_prefix": 19},
+  "segments": [{"endpoint": 1, "session_id": "0e000000000000000500000000000000",
+                "expected_account": "02000000000000000000000000000100",
+                "credential_reference": "secret://lab/run-account"}],
+  "tickers": [{"owner_channel": 101, "conflict_prefix": 77}]
+})";
+
+// The valid document with the first occurrence of `from` replaced by `to`.
+std::string edited(const std::string &from, const std::string &to) {
+  std::string text = kValid;
+  const auto at = text.find(from);
+  BOOST_REQUIRE(at != std::string::npos);
+  text.replace(at, from.size(), to);
+  return text;
+}
+
+// Configuration hash the journal and plant tests bind.
+ContentHash config_hash() { return sha256("engine-host-tests"); }
+
+// The committed v2 publisher bundle (the simulator's catalog).
+const SharedContractBundle &publisher_bundle() {
+  static auto loaded = load_shared_bundle(std::filesystem::path(ATLAS_SOURCE_DIR) /
+                                          "scenarios/catalog-contract-v2/publisher/bundle.json");
+  if (!loaded)
+    throw std::runtime_error("publisher bundle failed to load: " + loaded.error().code);
+  return *loaded.value();
+}
+
+// Drain the worker until `count` outputs arrived or two seconds passed.
+std::vector<WorkerOutput> drain(PlannerWorker &worker, std::size_t count) {
+  std::vector<WorkerOutput> outputs;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (outputs.size() < count && std::chrono::steady_clock::now() < deadline) {
+    if (auto output = worker.poll())
+      outputs.push_back(std::move(*output));
+    else
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return outputs;
+}
+
+// A planning job with one direct action of `bundles` capacity, 1 progress per bundle,
+// and a grant of `grant` progress units.
+ex::PlanningJobEffect job(std::uint64_t n, std::int64_t bundles, std::int64_t grant) {
+  const auto instrument = InstrumentId::generated(1, 1).value();
+  const BasisId basis{1};
+  c::CandidateView view;
+  view.target = instrument;
+  view.side = Side::buy;
+  view.limit = {7000, instrument};
+  view.target_quantum = ContractQty::make(1).value();
+  view.maximum_bundles = BundleCount::make(bundles).value();
+  view.delivered_progress = {Rational::make(1).value(), basis};
+  c::ResourceConsumption use;
+  use.key = {instrument, 1, Side::sell, {7000, instrument}, 1};
+  use.lots_per_bundle = ContractQty::make(1).value();
+  view.consumption = {use};
+  view.actionability = c::Actionability::native_verified;
+  ex::PlanningJobEffect effect;
+  effect.job.id = JobId::generated(5, n).value();
+  effect.job.actions = {view};
+  effect.job.resources = {{use.key, {}, ContractQty::make(bundles).value()}};
+  effect.job.grant.amount = {Rational::make(grant).value(), basis};
+  effect.job.grant.consumed = {Rational{}, basis};
+  effect.job.grant.returned = {Rational{}, basis};
+  effect.context.lease_generation = n;
+  effect.context_digest = sha256("job-" + std::to_string(n));
+  return effect;
+}
+} // namespace
+
+BOOST_AUTO_TEST_CASE(config_parses_and_resolves_paths) {
+  auto parsed = parse_engine_config(kValid, "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &config = parsed.value();
+  BOOST_TEST(config.shared_bundle == std::filesystem::path("/base/bundle.json"));
+  BOOST_TEST(config.receiver_binding == std::filesystem::path("/base/binding.json"));
+  BOOST_TEST(config.segments.size() == 1u);
+  BOOST_TEST(config.segments[0].endpoint == 1u);
+  // The single-owner form is one owner binding; layout 0 means "derive".
+  BOOST_REQUIRE(config.tickers.at(0).owners.size() == 1u);
+  BOOST_TEST(config.tickers.at(0).owners[0].owner_channel == 101u);
+  BOOST_TEST(config.tickers.at(0).owners[0].layout_channel == 0u);
+  BOOST_TEST(config.tickers.at(0).selection == "basic_cl");
+  BOOST_TEST(!config.tickers.at(0).matching_depth.has_value());
+  BOOST_TEST(config.planner == "direct");
+  BOOST_TEST(config.market_batch == 64u);
+}
+
+// A two-owner demo plant: owners array, named selection and a declared matcher depth.
+BOOST_AUTO_TEST_CASE(config_parses_multi_owner_ticker) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers": [{"owner_channel": 101, "conflict_prefix": 77}])",
+             R"("tickers": [{"selection": "demo", "matching_depth": 2, "conflict_prefix": 77,
+                 "owners": [{"owner_channel": 101, "layout_channel": 1},
+                            {"owner_channel": 102}]}])"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &ticker = parsed.value().tickers.at(0);
+  BOOST_TEST(ticker.selection == "demo");
+  BOOST_TEST(ticker.matching_depth.value() == 2u);
+  BOOST_REQUIRE(ticker.owners.size() == 2u);
+  BOOST_TEST(ticker.owners[0].layout_channel == 1u);
+  BOOST_TEST(ticker.owners[1].owner_channel == 102u);
+}
+
+// Schedule settings: TWAP bins, named VWAP profiles and the profile `vwap` parents use.
+BOOST_AUTO_TEST_CASE(config_parses_schedule) {
+  auto parsed = parse_engine_config(
+      edited(R"("tickers")", R"("schedule": {"twap_bins": 4, "volume_profiles": {"front": [1, 3]},
+                                 "vwap_profile": "front"}, "tickers")"),
+      "/base");
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(parsed), "config refused");
+  const auto &schedule = parsed.value().schedule;
+  BOOST_TEST(schedule.twap_bins == 4u);
+  BOOST_TEST((schedule.volume_profiles.at("front") == std::vector<std::uint64_t>{1, 3}));
+  BOOST_TEST(schedule.vwap_profile == "front");
+  // Defaults: the core's 60 TWAP bins and no VWAP profile.
+  BOOST_TEST(parse_engine_config(kValid, "/base").value().schedule.twap_bins == 60u);
+}
+
+// The bound catalog's LAB:STATIC_VWAP (bins 1/10, 1/5, 2/5, 3/10) becomes the exact
+// weights 1:2:4:3 and, as the catalog's only profile, the profile `vwap` parents name. A
+// configured profile with the catalog's name, or a vwap_profile naming nothing, refuses.
+BOOST_AUTO_TEST_CASE(schedule_resolves_catalog_volume_profiles) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  BOOST_REQUIRE(catalog.volumes.size() == 1u);
+  ScheduleConfig configured;
+  configured.twap_bins = 4;
+  auto resolved = resolve_schedule(configured, catalog);
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(resolved), "schedule refused");
+  BOOST_TEST((resolved.value().volume_profiles.at("LAB:STATIC_VWAP") ==
+              std::vector<std::uint64_t>{1, 2, 4, 3}));
+  BOOST_TEST(resolved.value().vwap_profile == "LAB:STATIC_VWAP");
+  BOOST_TEST(resolved.value().twap_bins == 4u);
+  ex::RuntimePolicyV1 policy;
+  apply_schedule(policy, resolved.value());
+  BOOST_TEST(policy.twap_bins == 4u);
+  BOOST_TEST(policy.volume_profiles.at("LAB:STATIC_VWAP").size() == 4u);
+
+  auto clash = configured;
+  clash.volume_profiles["LAB:STATIC_VWAP"] = {1};
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(clash, catalog)));
+  auto unknown = configured;
+  unknown.vwap_profile = "static4";
+  BOOST_TEST(!static_cast<bool>(resolve_schedule(unknown, catalog)));
+  // An explicitly configured profile is kept and wins the default.
+  auto own = configured;
+  own.volume_profiles["front"] = {1, 3};
+  own.vwap_profile = "front";
+  BOOST_TEST(resolve_schedule(own, catalog).value().vwap_profile == "front");
+  // 1/3, 1/6, 1/2 -> 2:1:3 (lcm 6, gcd 1).
+  VolumeProfile thirds{
+      "T",
+      {Rational::make(1, 3).value(), Rational::make(1, 6).value(), Rational::make(1, 2).value()},
+      Rational::make(1).value()};
+  BOOST_TEST((profile_weights(thirds).value() == std::vector<std::uint64_t>{2, 1, 3}));
+}
+
+// Submission targets: an alias names the instrument in its own basis (ES: basis 27); the
+// basis label LAB:SP500:NANO names basis 201 with the denominations of
+// LAB:SP500_DENOMINATIONS (ES 0x1b, MES 0x1c, NES 0x1d, sorted); anything else refuses.
+// The spec of a basis target allows all three and refuses a price guard.
+BOOST_AUTO_TEST_CASE(submission_targets_resolve_instruments_and_bases) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const auto es = InstrumentId::parse("01000000000000001b00000000000000").value();
+  const auto mes = InstrumentId::parse("01000000000000001c00000000000000").value();
+  const auto nes = InstrumentId::parse("01000000000000001d00000000000000").value();
+  auto named = resolve_target(catalog, "LAB:ES:DEC26");
+  BOOST_REQUIRE(static_cast<bool>(named));
+  BOOST_TEST((named.value().instrument == es));
+  BOOST_TEST(named.value().basis.value() == 27u);
+  auto nano = resolve_target(catalog, "LAB:SP500:NANO");
+  BOOST_REQUIRE(static_cast<bool>(nano));
+  BOOST_TEST(!nano.value().instrument.has_value());
+  BOOST_TEST(nano.value().basis.value() == 201u);
+  BOOST_TEST((nano.value().allowed == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(nano.value().profile == "LAB:SP500_DENOMINATIONS");
+  BOOST_TEST(resolve_target(catalog, "LAB:NOPE").error() == "UNKNOWN_INSTRUMENT");
+
+  SubmitCommand command;
+  command.instruction = "nano-127";
+  command.quantity = "127";
+  ParentInputs inputs{publisher_bundle().configuration.run,
+                      {},
+                      c::ClientId::generated(4, 4).value(),
+                      InstrumentId{},
+                      nano.value().basis,
+                      0,
+                      nano.value().allowed};
+  auto spec = build_parent_spec(command, inputs, ScheduleConfig{});
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST((spec.value().allowed_instruments == std::vector<InstrumentId>{es, mes, nes}));
+  BOOST_TEST(spec.value().exposure_basis.value() == 201u);
+  BOOST_TEST((spec.value().target.amount == Rational::make(127).value()));
+  command.price_guard = "700000";
+  BOOST_TEST(build_parent_spec(command, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
+}
+
+BOOST_AUTO_TEST_CASE(config_refusals) {
+  auto refused = [](const std::string &text, const std::string &path) {
+    auto parsed = parse_engine_config(text, "/base");
+    BOOST_TEST_INFO(text);
+    BOOST_REQUIRE(!static_cast<bool>(parsed));
+    BOOST_TEST(parsed.error().path == path);
+  };
+  refused(edited("\"command_id_prefix\": 19", "\"command_id_prefix\": 18"), "/engine");
+  refused(edited("\"endpoint\": 1", "\"endpoint\": 5"), "/segments/0/endpoint");
+  refused(edited("\"core_id_prefix\": 17", "\"core_id_prefix\": 0"), "/engine/core_id_prefix");
+  refused(edited("\"schema\": \"atlas-engine-config/1\"", "\"schema\": \"other\""), "/schema");
+  refused(edited("\"tickers\"", "\"bogus\": 1, \"tickers\""), "/bogus");
+  refused(edited("0e000000000000000100000000000000", "0E000000000000000100000000000000"),
+          "/engine/host_id");
+  // Two sessions on one endpoint are refused.
+  const std::string segment = R"({"endpoint": 1, "session_id": "0e000000000000000500000000000000",
+                "expected_account": "02000000000000000000000000000100",
+                "credential_reference": "secret://lab/run-account"})";
+  refused(edited("\"segments\": [", "\"segments\": [" + segment + ","), "/segments/1/endpoint");
+  // Ticker: unknown selection, depth outside 1..2, both owner forms, duplicate owners.
+  const std::string ticker = R"({"owner_channel": 101, "conflict_prefix": 77})";
+  const auto with = [&](const std::string &row) { return edited(ticker, row); };
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "selection": "x"})"),
+          "/tickers/0/selection");
+  refused(with(R"({"owner_channel": 101, "conflict_prefix": 77, "matching_depth": 3})"),
+          "/tickers/0/matching_depth");
+  refused(
+      with(R"({"owner_channel": 101, "conflict_prefix": 77, "owners": [{"owner_channel": 102}]})"),
+      "/tickers/0");
+  refused(
+      with(
+          R"({"conflict_prefix": 77, "owners": [{"owner_channel": 101}, {"owner_channel": 101}]})"),
+      "/tickers/0");
+  // Schedule: bins outside 1..60, zero weights, an empty VWAP profile name (whether a
+  // name exists is checked at startup against the configured and catalog profiles).
+  refused(edited(R"("tickers")", R"("schedule": {"twap_bins": 61}, "tickers")"),
+          "/schedule/twap_bins");
+  refused(edited(R"("tickers")", R"("schedule": {"volume_profiles": {"z": [0]}}, "tickers")"),
+          "/schedule/volume_profiles/z");
+  refused(edited(R"("tickers")", R"("schedule": {"vwap_profile": ""}, "tickers")"),
+          "/schedule/vwap_profile");
+}
+
+BOOST_AUTO_TEST_CASE(lane_is_bounded_fifo) {
+  SpscLane<int> lane(3);
+  BOOST_TEST(lane.capacity() == 3u);
+  BOOST_TEST(lane.try_push(1));
+  BOOST_TEST(lane.try_push(2));
+  BOOST_TEST(lane.try_push(3));
+  BOOST_TEST(!lane.try_push(4)); // full: refused, nothing overwritten
+  BOOST_TEST(*lane.try_pop() == 1);
+  BOOST_TEST(lane.try_push(4));
+  BOOST_TEST(*lane.try_pop() == 2);
+  BOOST_TEST(*lane.try_pop() == 3);
+  BOOST_TEST(*lane.try_pop() == 4);
+  BOOST_TEST(!lane.try_pop().has_value());
+}
+
+BOOST_AUTO_TEST_CASE(file_journal_matches_memory_journal) {
+  const auto run = RunId::generated(3, 1).value();
+  const auto host = HostId::generated(3, 2).value();
+  const auto boot = BootId::generated(3, 3).value();
+  const auto path = std::filesystem::temp_directory_path() / "engine-host-tests-core.atjr";
+  ex::MemoryJournal memory(run, host, boot, config_hash());
+  FileCoreJournal file(path, run, host, boot, config_hash(), 1u << 20);
+  for (std::uint64_t n = 1; n <= 3; ++n) {
+    ex::CoreInput input;
+    input.id = CommandId::generated(19, n).value();
+    input.producer = ex::Producer::admin;
+    input.owner_sequence = n;
+    input.admitted_ns = input.first_byte_ns = input.final_byte_ns = static_cast<std::int64_t>(n);
+    input.body = ex::AdminInput{ex::AdminKind::ready, {}, 0, "test"};
+    ex::CoreDecision decision;
+    decision.input = input.id;
+    decision.admission = 2 * n - 1;
+    decision.commit = 2 * n;
+    decision.kind = ex::DecisionKind::committed;
+    BOOST_TEST(memory.input(decision.admission, input));
+    BOOST_TEST(file.input(decision.admission, input));
+    BOOST_TEST(memory.decision(decision));
+    BOOST_TEST(file.decision(decision));
+  }
+  BOOST_TEST(file.close());
+  std::ifstream in(path, std::ios::binary);
+  std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+  BOOST_TEST(bytes == memory.bytes());
+  const auto read = ex::read_journal(bytes);
+  BOOST_TEST(read.entries.size() == 3u);
+  std::filesystem::remove(path);
+}
+
+BOOST_AUTO_TEST_CASE(file_writer_refuses_beyond_bound) {
+  const auto path = std::filesystem::temp_directory_path() / "engine-host-tests-bound.bin";
+  BoundedFileWriter writer(path, 4);
+  BOOST_TEST(!writer.write("12345")); // larger than the whole bound: refused and latched
+  BOOST_TEST(writer.failed());
+  BOOST_TEST(!writer.write("1"));
+  BOOST_TEST(!writer.close());
+  std::filesystem::remove(path);
+}
+
+BOOST_AUTO_TEST_CASE(worker_runs_direct_planner_in_order) {
+  PlannerWorker worker(direct_planner_factory(), 4, 16);
+  worker.start();
+  BOOST_REQUIRE(worker.submit(job(1, 3, 5)));
+  auto outputs = drain(worker, 3);
+  BOOST_REQUIRE(outputs.size() == 3u);
+  const auto &started = std::get<ex::WorkerNotice>(outputs[0]);
+  BOOST_TEST(static_cast<int>(started.kind) == static_cast<int>(ex::WorkerNoticeKind::started));
+  BOOST_TEST(started.lease_generation == 1u);
+  const auto &envelope = std::get<ex::PlanningResultEnvelopeV1>(outputs[1]);
+  BOOST_TEST(envelope.lease_generation == 1u);
+  BOOST_TEST((envelope.context_digest == sha256("job-1")));
+  // min(grant 5 / progress 1, capacity 3 bundles) = 3 bundles of the only action.
+  BOOST_REQUIRE(envelope.result.selected.size() == 1u);
+  BOOST_TEST(envelope.result.selected[0].bundles.value() == 3);
+  const auto &released = std::get<ex::WorkerNotice>(outputs[2]);
+  BOOST_TEST(static_cast<int>(released.kind) == static_cast<int>(ex::WorkerNoticeKind::released));
+  BOOST_TEST(worker.computed() == 1u);
+  worker.stop();
+}
+
+BOOST_AUTO_TEST_CASE(worker_skips_job_superseded_before_start) {
+  PlannerWorker worker(direct_planner_factory(), 4, 16);
+  auto superseded = job(2, 3, 5);
+  BOOST_REQUIRE(worker.supersede({superseded.job.id, 2}));
+  BOOST_REQUIRE(worker.submit(superseded));
+  worker.start();
+  auto outputs = drain(worker, 1);
+  BOOST_REQUIRE(outputs.size() == 1u);
+  const auto &released = std::get<ex::WorkerNotice>(outputs[0]);
+  BOOST_TEST(static_cast<int>(released.kind) == static_cast<int>(ex::WorkerNoticeKind::released));
+  BOOST_TEST(worker.computed() == 0u);
+  BOOST_TEST(drain(worker, 1).empty()); // nothing else is published
+  worker.stop();
+}
+
+namespace {
+// The companion's admitted allowlist of one receiver owner (its canonical sources).
+std::vector<InstrumentId> companion_allowlist(std::uint32_t owner) {
+  std::vector<InstrumentId> allowlist;
+  std::ifstream companion(std::filesystem::path(ATLAS_SOURCE_DIR) /
+                          "scenarios/catalog-contract-v2/publisher/receiver-binding.json");
+  const std::string text((std::istreambuf_iterator<char>(companion)),
+                         std::istreambuf_iterator<char>());
+  const auto needle = "\"channel_id\":" + std::to_string(owner) + ",\"instrument_id\":\"";
+  for (auto at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1))
+    allowlist.push_back(InstrumentId::parse(text.substr(at + needle.size(), 32)).value());
+  return allowlist;
+}
+
+// Run identity of a plant compiled in a test (receiver catalog reference of the bundle).
+TickerRunIdentity test_identity() {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  return {publisher_bundle().configuration.run,
+          BootId::generated(3, 3).value(),
+          publisher_bundle().configuration.config,
+          config_hash(),
+          ProducerId(2),
+          CatalogRef{publisher_bundle().configuration.run, publisher_bundle().configuration.config,
+                     catalog.definitions().epoch, sha256("catalog")}};
+}
+} // namespace
+
+// The committed bundle's native bindings: owner 101 publishes catalog layout channel 1
+// (CL), 102 publishes 2 (equity); the CL definition channel 201 is not an owner.
+BOOST_AUTO_TEST_CASE(native_layout_channels_from_bundle) {
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(101)).value().value() == 1u);
+  BOOST_TEST(native_layout_channel(publisher_bundle(), ChannelId(102)).value().value() == 2u);
+  BOOST_TEST(!native_layout_channel(publisher_bundle(), ChannelId(201)).has_value());
+}
+
+// The real compiler accepts the basic CL plant and the demo selection over both owners
+// (CL and the equity segment) at matcher depth 2 and 1, with explicit layout bindings
+// against the original catalog; binding 101 to the equity layout is refused.
+BOOST_AUTO_TEST_CASE(ticker_service_compiles_basic_and_demo_plants) {
+  const std::vector<TickerOwnerScope> energy{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)}};
+  TickerConfig basic;
+  basic.owners = {{101, 0, {}}};
+  basic.conflict_prefix = 77;
+  auto service = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       basic, energy, 1);
+  if (!service)
+    BOOST_FAIL(service.error());
+  BOOST_TEST(service.value()->serves(ChannelId(101)));
+  BOOST_TEST(!service.value()->serves(ChannelId(102)));
+  std::size_t direct = 0;
+  for (const auto &row : service.value()->plant().universe().instruments)
+    direct += row.direct_supported;
+  BOOST_TEST(direct > 0u);
+
+  const std::vector<TickerOwnerScope> wrong{
+      {ChannelId(101), ChannelId(2), companion_allowlist(101)}};
+  BOOST_TEST(!static_cast<bool>(TickerService::create(publisher_bundle().foundation->catalog,
+                                                      test_identity(), basic, wrong, 1)));
+
+  const std::vector<TickerOwnerScope> both{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)},
+      {ChannelId(102), ChannelId(2), companion_allowlist(102)}};
+  TickerConfig demo;
+  demo.owners = {{101, 0, {}}, {102, 0, {}}};
+  demo.selection = "demo";
+  demo.conflict_prefix = 77;
+  for (const unsigned depth : {2u, 1u}) {
+    auto plant = TickerService::create(publisher_bundle().foundation->catalog, test_identity(),
+                                       demo, both, depth);
+    if (!plant)
+      BOOST_FAIL(plant.error());
+    BOOST_TEST(plant.value()->serves(ChannelId(102)));
+    BOOST_TEST(plant.value()->matching_depth() == depth);
+    BOOST_TEST(plant.value()->plant().universe().owners.size() == 2u);
+    // The equity targets (catalog layout channel 2) are compiled on owner 102, which
+    // records layout channel 2.
+    const auto &catalog = *publisher_bundle().foundation->catalog;
+    std::size_t equity = 0;
+    for (const auto &row : plant.value()->plant().universe().instruments)
+      if (catalog.find(row.id)->layout_channel.value() == 2) {
+        ++equity;
+        const auto &owner = plant.value()->plant().universe().owners[row.owner_index];
+        BOOST_TEST(owner.channel.value() == 102u);
+        BOOST_TEST(owner.layout_channel.value() == 2u);
+      }
+    BOOST_TEST(equity == 3u);
+  }
+}
+
+BOOST_AUTO_TEST_CASE(publisher_without_parents_publishes_nothing) {
+  CandidatePublisher publisher(23);
+  ex::CoreState state;
+  BOOST_TEST(publisher.update({}, state).empty());
+  BOOST_TEST(publisher.published().empty());
+}
+
+// A receiver gap quarantines its instruments until a recovery of THAT owner installs;
+// another owner's recovery releases nothing.
+BOOST_AUTO_TEST_CASE(publisher_quarantine_released_only_by_owner_recovery) {
+  CandidatePublisher publisher(23);
+  const auto m03 = InstrumentId::parse("01000000000000000300000000000000").value();
+  const auto es = InstrumentId::parse("01000000000000003000000000000000").value();
+  const std::vector<InstrumentId> energy{m03}, equity{es};
+  publisher.quarantine(ChannelId(101), energy);
+  publisher.quarantine(ChannelId(102), equity);
+  BOOST_TEST(publisher.quarantined().size() == 2u);
+  publisher.release_owner(ChannelId(102));
+  BOOST_TEST(publisher.quarantined().size() == 1u);
+  BOOST_TEST(publisher.quarantined().contains(m03));
+  publisher.release_owner(ChannelId(101));
+  BOOST_TEST(publisher.quarantined().empty());
+}
+
+// The denomination planner factory binds catalog economics and runs a job through the
+// worker exactly like the direct planner: started -> result -> released.
+BOOST_AUTO_TEST_CASE(worker_runs_denomination_planner) {
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  auto factory = denomination_planner_factory(catalog.definitions());
+  BOOST_REQUIRE(static_cast<bool>(factory));
+  PlannerWorker worker(factory.value(), 4, 16);
+  worker.start();
+  BOOST_REQUIRE(worker.submit(job(1, 3, 5)));
+  // started -> planner decision -> result -> released.
+  auto outputs = drain(worker, 4);
+  BOOST_REQUIRE(outputs.size() == 4u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[0]).kind) ==
+             static_cast<int>(ex::WorkerNoticeKind::started));
+  const auto &decision = std::get<PlannerDecision>(outputs[1]);
+  const auto &envelope = std::get<ex::PlanningResultEnvelopeV1>(outputs[2]);
+  BOOST_TEST(decision.lease_generation == 1u);
+  BOOST_TEST((decision.job == envelope.job));
+  // One note per job action, and the explained choice is exactly the submitted result.
+  BOOST_TEST(decision.diagnostics.actions.size() == 1u);
+  BOOST_TEST(static_cast<int>(decision.diagnostics.result.status) ==
+             static_cast<int>(envelope.result.status));
+  BOOST_TEST(decision.diagnostics.result.selected.size() == envelope.result.selected.size());
+  BOOST_TEST(envelope.lease_generation == 1u);
+  BOOST_TEST(static_cast<int>(std::get<ex::WorkerNotice>(outputs[3]).kind) ==
+             static_cast<int>(ex::WorkerNoticeKind::released));
+  worker.stop();
+}
+
+namespace {
+namespace xt = atlas::execution::test;
+
+// A real CoreRuntime (harness doubles for finance/gateway) whose policy carries the
+// engine's configured schedule settings, installed exactly as the host does.
+std::unique_ptr<xt::Harness> scheduled_core(const ScheduleConfig &schedule) {
+  auto h = std::make_unique<xt::Harness>();
+  apply_schedule(h->policy, schedule);
+  h->runtime = std::make_unique<ex::CoreRuntime>(h->binding(), h->finance, h->gateway,
+                                                 h->permits.get(), nullptr, ex::RuntimeMode::live);
+  return h;
+}
+
+// Submission context on the harness's identities and clock.
+ParentInputs harness_inputs(const xt::Harness &h) {
+  return {h.policy.run, h.at(0), h.client, h.instrument, h.basis, h.now, {}};
+}
+
+// Exact amount of a parent's live grant.
+Rational live_amount(const xt::Harness &h, const ParentId &id) {
+  return h.state().grants.at(*h.parent(id).live_grant)->grant.amount.amount;
+}
+
+// Fill `child` completely and publish the cut covering its fence, reconciling the wave.
+void fill_wave(xt::Harness &h, const ChildId &child, std::uint64_t lots, std::uint64_t n) {
+  wire::Fence fence;
+  fence.fence_id = xt::make_id<c::FenceId>(0xF0, n).bytes();
+  fence.watermarks.value.push_back({5, 1, 10 + n, 0, 1});
+  h.report(h.order_report(child, lots, 0, 1));
+  h.report(h.fill(child, n, lots, lots, 0, fence));
+  h.market({h.candidate(30)}, {c::ChannelCut{ChannelId(5), xt::must(ChannelEpoch::make(1)),
+                                             xt::must(PacketSeq::make(10 + n)), 0, 1}});
+}
+
+// Fire every core timer due at the harness clock.
+void fire_due(xt::Harness &h) {
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, ex::Producer::timer);
+}
+} // namespace
+
+// TWAP 8 lots over 4 s in 4 configured bins: cumulative entitlement [2, 4, 6, 8]. The
+// first grant is 2; after its wave fills nothing more is granted inside bin 1; at bin 2 a
+// new grant of 2 becomes a second child wave.
+BOOST_AUTO_TEST_CASE(cli_twap_parent_releases_grants_into_waves) {
+  ScheduleConfig schedule;
+  schedule.twap_bins = 4;
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "twap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::twap;
+  command.duration_ns = 4'000'000'000;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto first = h->authorize(id, 2);
+  fill_wave(*h, first, 2, 1);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(2)));
+  BOOST_TEST(!h->parent(id).live_grant.has_value());
+  h->now += 1'000'000'000; // bin 2
+  fire_due(*h);
+  BOOST_REQUIRE(h->parent(id).live_grant.has_value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  const auto second = h->authorize(id, 2);
+  fill_wave(*h, second, 2, 2);
+  BOOST_TEST(h->parent(id).confirmed == xt::must(Rational::make(4)));
+  BOOST_REQUIRE(h->parent(id).children.size() == 2u);
+  BOOST_TEST(h->child(first).wave != h->child(second).wave);
+}
+
+// Static VWAP with the configured profile {1, 3} over 2 bins: cumulative [2, 8] of 8, so
+// the first grant is 2. Without a configured profile the submission is refused.
+BOOST_AUTO_TEST_CASE(cli_vwap_parent_uses_configured_profile) {
+  ScheduleConfig schedule;
+  schedule.volume_profiles["front"] = {1, 3};
+  schedule.vwap_profile = "front";
+  auto h = scheduled_core(schedule);
+  h->start();
+  h->market({h->candidate(30)});
+  SubmitCommand command;
+  command.instruction = "vwap-1";
+  command.quantity = "8";
+  command.algorithm = c::ScheduleAlgorithm::static_vwap;
+  auto spec = build_parent_spec(command, harness_inputs(*h), schedule);
+  BOOST_REQUIRE(static_cast<bool>(spec));
+  BOOST_TEST(spec.value().schedule.volume_profile.value() == "front");
+  const auto id = h->submit(spec.value());
+  BOOST_TEST(live_amount(*h, id) == xt::must(Rational::make(2)));
+  auto refused = build_parent_spec(command, harness_inputs(*h), ScheduleConfig{});
+  BOOST_REQUIRE(!static_cast<bool>(refused));
+  BOOST_TEST(refused.error() == "NO_VOLUME_PROFILE");
+}
+
+namespace {
+// Instruments of the committed catalog used below.
+const InstrumentId kM01 = InstrumentId::parse("01000000000000000100000000000000").value();
+const InstrumentId kM02 = InstrumentId::parse("01000000000000000200000000000000").value();
+const InstrumentId kM03 = InstrumentId::parse("01000000000000000300000000000000").value();
+const InstrumentId kM04 = InstrumentId::parse("01000000000000000400000000000000").value();
+const InstrumentId kEs = InstrumentId::parse("01000000000000001b00000000000000").value();
+const InstrumentId kMes = InstrumentId::parse("01000000000000001c00000000000000").value();
+const InstrumentId kNes = InstrumentId::parse("01000000000000001d00000000000000").value();
+
+// A valid, complete source book of `instrument` at version 1, packet 10: the core gate
+// refuses a dirty or unavailable source (SOURCE_UNAVAILABLE).
+c::BookViewRef live_source(const InstrumentId &instrument) {
+  c::BookViewRef source;
+  source.instrument = instrument;
+  source.lineage_epoch = 1;
+  source.version = 1;
+  source.cut.packet = PacketSeq::make(10).value();
+  source.validity = c::Validity::valid;
+  source.coverage.status = c::Coverage::complete;
+  return source;
+}
+
+// A BUY view of `target` consuming one lot per bundle at `price` on each instrument of
+// `uses`, with a source book per consumed instrument (version 1, packet 10). A composed
+// view (depth two or more) states its chain: the outer recipe, then inner recipe 47.
+c::CandidateView view_over(InstrumentId target, std::vector<InstrumentId> uses, std::int64_t price,
+                           std::uint32_t recipe, std::uint32_t depth) {
+  c::CandidateView v;
+  v.target = target;
+  v.side = Side::buy;
+  v.limit = {price, target};
+  v.target_quantum = ContractQty::make(1).value();
+  v.maximum_bundles = BundleCount::make(5).value();
+  v.delivered_progress = {Rational::make(1).value(), BasisId(1)};
+  v.kind = recipe ? c::OpportunityKind::local_derived : c::OpportunityKind::direct;
+  if (recipe) {
+    v.recipe = RecipeId(recipe);
+    v.recipe_version = 1;
+  }
+  v.composition_depth = depth;
+  if (recipe && depth >= 2) {
+    v.composed_recipes.push_back(RecipeId(recipe));
+    while (v.composed_recipes.size() < depth)
+      v.composed_recipes.push_back(RecipeId(47));
+  }
+  v.conflict = c::ConflictId::generated(0x4d, 2).value();
+  v.actionability = c::Actionability::lab_native;
+  for (const auto &instrument : uses) {
+    c::ResourceConsumption use;
+    use.key = {instrument, 1, Side::buy, {price, instrument}, 1};
+    use.lots_per_bundle = ContractQty::make(1).value();
+    v.consumption.push_back(use);
+    v.sources.push_back(live_source(instrument));
+  }
+  return v;
+}
+
+// A candidate set keyed exactly as the core keys it.
+std::map<ex::CandidateKey, PublishedCandidate> keyed(std::vector<c::CandidateView> views) {
+  std::map<ex::CandidateKey, PublishedCandidate> next;
+  for (auto &view : views)
+    next[ex::candidate_key(view)] = {ParentId::generated(9, 1).value(), view, 1, {}};
+  return next;
+}
+
+// Keys withdrawn and views installed by a publication.
+std::pair<std::vector<ex::CandidateKey>, std::vector<c::CandidateView>>
+changes(const std::vector<ex::MarketUpdate> &updates) {
+  std::pair<std::vector<ex::CandidateKey>, std::vector<c::CandidateView>> out;
+  for (const auto &update : updates) {
+    out.first.insert(out.first.end(), update.withdrawn.begin(), update.withdrawn.end());
+    out.second.insert(out.second.end(), update.candidates.begin(), update.candidates.end());
+  }
+  return out;
+}
+
+// Exact Money coefficient (10^-8 USD) of a rational USD amount.
+std::int64_t usd(const Rational &amount) {
+  const auto scaled = multiply(amount, Rational::make(100'000'000).value()).value();
+  return scaled.numerator() / scaled.denominator();
+}
+} // namespace
+
+// Pref is each instrument's catalog admission reference anchor: ES/MES/NES 7000, CL 70;
+// an instrument outside the catalog refuses.
+BOOST_AUTO_TEST_CASE(admission_references_are_catalog_anchors) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const std::vector<InstrumentId> ids{kNes, kEs, kM03, kMes};
+  auto prices = admission_references(catalog, ids);
+  BOOST_REQUIRE_MESSAGE(static_cast<bool>(prices), "references refused");
+  BOOST_REQUIRE(prices.value().size() == 4u);
+  std::map<InstrumentId, Rational> by_id;
+  for (const auto &price : prices.value())
+    by_id.emplace(price.instrument, price.quote_units);
+  BOOST_TEST((by_id.at(kEs) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kMes) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kNes) == Rational::make(7000).value()));
+  BOOST_TEST((by_id.at(kM03) == Rational::make(70).value()));
+  BOOST_TEST((prices.value().front().instrument == kM03)); // sorted by instrument
+  const std::vector<InstrumentId> unknown{InstrumentId::generated(0x7e, 1).value()};
+  BOOST_TEST(!static_cast<bool>(admission_references(catalog, unknown)));
+}
+
+// Reviewer counterexample: MES ask 7010.00, NES ask 7000.50, BUY 10 nano. With the catalog
+// Pref (7000) the frictions are MES 10.00 x 5 = 50.00 per bundle and NES 0.50 x 0.5 =
+// 0.25, so the planner takes 10 NES (2.50 + 10 x 1.00 fee = 12.50 USD) over 1 MES (50.00 +
+// 1.00 = 51.00). Pref taken from each instrument's own ask (the old convention) would make
+// both price frictions zero and pick 1 MES on fees alone.
+BOOST_AUTO_TEST_CASE(catalog_pref_counterexample_prefers_nes) {
+  const auto &catalog = publisher_bundle().foundation->catalog->definitions();
+  const std::vector<InstrumentId> ids{kMes, kNes};
+  const auto prices = admission_references(catalog, ids).value();
+  auto factory = denomination_planner_factory(catalog);
+  BOOST_REQUIRE(static_cast<bool>(factory));
+  const auto planner = factory.value()();
+  const auto *denomination = dynamic_cast<const planner::DenominationPlanner *>(planner.get());
+  BOOST_REQUIRE(denomination != nullptr);
+  struct Leg {
+    InstrumentId id;
+    std::int64_t limit, progress, capacity;
+    Rational ask;
+  };
+  const Leg legs[] = {{kMes, 701000, 10, 5, Rational::make(7010).value()},
+                      {kNes, 700050, 1, 20, Rational::make(14001, 2).value()}};
+  // Plan one 10-nano grant with per-bundle friction (ask - reference) x multiplier.
+  const auto plan_with = [&](const std::map<InstrumentId, Rational> &reference) {
+    c::PlanningJob job;
+    job.id = JobId::generated(0x77, 1).value();
+    job.parent = ParentId::generated(0x78, 1).value();
+    job.parent_version = 1;
+    job.grant.id = GrantId::generated(0x79, 1).value();
+    job.grant.parent = job.parent;
+    job.grant.config_version = 1;
+    job.grant.state = c::GrantState::in_planning;
+    job.grant.amount = {Rational::make(10).value(), BasisId(201)};
+    job.grant.consumed = {Rational{}, BasisId(201)};
+    job.grant.returned = {Rational{}, BasisId(201)};
+    job.budget.nodes = 10000;
+    for (const auto &leg : legs) {
+      const auto *spec = &*std::find_if(catalog.instruments.begin(), catalog.instruments.end(),
+                                        [&](const auto &row) { return row.id == leg.id; });
+      const auto friction =
+          multiply(subtract(leg.ask, reference.at(leg.id)).value(), spec->multiplier).value();
+      c::CandidateView v;
+      v.target = leg.id;
+      v.side = Side::buy;
+      v.limit = {leg.limit, leg.id};
+      v.target_quantum = ContractQty::make(1).value();
+      v.maximum_bundles = BundleCount::make(leg.capacity).value();
+      v.delivered_exposure = {{Rational::make(leg.progress).value(), BasisId(201)}};
+      v.delivered_progress = {Rational::make(leg.progress).value(), BasisId(201)};
+      v.fee_policy = spec->admission.fee_policy;
+      v.predicted_friction = {usd(friction), CurrencyId(1)};
+      c::PrimitiveResourceKey key{leg.id, 1, Side::buy, {leg.limit, leg.id}, 1};
+      c::ResourceConsumption use;
+      use.key = key;
+      use.lots_per_bundle = ContractQty::make(1).value();
+      v.consumption = {use};
+      v.conflict = c::ConflictId::generated(0x66, static_cast<std::uint64_t>(leg.progress)).value();
+      v.kind = c::OpportunityKind::direct;
+      v.actionability = c::Actionability::lab_native;
+      job.actions.push_back(v);
+      job.resources.push_back({key, {}, ContractQty::make(leg.capacity).value()});
+    }
+    std::atomic<bool> cancelled{false};
+    return denomination->plan(job, cancelled);
+  };
+  std::map<InstrumentId, Rational> catalog_pref;
+  for (const auto &price : prices)
+    catalog_pref.emplace(price.instrument, price.quote_units);
+  const auto chosen = plan_with(catalog_pref);
+  BOOST_REQUIRE(chosen.result.selected.size() == 1u);
+  BOOST_TEST(chosen.result.selected[0].action_ordinal == 1u); // NES
+  BOOST_TEST(chosen.result.selected[0].bundles.value() == 10);
+  BOOST_REQUIRE(chosen.alternatives.size() >= 2u);
+  BOOST_TEST(chosen.alternatives[0].friction.coefficient == usd(Rational::make(25, 2).value()));
+  bool mes_alternative = false;
+  for (const auto &alternative : chosen.alternatives)
+    if (alternative.selected.size() == 1u && alternative.selected[0].action_ordinal == 0u) {
+      mes_alternative = true;
+      BOOST_TEST(alternative.friction.coefficient == usd(Rational::make(51).value()));
+    }
+  BOOST_TEST(mes_alternative);
+  // Own-ask references: both price frictions vanish and fees alone pick 1 MES.
+  const auto biased = plan_with({{kMes, legs[0].ask}, {kNes, legs[1].ask}});
+  BOOST_REQUIRE(biased.result.selected.size() == 1u);
+  BOOST_TEST(biased.result.selected[0].action_ordinal == 0u);
+}
+
+// F1: a recipe row (M01 from M02/M03) and a composed row (M01 from M03/M04) are withdrawn
+// when their SOURCE M03 is quarantined, while the direct M01 row (target M01, consuming
+// only M01) stays; the recovery of the owner reinstalls both. A receiver withdrawal of a
+// source instrument forgets exactly the rows that depend on it.
+BOOST_AUTO_TEST_CASE(source_quarantine_withdraws_recipe_and_composed_rows) {
+  CandidatePublisher publisher(23);
+  const auto direct = view_over(kM01, {kM01}, 7040, 0, 0);
+  const auto recipe = view_over(kM01, {kM02, kM03}, 7020, 7, 1);
+  const auto composed = view_over(kM01, {kM03, kM04}, 7000, 7, 2);
+  const auto all = keyed({direct, recipe, composed});
+  auto first = changes(publisher.publish(all));
+  BOOST_TEST(first.first.empty());
+  BOOST_TEST(first.second.size() == 3u);
+  const std::vector<InstrumentId> source{kM03};
+  publisher.quarantine(ChannelId(101), source);
+  BOOST_TEST(publisher.blocked(recipe));
+  BOOST_TEST(publisher.blocked(composed));
+  BOOST_TEST(!publisher.blocked(direct));
+  auto gap = changes(publisher.publish(all));
+  const std::set<ex::CandidateKey> withdrawn(gap.first.begin(), gap.first.end());
+  BOOST_TEST(withdrawn ==
+             (std::set<ex::CandidateKey>{ex::candidate_key(recipe), ex::candidate_key(composed)}));
+  BOOST_TEST(gap.second.empty());
+  BOOST_TEST(publisher.published().size() == 1u);
+  publisher.release_owner(ChannelId(101));
+  auto recovered = changes(publisher.publish(all));
+  BOOST_TEST(recovered.first.empty());
+  BOOST_TEST(recovered.second.size() == 2u);
+  // The core dropped the rows over withdrawn M02 (receiver invalidation): only the recipe
+  // row depends on it, so only it is installed again by the next publication.
+  const std::vector<InstrumentId> invalidated{kM02};
+  publisher.forget(invalidated);
+  auto again = changes(publisher.publish(all));
+  BOOST_TEST(again.first.empty());
+  BOOST_REQUIRE(again.second.size() == 1u);
+  BOOST_TEST((ex::candidate_key(again.second[0]) == ex::candidate_key(recipe)));
+}
+
+// F4: a source tick that changes only cuts/versions and capacity is installed in place;
+// the job dispatched over the older view is not superseded on a real CoreRuntime and its
+// plan passes the gate against the newer view. A limit change is decision-relevant and
+// withdraws the row by key first.
+BOOST_AUTO_TEST_CASE(capacity_tick_refreshes_in_place_without_superseding) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto row = h.candidate(10);
+  row.sources = {live_source(h.instrument)};
+  for (auto &update : publisher.publish(keyed({row})))
+    h.apply(update, ex::Producer::market);
+  const auto parent = h.submit(h.spec(5));
+  const auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  // Tick: newer source version and cut, capacity 10 -> 8; nothing a plan depends on.
+  auto ticked = row;
+  ticked.sources[0].version = 2;
+  ticked.sources[0].cut.packet = PacketSeq::make(11).value();
+  ticked.maximum_bundles = BundleCount::make(8).value();
+  const auto tick = publisher.publish(keyed({ticked}));
+  const auto [withdrawn, installed] = changes(tick);
+  BOOST_TEST(withdrawn.empty());
+  BOOST_REQUIRE(installed.size() == 1u);
+  for (auto &update : tick)
+    h.apply(update, ex::Producer::market);
+  const auto &dispatched = *h.state().jobs.at(job->job.id);
+  BOOST_TEST((dispatched.state == c::JobState::queued || dispatched.state == c::JobState::running));
+  BOOST_TEST(h.plan(*job, 5).code == "AUTHORIZED");
+  BOOST_TEST(h.parent(parent).children.size() == 1u);
+  // A worse limit is decision-relevant: withdraw by key, then install.
+  auto repriced = ticked;
+  repriced.limit = {101, h.instrument};
+  const auto [gone, fresh] = changes(publisher.publish(keyed({repriced})));
+  BOOST_REQUIRE(gone.size() == 1u);
+  BOOST_TEST((gone[0] == ex::candidate_key(row)));
+  BOOST_TEST(fresh.size() == 1u);
+}
+
+// T3d: a depth-two row's composition chain (outer recipe first) is part of its key, so it
+// coexists with the depth-one row of the same outer recipe on a real core. The publisher
+// installs and later retracts it under exactly the key the core stored.
+BOOST_AUTO_TEST_CASE(composed_chain_keys_install_and_retraction) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto shallow = h.candidate(10, 101);
+  shallow.kind = c::OpportunityKind::local_derived;
+  shallow.recipe = RecipeId(7);
+  shallow.recipe_version = 1;
+  shallow.composition_depth = 1;
+  auto deep = shallow;
+  deep.limit = {100, h.instrument};
+  deep.composition_depth = 2;
+  deep.composed_recipes = {RecipeId(7), RecipeId(47)};
+  const auto deep_key = ex::candidate_key(deep);
+  const auto shallow_key = ex::candidate_key(shallow);
+  BOOST_TEST((deep_key.composed == std::vector<std::uint32_t>{7u, 47u}));
+  BOOST_TEST(shallow_key.composed.empty());
+  const auto first = publisher.publish(keyed({shallow, deep}));
+  const auto [none, installed] = changes(first);
+  BOOST_TEST(none.empty());
+  BOOST_REQUIRE(installed.size() == 2u);
+  for (auto &update : first)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(publisher.published().contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(shallow_key));
+  BOOST_TEST((h.state().candidates.at(deep_key)->composed_recipes == deep.composed_recipes));
+  // The composed row disappears: one withdrawal under its chained key, which the core
+  // matches; the depth-one row is untouched.
+  const auto drop = publisher.publish(keyed({shallow}));
+  const auto [gone, fresh] = changes(drop);
+  BOOST_REQUIRE(gone.size() == 1u);
+  BOOST_TEST((gone[0] == deep_key));
+  BOOST_TEST(fresh.empty());
+  for (auto &update : drop)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(!h.state().candidates.contains(deep_key));
+  BOOST_TEST(h.state().candidates.contains(shallow_key));
+}
+
+// T3d: the core erases a recipe row when one of its SOURCE books (neither its target nor a
+// consumed resource) is invalidated. forget() applies the core's own predicate, so the
+// unchanged row is installed again: at once without a quarantine, and after the owner's
+// recovery when the receiver also quarantined the source. An unrelated row never churns.
+BOOST_AUTO_TEST_CASE(unchanged_row_returns_after_source_owner_recovers) {
+  xt::Harness h;
+  h.start();
+  CandidatePublisher publisher(23);
+  auto row = h.candidate(10);
+  row.kind = c::OpportunityKind::local_derived;
+  row.recipe = RecipeId(7);
+  row.recipe_version = 1;
+  row.composition_depth = 1;
+  row.sources = {live_source(h.instrument2)};
+  auto direct = h.candidate(10, 102);
+  direct.sources = {live_source(h.instrument)};
+  const auto key = ex::candidate_key(row);
+  const auto rows = keyed({row, direct});
+  for (auto &update : publisher.publish(rows))
+    h.apply(update, ex::Producer::market);
+  BOOST_REQUIRE(h.state().candidates.contains(key));
+  const std::vector<InstrumentId> withdrawn{h.instrument2};
+  const auto invalidate = [&] {
+    h.apply(ex::MarketUpdate{{}, {}, withdrawn, {}}, ex::Producer::market);
+  };
+  // Invalidation only (host order: forget, then the core update).
+  publisher.forget(withdrawn);
+  invalidate();
+  BOOST_TEST(!h.state().candidates.contains(key));
+  BOOST_TEST(h.state().candidates.contains(ex::candidate_key(direct)));
+  const auto back = publisher.publish(rows);
+  const auto [kept, reinstalled] = changes(back);
+  BOOST_TEST(kept.empty());
+  BOOST_REQUIRE(reinstalled.size() == 1u);
+  BOOST_TEST((ex::candidate_key(reinstalled[0]) == key));
+  for (auto &update : back)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(h.state().candidates.contains(key));
+  // Receiver gap: quarantine, forget, invalidate. Nothing moves while the owner is
+  // quarantined (the core already dropped the row); recovery installs it unchanged.
+  publisher.quarantine(ChannelId(101), withdrawn);
+  publisher.forget(withdrawn);
+  invalidate();
+  const auto [gap_out, gap_in] = changes(publisher.publish(rows));
+  BOOST_TEST(gap_out.empty());
+  BOOST_TEST(gap_in.empty());
+  publisher.release_owner(ChannelId(101));
+  const auto recovered = publisher.publish(rows);
+  const auto [rec_out, rec_in] = changes(recovered);
+  BOOST_TEST(rec_out.empty());
+  BOOST_REQUIRE(rec_in.size() == 1u);
+  BOOST_TEST((ex::candidate_key(rec_in[0]) == key));
+  for (auto &update : recovered)
+    h.apply(update, ex::Producer::market);
+  BOOST_TEST(h.state().candidates.contains(key));
+}
+
+namespace {
+// Outcome of delivering one gateway report frame to a real core, as the host exports it.
+struct FrameOutcome {
+  ex::CoreDecision decision;
+  std::string child;                   // gateway.event `child`
+  std::vector<ex::PublicEvent> events; // core events the frame caused
+};
+
+// Deliver `payload` as the next report frame exactly as EngineHost::turn does: capture
+// the input identity, apply, then resolve the export child from the decision.
+FrameOutcome deliver(xt::Harness &h, wire::GatewayPayload payload) {
+  const auto seq = ++h.report_seq;
+  ex::CoreInputBody body = h.gateway_input(seq, h.frame(seq, std::move(payload)));
+  const auto before = h.state().events.empty() ? 0 : h.state().events.back().sequence;
+  const auto identity = gateway_input_identity(h.state(), body);
+  FrameOutcome out;
+  out.decision = h.apply(std::move(body), ex::Producer::io_private);
+  const std::vector<std::optional<ChildId>> resolved{
+      core_input_child(h.state(), identity, out.decision)};
+  out.child = resolved_child_hex(resolved);
+  for (const auto &event : h.state().events)
+    if (event.sequence > before)
+      out.events.push_back(event);
+  return out;
+}
+
+// Whether `events` hold one of `kind`, naming `child` when given.
+bool caused(const std::vector<ex::PublicEvent> &events, const std::string &kind,
+            std::optional<ChildId> child = std::nullopt) {
+  return std::any_of(events.begin(), events.end(),
+                     [&](const auto &e) { return e.kind == kind && (!child || e.child == child); });
+}
+
+// One parent on the harness instrument with a single authorized two-lot child.
+std::pair<ParentId, ChildId> one_child(xt::Harness &h) {
+  h.start();
+  h.market({h.candidate(10, 100)});
+  const auto parent = h.submit(h.spec(2));
+  return {parent, h.authorize(parent, 2)};
+}
+
+// A one-channel publication fence at `packet` (channel 5, epoch 1), and its covering cut.
+wire::Fence fence_at(std::uint64_t packet, std::uint64_t counter) {
+  wire::Fence f;
+  f.fence_id = c::FenceId::generated(0xF1, counter).value().bytes();
+  f.watermarks.value.push_back({5, 1, packet, 0, 1});
+  return f;
+}
+c::ChannelCut cut_through(std::uint64_t packet) {
+  return {ChannelId(5), ChannelEpoch::make(1).value(), PacketSeq::make(packet).value(), 0, 1};
+}
+// A standalone PublicationFence frame for `child`.
+wire::PublicationFence fence_frame(const ChildId &child, std::uint64_t packet,
+                                   std::uint64_t counter) {
+  wire::PublicationFence f;
+  f.child_id = child.bytes();
+  f.terminal_report_seq = 1;
+  f.fence = fence_at(packet, counter);
+  return f;
+}
+} // namespace
+
+// T3e/T7e: a report naming a child the core does not know is refused (UNKNOWN_CHILD) and
+// freezes the session; the freeze withdraws the undelivered child X (child.withdrawn X),
+// yet the frame is exported under no child: neither the foreign payload id nor X.
+BOOST_AUTO_TEST_CASE(refused_frame_exports_no_child_even_when_freeze_withdraws_one) {
+  xt::Harness h;
+  // A full activation lane keeps the child's activation committed (never delivered).
+  h.gateway.activate_result = ex::OutboxResult::full;
+  const auto [parent, undelivered] = one_child(h);
+  BOOST_TEST(h.gateway.activations.empty());
+  const auto foreign = ChildId::generated(0x43, 9).value();
+  const auto out = deliver(h, h.order_report(foreign, 2, 0, 1));
+  BOOST_TEST(static_cast<int>(out.decision.kind) == static_cast<int>(ex::DecisionKind::fault));
+  BOOST_TEST(out.decision.code == "UNKNOWN_CHILD");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(caused(out.events, "child.withdrawn", undelivered));
+  BOOST_TEST(out.child.empty());
+  // The session is frozen now: a valid report for the known child is not applied.
+  const auto after = deliver(h, h.order_report(undelivered, 2, 0, 1));
+  BOOST_TEST(after.decision.code == "SESSION_FROZEN");
+  BOOST_TEST(after.child.empty());
+  (void)parent;
+}
+
+// T3e/T7e: the frame that closes a wave (the child's standalone fence, covered by an
+// earlier public cut) is exported under that child although its own core events name
+// only the wave and parent. A repeat fence after reconciliation is accepted as that
+// child's benign duplicate (LATE_FENCE_DUPLICATE) and keeps the child; a fence for a
+// child the core does not know is a no-op (FENCE_UNKNOWN_CHILD) under no child.
+BOOST_AUTO_TEST_CASE(wave_closing_fence_exports_the_fenced_child) {
+  xt::Harness h;
+  const auto [parent, child] = one_child(h);
+  const auto fill = deliver(h, h.fill(child, 1, 2, 2, 0));
+  BOOST_TEST(static_cast<int>(fill.decision.kind) == static_cast<int>(ex::DecisionKind::committed));
+  BOOST_TEST(fill.child == child.hex());
+  h.market({}, {cut_through(12)});
+  BOOST_TEST(!caused(fill.events, "wave.reconciled"));
+  const auto closing = deliver(h, fence_frame(child, 12, 1));
+  BOOST_TEST(static_cast<int>(closing.decision.kind) ==
+             static_cast<int>(ex::DecisionKind::committed));
+  BOOST_TEST(caused(closing.events, "wave.reconciled"));
+  BOOST_TEST(std::none_of(closing.events.begin(), closing.events.end(),
+                          [](const auto &e) { return e.child.has_value(); }));
+  BOOST_TEST(closing.child == child.hex());
+  const auto repeat = deliver(h, fence_frame(child, 12, 2));
+  BOOST_TEST(static_cast<int>(repeat.decision.kind) ==
+             static_cast<int>(ex::DecisionKind::duplicate));
+  BOOST_TEST(repeat.decision.code == "LATE_FENCE_DUPLICATE");
+  BOOST_TEST(repeat.child == child.hex());
+  const auto stray = deliver(h, fence_frame(ChildId::generated(0x43, 9).value(), 12, 3));
+  BOOST_TEST(static_cast<int>(stray.decision.kind) == static_cast<int>(ex::DecisionKind::noop));
+  BOOST_TEST(stray.decision.code == "FENCE_UNKNOWN_CHILD");
+  BOOST_TEST(stray.child.empty());
+  BOOST_TEST(static_cast<int>(h.parent(parent).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// T3e: several resolved children (or none) export no child; one exports its id.
+BOOST_AUTO_TEST_CASE(resolved_child_hex_requires_a_single_child) {
+  const auto a = ChildId::generated(0x43, 1).value();
+  const auto b = ChildId::generated(0x43, 2).value();
+  const std::vector<std::optional<ChildId>> one{std::nullopt, a, a};
+  const std::vector<std::optional<ChildId>> two{a, b};
+  const std::vector<std::optional<ChildId>> none{std::nullopt};
+  BOOST_TEST(resolved_child_hex(one) == a.hex());
+  BOOST_TEST(resolved_child_hex(two).empty());
+  BOOST_TEST(resolved_child_hex(none).empty());
+}
+
+// F10/F8: a single named target in a basis other than its own (single-member profile) is
+// a basis target; in its own basis it is not; several allowed instruments always are. A
+// recipe selection against matcher depth 0 refuses; equity_direct is recipe-free.
+BOOST_AUTO_TEST_CASE(basis_routing_and_depth_zero_refusal) {
+  const std::vector<TickerOwnerScope> both{
+      {ChannelId(101), ChannelId(1), companion_allowlist(101)},
+      {ChannelId(102), ChannelId(2), companion_allowlist(102)}};
+  TickerConfig demo;
+  demo.owners = {{101, 0, {}}, {102, 0, {}}};
+  demo.selection = "demo";
+  demo.conflict_prefix = 77;
+  auto service =
+      TickerService::create(publisher_bundle().foundation->catalog, test_identity(), demo, both, 1);
+  BOOST_REQUIRE(static_cast<bool>(service));
+  std::vector<TickerService *> plants{service.value().get()};
+  c::ParentSpec spec;
+  spec.allowed_instruments = {kNes};
+  spec.exposure_basis = BasisId(201);
+  BOOST_TEST(is_basis_target(plants, spec));
+  spec.exposure_basis = BasisId(29); // NES's own basis
+  BOOST_TEST(!is_basis_target(plants, spec));
+  spec.allowed_instruments = {kEs, kMes};
+  BOOST_TEST(is_basis_target(plants, spec));
+  // The Pref table covers every compiled instrument.
+  BOOST_TEST(static_cast<bool>(admission_references(
+      publisher_bundle().foundation->catalog->definitions(), compiled_instruments(plants))));
+
+  const auto &catalog = *publisher_bundle().foundation->catalog;
+  BOOST_TEST(!static_cast<bool>(support_selection("demo", catalog, 0)));
+  BOOST_TEST(!static_cast<bool>(support_selection("basic_cl", catalog, 0)));
+  BOOST_TEST(static_cast<bool>(support_selection("equity_direct", catalog, 0)));
+}
+
+// F6: CLI arguments are parsed fail closed.
+BOOST_AUTO_TEST_CASE(cli_parsing_fails_closed) {
+  const auto submit = [](const std::string &line) { return parse_submit(command_words(line)); };
+  auto ok = submit("ft-1 BUY LAB:CL:M03 1 immediate 4 7000");
+  BOOST_REQUIRE(static_cast<bool>(ok));
+  BOOST_TEST(ok.value().duration_ns == 4'000'000'000);
+  BOOST_TEST(ok.value().deadline_ns == 60'000'000'000);
+  BOOST_TEST(ok.value().price_guard.value() == "7000");
+  BOOST_TEST(static_cast<int>(submit("t BUY X 10 twap 8").value().algorithm) ==
+             static_cast<int>(c::ScheduleAlgorithm::twap));
+  BOOST_TEST(submit("t BUY X 10 twapp 8").error() == "INVALID_ALGORITHM");
+  BOOST_TEST(submit("t BUY X 10 twap 8s").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 twap 0").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 twap nan").error() == "INVALID_DURATION");
+  BOOST_TEST(submit("t BUY X 10 immediate 4 7000 extra").error() == "ARGUMENTS");
+  BOOST_TEST(submit("t BUY X").error() == "ARGUMENTS");
+  BOOST_TEST(submit("t buy X 1").error() == "INVALID_SIDE");
+  BOOST_TEST(parse_seconds("90").value() == 90.0);
+  BOOST_TEST(!parse_seconds("90x").has_value());
+  BOOST_TEST(!parse_seconds("-1").has_value());
+  BOOST_TEST(!parse_seconds("").has_value());
+  BOOST_TEST(!parse_seconds("inf").has_value());
+  // An unparseable guard reaches the spec builder, which refuses it.
+  auto guarded = submit("g BUY X 1 immediate 4 69.99").value();
+  ParentInputs inputs{publisher_bundle().configuration.run,
+                      {},
+                      c::ClientId::generated(4, 4).value(),
+                      kM03,
+                      BasisId(3),
+                      0,
+                      {}};
+  BOOST_TEST(build_parent_spec(guarded, inputs, ScheduleConfig{}).error() == "INVALID_PRICE_GUARD");
+}
+
+namespace {
+namespace md = atlas::market_data;
+namespace mv = atlas::market_data::vectors;
+
+// A real receiver reducer over the publisher's energy owner (incremental 101, definition
+// 201, snapshot 301; CL M01..M03), started FROM_PACKET_ONE with no verified definition,
+// so the test drives the receiver's own gap rules rather than a stated gap. Socket-free:
+// datagram bytes come from the receiver tests' independent literal encoder and clock
+// stamps from a deterministic counter.
+struct GapReceiver {
+  static constexpr std::uint32_t kIncremental = 101, kDefinitions = 201, kSnapshots = 301;
+  std::shared_ptr<const md::NativeReferenceResolver> resolver;
+  std::unique_ptr<md::BookStore> store;
+  std::unique_ptr<md::ReceiverReducer> reducer;
+  std::uint64_t ordinal = 0;
+  std::int64_t now_ns = 1'000'000;
+
+  // Build the owner; `successors` bounds the startup buffer (and recovery successors).
+  explicit GapReceiver(std::uint32_t successors) {
+    const auto catalog = publisher_bundle().foundation->catalog;
+    std::vector<InstrumentId> allowlist{kM01, kM02, kM03};
+    std::sort(allowlist.begin(), allowlist.end());
+    md::NativeReferenceResolver::OwnerBinding owner;
+    owner.incremental = ChannelId(kIncremental);
+    owner.segment = SegmentId(1);
+    owner.allowlist = allowlist;
+    owner.explicit_depth = 10;
+    auto created = md::NativeReferenceResolver::create(catalog, CatalogRef{}, {owner}, {});
+    BOOST_REQUIRE(static_cast<bool>(created));
+    resolver = created.value();
+    md::BookStore::Settings settings;
+    settings.run = RunId::generated(9, 1).value();
+    settings.channel = ChannelId(kIncremental);
+    settings.epoch = ChannelEpoch::make(1).value();
+    std::vector<md::BookStore::InstrumentAdmission> admissions;
+    for (const auto &instrument : allowlist) {
+      md::BookStore::InstrumentAdmission admission;
+      admission.instrument = instrument;
+      admission.definition_version = resolver->catalog().find(instrument)->definition_version;
+      admission.explicit_depth = 10;
+      admission.implied_depth =
+          resolver->expected_implied_depth(instrument).value_or(std::uint16_t{0});
+      admissions.push_back(admission);
+    }
+    auto built = md::BookStore::create(settings, admissions);
+    BOOST_REQUIRE(static_cast<bool>(built));
+    store = std::move(built.value());
+    md::ReceiverReducer::OwnerStreams streams;
+    streams.incremental = ChannelId(kIncremental);
+    streams.definition = ChannelId(kDefinitions);
+    streams.snapshot = ChannelId(kSnapshots);
+    streams.epoch = ChannelEpoch::make(1).value();
+    streams.definition_interval_ns = 1'000'000'000;
+    streams.snapshot_interval_ns = 1'000'000'000;
+    md::ReceiverReducer::Limits limits;
+    limits.successor_packets = successors;
+    auto made = md::ReceiverReducer::create(resolver, *store, streams, limits,
+                                            md::ReceiverReducer::StartupPolicy::from_packet_one,
+                                            settings.run, 4);
+    BOOST_REQUIRE(static_cast<bool>(made));
+    reducer = std::move(made.value());
+  }
+
+  // A deterministic local-monotonic stamp, advancing the counter.
+  c::ClockStamp stamp() {
+    c::ClockStamp value;
+    value.clock_id = 3;
+    value.epoch = ClockEpoch::make(1).value();
+    value.domain = c::ClockDomain::local_monotonic;
+    value.value_ns = now_ns;
+    now_ns += 1000;
+    return value;
+  }
+
+  // Verify every allowlisted definition and report a complete definition loop, as the
+  // definition feed would.
+  md::ReducerOutput definitions_complete() {
+    for (const auto &instrument : *resolver->allowlist(ChannelId(kIncremental))) {
+      md::VerifiedDefinition definition;
+      definition.instrument = instrument;
+      definition.definition_version = resolver->catalog().find(instrument)->definition_version;
+      definition.effective_policy = *resolver->effective_policy(instrument);
+      definition.explicit_depth = 10;
+      BOOST_REQUIRE(static_cast<bool>(reducer->record_definition(definition)));
+    }
+    md::ReducerOutput output;
+    reducer->loop_completed(ChannelId(kDefinitions), stamp(), output);
+    return output;
+  }
+
+  // Deliver one incremental packet carrying a single new book level on path A.
+  md::ReducerOutput book(std::uint32_t packet, std::int32_t wire, std::uint32_t report,
+                         std::int64_t coefficient, char side) {
+    const std::vector<mv::BookRow> rows{
+        {coefficient * 1'000'000'000LL, 4, wire, report, {}, 1, 0, side}};
+    md::DatagramInput input;
+    input.observation = c::ObservationId::generated(7, ++ordinal).value();
+    input.raw_span = CommandId::generated(8, ordinal).value();
+    input.receive_ordinal = ordinal;
+    input.channel = ChannelId(kIncremental);
+    input.epoch = ChannelEpoch::make(1).value();
+    input.path = c::ObservationPath::a;
+    input.socket_generation = 1;
+    input.payload = mv::datagram(packet, 50, {mv::message(11, 46, mv::book_body(100, 0x84, rows))});
+    input.applied_at = stamp();
+    return reducer->apply(input);
+  }
+};
+} // namespace
+
+// T3f: a healthy receiver exports `unrecovered_gaps: []` and no per-book reason; a
+// receiver that lost a material startup event (buffer bound exceeded before definitions
+// arrived) exports the channel-wide gap with its packet and reason, every book of the
+// owner reports that reason, and the owner stays unavailable even after the definitions
+// complete: the export is observability only.
+BOOST_AUTO_TEST_CASE(receiver_gap_reason_is_exported_and_absent_when_healthy) {
+  GapReceiver healthy(8);
+  BOOST_REQUIRE(healthy.definitions_complete().faults.empty());
+  const auto committed = healthy.book(1, 1, 1, 6999, '0');
+  BOOST_REQUIRE_EQUAL(committed.commits.size(), 1u);
+  BOOST_TEST(healthy.store->available());
+  BOOST_TEST(unrecovered_gaps_json(healthy.reducer->unrecovered_gaps()) == nlohmann::json::array());
+  BOOST_TEST(!unrecovered_gap_reason(healthy.reducer->unrecovered_gaps(), kM01).has_value());
+  BOOST_TEST(!unrecovered_gap_reason(healthy.reducer->unrecovered_gaps(), kM03).has_value());
+
+  GapReceiver gapped(2);
+  BOOST_TEST(gapped.book(1, 3, 1, 7000, '1').invalidations.empty());
+  BOOST_TEST(gapped.book(2, 1, 1, 6999, '0').invalidations.empty());
+  // Packet 3 exceeds the two-packet startup buffer: packet 1's M03 ask is lost.
+  const auto overflow = gapped.book(3, 1, 2, 6998, '0');
+  BOOST_TEST(overflow.commits.empty());
+  const auto exported = unrecovered_gaps_json(gapped.reducer->unrecovered_gaps());
+  const auto expected = nlohmann::json::parse(
+      R"([{"instrument": null, "packet": 1, "reason": "DEFINITION_STARTUP_BOUND"}])");
+  BOOST_TEST(exported == expected, exported.dump());
+  BOOST_TEST(unrecovered_gap_reason(gapped.reducer->unrecovered_gaps(), kM03).value_or("") ==
+             "DEFINITION_STARTUP_BOUND");
+  BOOST_TEST(unrecovered_gap_reason(gapped.reducer->unrecovered_gaps(), kM01).value_or("") ==
+             "DEFINITION_STARTUP_BOUND");
+  BOOST_TEST(!gapped.store->available());
+  // Definitions now complete, yet the lost event keeps the owner unavailable and the gap
+  // (and its exported reason) in place until a covering recovery installs.
+  (void)gapped.definitions_complete();
+  BOOST_TEST(!gapped.store->available());
+  BOOST_TEST(unrecovered_gaps_json(gapped.reducer->unrecovered_gaps()) == expected);
+}
+
+// T3f: an instrument's own gap names its book; a channel-wide gap names every book; a gap
+// on another instrument names none. The first matching gap in discard order wins, and
+// the export keeps discard order with null for the channel scope.
+BOOST_AUTO_TEST_CASE(receiver_gap_reason_matches_instrument_or_channel_scope) {
+  const std::vector<UnrecoveredGap> scoped{{kM03, 12, "REPORT_ZERO"}};
+  BOOST_TEST(unrecovered_gap_reason(scoped, kM03).value_or("") == "REPORT_ZERO");
+  BOOST_TEST(!unrecovered_gap_reason(scoped, kM01).has_value());
+  const std::vector<UnrecoveredGap> both{{kM03, 12, "REPORT_ZERO"},
+                                         {std::nullopt, 14, "DEFINITION_MISSING"}};
+  BOOST_TEST(unrecovered_gap_reason(both, kM03).value_or("") == "REPORT_ZERO");
+  BOOST_TEST(unrecovered_gap_reason(both, kM01).value_or("") == "DEFINITION_MISSING");
+  const auto exported = unrecovered_gaps_json(both);
+  BOOST_REQUIRE_EQUAL(exported.size(), 2u);
+  BOOST_TEST(exported[0]["instrument"].get<std::string>() == kM03.hex());
+  BOOST_TEST(exported[0]["packet"].get<std::uint32_t>() == 12u);
+  BOOST_TEST(exported[0]["reason"].get<std::string>() == "REPORT_ZERO");
+  BOOST_TEST(exported[1]["instrument"].is_null());
+  BOOST_TEST(exported[1]["reason"].get<std::string>() == "DEFINITION_MISSING");
+}

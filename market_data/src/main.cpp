@@ -995,6 +995,19 @@ int main(int argc, char **argv) {
                ",\"available\":" + (owners[index].runtime->store().available() ? "true" : "false") +
                ",\"state_sha256\":" + quote(hash_hex(generation.state_digest));
     }
+    // Discarded material events no installed recovery has covered: the availability
+    // reason when the configured recovery mode cannot recover (for example a row
+    // dropped with DEFINITION_MISSING under legacy mode V1). A null instrument means the
+    // whole channel.
+    std::string gaps = "[";
+    for (const auto &gap : owners[index].runtime->reducer().unrecovered_gaps()) {
+      if (gaps.size() > 1)
+        gaps += ',';
+      gaps += "{\"instrument_id\":" + (gap.instrument ? quote(gap.instrument->hex()) : "null") +
+              ",\"packet\":" + std::to_string(gap.packet) + ",\"reason\":" + quote(gap.reason) +
+              '}';
+    }
+    books += ",\"unrecovered_gaps\":" + gaps + ']';
     books += '}';
   }
   books += ']';

@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-08 (lead session, engine-integration worktree).
+Last updated: 2026-12-09 (lead session; local checkpoint a9d0ab8 + status).
 
 ## Demo scope (agreed, engine side)
 
@@ -31,8 +31,9 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | Item | Value |
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
-| Published tip (origin) | `28851d7` (receiver baseline only) |
-| Local composed tip | `679253b` (merges + specs/format gate/status). Pushed for preservation/CI as `origin/engine/demo-baseline`; `engine/integration` on origin unchanged until validated + reviewed |
+| Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
+| Local integration tip | `engine/integration` = staging `a9d0ab8` + status/evidence commit: c2d0368 (T3e+T10c) + T10d `b01722a` + T6b `aa69680` + T3f `0a03974` + T3g `1243ed8` + lead integration commits (ATJR v6 follow-through, owner filter, run_demo replay wiring, T7i/T7j replay strictness and recheck fixes) |
+| Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
 ## Preflight (2026-12-08, lead)
@@ -63,14 +64,252 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | ID | Task | Owner | Base | Status |
 |---|---|---|---|---|
 | T0 | Preflight, adopt/commit worker output, compose baseline | lead | — | done (local) |
-| T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker; worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | running |
-| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` | running (Debug build) |
-| T3 | Engine host: real receiver+ticker+core+LedgerFinancialPort+gateway, CLI, two segments, export/projections | engine-runtime worker; branch `engine/runtime-host`; owns `engine/`, `tests/engine/`, `scenarios/engine-demo/`, narrow `execution/` edits | `679253b` | running |
-| T4 | ES/MES/NES (segment 2) direct coverage + one depth-2 implied construction not in displayed book | engine-implied worker; branch `engine/ticker-demo`; owns `implied/`, `tests/implied/`, `scenarios/ticker-plant/`, `evidence/ticker-plant/` | `679253b` | running |
-| T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo`; owns `planner/`, `tests/planner/` | `679253b` | running |
-| T6 | Real-component acceptance smoke + scenarios + evidence | engine-verification (not started) | after T3 phase A | pending |
-| T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | pending |
-| T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) | ledger-fix worker; branch `engine/ledger-lifetime-debit`; owns ledger.hpp/.cpp + ledger tests/oracle | `679253b` | running |
+| T1 | CI collector ownership repair (PR #4) + propagate storage fix | engine-ci worker; worktree `worktrees/ci-repair`, branch `ci/collector-ownership` | `4deb60c` | done: `f124eb8` (chown step + `tools/ci-collect-logs.sh`; local ownership regression passes). integration/catalog-ci fast-forwarded and pushed (PR #4); merged into engine/integration as `d61d8f2`. Hosted run pending |
+| T2 | Integrated Debug/Release/ASan build + ctest of composed baseline | lead, container `atlas-int-build` | `679253b` (sources; d61d8f2 adds only CI/evidence/docs) | Debug: build 705/705, ctest 72/72, format-check + check_contracts PASS. Release/ASan running |
+| T3 | Engine host | engine-runtime worker; branch `engine/runtime-host` (pushed) | `679253b` | phase A/C done `dc841b4`: atlas-engine host + core fixes F1/F2(min)/F3/F6/F7/P1–P3 (`ae2b3bd`,`b4edd55`). Live: refusal 9/9, equity-route (2 sessions READY_NEW) 10/10, first-trade 6/10 — no liquidity (t=0 PLACE precedes definition loop). T3b (equity+depth-2 wiring, core rekey, alternatives export, TWAP/VWAP CLI) on `engine/runtime-demo` from `32078de`: running |
+| T4 | ES/MES/NES direct + one depth-2 construction | engine-implied worker; branch `engine/ticker-demo` (pushed) | `679253b` | done `01c8d37`,`44f969c`: DEEP_CL_DEPTH2_V1 (recipe 7∘47, 70.00×3 hand-checked) + LAB_EQUITY_DIRECT_V1 (nano 100/10/1 from catalog profile); 9/9 Debug/Release/ASan. T4b OwnerBinding mapping on `engine/ticker-owner` from `32078de`: running |
+| T5 | DenominationPlanner (PlannerPort) + TWAP/static-VWAP grant→child verification | engine-planning worker; branch `engine/planner-demo` | `679253b` | done: `610e7ee` (pushed). planner-denomination 25 cases + schedule-chain 4 cases pass Debug/Release/ASan; E=27 → 2 MES+7 NES $0.95 vs $1.35; E=127 → 1 ES+2 MES+7 NES $3.55 vs $3.95; TWAP [6,7,7,7], VWAP [2,6,10,9]. Core findings P1–P4 routed to runtime. Merge pending (after Release/ASan) |
+| T6 | Demo fixture bundles (liquidity after definitions, equity depth, depth-2 native_depth 2, TWAP/VWAP) + acceptance + RUNBOOK | engine-verification worker; branch `engine/demo-acceptance`; owns `scenarios/engine-demo/` (bundles, run_demo.py), `tests/acceptance/`, `evidence/engine-demo/` | `32078de` | `dcdf413`,`d185ee1`,`22e1f0c` (merge 311ac10),`d43774d`,`55beecd`: 8 bundles (events ≥1.5 s; reproducible), hand expectations, run_acceptance.py, RUNBOOK, evidence/engine-demo/release-d43774d. Release: refusal 30/30, equity-route 11/11 PASS; first-trade & first-trade-t0 25/27 — real ack+fill, ledger exact (pos +1 M03, fee 1.00, margin 5,000, gross 70,000) but parent never FILLED / stop SHUTDOWN_DRAIN_TIMEOUT (B1). Others blocked on P1–P4. Uncommitted receiver diagnostic (B1 patch) → first-trade 27/27, twap-cl 45/46. |
+| T9 | Receiver fail-open: material data dropped for DEFINITION_MISSING then instrument republished VALID/LIVE with empty book → must stay INVALID/GAP until recovery | receiver-fix worker; branch `engine/receiver-definition-gap` | `32078de` | `9009290` (all discarded material events hold an unrecovered gap; INVALID/GAP until covering recovery) + `311ac10` (spec §5 startup buffering → FROM_PACKET_ONE builds t=0 book). Debug md-* 31/31 @9009290; md-native-state 22/22 @311ac10; full matrix finishing; NEW B1: trade-summary rows consume report numbers but BookStore continuity counts only book ops → every trade event refused REPORT_CONTINUITY. Assigned to receiver worker (same branch). |
+| T7 | Independent review of integrated baseline / feature commits | engine-review | per commit | T7a (d61d8f2) done — findings below; routed |
+| T8 | Ledger lifetime debit = cumulative positive increments (100→200→110→180 ⇒ 270) + review F3/F4 adapter | ledger-fix worker; branch `engine/ledger-lifetime-debit` | `679253b` | done: `979ac5d` (T8), `7f9f26c` (F3 pending-replacement no longer account-fences; integrity quarantine does; F4 fenced_parents mapped). ledger/correction/adapter 4/4 Debug/Release/ASan. State digest tag → atlas-ledger-state/2 (in-process only). Pushed; merge pending |
+
+## Review T7a findings (baseline d61d8f2) and routing
+
+Verdicts: checkpoint accept (unvalidated beyond Debug); integrated demo NOT ready (no host; no CoreRuntime+LedgerFinancialPort test).
+| ID | Finding | Owner |
+|---|---|---|
+| F1 | Publication fence carries LAB source + native channel cuts (marketlab exchange.cpp:431-437); core requires all watermarks (oms.cpp:1421-1429) but receives only native cuts → filled waves never reconcile, parent never FILLED, stop drain timeout. Fix: require only subscribed public channels. **Blocks first-trade completion.** | runtime (execution/) |
+| F2 | Core candidates keyed by target only (oms.cpp:1291); side/identity collisions; invalidations applied after inserts. | runtime (min: one row per target/side; preferred rekey) |
+| F3 | Adapter conflates pending-replacement with integrity quarantine (account_fence); core ignores account_fence in group/correction/native/transport paths. | ledger worker (adapter) + runtime (core) |
+| F4 | Adapter never fills FinancialDelta.fenced_parents. | ledger worker |
+| F5 | Stale views inflate shared capacity (max over views); host must emit withdrawals. | runtime + implied |
+| F6 | Gate sums delivered_progress without basis check; ticker labels lots as parent basis. | runtime (gate), implied (NANO progress), planner (check) |
+| F7 | Zero-fill IOC wave re-releases full authority without backoff. | runtime |
+| Host | ack_applied after every commit; adapter clock == core txn clock domain. | runtime |
+| Docs | Stale claims in execution/INTEGRATION.md and execution/README.md after merge. | runtime |
+
+## Demo acceptance milestone (2026-12-09)
+
+Runtime branch `engine/runtime-demo` @ `f85a6c6` (merges OwnerBinding 027346e, acceptance
+55beecd, receiver 302e68d) — clean-tree Release acceptance: 12/12 scenarios, 363/363 checks
+(evidence/engine-demo/release-f85a6c6). Merged into local engine/integration (merge commit
+after b0a42de; tree differs from f85a6c6 only in CI/docs/evidence). Runtime also fixed a
+silent bug: main.cpp always injected the direct planner (denomination ignored) — 1d1c5a2.
+Known: denomination friction convention differs (planner 10.00 vs 19.00 fees-only vs
+expectations 26.75 vs 37.00 vs 7000.00 reference) — choice identical; under review T7c.
+Two late gateway frames (types 9, 14) map to no child. Still one parent per (target, side).
+Local validation of merged tree (code == f85a6c6; later commits docs/evidence only):
+Debug full ctest 76/76, format-check PASS, check_contracts PASS (2026-12-09).
+T7c runtime review (32078de..f85a6c6): integration-safe for the 12 accepted scenarios, no
+demo-path blocker on that path; should-fix before claiming fail-closed/economics beyond
+static books:
+  F1 implied row survives when a *source* (not target) instrument is withdrawn — core
+     erases target views only (oms.cpp:1299/1323) and host republishes after worker
+     results in the same turn; quarantine filters targets only → possible child on a GAP
+     source within one turn.
+  F2 Pref frozen from each instrument's own best quote → price term always 0; spec §538 +
+     catalog FinancialAdmission.reference anchors (7000) give 26.75 vs 37.00 (expectations
+     correct, planner 10.00 vs 19.00 misleading); counterexample picks MES costing 38.50 more.
+  F3 Pref never exported; F4 every source packet withdraws rows/supersedes jobs (liveness);
+  F5 job.dispatched lacks per-action detail; F6 CLI silently defaults (unknown algorithm
+     → IMMEDIATE, bad guard dropped); F7 unresolved gateway frames export empty child,
+     terminal OrderReport classified STALE_REPORT; F8 native_depth 0 still publishes
+     depth-1 rows; F9 core CandidateKey omits composed chain; F10 single-member profile
+     named path uses basis units.
+Decision: fix F1–F10 locally before the one hosted checkpoint (budget: one run per stable
+revision). T3c runtime worker (branch engine/runtime-fixes from 6cb958e): engine-side F1,
+F2–F6, F8, F10, README. T10 core worker (branch engine/core-source-invalidation from
+6cb958e): core F1, F9, F7 adapter child identity + STALE_REPORT check.
+T3c DONE `34d79d8` (merged locally): F1 engine (rows withheld/forgotten when target, any
+consumed instrument or source is quarantined/withdrawn; market-driven publication before
+gateway/worker inputs in the same turn), F2 Pref from catalog admission references
+(planner now 26.75 vs 37.00; counterexample test picks 10 NES 12.50 over 1 MES 51.00), F3
+`parent.references` event + projection, F4 withdraw only on decision-relevant change
+(TWAP/VWAP withdrawals 7→1 per run), F5 job.dispatched action_rows, F6 strict CLI, F8
+native_depth 0 refused, F10 single-member profile via basis path. engine-host 24/24 Debug/
+Release/ASan; format PASS; clean Release acceptance 12/12, 367/367 (denomination +4
+exact friction checks). Observation: first planning job sometimes misses the ~10 ms
+deadline under emulation and is re-dispatched once (all scenarios pass).
+T10 DONE `e9370ca` (merged locally → `6dc8adc`): F1 core erases views whose target/
+consumption/sources name an invalidated instrument, supersedes dependent jobs
+(SOURCE_INVALIDATED), gate refuses dirty sources (SOURCE_UNAVAILABLE); F9 composed chain in
+CandidateView/CandidateKey; F7 ClientEvent child_id/request_id filled for report and
+duplicate frames; DEFECT FOUND: terminal OrderReport after a full fill was classified
+STALE_REPORT and its publication fence dropped (wave could stay public-pending holding
+locks) → now TERMINAL_REPORT_CONFIRMED. Debug core/gateway/engine-host/contracts 18/18,
+ASan targeted 14/14, format + check_contracts PASS. Not run by T10: Release, TSan, full
+ctest, live acceptance.
+Next: T3d runtime (branch engine/runtime-wiring from 6dc8adc) fills composed chain on both
+sides, forgets source-dependent signatures, verifies child linkage live, then full Debug/
+Release ctest + ASan targeted + 12-scenario acceptance. T7d review of e9370ca: SAFE TO INTEGRATE (no regression), but:
+  W1 [pre-existing, demo path, CONFIRMED by lead in release-f85a6c6/denomination] a
+     multi-child wave reconciles before every executed child's fence (wave.reconciled
+     seq 99; child 3's frames incl. fence at 101-105) → source holds/locks released before
+     public depletion is covered (spec core-oms §5.3). Fix before checkpoint.
+  W2 F9 inert end to end (ticker never fills composed_recipes) — in T3d.
+  W3 journal/digest format changed without version bump; W4 TERMINAL_REPORT_CONFIRMED too
+     broad (NOT_SENT child, repeated status events); W5 INTEGRATION.md overstates F7 demo
+     impact; host `child` should stay core-resolved (T3d); depth-1 chain rule (empty).
+T10b DONE `cac9fa9` (branch engine/core-wave-fences from 6dc8adc): W1 per-child
+`fenced_through`, wave reconciles only when every executed child is fenced; late fence →
+`wave.late_fence` (DUPLICATE or CONFLICT→quarantine); W3 journal v4 (v3 refused
+UNSUPPORTED_VERSION), schema core input 13, digest layout tag 2 incl. candidate_generations;
+W4 NOT_SENT_CHILD_REPORTED, DUPLICATE_TERMINAL_REPORT, TERMINAL_HISTORY_CONFLICT; chain
+required at depth ≥2, empty ≤1. Debug full 74/76 — expected dependents: ticker-deep-equity
+(depth-2 views lack chain until T3d) and engine-host fixture (BookViewRef default validity →
+SOURCE_UNAVAILABLE, test from 34d79d8). ASan targeted 9/10 (same engine-host), format +
+contracts PASS. Note: prior v3 core journals in evidence no longer replay (refused, not
+misdecoded). Runtime worker merging cac9fa9 into engine/runtime-wiring and closing both.
+T3d DONE `752b516`+`85fc1ad`(merge cac9fa9)+`e60307c`: chain filled at depth ≥2 (deep-depth2
+exports composed [7,47]), source-dependent forget, core-resolved `child`, fixture fix,
+README ATJR v4. Merged into engine/integration. Validation at e60307c: Debug full 76/76,
+Release full 76/76, ASan/UBSan targeted 19/19, format + check_contracts PASS; Release
+acceptance 12/12, 367/367 (evidence/engine-demo/release-e60307c); no wave.late_fence; the
+3-child wave now reconciles after child 3's fence. Remaining empty: `request` on type-10/14
+frames (no request id in payload); `child` on the wave-closing fence frame (core events name
+the parent).
+Promotion plan: push to origin engine/demo-baseline (no push trigger) + ONE workflow_dispatch
+run; independent review T7e of cac9fa9/752b516/e60307c in parallel; on both green, push
+origin engine/integration and cancel the duplicate push run of the identical SHA.
+Hosted: run 48285054155 (workflow_dispatch, engine/demo-baseline @ 9c6e611) SUCCESS, all 5
+parallel jobs on native x86-64: linux-debug 76/76 + format-check + check_contracts PASS;
+linux-release 76/76; linux-asan-ubsan 76/76; linux-tsan 76/76 (first native TSan pass of the
+full engine tree); linux-fuzz smoke PASS. Wall time 10:49→11:32 UTC (~43 min).
+PROMOTED 2026-12-09: origin engine/integration 28851d7 → 9c6e611 (fast-forward; CI on this
+exact SHA + 12/12 acceptance at identical source e60307c + reviews T7b/T7c/T7d/T7e with no
+unresolved demo-path blocker). PRs #5 (core-oms) and #6 (ledger-risk) now MERGED.
+The push-triggered duplicate run 48292463389 on 9c6e611 was NOT started by GitHub: "recent
+account payments have failed or your spending limit needs to be increased" — Actions
+allowance exhausted; no minutes consumed. From here hosted validation is BLOCKED/PENDING
+for every new revision (never reported as passed); billing is not to be changed.
+User instruction (2026-12-09, after exhaustion): cancel running/queued hosted runs and launch
+no further hosted runs; keep implementing, testing and committing locally; checkpoint pushes
+continue because paid usage is confirmed blocked (GitHub refuses to start jobs); hosted
+validation recorded as pending; no check bypass. Lead verified 0 running/queued runs.
+Earlier worker-branch runs 48235903321, 48237262931, 48240249936, 48242007150 (old single-job
+workflow, before the no-push rule) all show Debug and Release 76/76 then ASan "No space left
+on device" — infrastructure, superseded by the passing parallel run on 9c6e611.
+T7e final review (cac9fa9, 752b516, 85fc1ad, e60307c; 9c6e611 source == e60307c): NO
+unresolved demo-path blockers. W1 closed (gate oms.cpp:1564-1575; units match; marketlab
+sends one type-14 per traded order after its terminal report; scripted check over all 12
+scenarios: 25/25 filled children fenced before their wave reconciled, 0 late fences, 0
+quarantines). Follow-ups (should-fix, not demo path): core_resolved_child wrong for
+refused/no-op frames (T3e runtime); wave-lifetime BLOCKED backstop claimed but absent,
+report-fence credit max(through, historical), digest incomplete, doc nits, untested paths
+(T10c core). Both branch from 9c6e611 and go in the next checkpoint, not this promotion.
+T10c DONE `9e311f0` (engine/core-followups from 9c6e611): wave-lifetime expiry on an
+unfenced/uncovered privately resolved wave → `wave.blocked` FENCE_MISSING|FENCE_NOT_COVERED,
+holds kept, parent WAVE_BLOCKED:<reason>, later fence+cut reconciles (spec snapshot/rebase
+request not implemented — no receiver request path); exact report-fence credit; late group
+after terminal → wave.late_execution + quarantine LATE_GROUP_AFTER_TERMINAL; digest layout
+3; journal ATJR v5 (v3/v4 refused). Debug full 76/76, ASan targeted 10/10, format +
+contracts PASS. Not verified: replay of a real Release demo journal (mirrored harness used).
+Runtime T3e (engine/runtime-followups from 9c6e611) merges it before the next acceptance.
+(Earlier note, done: T3d extended with chain rule + core-resolved child; merged, accepted.)
+T3e DONE `9e854b6` (engine/runtime-followups from 9c6e611) + merge of T10c `d5aa58e` + docs
+`74f9f12`: gateway.event `child` = the single child the core's own decision for the frame
+resolves (committed or duplicate-applied, known on the frame's session); refused,
+quarantined, no-op and buffered frames export none; new per-input `decisions` (kind, code).
+Validation at 74f9f12: Debug full 76/76, Release full 76/76 (lead), engine-host
+Debug/Release/ASan 29/29, format + contracts PASS; Release acceptance 12/12, 367/367
+(evidence/engine-demo/release-74f9f12): zero wave.blocked / wave.late_* / quarantine /
+account.fenced; waves reconcile 0.6–10.2 ms after private resolution; every report frame
+(types 9/10/14) carries `child`.
+T7f review (9c6e611..74f9f12): NO demo-path blocker; T7e (a) child attribution and (b)
+wave-lifetime backstop both verified fixed; fence credit, late groups, journal v5 refusal,
+digest determinism and purpose comments checked. Follow-ups (not demo path): digest still
+omits CoreState.candidates and SessionRow.applied_hashes (claim "every decision table"
+overstated); wave re-arm re-cancels children whose cancel was rejected every 5 s; expire_wave
+does not refresh first (defensive); stale host.cpp:980 ReplayBatch comment; buffered-then-
+drained frames never export their own child. No end-to-end evidence of BLOCKED/late groups.
+MERGED locally: engine/integration `c2d0368` (merge of 74f9f12). Hosted CI PENDING (budget);
+checkpoint pushed to origin engine/demo-baseline only; origin engine/integration unchanged.
+Checkpoint push: origin engine/demo-baseline c220420 → 3370144 (status + evidence on c2d0368);
+no hosted run created (push trigger limited to main/engine/integration).
+Running from 3370144 (local only, no pushes; containers atlas-t10d / atlas-t3f / atlas-t6b):
+- T10d core (`engine/core-t10d`, owns execution/, tests/execution/): T7f findings 1-3 —
+  digest coverage of candidates/applied_hashes/effects, no re-cancel of rejected cancels on
+  wave re-arm, refresh before expire_wave.
+- T3f runtime (`engine/runtime-t3f`, owns engine/, tests/engine/): market.commit exports the
+  receiver's unrecovered-gap reason (T7b); stale host.cpp:980 comment; 12/12 acceptance.
+- T6b verification (`engine/verify-t6b`, owns scenarios/engine-demo/, tests/acceptance/):
+  real Release journal replay check; end-to-end wave.blocked / late-group scenarios with
+  real marketlab, or exact owner-routed gap if marketlab cannot produce them.
+T6b DONE `71d5301`+`aa69680` (not merged): journal_check.py (independent ATJR v5 reader:
+header, CRC32C, fragments, input/decision pairing, record count, exported core.decision vs
+journal) on every scenario; new real-component scenario `fence-uncovered` (FEED loss on CL
+101/301 after a marker): one `wave.blocked` FENCE_NOT_COVERED ≥5 s after authorization, no
+reconcile, holds [1,1,1] kept, parent ACTIVE, core stop SHUTDOWN_DRAIN_TIMEOUT (no false
+seal). Acceptance 13/13, 508/508 (binaries identical to release-74f9f12). `journal.replay`
+marked NOT_RUN: atlas-engine has no replay entry point → T3g. FENCE_MISSING and late-group
+end-to-end need two new marketlab faults → Richard (HANDOFFS item 5).
+T3f DONE `0a03974` (not merged): market.commit `unrecovered_gaps` (always present, [] when
+healthy), per-owner gaps in readiness.gates/status, `unrecovered_gap` on gapped book rows;
+stale host.cpp comment fixed (closes T7b gap-reason item and T7f nit 4). Debug full 76/76,
+engine-host Release/ASan pass, format + contracts PASS, acceptance 12/12 367/367.
+T3g running (`engine/runtime-t3g` from 0a03974; owns engine/): `atlas-engine --replay` over
+real run journals through the real reducers, fail closed. T7g review of T3f + T6b running.
+T10d DONE `b01722a`: digest layout 4 (candidate views, applied report hashes, full effect
+bodies, full idempotency outcomes and keys, armed timers), ATJR v6 (v3/v4/v5 refused);
+lifetime timer no longer re-cancels a child whose cancel was rejected; expire_wave refreshes
+first. Worker: Debug full 76/76, ASan/Release targeted 10/10, format + contracts PASS.
+T3g DONE `5d8a863`,`e089b40`,`1243ed8`: `assemble_core` shared by live host and replay (run
+dir and journals opened only after admission); `atlas-engine --replay --config --journal`
+(exit 0 VERIFIED / 1 replay failed / 2 refused); ctest engine-replay. Worker: replayed all 12
+real Release journals VERIFIED with run dirs unchanged.
+Reviews: T7g (T3f, T6b) NO demo-path blocker — follow-ups: no live non-empty gap export
+path; mutation test manual only; fragment path unexercised. T7h (T10d) NO demo-path blocker
+— follow-ups: lifetime timer never re-cancels any rejected-cancel child (spec allows retry;
+DAY children only, demo children are IOC); stuck rejected child surfaces only via generic
+blocker; digest is O(state) per decision. T7i (T3g + lead commits) NO demo-path blocker —
+should-fix applied: VERIFIED now requires every recorded input decided (`d3c157d`). T7j
+(d3c157d) NO demo-path blocker — recheck fixes applied (`64c1bd9`).
+Lead integration: staging branch `engine/int-stage` (worktree worktrees/int-stage), merges
+plus ATJR v6 follow-through (journal_check, tests, RUNBOOK, engine docs), fence-uncovered
+owner filter (T7g nit), run_demo replays every scenario with the recording binary.
+Validation (container atlas-stage, pinned image, Rosetta):
+- @98bd48e (all merges + replay wiring): Debug full ctest 77/77, Release full ctest 77/77,
+  ASan/UBSan targeted (core-, ledger-, engine-, order-gateway-core-integration,
+  md-native-state) 14/14, format-check + check_contracts PASS.
+- @a9d0ab8 (98bd48e + engine replay/test/comment and run_demo recheck changes only):
+  fresh Debug/Release/ASan builds, engine-host + engine-replay 2/2 in each, format +
+  contracts PASS; Release acceptance 13/13, 521/521 checks, clean tree, every scenario's
+  core journal replay VERIFIED (ATJR v6, 0 mismatches) — evidence/engine-demo/release-a9d0ab8.
+  (A first acceptance at d3c157d is discarded: a test compile error stopped the build, so
+  binaries were stale.) Recheck exercised: intact PASS, altered journal FAIL, timed-out
+  prior FAIL. TSan not run locally (emulation). Hosted: PENDING (not run — budget).
+T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
+reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
+point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
+for drain-fails-midway, holes while held, consume-triggered drain, multi-instrument mixed
+trade/book event, baseline-0 trade-only, remaining discard reasons, unrecovered_gaps key;
+atlas-engine host exports only `available`, not the gap reason (host.cpp:681,706);
+redundant /install/discarded_material check; stale Limits::successor_packets comment;
+drained events stamped at drain time.
+
+## Acceptance blockers (from T6, 2026-12-09) — all resolved at f85a6c6
+
+| Id | Owner | Item |
+|---|---|---|
+| B1 | receiver worker | FIXED `39d43eb` (+README `302e68d`): spec §6.4 one RptSeq per instrument across trade+book rows; exact r+1..r+n; trade-only jumps and trade rows in recovery snapshots refused. Debug 76/76, Release md/market 31/31, ASan md 11/11, format clean. Pending: end-to-end rerun on runtime branch (merging 302e68d). |
+| P1 | runtime worker | equity ticker/candidates (owner 102, LAB_EQUITY_DIRECT_V1) |
+| P2 | runtime worker | CLI basis-target submit LAB:SP500:NANO → denomination planner (127 → 1 ES+2 MES+7 NES, 26.75 USD) |
+| P3 | runtime worker | load LAB:STATIC_VWAP (1:2:4:3); configurable TWAP bins (4) |
+| P4 | runtime worker | depth-2 selection from matcher depth (BUY 2 M01 @ 70.00) |
+| X1 | runtime worker | export resolved child id in gateway.event report frames (Miguel) |
+
+## Hosted CI budget policy (user, 2026-12-09)
+
+Actions allowance ~90% used; paid usage NOT authorized. Rules: no duplicate push/PR runs;
+cancel superseded runs; batch changes into coherent checkpoints; hosted checks only for
+stable integration revisions; investigate failures locally first; parallel jobs cost the
+sum of their minutes. Workflow now triggers on push only for main/engine/integration, on
+pull_request, and workflow_dispatch, with a concurrency group cancelling superseded runs.
+Feature/worker branches whose tip still has the old workflow trigger a run on every push:
+do not push them individually — integrate locally and push integration checkpoints (or
+cancel the run immediately). If the budget blocks workflows, hosted validation is marked
+pending; never reported as passed.
 
 ## Build environment
 
@@ -83,7 +322,16 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 
 ## Results (source-bound)
 
-_(pending T2)_
+- Candidate `32078de` (runtime host + ticker demo + planner + ledger fixes) integrated Debug (local, Rosetta): build clean, ctest 76/76, format-check + check_contracts PASS.
+- Baseline d61d8f2-sources (679253b) Release: ctest 72/72 PASS. ASan/UBSan: 67/72 under host load avg ~14 (other workers building). Isolation analysis: marketlab-public_feeds and order-gateway-safety pass when rerun alone; marketlab-virtual_run (215 s) and marketlab-catalog_v2 (275 s) pass with no sanitizer report when run without ctest's 120 s TIMEOUT; md-native-live failed by a 60 s subprocess timeout on `atlas-md-receiver --admit` (load). No AddressSanitizer/UBSan report in any run. Status: ASan NOT clean-passed locally; rerun md-native-live under low load and rely on native CI ASan.
+- Hosted run 48231528278 (engine/demo-baseline @ d61d8f2, full engine tree, native x86-64): Debug 72/72, Release 72/72, ASan/UBSan 72/72 PASS (88 min); TSan cancelled by the 120-min job timeout after 25 min; fuzz skipped. → T1b done `40c22fa`: one matrix job per preset on fresh runners (fail-fast off; timeouts Debug 75/Release 90/ASan 120/TSan 120/Fuzz 90 min; `.cache/` deleted after image build for ~1.4 GB headroom; commands unchanged). Merged into engine/integration (`0d3097c`); hosted run 48252125949 FAILED in all 5 jobs at configure (workflow removed .cache/, which configure re-verifies) — no suite ran. Lead correction: keep .cache/, free unused runner SDKs, push triggers limited + concurrency. Hosted re-run deferred to the next stable integration revision (budget). Trade-off: ~35 extra runner-minutes per run (5 provisionings); README pin still stale (pre-existing).
+- Hosted: run 48231480560 (integration/catalog-ci push @ f124eb8) SUCCESS incl. chown + collector + upload — collector fix confirmed natively. Run 48231261544 (integration/receiver-simulator @ 1d462ca, older 3748628 workflow): Debug 45/45, Release 45/45, ASan build died 'No space left on device' (infrastructure; tree-retention). engine/demo-baseline @ d61d8f2 (new workflow) running: 48231528278; superseded 679253b run cancelled.
+- Integrated Debug (local pinned image, Rosetta, sources = 679253b): build clean 705/705 (12 min, -j2); `tools/ctest_emulated.py --preset linux-debug` 72/72 passed; format-check (now incl. execution/, engine_io/) and `check_contracts` PASS. Evidence files rewritten by live tests restored.
+- Run 48219176717 (PR #4 @ 4deb60c, hosted native): Debug/Release/ASan 31/31 each, native TSan 31/31, fuzz smoke pass; only the log collector failed (root-owned ci-logs). Fixed by f124eb8.
+- Known stale pin (pre-existing, not from this work): `README.md` hash in `evidence/task1a-ci-storage.json` (`aa2ac896…`) differs from engine/integration README.
+- Budget risk: CI disk/time figures were measured on the 31-test catalog tree; engine/integration is ~85k lines larger — check the first hosted run of `engine/demo-baseline` against the 120-min limit.
+
+- Checkpoint `c2d0368` (source = `74f9f12`), local Rosetta: Debug full ctest 76/76 (runtime worker), Release full ctest 76/76 (lead, container atlas-lead-rel; atlas-engine sha256 `60a020e2…f255` identical to the acceptance binary), engine-host Debug/Release/ASan 29/29, format-check + check_contracts PASS; Release acceptance 12/12, 367/367 (`evidence/engine-demo/release-74f9f12`). ASan full and TSan not run locally (TSan cannot run under emulation). Hosted: PENDING (not run — budget).
 
 ## Decisions
 
@@ -102,21 +350,30 @@ _(pending T2)_
 | #1 | catalog-simulator-integration → main | draft |
 | #2 | marketlab/review-fixes → catalog-simulator-integration | draft |
 | #3 | marketlab/options-fx → marketlab/review-fixes | draft (7f624aa) |
-| #4 | integration/catalog-ci → marketlab/review-fixes | collector ownership failure; T1 |
-| #5 | engine/core-oms → engine/integration | head `1ca0f58` (pushed) |
-| #6 | engine/ledger-risk → engine/integration | `0086224` |
+| #4 | integration/catalog-ci → marketlab/review-fixes | head `f124eb8` (collector fix); hosted run 48231480560 SUCCESS |
+| #5 | engine/core-oms → engine/integration | MERGED (promotion 9c6e611) |
+| #6 | engine/ledger-risk → engine/integration | MERGED (promotion 9c6e611) |
 
 ## External handoffs
 
-- Richard (simulator): V2 recovery needs the admitted run-manifest hash passed to the
-  simulator (receiver refuses V2 with RECOVERY_CONTRACT_UNAVAILABLE; no config-hash
-  substitute). Spec 02 §5 GBI change needs receiver-spec sign-off. Stale `ownership.md`
-  pin in task1a/task1b release evidence needs its owner.
-- Miguel (GCP/analytics): engine export contract — pending T3/T6.
+Maintained in `docs/demo/HANDOFFS.md` (text for Nate to forward; Richard and Miguel are not
+messaged directly). Richard: run-manifest hash for V2 recovery, receiver spec §5 sign-off,
+stale `ownership.md` pin. Miguel: engine export contract, new fields and known gaps.
 
 ## Next commands
 
 ```
-docker exec atlas-int-build sh -c 'ninja -C build/linux-debug -j2'
-docker exec atlas-int-build python3.12 tools/ctest_emulated.py --preset linux-debug --timeout 900
+# integrated local validation (pinned image; one full build at a time)
+docker exec atlas-int-build sh -c 'cmake --build --preset linux-release'
+docker exec atlas-int-build python3.12 tools/ctest_emulated.py --preset linux-release --timeout 900
+git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
+python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
+
+Next work (local only; no hosted runs): receiver T7b test gaps (drain fails midway, holes
+while held, multi-instrument mixed trade/book, discard reasons); live non-empty
+`unrecovered_gaps` evidence (a scenario that produces a receiver gap); wire
+tests/acceptance/test_journal_check.py into run_acceptance; T7h follow-ups (bounded
+lifetime re-cancel, explicit CANCEL_REJECTED blocker); simulator faults for FENCE_MISSING
+and late groups (Richard). Promote origin `engine/integration` only after hosted CI on the
+exact revision becomes possible again.

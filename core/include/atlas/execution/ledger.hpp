@@ -226,14 +226,18 @@ struct FaultRetention {
   bool exhausted = false;
   bool operator==(const FaultRetention &) const = default;
 };
-// Lifetime cash-expenditure high-water mark of one original execution lineage. The debit of
-// EVERY head the lineage has ever had (original, each replacement) is folded in with max, so
-// a later downward correction, bust or credit never replenishes the parent's lifetime cash
-// budget, while a price correction adds only its incremental debit (ledger-risk §9.2).
+// Lifetime cash expenditure of one original execution lineage (ledger-risk §9.2). `consumed`
+// is the cumulative sum of positive incremental debits over the lineage's head sequence:
+// the original debit, plus every upward step measured from the head current at that time.
+// A downward correction, bust or credit only lowers `head_debit` and never reduces
+// `consumed`, so it never replenishes the parent's lifetime cash budget; a later upward
+// correction then consumes its full increment again from that lower head. Example:
+// $100 -> $200 -> $110 -> $180 consumes 100 + 100 + 0 + 70 = $270 (not the $200 maximum).
 struct ExpenditureMark {
   ParentId parent;
   CurrencyId currency;
-  Rational debit_high_water; // whole currency units, >= 0
+  Rational consumed;   // whole currency units, >= 0, monotonically non-decreasing
+  Rational head_debit; // debit of the current head; zero once the lineage is busted
   bool operator==(const ExpenditureMark &) const = default;
 };
 struct ExecutionOwner {
@@ -360,8 +364,9 @@ struct ParentFinancialProjection {
   ParentId parent;
   Rational admitted, confirmed, historical, venue_fillable_progress, unposted_progress, residual,
       excess;
-  // Lifetime consumption per currency: charged fees and cash-debit high-water marks (never
-  // summed across currencies; credits/refunds never reduce them).
+  // Lifetime consumption per currency: charged fees and the per-lineage cumulative positive
+  // incremental cash debits (never summed across currencies; credits, refunds, downward
+  // corrections and busts never reduce them).
   std::map<CurrencyId, Rational> lifetime_fees, lifetime_cash_debits;
   c::CorrectionState correction_state{};
   bool resume_required = false;

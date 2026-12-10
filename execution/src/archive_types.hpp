@@ -47,8 +47,8 @@ ATLAS_FIELDS(c::BookViewRef, v.instrument, v.domain, v.catalog, v.lineage_epoch,
 ATLAS_FIELDS(c::CandidateView, v.target, v.side, v.theoretical_quote, v.displayed, v.limit,
              v.target_quantum, v.maximum_bundles, v.delivered_exposure, v.delivered_progress,
              v.fee_policy, v.friction_policy, v.predicted_friction, v.consumption, v.sources,
-             v.recipe, v.recipe_version, v.policy_version, v.composition_depth, v.conflict,
-             v.evidence, v.kind, v.actionability, v.opaque_origins, v.coverage)
+             v.recipe, v.recipe_version, v.policy_version, v.composition_depth, v.composed_recipes,
+             v.conflict, v.evidence, v.kind, v.actionability, v.opaque_origins, v.coverage)
 ATLAS_FIELDS(RiskRow, v.factor, v.coefficient, v.limit)
 ATLAS_FIELDS(c::SelectedAction, v.action_ordinal, v.bundles)
 ATLAS_FIELDS(c::ProxySelection, v.mode_id, v.share_steps)
@@ -73,7 +73,8 @@ ATLAS_FIELDS(TransportObserved, v.activation, v.attempt, v.outcome, v.outcome_re
 ATLAS_FIELDS(ApiCommandInput, v.command)
 ATLAS_FIELDS(TimerFired, v.timer, v.kind, v.entity, v.generation, v.deadline_ns, v.fired_ns)
 ATLAS_FIELDS(WorkerNotice, v.kind, v.job, v.lease_generation)
-ATLAS_FIELDS(MarketUpdate, v.candidates, v.committed_cuts, v.invalidated)
+ATLAS_FIELDS(CandidateKey, v.target, v.side, v.kind, v.recipe, v.composition_depth, v.composed)
+ATLAS_FIELDS(MarketUpdate, v.candidates, v.committed_cuts, v.invalidated, v.withdrawn)
 ATLAS_FIELDS(AdminInput, v.kind, v.entities, v.deadline_ns, v.reason)
 ATLAS_FIELDS(DeliveredEffect, v.effect, v.result, v.permit_slot, v.permit_generation, v.revocations)
 ATLAS_FIELDS(OutboxReceipt, v.delivered)
@@ -105,9 +106,9 @@ ATLAS_FIELDS(ChildRow, v.id, v.parent, v.wave, v.instrument, v.side, v.tif, v.li
              v.cumulative_fees, v.semantics, v.mapping_version, v.reservation, v.send,
              v.native_cumulative, v.native_terminal, v.accepted_seen, v.integrity_fault,
              v.financial_released, v.status_attempts, v.authorized_ns, v.last_private_ns,
-             v.transport_revision)
+             v.transport_revision, v.fenced_through, v.terminal_reported)
 ATLAS_FIELDS(WaveRow, v.id, v.parent, v.reservation, v.children, v.holds, v.components, v.state,
-             v.required_fence, v.any_execution, v.opaque, v.authorized_ns)
+             v.required_fence, v.any_execution, v.opaque, v.authorized_ns, v.blocked_reason)
 ATLAS_FIELDS(GrantRow, v.grant, v.revision, v.job, v.last_reason, v.attempts, v.next_retry_ns)
 ATLAS_FIELDS(JobRow, v.id, v.parent, v.grant, v.state, v.context, v.context_digest, v.stale_cause,
              v.physically_released, v.result_seen, v.result_digest)
@@ -115,5 +116,50 @@ ATLAS_FIELDS(ActivationRow, v.id, v.child, v.permit_slot, v.permit_generation, v
              v.state, v.digest, v.not_after_ns, v.fence_generation)
 ATLAS_FIELDS(FenceRequestV1, v.run, v.boot, v.generation, v.scope, v.parent, v.session, v.affected,
              v.reason, v.deadline_ns)
+// Digest-only encodings of committed outbox effects and idempotent API outcomes (state
+// digest layout 4). None of these records is a journal payload: CoreDecision journals
+// effect ids only, so adding them changes no journal record layout or schema id.
+// Sparse coefficient entries (any key type): key then exact amount.
+template <class A, class Key> void io_fields(A &a, SparseEntry<Key> &v) {
+  io(a, v.key);
+  io(a, v.amount);
+}
+ATLAS_FIELDS(c::DispatchToken, v.run, v.boot, v.parent_version, v.reservation,
+             v.dispatch_fence_generation)
+ATLAS_FIELDS(c::ChildProjection, v.id, v.parent, v.wave, v.instrument, v.quantity_domain,
+             v.original, v.filled, v.leaves, v.maximum_still_fillable, v.cumulative_fees,
+             v.lifecycle, v.terminal_reason, v.cancellation, v.certainty, v.pending_requests,
+             v.session, v.reconciliation, v.fence)
+ATLAS_FIELDS(c::ParentProjection, v.id, v.version, v.configuration_version, v.cut,
+             v.last_public_cursor, v.lifecycle, v.condition, v.reason, v.since, v.outcome,
+             v.admitted, v.confirmed, v.maximum_still_fillable, v.unspent_grants, v.residual,
+             v.lifetime_expenditure, v.reconciliation, v.children, v.grants, v.deficits)
+ATLAS_FIELDS(c::CoreOutcome, v.command, v.http_status, v.cursor, v.cut, v.parent, v.code)
+ATLAS_FIELDS(c::AuthorizedChild, v.child, v.limit, v.tif, v.token)
+ATLAS_FIELDS(wire::NewOrder, v.request_id, v.child_id, v.instrument_id, v.catalog_epoch,
+             v.definition_version, v.side, v.order_type, v.tif, v.quantity, v.limit_price)
+ATLAS_FIELDS(ActivationEnvelopeV1, v.activation, v.child, v.token_digest, v.command_hash,
+             v.parent_config_version, v.reservation_generation, v.not_after_ns, v.session,
+             v.endpoint, v.request, v.order, v.permit_slot, v.permit_generation)
+ATLAS_FIELDS(ControlIntent, v.kind, v.request, v.session, v.child, v.first_report, v.last_report)
+ATLAS_FIELDS(c::ProfileVersion, v.id, v.version, v.content)
+ATLAS_FIELDS(c::ProxyMode, v.mode_id, v.instrument, v.side, v.limit, v.depth_cap,
+             v.minimum_quantity, v.fee_policy, v.substitution_profile, v.source)
+ATLAS_FIELDS(c::ResourceVersion, v.key, v.view, v.available)
+ATLAS_FIELDS(c::ScenarioRiskRow, v.row_id, v.scenario_id, v.output_unit, v.coefficients,
+             v.current_value, v.positive_limit, v.negative_limit)
+ATLAS_FIELDS(InitialPosition, v.instrument, v.domain, v.steps)
+ATLAS_FIELDS(AccountSnapshot, v.futures_cash, v.broker_cash, v.positions)
+ATLAS_FIELDS(c::CashAccountSnapshot, v.scope, v.balances)
+ATLAS_FIELDS(c::AccountRiskSnapshot, v.native_account, v.cash_accounts, v.revision)
+ATLAS_FIELDS(AllocatedPrice, v.quote_units, v.instrument, v.allocation_policy)
+ATLAS_FIELDS(c::PlanningJob, v.id, v.state, v.parent, v.parent_version, v.run, v.config_hash,
+             v.grant, v.catalog, v.profiles, v.actions, v.proxy_modes, v.resources, v.risk,
+             v.scenario_risk, v.account, v.admission_prices, v.now, v.deadline, v.budget,
+             v.coverage, v.retry_cause, v.dispatch, v.acknowledged_owner)
+ATLAS_FIELDS(PlanningJobEffect, v.job, v.context, v.context_digest)
+ATLAS_FIELDS(SupersedeJobEffect, v.job, v.lease_generation)
+ATLAS_FIELDS(ApiOutcomeEffect, v.outcome)
+ATLAS_FIELDS(Effect, v.id, v.commit, v.ordinal, v.body)
 #undef ATLAS_FIELDS
 } // namespace atlas::execution::archive

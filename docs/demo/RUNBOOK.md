@@ -1,0 +1,212 @@
+# Engine demo runbook
+
+How to build the engine demo, run each scenario against the real LAB simulator, and find
+the saved artifacts. Every scenario runs the actual `atlas-engine` (receiver, ticker plant,
+core, real `LedgerFinancialPort`, gateway client, planner worker) against the actual
+`atlas-marketlab` over loopback UDP/TCP sockets. Nothing is mocked. Expected economics
+are hand-computed in `scenarios/engine-demo/expectations.py`. They are never read from
+engine output. Current results and pending items are listed in
+`evidence/engine-demo/README.md`.
+
+## 1. Environment
+
+Use the pinned Linux image. Native x86-64 Linux with the same image is preferred. On an
+arm64 Mac it runs under Rosetta. Give the container a unique name. Mount the worktree
+at `/workspace` and the verified dependency archives read-only:
+
+```sh
+WT=/path/to/your/worktree            # a checkout of the commit under test
+docker run -d --name atlas-demo-$USER --platform linux/amd64 --network=none \
+  -v "$WT":/workspace \
+  -v /Users/natelevkov/AtlasRoute/AtlasRoute/.cache/archives:/workspace/.cache/archives:ro \
+  -w /workspace atlasroute-task1a:local sleep infinity
+```
+
+`--network=none` keeps the demo inside the container's own loopback. The bundle's fixed
+ports (gateways 10001-10004, LAB channels 12003-12014, native feeds 15101-15307, API
+14000-14002) therefore cannot collide with other containers. Inside one container, run
+one scenario at a time.
+
+## 2. Build
+
+```sh
+docker exec atlas-demo-$USER sh -c 'cmake --preset linux-release && \
+  ninja -C build/linux-release -j2 atlas-engine atlas-marketlab'
+```
+
+Use Release for the live scenarios. Under Rosetta on a loaded host, linux-debug starved
+the core thread: a planner job result arrived 41 s after dispatch, `DEADLINE_REACHED`.
+
+Optional component tests: `ninja -C build/linux-release -j2 engine-host-tests`, then
+`python3.12 tools/ctest_emulated.py --preset linux-release --timeout 900 -R engine`.
+
+## 3. Fixture bundles
+
+The scenarios use the bundles under `scenarios/engine-demo/bundles/<name>/`. Each one is
+a byte copy of the v2 publisher bundle. Only the bound scenario changes, together with
+the identities derived from it: the effective-configuration hash, the SCENARIO and
+CONFIGURATION references, the bundle root, and the receiver-binding hashes. Every
+scenario event is at t >= 1.5 s, after the first native definition loop, so the receiver
+builds each book from packet one.
+
+```sh
+python3.12 scenarios/engine-demo/make_bundles.py            # regenerate (deterministic)
+python3.12 scenarios/engine-demo/make_bundles.py --check    # committed bytes reproducible
+python3.12 tests/acceptance/test_demo_bundles.py            # independent static checks
+```
+
+| Bundle | Scenario content (all from t = 1.5 s) |
+|---|---|
+| `first-trade` | LAB:CL:M03 SELL 5 @ 70.00 |
+| `refusal` | M03 SELL 5 @ 70.00; M02 SELL 5 @ 70.00, M02 HALTED at 2.0 s |
+| `two-segment` | M03 SELL 5 @ 70.00 + the ES/MES/NES books below |
+| `denomination` | ES SELL 7000.25 x2 / 7000.50 x3, MES SELL 7000.25 x5, NES SELL 7000.50 x20 |
+| `schedule-cl` | M03 SELL 12 @ 70.00 |
+| `schedule-nes` | NES SELL 60 @ 7000.50 |
+| `deep-depth2` | migrated deep demo (`scenarios/ticker-plant/deep-demo`), native_depth 2, +1.5 s |
+| `deep-depth1` | the same events at native_depth 1 (paired control), +1.5 s |
+
+## 4. Run one scenario
+
+```sh
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \
+  --build build/linux-release --run-dir build/demo-runs/first-trade --scenario first-trade
+```
+
+The script does the following:
+
+1. Binds a private copy of the scenario's bundle to the measured engine binary, with
+   receiver startup policy `FROM_PACKET_ONE`.
+2. Starts `atlas-engine`, then `atlas-marketlab --bundle bundles/<name>/bundle.json`.
+3. Sends `connect` and `wait-ready`, then the scenario steps. An `await` step polls the
+   engine's own `status`. One example is waiting for the M03 offer to appear in the
+   receiver book.
+4. Sends `status` and `stop`, then writes `checks.json`.
+
+Each line prints `PASS`/`FAIL`. The exit status is 0 only when every check passed.
+To re-evaluate a finished run directory from its saved artifacts, without starting any
+process, add `--recheck`:
+`run_demo.py --recheck --run-dir build/demo-runs/first-trade --scenario first-trade`.
+
+| Scenario | Bundle | Steps after RUNNING | Expected (expectations.py) |
+|---|---|---|---|
+| `first-trade` | first-trade | BUY 1 M03 immediate | 1 child, endpoint 1, limit 70.00, filled 1; position +1 M03; fees 1.00 USD; cash 999,999.00; margin 5,000; reference gross 70,000; no live reservation |
+| `first-trade-t0` | publisher | BUY 1 M03 immediate | the same as first-trade, against the committed publisher bundle whose offer rests at t=0. Needs receiver startup buffering (`311ac10`) |
+| `refusal` | refusal | pre-ready BUY; BUY M03 guard 69.99 (ask 70.00 visible); BUY M02 after HALTED | pre-ready refused `RUN_NOT_RUNNING`; no child order, execution, position, fee or margin; cash unchanged; parents terminal after cancel |
+| `equity-route` | publisher | BUY 1 ES (no liquidity) | both sessions READY_NEW and core-ready; no order; terminal after cancel |
+| `two-segment` | two-segment | BUY 1 M03; BUY 1 ES | M03 1 @ 70.00 on endpoint 1; ES 1 @ 7000.25 on endpoint 2; fees 2.00; margin 15,000; gross 420,000 |
+| `denomination` | denomination | BUY 127 LAB:SP500:NANO (planner `denomination`) | 1 ES + 2 MES + 7 NES (26.75 USD friction incl. fees vs 37.00 for 1+1+17); fees 10.00; margin 12,700; gross 444,500 |
+| `twap-cl` / `vwap-cl` | schedule-cl | BUY 10 M03 twap/vwap 8 s | 4-bin releases [2,3,2,3] / [1,2,4,3]; 10 filled; fees 10.00 |
+| `twap-nes` / `vwap-nes` | schedule-nes | BUY 27 NES twap/vwap 8 s | releases [6,7,7,7] / [2,6,10,9]; 27 filled @ 7000.50; fees 27.00 |
+| `deep-depth2` | deep-depth2 | BUY 2 M01 immediate | one bundle 2 @ 70.00 via recipe 7 over 47 (RATIO 70.10 + CAL 0.20 + M03 69.70); direct 70.40 untouched; fees 2.00 |
+| `deep-depth1` | deep-depth1 | BUY 2 M01 immediate | control: only direct 1 @ 70.40 fills; position +1 M01; fees 1.00 |
+| `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
+
+### Fail-closed wave reconciliation (`fence-uncovered`)
+
+The bundle adds two shared `FEED` faults (`contracts/scenario-v1.schema.json`): from
+t = 2.501 s every packet of the CL native incremental channel 101 and its snapshot
+channel 301 is dropped on both paths. That is 1 ms after a marker offer (M01 SELL 1 @
+80.00) is published. The engine submits only after its own receiver shows the marker,
+so the public depletion that the venue's PublicationFence names never reaches the
+receiver. Expected behavior:
+
+1. The child fills privately and the fence frame (type 14) arrives.
+2. After one wave lifetime (5 s), the core emits `wave.blocked` FENCE_NOT_COVERED.
+3. The source holds stay published (`ticker.holds` never returns to 0) and the parent
+   never becomes terminal.
+4. Because of that, `stop` cannot drain, and the core times out to FAILED instead of
+   claiming a sealed run.
+
+Two side effects are expected. About 2.4 s after the snapshot loop goes silent, the
+receiver invalidates owner 101 (`market.commit` channel 301, `AUX_FRESHNESS`). The
+simulator still seals its run, because modeled drops are not publication failures.
+
+The other fail-closed paths cannot be produced with the current simulator faults:
+
+- FENCE_MISSING: `REPORT_DROP` drops whole report writes, and the gateway replays any
+  gap.
+- `wave.late_execution`: no fault creates an execution after a terminal report.
+
+Both need a new simulator fault, which the simulator owner would add:
+
+- a fault that suppresses the type-14 PublicationFence of the next N executions on an
+  endpoint, including in status replies and replays;
+- a fault that sends one extra execution group for a client child after its terminal
+  report.
+
+### Core journal verification
+
+Every scenario also runs `scenarios/engine-demo/journal_check.py` on
+`engine/core.atjr`. It is an independent ATJR v6 reader. It checks:
+
+- the header identity;
+- the CRC32C of every record, and the fragment groups;
+- input/decision pairing;
+- the record count against `engine/run.json`;
+- that every exported `core.decision` matches the journal: input, producer, owner
+  sequence, commit, classification, code, finance revision, state digest and effect
+  count.
+
+Its facts (journal SHA-256, final state digest) go into `checks.json` and the
+acceptance `summary.json`. The reader is not a replay. After it, `run_demo.py` replays
+the same journal through the real core reducers with the binary that recorded the run
+(its receiver companion names that binary, so another build is refused):
+`atlas-engine --replay --config RUN/engine.json --journal RUN/engine/core.atjr`. The check
+passes only on exit 0 with `verified` and `digest_match` true; the full JSON report is kept
+as `journal.replay`. Exit 1 means the replay ran and failed (unsupported version, binding
+or decision mismatch, incomplete journal, digest mismatch); exit 2 means it was refused
+before replay (config, assembly, unreadable journal). `--recheck` has no binary: it re-judges
+the original run's saved replay report (labelled not rerun), or records NOT_RUN. To verify one run by hand:
+
+```sh
+docker exec atlas-demo-$USER build/linux-release/engine/atlas-engine --replay --config build/demo-runs/first-trade/engine.json --journal build/demo-runs/first-trade/engine/core.atjr
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/journal_check.py build/demo-runs/first-trade
+docker exec atlas-demo-$USER python3.12 tests/acceptance/test_journal_check.py build/demo-runs/first-trade
+```
+
+The second command proves that the verifier rejects defects in a copy of that real
+journal: a flipped byte, truncation, a missing decision, a wrong version, an altered
+exported digest, and a wrong record count.
+
+## 5. Run the acceptance pass and save evidence
+
+```sh
+REV=$(git -C "$WT" rev-parse HEAD)            # on the host (the image has no git)
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py \
+  --build build/linux-release --runs build/demo-runs \
+  --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
+```
+
+With no `--scenario`, the pass runs all 13 scenarios in the table above. The
+twap/vwap rows count as two scenarios each.
+
+The pass runs the scenarios one after another and writes
+`evidence/engine-demo/<label>/summary.json`. It records the revision, the binary
+hashes, the command line, the check counts and the failed checks for each scenario.
+Each scenario's text artifacts are copied to `evidence/engine-demo/<label>/<scenario>/`.
+
+## 6. Artifacts
+
+These are in the run directory (`build/demo-runs/<scenario>/`). Evidence copies flatten
+`engine/x` to `engine__x`.
+
+| File | Content |
+|---|---|
+| `checks.json` | every check with PASS/FAIL, stop summary, diagnostics (receiver books, plant copies/gates, quarantine, candidates) |
+| `scenario.json` | scenario, bundle path and bundle root, planner |
+| `engine.json` | the engine configuration used |
+| `publisher/` | the bound bundle copy (measured binary/build identity, `FROM_PACKET_ONE`) |
+| `engine/events.jsonl` | engine export `atlas-engine-export/1` (decisions, gateway report frames, fills, market commits; see `engine/README.md`) |
+| `engine/projection.json` | final parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates |
+| `engine/run.json` | stop summary (drain, gateway shutdown, receiver/core seal, journals) |
+| `engine/core.atjr`, `engine/receiver.atjr` | binary core and receiver journals (run directory only) |
+| `status.json` | final engine status (gates, books, ticker inputs, receiver counters) |
+| `marketlab.result.json`, `marketlab.journal` | the simulator's run result (`lifecycle` SEALED) and binary journal |
+| `engine.stdout.jsonl`, `*.stderr.log`, `marketlab.stdout.log` | process output |
+
+## 7. Cleanup
+
+Remove only your own container: `docker rm -f atlas-demo-$USER`. Restore any tracked
+evidence that a full `ctest` run rewrote (`git checkout -- evidence/catalog-contract-v2/`)
+before you commit.

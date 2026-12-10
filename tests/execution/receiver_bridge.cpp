@@ -90,7 +90,7 @@ BOOST_AUTO_TEST_CASE(translated_update_drives_core) {
   BOOST_REQUIRE(update.has_value());
   h.apply(*update, Producer::market);
   const auto &state = h.state();
-  BOOST_TEST(!state.candidates.contains(h.instrument));
+  BOOST_TEST(!has_target_view(state, h.instrument));
   auto cut = state.public_cuts.find({5u, 1u});
   BOOST_REQUIRE(cut != state.public_cuts.end());
   BOOST_TEST(cut->second.packet.value() == 11u);

@@ -1,0 +1,116 @@
+# Engine demo handoffs (Richard, Miguel)
+
+Purpose: ready-to-send handoff text from the engine integration lead to the simulator
+owner (Richard) and the observability/capture owner (Miguel). The lead does not message
+them directly (controller policy); Nate forwards or adapts these notes. Every claim
+names the revision and evidence it rests on, so the recipient can verify it against the
+repository instead of trusting the summary. Keep this file current with
+`docs/demo/ENGINE_DEMO_STATUS.md`; stale items must be removed, not left as history.
+
+Baseline for both notes: origin `engine/integration` @ `9c6e611` (promoted 2026-12-09):
+runtime host, demo plants, planners, schedules, OwnerBinding, receiver fixes `311ac10`/
+`39d43eb`, core source invalidation and per-child wave fences, catalog-referenced friction.
+Acceptance evidence: `evidence/engine-demo/release-e60307c/` (identical source; 12/12
+scenarios, 367/367 checks, Release, pinned `atlasroute-task1a:local`, live
+`atlas-marketlab`). Hosted CI run 48285054155 on `9c6e611`: Debug, Release, ASan/UBSan and
+TSan 76/76 each, format, contracts and fuzz smoke PASS.
+Newer local checkpoint: `engine/integration` @ `a9d0ab8`+status (pushed as
+`origin/engine/demo-baseline`): gateway.event `child` from the core decision, wave-lifetime
+`wave.blocked` backstop, journal ATJR v6 with state digest layout 4, receiver gap reasons in
+the export, `atlas-engine --replay`, and a 13th scenario `fence-uncovered`. Validated
+locally only (Debug and Release full 77/77, acceptance 13/13 with every core journal replay
+VERIFIED in `evidence/engine-demo/release-a9d0ab8/`, reviews T7f–T7j); hosted CI is pending
+because the Actions allowance is exhausted.
+
+## For Richard (simulator / publisher)
+
+1. **Time-zero events before the first definition loop: no change needed.**
+   `LiveExchange::start()` admits scenario events at t=0 before it posts the first native
+   definition loop. Spec 02 §5 requires a FROM_PACKET_ONE receiver to buffer incrementals
+   while definitions are unresolved, so this ordering is legal. The receiver now does
+   that (`311ac10`), and the original publisher scenario (SELL 5 @ 70.00 on LAB:CL:M03 at
+   t=0) builds the book and fills (`first-trade-t0`, 27/27). Limit: if the definition loop
+   takes longer than the receiver's successor bound (256 packets / 1 MiB by default), the
+   receiver records `DEFINITION_STARTUP_BOUND` and needs ALRC recovery; under fixture
+   recovery mode V1 that recovery is refused (never-updated baselines, spec 02 §8.4) and
+   V2 requires an admitted run manifest, so the owner would stay INVALID (fail closed).
+   Please confirm the definition loop is always emitted well inside that bound.
+2. **Report numbering confirmed.** The publisher uses one RptSeq counter per instrument
+   across trade, explicit and implied rows (`marketlab/src/cme_publisher.cpp`), which is
+   what spec 02 §6.4 says. The receiver previously checked continuity over book rows
+   only and refused every trade event; fixed in `39d43eb`. No simulator change.
+3. **Deep (depth-2) demo bundle.** The ticker's `DEEP_CL_DEPTH2_V1` scenarios need a v2
+   bundle binding; the engine demo uses fixture bundles under
+   `scenarios/engine-demo/bundles/` that are byte copies of the publisher bundle with only
+   the scenario and its derived hashes rebound (`make_bundles.py --check`). If you want
+   these as first-class publisher scenarios, they can be resealed from those files.
+4. **Still open on your side:** V2 run-manifest hash (the engine must not stamp the config
+   hash as the run-manifest hash, so V2 recovery stays unavailable until a manifest is
+   admitted); spec 02 §5 sign-off for the buffering reading above; the stale pin in
+   `ownership.md`.
+5. **Request: two marketlab faults for fail-closed engine evidence** (from verification
+   T6b, integrated in the local checkpoint above). The engine's wave-lifetime
+   backstop and late-group quarantine are unit-tested only, because no existing fault can
+   drive them end to end. `FEED` loss already gives a real FENCE_NOT_COVERED run
+   (scenario `fence-uncovered`), but:
+   - **Missing fence:** `REPORT_DROP` drops whole report writes and the gateway recovers
+     them by replay (probes with count 1 and 2 both reconciled normally). Needed: a fault
+     that suppresses the type-14 PublicationFence of the next N executions on an
+     endpoint, including in status replies and replays → expected engine result
+     `wave.blocked` FENCE_MISSING.
+   - **Late execution group:** `CORRECT` changes price, not cumulative quantity. Needed: a
+     fault that sends one extra execution group for a client child after its terminal
+     report → expected `wave.late_execution` + quarantine LATE_GROUP_AFTER_TERMINAL.
+
+## For Miguel (observability export / capture)
+
+1. **Contract:** `engine/README.md` § "Export schema `atlas-engine-export/1`". One JSON
+   object per line in `<run-dir>/events.jsonl`; `seq` is gap-free from 1; all engine
+   times share one LOCAL_MONOTONIC clock (`clock` header); publisher SendingTime appears
+   only as `source_sending_time` and is never mixed with engine time; quantities are exact
+   integers or `"n/d"` rationals, money is `{coefficient, currency}`.
+2. **Causal chain of a trade:** `command.submit` → `core.event grant.created` →
+   `job.dispatched`/`job.result` → `core.decision` (AUTHORIZED, child) → `gateway.event`
+   reports → `core.event child.fill` → `market.commit` covering the wave's publication
+   fence → `core.event wave.reconciled` → parent terminal.
+3. **New since the last note:** `gateway.event.child` now carries the child the core
+   resolved the frame to (raw gateway id kept as `gateway_child`); `planner.decision`
+   exports the DenominationPlanner's choice, alternatives and exact friction;
+   `run.start.planner` names the planner actually running; `job.dispatched.action_rows`
+   gives each action's target, side, kind, recipe, depth, limit, quantum, capacity,
+   progress and predicted friction (so `planner.decision` ordinals resolve from the export
+   alone); `parent.references` exports each parent's frozen admission reference prices
+   once (projection keeps them as `parent_references`, terminal parents included).
+   Also new: a `composed` array (outer recipe first, empty below depth 2) on market
+   candidates and withdrawn keys in `core.decision`, on `job.dispatched.action_rows` and in
+   projection candidates; `core.event wave.late_fence` (a fence for an already reconciled
+   wave; LATE_FENCE_DUPLICATE or LATE_FENCE_CONFLICT → session quarantine) and the core
+   decision codes TERMINAL_REPORT_CONFIRMED, DUPLICATE_TERMINAL_REPORT,
+   NOT_SENT_CHILD_REPORTED, TERMINAL_HISTORY_CONFLICT, DUPLICATE_FENCE,
+   FENCE_UNKNOWN_CHILD. A wave now reconciles only when every executed child's fence has
+   arrived; with the simulator that is normally the last child's type-14 PublicationFence
+   frame (its core decision carries `wave.reconciled`), not a later `market.commit`.
+   In the local checkpoint: `gateway.event.child` follows the core decision for that frame
+   (refused, quarantined, buffered and no-op frames export none; the wave-closing fence
+   frame exports the fenced child) and a new `decisions` array gives each input's core
+   decision (`kind`, `code`); a wave whose lifetime expires after private resolution
+   without a covering fence emits `wave.blocked` (FENCE_MISSING or FENCE_NOT_COVERED,
+   holds kept, parent WAVE_BLOCKED:<reason>) and can still reconcile later; an execution
+   group after a terminal report emits `wave.late_execution` and quarantines
+   (LATE_GROUP_AFTER_TERMINAL). Core journals are ATJR v6 (state digest layout 4); v3–v5
+   are refused. `market.commit` and `readiness.gates` carry `unrecovered_gaps` (always
+   present; `[]` when healthy; `[{instrument|null, packet, reason}]`), and gapped book rows
+   carry `unrecovered_gap`. `atlas-engine --replay --config RUN/engine.json --journal
+   RUN/engine/core.atjr` replays a run's core journal through the real reducers and prints
+   one `atlas-engine-replay/1` JSON line (exit 0 only when VERIFIED). Each scenario's
+   `checks.json` keeps that report as `journal.replay`.
+4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
+   payload carries no request id for them); a frame first buffered and applied later never
+   gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
+   FENCE_NOT_COVERED (`fence-uncovered`), FENCE_MISSING and late groups only in unit tests
+   (they need simulator faults); no saved run shows a non-empty `unrecovered_gaps`. Friction is now measured against the catalog admission
+   reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
+   reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
+5. **Sample runs to capture from:** `evidence/engine-demo/release-a9d0ab8/<scenario>/`
+   (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
+   reproduce: `docs/demo/RUNBOOK.md`.

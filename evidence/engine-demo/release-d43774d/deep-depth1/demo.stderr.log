@@ -1,0 +1,32 @@
+[demo     3.3s] starting engine
+[demo     6.7s] starting simulator
+[demo     7.5s] > connect
+[demo     7.5s] < {"command": "connect", "ok": true}
+[demo     7.5s] > wait-ready 90
+[demo     7.8s] < {"command": "wait-ready", "ok": true}
+[demo     7.8s] > status
+[demo     7.8s] < {"command": "status"}
+[demo     7.8s] > sleep 0.25
+[demo     8.1s] < {"command": "sleep", "ok": true}
+[demo     8.1s] > status
+[demo     8.1s] < {"command": "status"}
+[demo     8.1s] > sleep 0.25
+[demo     8.3s] < {"command": "sleep", "ok": true}
+[demo     8.3s] > status
+[demo     8.3s] < {"command": "status"}
+[demo     8.3s] > sleep 0.25
+[demo     8.7s] < {"command": "sleep", "ok": true}
+[demo     8.7s] > status
+[demo     8.7s] < {"command": "status"}
+[demo     8.7s] > sleep 0.25
+[demo     9.1s] < {"command": "sleep", "ok": true}
+[demo     9.1s] > status
+[demo     9.1s] < {"command": "status"}
+[demo     9.1s] > submit deep-1 BUY LAB:CL:M01 2 immediate 4
+[demo     9.2s] < {"code": "CREATED", "command": "submit", "detail": {"decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000100000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     9.2s] > wait-terminal deep-1 30
+[demo    39.2s] < {"command": "wait-terminal", "instruction": "deep-1", "ok": false, "outcome": ""}
+[demo    39.2s] > status
+[demo    39.2s] < {"command": "status"}
+[demo    39.2s] > stop 10
+[demo    49.8s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 88}, "core_lifecycle": "FAILED", "drained_lifecycle": "FAILED", "export": {"lines": 94, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "shutdown": "OK"}}

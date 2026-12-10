@@ -325,6 +325,10 @@ add_subdirectory(market_data)
 # marketlab target and creates no ledger or socket authority.
 add_subdirectory(execution)
 
+# Denomination planner: a pure PlannerPort implementation over core PlanningJobs; it
+# links the core runtime seam and ledger fee arithmetic only, never a socket or ledger owner.
+add_subdirectory(planner)
+
 # The ticker plant consumes receiver publications and shared contracts only; it is
 # downstream of market_data and links no simulator, OMS, risk or gateway target.
 add_subdirectory(implied)
@@ -336,3 +340,7 @@ add_subdirectory(implied)
 # an in-process scripted LAB peer, never the simulator's libraries.
 add_subdirectory(engine_io)
 add_subdirectory(execution/order_gateway)
+
+# Engine host (atlas-engine): composes receiver, ticker, core, ledger adapter, gateway and
+# planner worker. Last, because it consumes every target above.
+add_subdirectory(engine)

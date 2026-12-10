@@ -6,6 +6,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include "harness.hpp"
+#include <atlas/execution/projection.hpp>
 
 using namespace atlas;
 using namespace atlas::execution;
@@ -227,6 +228,539 @@ BOOST_AUTO_TEST_CASE(terminal_before_groups_holds_commitment) {
   BOOST_TEST(h.parent(id).confirmed == q(5, 1));
 }
 
+// Review T7c F7: the ordinary terminal OrderReport that follows a complete fill is a new
+// compatible fact, not a stale one. Before the fix the core classified it STALE_REPORT
+// (a duplicate) and dropped its publication fence, so a wave whose fill group carried no
+// fence stayed PRIVATE_RESOLVED_PUBLIC_PENDING forever with its source holds and locks.
+// An older working report after terminal proof is still a verified no-op.
+BOOST_AUTO_TEST_CASE(terminal_report_after_fill_is_applied_not_stale) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 5, 5, 0)); // complete fill, no fence on the group
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  auto wave = *h.parent(id).open_wave;
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  // A late working report is old: duplicate, nothing changes.
+  auto old = h.report(h.order_report(child, 5, 0, 2));
+  BOOST_TEST(static_cast<int>(old.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(old.code == "STALE_REPORT");
+  // The definitive terminal report with the publication fence.
+  auto terminal = h.order_report(child, 5, 5, 3);
+  wire::Fence fence;
+  fence.fence_id = make_id<c::FenceId>(0xF0, 3).bytes();
+  fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  terminal.publication_fence = fence;
+  auto applied = h.report(terminal);
+  BOOST_TEST(static_cast<int>(applied.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(applied.code == "TERMINAL_REPORT_CONFIRMED");
+  BOOST_TEST(h.state().waves.at(wave)->required_fence.size() == 1u);
+  // Lifecycle and quantities are unchanged by the confirmation.
+  BOOST_TEST(h.child(child).historical == 5);
+  BOOST_TEST(h.child(child).unresolved == 0);
+  BOOST_TEST(h.parent(id).confirmed == q(5, 1));
+  // The fence it carried now reconciles the wave once the public cut covers it.
+  h.market({h.candidate()}, {c::ChannelCut{ChannelId(5), must(ChannelEpoch::make(1)),
+                                           must(PacketSeq::make(10)), 0, 1}});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().component_locks.empty());
+}
+
+// T10b item 3: terminal confirmations are emitted only when they change something. A
+// status response restating the same terminal state under a new report sequence is a
+// benign duplicate without a second child.report event; a terminal report stating less
+// than the accounted history is an incompatible counter and quarantines (§5.1).
+BOOST_AUTO_TEST_CASE(terminal_report_repeats_and_lower_counts) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 5, 5, 0));
+  BOOST_TEST(h.report(h.order_report(child, 5, 5, 3)).code == "TERMINAL_REPORT_CONFIRMED");
+  const auto confirmations = [&] {
+    return std::count_if(h.state().events.begin(), h.state().events.end(), [](const auto &e) {
+      return e.kind == "child.report" && e.detail == "TERMINAL_CONFIRMED";
+    });
+  };
+  BOOST_TEST(confirmations() == 1);
+  auto repeat = h.report(h.order_report(child, 5, 5, 3));
+  BOOST_TEST(static_cast<int>(repeat.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(repeat.code == "DUPLICATE_TERMINAL_REPORT");
+  BOOST_TEST(confirmations() == 1);
+  BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+  auto lower = h.report(h.order_report(child, 5, 4, 3));
+  BOOST_TEST(static_cast<int>(lower.kind) == static_cast<int>(DecisionKind::fault));
+  BOOST_TEST(lower.code == "TERMINAL_HISTORY_CONFLICT");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  // Quantities never regress.
+  BOOST_TEST(h.child(child).historical == 5);
+  BOOST_TEST(h.parent(id).confirmed == q(5, 1));
+}
+
+// T10b item 3a: a child certified never sent (withdrawn with zero bytes) cannot have a
+// venue report. A terminal report naming it (even with zero fills) is a conflicting
+// fact: quarantine and session fence, never a confirmation (§5.1 last row).
+BOOST_AUTO_TEST_CASE(report_for_not_sent_child_quarantines) {
+  Harness h;
+  h.gateway.activate_result = OutboxResult::full;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  BOOST_TEST(h.control(c::CoreOperation::pause_parent, id).code == "PAUSE_REQUESTED");
+  BOOST_REQUIRE(static_cast<int>(h.child(child).certainty) ==
+                static_cast<int>(c::ExecutionCertainty::not_sent));
+  auto decision = h.report(h.order_report(child, 5, 0, 3));
+  BOOST_TEST(static_cast<int>(decision.kind) == static_cast<int>(DecisionKind::fault));
+  BOOST_TEST(decision.code == "NOT_SENT_CHILD_REPORTED");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(h.child(child).historical == 0);
+}
+
+namespace {
+// A one-channel publication fence at `packet` (channel 5, epoch 1).
+wire::Fence fence_at(std::uint64_t packet, std::uint64_t counter) {
+  wire::Fence f;
+  f.fence_id = make_id<c::FenceId>(0xF1, counter).bytes();
+  f.watermarks.value.push_back({5, 1, packet, 0, 1});
+  return f;
+}
+// The committed public cut that covers `fence_at(packet)`.
+c::ChannelCut cut_through(std::uint64_t packet) {
+  return {ChannelId(5), must(ChannelEpoch::make(1)), must(PacketSeq::make(packet)), 0, 1};
+}
+// A standalone type-14 PublicationFence for one child.
+wire::PublicationFence fence_frame(const ChildId &child, std::uint64_t packet,
+                                   std::uint64_t counter) {
+  wire::PublicationFence f;
+  f.child_id = child.bytes();
+  f.terminal_report_seq = 1;
+  f.fence = fence_at(packet, counter);
+  return f;
+}
+// One parent whose single wave has three two-lot children on three constructions of
+// the harness instrument (direct, recipe 7, recipe 8), each on its own source level.
+struct ThreeChildWave {
+  Harness h;
+  ParentId parent;
+  WaveId wave;
+  std::vector<ChildId> children;
+  ThreeChildWave() {
+    h.start();
+    auto direct = h.candidate(10, 100);
+    auto recipe7 = h.candidate(10, 99);
+    recipe7.kind = c::OpportunityKind::local_derived;
+    recipe7.recipe = RecipeId(7);
+    recipe7.recipe_version = 1;
+    recipe7.composition_depth = 1;
+    recipe7.conflict = make_id<ConflictId>(0x66, 7);
+    auto recipe8 = recipe7;
+    recipe8.recipe = RecipeId(8);
+    recipe8.limit = {98, h.instrument};
+    recipe8.consumption.front().key.price = {98, h.instrument};
+    recipe8.conflict = make_id<ConflictId>(0x66, 8);
+    h.market({direct, recipe7, recipe8});
+    parent = h.submit(h.spec(6));
+    auto job = h.take_job();
+    if (!job || job->job.actions.size() != 3)
+      throw std::runtime_error("expected one job over three constructions");
+    auto env = h.result(*job, 2);
+    env.result.selected.push_back({1, must(BundleCount::make(2))});
+    env.result.selected.push_back({2, must(BundleCount::make(2))});
+    if (h.apply(env, Producer::worker).code != "AUTHORIZED")
+      throw std::runtime_error("three-child wave not authorized");
+    children = h.parent(parent).children;
+    wave = *h.parent(parent).open_wave;
+  }
+  c::WaveReconciliation state() { return h.state().waves.at(wave)->state; }
+};
+} // namespace
+
+// T10b item 1 (review T7d, demo evidence release-f85a6c6/denomination): a multi-child
+// wave reconciles only after EVERY executed child's fence is received and covered. Two
+// children fenced at packet 10 and a covering cut no longer reconcile the wave while the
+// third executed child's fence is still in flight; its later type-14 fence at packet 12
+// keeps the holds until a cut covers 12. A repeat of that fence after reconciliation is
+// a reported benign duplicate, not a silent no-op.
+BOOST_AUTO_TEST_CASE(wave_waits_for_every_executed_child_fence) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  BOOST_REQUIRE(t.children.size() == 3u);
+  h.report(h.fill(t.children[0], 1, 2, 2, 0, fence_at(10, 1)));
+  h.report(h.fill(t.children[1], 2, 2, 2, 0, fence_at(10, 2)));
+  h.report(h.fill(t.children[2], 3, 2, 2, 0)); // executed, fence not yet received
+  for (const auto &child : t.children)
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+               static_cast<int>(c::ChildLifecycle::terminal));
+  h.market({}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(t.state()) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  BOOST_TEST(!h.state().component_locks.empty());
+  BOOST_TEST(h.report(fence_frame(t.children[2], 12, 3)).code != "DUPLICATE_FENCE");
+  BOOST_TEST(static_cast<int>(t.state()) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({}, {cut_through(12)});
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().component_locks.empty());
+  auto late = h.report(fence_frame(t.children[2], 12, 4));
+  BOOST_TEST(static_cast<int>(late.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(late.code == "LATE_FENCE_DUPLICATE");
+  BOOST_TEST(std::any_of(h.state().events.begin(), h.state().events.end(), [](const auto &e) {
+    return e.kind == "wave.late_fence" && e.detail == "DUPLICATE";
+  }));
+  BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+}
+
+// T10b item 1: a child with zero execution needs no fence, so a wave whose other
+// children are fenced and covered reconciles. A fence that later names the unexecuted
+// child of the reconciled wave contradicts the released holds: it is reported and
+// quarantines the session.
+BOOST_AUTO_TEST_CASE(unexecuted_child_needs_no_fence) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  h.report(h.fill(t.children[0], 1, 2, 2, 0, fence_at(10, 1)));
+  h.report(h.fill(t.children[1], 2, 2, 2, 0, fence_at(10, 2)));
+  h.report(h.order_report(t.children[2], 2, 0, 3)); // IOC remainder cancelled, no fill
+  BOOST_TEST(static_cast<int>(h.child(t.children[2]).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  h.market({}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::reconciled));
+  auto late = h.report(fence_frame(t.children[2], 12, 3));
+  BOOST_TEST(static_cast<int>(late.kind) == static_cast<int>(DecisionKind::fault));
+  BOOST_TEST(late.code == "LATE_FENCE_CONFLICT");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  bool reported = false;
+  for (const auto &e : h.state().events)
+    reported = reported || (e.kind == "wave.late_fence" && e.detail == "CONFLICT");
+  BOOST_TEST(reported);
+}
+
+namespace {
+// Fire every timer due at the harness's current time.
+void fire_due(Harness &h) {
+  for (const auto &fired : h.runtime->due_timers(h.now, 64))
+    h.apply(fired, Producer::timer);
+}
+// Number of committed public events of `kind` with `detail`.
+long events_of(Harness &h, const std::string &kind, const std::string &detail) {
+  const auto &events = h.state().events;
+  return std::count_if(events.begin(), events.end(),
+                       [&](const auto &e) { return e.kind == kind && e.detail == detail; });
+}
+// The economic group of a single-fragment fill delivered as two fragments (the two
+// halves of its bytes, each its own report).
+std::pair<wire::ExecutionFragment, wire::ExecutionFragment>
+split_fill(const wire::ExecutionFragment &whole) {
+  auto first = whole, second = whole;
+  const auto &bytes = whole.fragment.value;
+  const auto half = static_cast<std::ptrdiff_t>(bytes.size() / 2);
+  first.fragment.value.assign(bytes.begin(), bytes.begin() + half);
+  second.fragment.value.assign(bytes.begin() + half, bytes.end());
+  first.fragment_count = second.fragment_count = 2;
+  second.fragment_index = 1;
+  second.report_id[0] ^= 0x01;
+  return {first, second};
+}
+} // namespace
+
+// T10c item 1 (core-oms §5.3 reconcile timeout): a privately resolved wave whose
+// executed child never delivered its fence does not stay PRIVATE_RESOLVED_PUBLIC_PENDING
+// silently. At wave-lifetime expiry it becomes BLOCKED with reason FENCE_MISSING and a
+// `wave.blocked` event; component locks and source holds stay held (never released by
+// elapsed time), the parent keeps its reconciliation blocker and its projection shows
+// WAVE_BLOCKED:FENCE_MISSING. The late fence plus a covering cut still reconciles it.
+BOOST_AUTO_TEST_CASE(lifetime_expiry_blocks_unfenced_wave_and_keeps_holds) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  h.report(h.fill(t.children[0], 1, 2, 2, 0, fence_at(10, 1)));
+  h.report(h.fill(t.children[1], 2, 2, 2, 0, fence_at(10, 2)));
+  h.report(h.fill(t.children[2], 3, 2, 2, 0)); // executed, fence never received
+  h.market({}, {cut_through(10)});
+  BOOST_REQUIRE(static_cast<int>(t.state()) ==
+                static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  const auto locks = h.state().component_locks.size();
+  const auto holds = h.state().waves.at(t.wave)->holds.size();
+  BOOST_REQUIRE(locks > 0u);
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().waves.at(t.wave)->blocked_reason == "FENCE_MISSING");
+  BOOST_TEST(events_of(h, "wave.blocked", "FENCE_MISSING") == 1);
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().waves.at(t.wave)->holds.size() == holds);
+  BOOST_TEST((h.parent(t.parent).open_wave == std::optional<WaveId>{t.wave}));
+  BOOST_TEST(h.parent(t.parent).blockers.contains(Blocker::reconciliation));
+  BOOST_TEST(static_cast<int>(h.parent(t.parent).lifecycle) !=
+             static_cast<int>(c::ParentLifecycle::terminal));
+  auto row = project_parent(h.state(), h.policy, h.parent(t.parent));
+  BOOST_TEST(row.reason == "WAVE_BLOCKED:FENCE_MISSING");
+  BOOST_TEST(static_cast<int>(row.reconciliation) ==
+             static_cast<int>(c::WaveReconciliation::blocked));
+  // More elapsed time changes nothing: no timer is left to release anything.
+  h.now += 10 * h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  // A fence still covers the wave and a covering cut reconciles it from BLOCKED.
+  h.report(fence_frame(t.children[2], 12, 3));
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::blocked));
+  h.market({}, {cut_through(12)});
+  BOOST_TEST(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().waves.at(t.wave)->blocked_reason.empty());
+  BOOST_TEST(h.state().component_locks.empty());
+  BOOST_TEST(!h.parent(t.parent).open_wave.has_value());
+}
+
+// T10c item 1: fences received but never covered by committed public cuts block with
+// FENCE_NOT_COVERED. While a child is still live the lifetime timer only cancels it
+// and re-arms (the child escalation path owns that wave); the backstop then applies at
+// the next expiry after private resolution.
+BOOST_AUTO_TEST_CASE(lifetime_expiry_rearms_while_children_live) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.fill(child, 1, 2, 2, 2, fence_at(10, 1)));
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+  BOOST_TEST(events_of(h, "wave.blocked", "FENCE_MISSING") +
+                 events_of(h, "wave.blocked", "FENCE_NOT_COVERED") ==
+             0);
+  h.report(h.order_report(child, 4, 2, 3, 4)); // definitive cancel, cumulative 2
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().waves.at(wave)->blocked_reason == "FENCE_NOT_COVERED");
+  BOOST_TEST(events_of(h, "wave.blocked", "FENCE_NOT_COVERED") == 1);
+  BOOST_TEST(!h.state().component_locks.empty());
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+}
+
+// T10c item 2: a fence on a non-terminal OrderReport covers that report's filled count
+// only. An old working report (filled 1) arriving after a 2-lot group posted must not
+// be credited with the whole history: the wave stays pending under a covering cut until
+// a fence covering 2 arrives.
+BOOST_AUTO_TEST_CASE(report_fence_credits_only_its_filled_count) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.fill(child, 1, 2, 2, 2)); // no fence on the group
+  auto old = h.order_report(child, 4, 1, 2);
+  old.publication_fence = fence_at(10, 1);
+  h.report(old);
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{1}));
+  h.report(h.order_report(child, 4, 2, 3, 4)); // terminal, no fence
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  BOOST_TEST(!h.state().component_locks.empty());
+  h.report(fence_frame(child, 11, 2));
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+  h.market({h.candidate()}, {cut_through(11)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+}
+
+// T10c item 5: several groups per child with the fence only on the early group. The
+// fence covers the native cumulative through that group (1), not the later fills, so
+// the wave waits for a fence covering the full history.
+BOOST_AUTO_TEST_CASE(fence_on_early_group_does_not_cover_later_groups) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.fill(child, 1, 1, 1, 3, fence_at(10, 1)));
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{1}));
+  h.report(h.fill(child, 2, 2, 3, 1));
+  h.report(h.fill(child, 3, 1, 4, 0)); // complete fill: terminal, history 4
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(h.child(child).historical == 4);
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{1}));
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.report(fence_frame(child, 12, 2));
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{4}));
+  h.market({h.candidate()}, {cut_through(12)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+}
+
+// T10c item 5: a standalone fence arriving after the terminal report but while the
+// child's only group is still a pending fragment covers the reported native cumulative
+// (native 2 > historical 0). The wave cannot reconcile while the fragment is pending
+// (even under a covering cut); completing the group (within the terminal bound, not a
+// late execution) reconciles it with no further fence.
+BOOST_AUTO_TEST_CASE(standalone_fence_with_pending_fragment_covers_native) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 2);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 2, 0, 1));
+  auto [first, second] = split_fill(h.fill(child, 1, 2, 2, 0));
+  h.report(first);
+  BOOST_TEST(h.state().fragments.size() == 1u);
+  h.report(h.order_report(child, 2, 2, 3)); // terminal before its group completes
+  BOOST_TEST(h.child(child).historical == 0);
+  auto fenced = h.report(fence_frame(child, 10, 1));
+  BOOST_TEST(static_cast<int>(fenced.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) !=
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(!h.state().component_locks.empty());
+  auto completed = h.report(second);
+  BOOST_TEST(static_cast<int>(completed.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(h.state().fragments.empty());
+  BOOST_TEST(h.child(child).historical == 2);
+  BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_TERMINAL") == 0);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+}
+
+// T10c item 5: exact standalone-fence classifications. A repeat that adds nothing is
+// DUPLICATE_FENCE (duplicate); a fence naming an unknown child, or a known child on a
+// different session (here a new session epoch after reconnect), is a FENCE_UNKNOWN_CHILD
+// no-op that credits nothing and freezes nothing.
+BOOST_AUTO_TEST_CASE(standalone_fence_duplicate_and_unknown_codes) {
+  Harness h;
+  // Bind a second session epoch (the second instrument's route) so its frames are
+  // sequenced; the policy is fixed at construction, so rebuild before anything applies.
+  auto other = h.session;
+  other.epoch = must(SessionEpoch::make(2));
+  h.policy.routes.at(1).session = other;
+  h.journal = std::make_unique<MemoryJournal>(h.policy.run, h.policy.host, h.policy.boot,
+                                              h.policy.config_hash);
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            h.journal.get(), RuntimeMode::live);
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 2);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 2, 0, 1));
+  h.report(h.fill(child, 1, 2, 2, 0));
+  auto first = h.report(fence_frame(child, 10, 1));
+  BOOST_TEST(static_cast<int>(first.kind) == static_cast<int>(DecisionKind::committed));
+  auto repeat = h.report(fence_frame(child, 10, 1));
+  BOOST_TEST(static_cast<int>(repeat.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(repeat.code == "DUPLICATE_FENCE");
+  auto unknown = h.report(fence_frame(make_id<ChildId>(0x7A, 999), 11, 2));
+  BOOST_TEST(static_cast<int>(unknown.kind) == static_cast<int>(DecisionKind::noop));
+  BOOST_TEST(unknown.code == "FENCE_UNKNOWN_CHILD");
+  // The same child named on session epoch 2: not this child's session.
+  h.apply(SessionFactV1{other, must(ConnectionIncarnation::make(1)), SessionFactKind::ready, 0},
+          Producer::io_safety);
+  wire::GatewayFrame frame;
+  frame.run_id = h.policy.run.bytes();
+  frame.session_epoch = 2;
+  frame.wire_sequence = 1;
+  frame.endpoint_id = other.endpoint.value();
+  frame.payload = fence_frame(child, 11, 3);
+  auto bytes = must(wire::encode(frame));
+  auto hash = sha256({reinterpret_cast<const char *>(bytes.data()), bytes.size()});
+  auto wrong = h.apply(GatewayInputV1{other, must(ConnectionIncarnation::make(1)), 1,
+                                      std::move(bytes), hash, std::nullopt},
+                       Producer::io_private);
+  BOOST_TEST(static_cast<int>(wrong.kind) == static_cast<int>(DecisionKind::noop));
+  BOOST_TEST(wrong.code == "FENCE_UNKNOWN_CHILD");
+  BOOST_TEST(h.state().waves.at(wave)->required_fence.size() == 1u);
+  BOOST_TEST(h.state().waves.at(wave)->required_fence.front().packet.value() == 10u);
+  BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(!h.state().sessions.at(other)->frozen);
+}
+
+// T10c item 5: a status reply (terminal OrderReport) carrying a fence after the wave
+// reconciled goes through the terminal-report path into the late-fence rule: a fence
+// within the covered history is LATE_FENCE_DUPLICATE; the same reply for the reconciled
+// wave's unexecuted child is LATE_FENCE_CONFLICT and quarantines.
+BOOST_AUTO_TEST_CASE(late_fence_on_terminal_status_reply) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  h.report(h.fill(t.children[0], 1, 2, 2, 0, fence_at(10, 1)));
+  h.report(h.fill(t.children[1], 2, 2, 2, 0, fence_at(10, 2)));
+  h.report(h.order_report(t.children[2], 2, 0, 3)); // unexecuted, terminal
+  h.market({}, {cut_through(10)});
+  BOOST_REQUIRE(static_cast<int>(t.state()) == static_cast<int>(c::WaveReconciliation::reconciled));
+  auto status = h.order_report(t.children[0], 2, 2, 3);
+  status.publication_fence = fence_at(11, 3);
+  auto duplicate = h.report(status);
+  BOOST_TEST(static_cast<int>(duplicate.kind) == static_cast<int>(DecisionKind::duplicate));
+  BOOST_TEST(duplicate.code == "LATE_FENCE_DUPLICATE");
+  BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+  auto unexecuted = h.order_report(t.children[2], 2, 0, 3);
+  unexecuted.publication_fence = fence_at(11, 4);
+  auto conflict = h.report(unexecuted);
+  BOOST_TEST(static_cast<int>(conflict.kind) == static_cast<int>(DecisionKind::fault));
+  BOOST_TEST(conflict.code == "LATE_FENCE_CONFLICT");
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(events_of(h, "wave.late_fence", "DUPLICATE") == 1);
+  BOOST_TEST(events_of(h, "wave.late_fence", "CONFLICT") == 1);
+}
+
+// T10c item 5: a new execution group for a terminal child whose wave already reconciled
+// (holds and locks released) is beyond the terminal history: it is posted (never
+// dropped), then fails closed with a deficit, an account fence and a session quarantine
+// (LATE_GROUP_AFTER_TERMINAL, event wave.late_execution AFTER_RECONCILED); its fence is
+// not credited.
+BOOST_AUTO_TEST_CASE(group_after_reconciled_terminal_child_fails_closed) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.fill(child, 1, 2, 2, 2, fence_at(10, 1)));
+  h.report(h.order_report(child, 4, 2, 3, 4)); // cancelled with cumulative 2
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_REQUIRE(!h.state().account_fenced);
+  auto late = h.report(h.fill(child, 2, 1, 3, 0, fence_at(12, 2)));
+  BOOST_TEST(static_cast<int>(late.kind) == static_cast<int>(DecisionKind::fault));
+  BOOST_TEST(late.code == "LATE_GROUP_AFTER_TERMINAL");
+  BOOST_TEST(h.child(child).historical == 3); // posted, not dropped
+  BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+  BOOST_TEST(h.parent(id).deficit);
+  BOOST_TEST(h.state().account_fenced);
+  BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+  BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_RECONCILED") == 1);
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+}
+
 // A new-order reject before any fill terminalizes the child and releases its hold.
 BOOST_AUTO_TEST_CASE(new_order_reject_releases_child) {
   Harness h;
@@ -379,4 +913,263 @@ BOOST_AUTO_TEST_CASE(r01_cancel_versus_fill_orderings) {
       BOOST_TEST(exact(subtract(p.target, p.confirmed)) == q(2));
     }
   }
+}
+
+namespace {
+// Rebuild the harness runtime so it runs under `subscribed` public channels (the policy
+// is fixed at construction; nothing has been applied yet).
+void subscribe(Harness &h, std::vector<ChannelId> subscribed) {
+  h.policy.public_channels = std::move(subscribed);
+  h.journal = std::make_unique<MemoryJournal>(h.policy.run, h.policy.host, h.policy.boot,
+                                              h.policy.config_hash);
+  h.runtime = std::make_unique<CoreRuntime>(h.binding(), h.finance, h.gateway, h.permits.get(),
+                                            h.journal.get(), RuntimeMode::live);
+}
+// One cut on `channel`/`epoch` at `packet` (event ordinal 1, as the fences below use).
+c::ChannelCut cut_at(std::uint32_t channel, std::uint64_t epoch, std::uint64_t packet) {
+  return c::ChannelCut{ChannelId(channel), must(ChannelEpoch::make(epoch)),
+                       must(PacketSeq::make(packet)), 0, 1};
+}
+// Fill a five-lot wave whose last fill carries `fence`; returns the parent and its wave.
+std::pair<ParentId, WaveId> filled_wave(Harness &h, const wire::Fence &fence) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.fill(child, 1, 5, 5, 0, fence));
+  return {id, *h.parent(id).open_wave};
+}
+// A fence naming the LAB source channel 5 (epoch 1) and the native channel 7 (epoch 2),
+// as the simulator's publication fence does.
+wire::Fence two_channel_fence() {
+  wire::Fence fence;
+  fence.fence_id = make_id<c::FenceId>(0xF0, 2).bytes();
+  fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  fence.watermarks.value.push_back({7, 2, 20, 0, 1});
+  return fence;
+}
+c::WaveReconciliation wave_state(Harness &h, const WaveId &wave) {
+  return h.state().waves.at(wave)->state;
+}
+} // namespace
+
+// F1: only subscribed public channels are required. The receiver publishes cuts for the
+// native channel 7 alone; covering it reconciles the wave and fills the parent even though
+// the fence also names the LAB channel 5, which this engine never receives.
+BOOST_AUTO_TEST_CASE(fence_requires_only_subscribed_channels) {
+  Harness h;
+  subscribe(h, {ChannelId(7)});
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 2, 19)}); // one packet short of the fence
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 1, 25)}); // right channel, wrong epoch: not compared
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(7, 2, 20)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+  BOOST_REQUIRE(h.parent(id).outcome.has_value());
+  BOOST_TEST(static_cast<int>(*h.parent(id).outcome) ==
+             static_cast<int>(c::TerminalOutcome::filled));
+  BOOST_TEST(h.state().component_locks.empty());
+}
+
+// F1 fail-closed: a fence that names no subscribed channel never reconciles, whatever
+// cuts arrive (including cuts covering its own unsubscribed channel).
+BOOST_AUTO_TEST_CASE(fence_without_subscribed_channel_stays_pending) {
+  Harness h;
+  subscribe(h, {ChannelId(9)});
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  h.market({h.candidate()}, {cut_at(5, 1, 100), cut_at(7, 2, 100), cut_at(9, 1, 100)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::active));
+  BOOST_TEST(!h.state().component_locks.empty());
+}
+
+// F1 legacy: with no subscribed set every watermark stays required, so covering only the
+// native channel keeps the wave pending until the LAB channel is covered too.
+BOOST_AUTO_TEST_CASE(fence_without_policy_requires_every_watermark) {
+  Harness h;
+  auto [id, wave] = filled_wave(h, two_channel_fence());
+  h.market({h.candidate()}, {cut_at(7, 2, 20)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.market({h.candidate()}, {cut_at(5, 1, 10)});
+  BOOST_TEST(static_cast<int>(wave_state(h, wave)) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// F2: one MarketUpdate that withdraws a target and carries its fresh candidate installs
+// the fresh candidate (withdrawals apply first); a pure withdrawal still removes it.
+BOOST_AUTO_TEST_CASE(combined_update_keeps_fresh_candidate) {
+  Harness h;
+  h.start();
+  h.market({h.candidate(10, 100)});
+  BOOST_REQUIRE(has_target_view(h.state(), h.instrument));
+  auto fresh = h.candidate(4, 101);
+  h.apply(MarketUpdate{{fresh}, {}, {h.instrument}, {}}, Producer::market);
+  BOOST_REQUIRE(h.state().candidates.contains(candidate_key(fresh)));
+  BOOST_TEST(h.state().candidates.at(candidate_key(fresh))->limit.coefficient == 101);
+  BOOST_TEST(h.state().candidates.at(candidate_key(fresh))->maximum_bundles.value() == 4);
+  // The same holds for a key-level withdrawal of the construction being replaced.
+  auto again = h.candidate(3, 102);
+  h.apply(MarketUpdate{{again}, {}, {}, {candidate_key(again)}}, Producer::market);
+  BOOST_TEST(h.state().candidates.at(candidate_key(again))->limit.coefficient == 102);
+  h.apply(MarketUpdate{{}, {}, {h.instrument}, {}}, Producer::market);
+  BOOST_TEST(!has_target_view(h.state(), h.instrument));
+}
+
+// F7: an IOC wave that ends with no execution reconciles at once, but the parent gets no
+// new grant (so no new child) until a market update changes the view of an allowed
+// instrument; an unchanged market (cuts only) does not release it.
+BOOST_AUTO_TEST_CASE(zero_fill_wave_waits_for_fresh_view) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 5);
+  h.report(h.order_report(child, 5, 0, 1));
+  h.report(h.order_report(child, 5, 0, 3)); // IOC expired: terminal, nothing filled
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(!h.parent(id).open_wave.has_value());
+  BOOST_TEST(h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  BOOST_TEST(!h.take_job().has_value());
+  h.market({}, {cut_at(5, 1, 3)}); // public progress but no candidate change
+  BOOST_TEST(h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(!h.parent(id).live_grant.has_value());
+  h.market({h.candidate(10, 99)}); // a changed view of the allowed instrument
+  BOOST_TEST(!h.parent(id).awaiting_fresh_view);
+  BOOST_TEST(h.parent(id).live_grant.has_value());
+  BOOST_TEST(h.take_job().has_value());
+}
+
+// F6: the gate sums progress in the parent's exposure basis; a view whose delivered
+// progress is expressed in another basis is refused before anything is authorized.
+BOOST_AUTO_TEST_CASE(progress_basis_mismatch_refused) {
+  Harness h;
+  h.start();
+  auto view = h.candidate();
+  view.delivered_progress.unit = BasisId(h.basis.value() + 1);
+  h.market({view});
+  auto id = h.submit(h.spec(5));
+  auto job = h.take_job();
+  BOOST_REQUIRE(job.has_value());
+  BOOST_TEST(h.plan(*job, 2).code == "PROGRESS_BASIS_MISMATCH");
+  BOOST_TEST(h.parent(id).children.empty());
+}
+
+namespace {
+// Number of cancel controls the gateway double received for `child`.
+long cancels_sent(const Harness &h, const ChildId &child) {
+  return std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(), [&](const auto &c) {
+    return c.kind == ControlKind::cancel && c.child == std::optional<ChildId>{child};
+  });
+}
+} // namespace
+
+// T10d item 2: the wave-lifetime timer re-arms every lifetime while a child is
+// unresolved. A child whose cancel the venue REJECTED is not cancelled again on each
+// re-arm: no new cancel request id, no growth of retired_requests and no new cancel
+// control, however many lifetimes pass. The wave stays open with its holds and locks
+// (fail closed), and the child's later terminal report still reconciles it.
+BOOST_AUTO_TEST_CASE(lifetime_rearm_does_not_recancel_rejected_cancel) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  BOOST_REQUIRE(h.child(child).cancel_request.has_value());
+  const auto cancel = *h.child(child).cancel_request;
+  BOOST_REQUIRE(cancels_sent(h, child) == 1);
+  wire::Reject reject;
+  reject.request_id = cancel.bytes();
+  reject.child_id = child.bytes();
+  reject.reason = 9;
+  h.report(reject);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::rejected));
+  const auto retired = h.child(child).retired_requests.size();
+  const auto locks = h.state().component_locks.size();
+  BOOST_REQUIRE(locks > 0u);
+  for (int lifetime = 0; lifetime < 4; ++lifetime) {
+    h.now += h.policy.wave_lifetime_ns;
+    fire_due(h);
+  }
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::rejected));
+  BOOST_TEST((h.child(child).cancel_request == std::optional<CommandId>{cancel}));
+  BOOST_TEST(h.child(child).retired_requests.size() == retired);
+  BOOST_TEST(cancels_sent(h, child) == 1);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().timers.find({TimerKind::wave_lifetime, wave.bytes()}).has_value());
+  // The venue's terminal report (no fill) resolves the child and reconciles the wave.
+  h.report(h.order_report(child, 4, 0, 3, 5));
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().component_locks.empty());
+}
+
+// T10d item 3: a covering public cut is committed while the wave cannot reconcile (a
+// redelivered, already-posted execution is pending as a fragment); the fragment then
+// completes as DUPLICATE_EXECUTION, a path that does not refresh the wave. At lifetime
+// expiry the wave is re-evaluated against the committed cut and RECONCILED, never
+// BLOCKED as FENCE_NOT_COVERED while the cut covers its fence.
+BOOST_AUTO_TEST_CASE(lifetime_expiry_reconciles_wave_with_covering_cut) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 2);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 2, 0, 1));
+  const auto whole = h.fill(child, 1, 2, 2, 0);
+  h.report(whole);
+  h.report(h.order_report(child, 2, 2, 3));
+  h.report(fence_frame(child, 10, 1));
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  auto [first, second] = split_fill(whole);
+  first.report_id[0] ^= 0x02; // a redelivery under fresh report ids
+  h.report(first);
+  BOOST_REQUIRE(h.state().fragments.size() == 1u);
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  BOOST_REQUIRE(h.report(second).code == "DUPLICATE_EXECUTION");
+  BOOST_REQUIRE(h.state().fragments.empty());
+  // The precondition of the defect: resolved, fenced and covered, yet not reconciled.
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().waves.at(wave)->blocked_reason.empty());
+  BOOST_TEST(events_of(h, "wave.blocked", "FENCE_NOT_COVERED") == 0);
+  BOOST_TEST(events_of(h, "wave.reconciled", "") == 1);
+  BOOST_TEST(h.state().component_locks.empty());
+  BOOST_TEST(!h.parent(id).open_wave.has_value());
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::reconciliation));
 }

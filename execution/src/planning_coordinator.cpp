@@ -153,13 +153,19 @@ void dispatch_jobs(CoreTransaction &txn) {
   const auto &parent = *txn.find_parent(grant.grant.parent);
   auto actions = std::make_shared<std::vector<c::CandidateView>>();
   std::vector<c::ResourceVersion> resources;
-  for (const auto &instrument : parent.spec.allowed_instruments) {
-    auto found = state.candidates.find(instrument);
-    if (found == state.candidates.end())
-      continue;
-    const auto &candidate = *found->second;
+  // Every current construction of every allowed instrument (direct, recipe and composed
+  // rows coexist), in key order.
+  std::vector<std::shared_ptr<const c::CandidateView>> offered;
+  for (const auto &instrument : parent.spec.allowed_instruments)
+    for (auto &view : target_views(state, instrument))
+      offered.push_back(std::move(view));
+  for (const auto &found : offered) {
+    const auto &candidate = *found;
+    // A view outside the parent's price guards would make the gate refuse the whole
+    // wave (PRICE_GUARD) on every retry; it is not offered to the planner at all.
     if (candidate.side != parent.spec.direction ||
-        candidate.actionability == c::Actionability::analytical_only)
+        candidate.actionability == c::Actionability::analytical_only ||
+        !within_guard(parent.spec, candidate.limit, candidate.side))
       continue;
     actions->push_back(candidate);
     for (const auto &use : candidate.consumption) {
@@ -210,6 +216,9 @@ void dispatch_jobs(CoreTransaction &txn) {
   job.grant = grant.grant;
   job.actions = *actions;
   job.resources = resources;
+  // Risk rows, scenario risk and account balances are left empty: the planner sees only
+  // the account revision, and finance is authoritative at reservation (ReserveWave
+  // refuses anything the account or risk limits cannot carry).
   job.account.revision = context.account_revision;
   job.now = parent.spec.schedule.start;
   job.now.value_ns = txn.now();
@@ -415,10 +424,17 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
       return "RESOURCE_ARITHMETIC";
     if (snap.actionability == c::Actionability::analytical_only)
       return "ANALYTICAL_ONLY";
+    // Progress is summed in the parent's exposure basis; a view priced in another basis
+    // cannot contribute (no implicit conversion between bases).
+    if (snap.delivered_progress.unit != parent->spec.exposure_basis)
+      return "PROGRESS_BASIS_MISMATCH";
     if (std::find(parent->spec.allowed_instruments.begin(), parent->spec.allowed_instruments.end(),
                   snap.target) == parent->spec.allowed_instruments.end())
       return "INSTRUMENT_NOT_ALLOWED";
-    auto current = state.candidates.find(snap.target);
+    // The same construction must still be current (key = target, side, kind, recipe,
+    // composition depth and chain); another construction of the target is a different
+    // view.
+    auto current = state.candidates.find(candidate_key(snap));
     if (current == state.candidates.end())
       return "VIEW_REVALIDATION_FAILED";
     const auto &now = *current->second;
@@ -444,6 +460,20 @@ std::string gate(CoreTransaction &txn, const JobRow &job, const PlanningResultEn
     // Per-resource capacity is checked once for the whole wave below (aggregate gate).
     if (bundles > now.maximum_bundles.value())
       return "VIEW_REVALIDATION_FAILED";
+    // Public sources: nothing the action depends on (target, consumed resources, source
+    // books) may have been invalidated since the job froze its snapshot or since the
+    // current view was installed, and no source book may be dirty or unavailable. This
+    // holds even if erasure/supersession missed a stale view.
+    if (auto code = source_refusal(state, snap, job.context.eligibility_generation, std::nullopt);
+        !code.empty())
+      return code;
+    // A view without a recorded install generation counts as older than any withdrawal.
+    const auto installed = state.candidate_generations.find(current->first);
+    const std::uint64_t installed_at =
+        installed == state.candidate_generations.end() ? 0 : installed->second;
+    if (auto code = source_refusal(state, now, job.context.eligibility_generation, installed_at);
+        !code.empty())
+      return code;
     auto route = route_for(txn.policy(), snap.target);
     if (!route)
       return "UNROUTED_INSTRUMENT";

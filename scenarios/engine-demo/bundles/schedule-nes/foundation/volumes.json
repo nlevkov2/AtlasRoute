@@ -1,0 +1,1 @@
+{"kind":"VOLUME_PROFILES","schema_version":"atlas-contracts/2.0.0","volumes":[{"bins":[{"d":"10","n":"1"},{"d":"5","n":"1"},{"d":"5","n":"2"},{"d":"10","n":"3"}],"id":"LAB:STATIC_VWAP","prior_weight":{"d":"1","n":"1"}}]}
