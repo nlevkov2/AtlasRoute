@@ -2,28 +2,28 @@
   "artifacts": [
     {
       "first_watermark": "0",
-      "last_watermark": "6545",
-      "length": "6545",
-      "object_id": "e2fef21709dac42354d0469eed228db6103a0dd56cc12e783ae019b101995d3e",
+      "last_watermark": "5903",
+      "length": "5903",
+      "object_id": "e9fe21ec1b44b4c8e913554477d7d28e4913ca11318cacad1644b726350f4111",
       "path": "native-live-observations.jsonl.journal",
       "privacy": "PRIVATE",
       "retention_days": 7,
       "role": "JOURNAL",
       "sealed": true,
-      "sha256": "e2fef21709dac42354d0469eed228db6103a0dd56cc12e783ae019b101995d3e",
+      "sha256": "e9fe21ec1b44b4c8e913554477d7d28e4913ca11318cacad1644b726350f4111",
       "uploaded": false
     },
     {
       "first_watermark": "0",
-      "last_watermark": "52656",
-      "length": "52656",
-      "object_id": "48ceb0528e0c5aadd33bb63a6a381c97dee616a220fd759cc8618a2eaa137229",
+      "last_watermark": "52655",
+      "length": "52655",
+      "object_id": "8d9f3a20eadb74173cd687aee2b1e3576aef7ba976615f84d1e5ecd5de39457b",
       "path": "native-live-observations.jsonl.truth",
       "privacy": "RESTRICTED_TRUTH",
       "retention_days": 7,
       "role": "TRUTH",
       "sealed": true,
-      "sha256": "48ceb0528e0c5aadd33bb63a6a381c97dee616a220fd759cc8618a2eaa137229",
+      "sha256": "8d9f3a20eadb74173cd687aee2b1e3576aef7ba976615f84d1e5ecd5de39457b",
       "uploaded": false
     }
   ],

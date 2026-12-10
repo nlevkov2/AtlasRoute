@@ -353,6 +353,18 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   status-only event 0x80) and still commits exactly; FATAL_ERROR guard if marketlab_core
   is missing; SHA-bound logs. Worker: Debug md-* 13/13, full 79/79, format + contracts
   exit 0. Merged at cd1b94a (test/CMake only; covered by the final integrated review).
+- Integrated review T7q (99f8094..cd8842b): NO DEMO-PATH BLOCKER. Cross-merge paths
+  compose (unreadable latch → INGRESS_LOSS_STREAM withdrawal → cause/failed_gates; no bundle
+  can trip the §6.4 refusals; readiness expectations right for all 15 scenarios; merges
+  clean; ATJR v6 / layout 4 / journal_check unchanged; controller invariants untouched).
+  Applied in 329f995 (Python/docs only; no C++ change since cd8842b): receiver integrity
+  checks in every scenario (unreadable / unreadable_recovery / unreleased / io_fault_count /
+  ingress_faults == 0, receiver_seal.success, core_journal.ok); stale RUNBOOK
+  gap-post-running text; V2 wording; HANDOFFS item 6; receiver README tests table.
+  Deferred (next round, C++): host status copies the whole io fault list per poll and the
+  list is unbounded (S3); runner latch-order comment (N1); host comment "seal carries the
+  same list" (N2); dead EngineHost::gates_hold; book rows lack `cause`; watch
+  kCoreUnreadableBound under load (N8).
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
