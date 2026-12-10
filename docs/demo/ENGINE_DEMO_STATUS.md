@@ -308,9 +308,16 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   re-cancel of a confirmed/native-terminal child with missing fills; record/replay test
   of the new timer arms; OrderReport-carried cancel reject parity; comment fixes; edge
   tests (explicit cancel/stop after ceiling, reject of terminal child). RUNNING.
-- T9c receiver: commits acfb665, 6bbb359 (receiver refuses a category continuing after
-  its final marker, §6.4 — a behaviour change), 18e01f6, 78bd75b; worker still running its
-  ASan pass. Needs independent review before merge.
+- T9c receiver DONE `78bd75b` (acfb665, 6bbb359, 18e01f6): new md-native-gaps suite (14
+  cases incl. every reachable discard reason); real defect fixed — §6.4 category rows after
+  that category's final marker now discarded (EVENT_INDICATOR / CATEGORY_AFTER_FINAL,
+  channel gap + recovery); three spec-invalid recovery test vectors corrected; md-native-live
+  asserts `unrecovered_gaps == []`. Worker: Debug/Release md-* 12/12, full Debug 78/78,
+  format + contracts PASS; ASan md-* 12/12 on one build, but md-native-live then timed out
+  3x at the 60 s `--admit` step under host load 7.4/8 (70 s measured, expected result) —
+  rerun on a quiet host at integration. Merged at c8fb508. Review T7m RUNNING.
+- Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
+  gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f runtime (`engine/runtime-t10f` from 8274787, owns engine/ + tests/engine/): export
   per-owner `synchronization_state` and `withdrawal` {reason, applied_ns, clock,
   synchronization_state} on readiness.gates markets rows. RUNNING.
