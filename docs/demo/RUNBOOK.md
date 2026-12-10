@@ -190,13 +190,17 @@ ALRC contract can repair a gap once the market has committed. No existing fault 
 create a post-RUNNING `UnrecoveredGap` entry: verified definitions are never removed,
 and a sequence hole is handled as a recovery episode instead.
 
-Known observability gap: a post-RUNNING FEED INCREMENTAL loss (a loss window that opens
-after RUNNING) does fail closed. The receiver records `UNREPAIRED_GAP`, recovery ends in
-`RECOVERY_EXHAUSTED` and the affected owners go FAILED. But the exported
-`readiness.gates.unrecovered_gaps` list stays `[]` for that case, because no
-`UnrecoveredGap` entry is created. Use the owner states and the receiver journal's
-`RECOVERY_RESULT` records, not `unrecovered_gaps`, to detect it. The `gap-post-running`
-scenario below covers this path.
+A post-RUNNING FEED INCREMENTAL loss (a loss window that opens after RUNNING) also fails
+closed: the receiver records `UNREPAIRED_GAP`, recovery ends in `RECOVERY_EXHAUSTED` and
+the affected owner goes FAILED. `unrecovered_gaps` stays `[]` for that case (no
+`UnrecoveredGap` entry is created), so read the owner's market row instead: each row
+carries `synchronization_state`, `withdrawal` (the latest withdrawal), `cause` (the first
+withdrawal since the owner was last available) and `worst_synchronization_state`. The
+engine-wide `trading_ready` is live: it drops to false with `failed_gates` naming the
+owner (e.g. `["owner:101"]`), `reached_running` stays true, and the change is exported as
+a `readiness.gates` line after RUNNING. Every scenario's `run_demo.py` checks assert these
+readiness invariants (`readiness:` checks), and `gap-post-running` below exercises this
+path end to end.
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \

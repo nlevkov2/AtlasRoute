@@ -304,6 +304,10 @@ def scenarios():
         # the core must time out to FAILED instead of claiming a sealed run.
         'fence-uncovered': dict(
             bundle='fence-uncovered', before=[], drain=3, core_lifecycle='FAILED',
+            # Every CL native channel is silent after the marker, so no packet ever reveals
+            # a gap: owner 101 loses availability only when its auxiliary loops go stale
+            # (receiver AUX_FRESHNESS), and live readiness must then report it.
+            final_ready=False, final_down={101: {'cause': 'AUX_FRESHNESS'}},
             after=[await_(m03_offer), await_(offer_visible(X.CL_M01, '80', 1)),
                    'submit fence-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 9',
                    'wait-terminal fence-1 1']),
@@ -324,6 +328,13 @@ def scenarios():
         # the last bin (submit + 15 s) so every later slice was due before the final status.
         'gap-post-running': dict(
             bundle='gap-post-running', before=[],
+            # Owner 101 fails after RUNNING (see expectations.GAP_POST_RUNNING): live readiness
+            # must drop, keeping the detection as the cause and the exhaustion as the latest.
+            final_ready=False,
+            final_down={X.GAP_POST_RUNNING['owner']: {
+                'cause': X.GAP_POST_RUNNING['detection_reason'],
+                'withdrawal': X.GAP_POST_RUNNING['withdrawal_lines'][-2],
+                'worst': 'FAILED'}},
             after=[await_(offer_visible(X.CL_M03, '70', 12)),
                    'submit gpr-1 BUY LAB:CL:M03 10 twap 20', 'sleep 18']),
     }
@@ -854,8 +865,8 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
     (d) only the first slice (2 lots) was dispatched and filled, its wave reconciled
         while the owner was live, and the parent is left unfilled (wallet economics are
         reconciled by `reconcile` from expectations.SCENARIOS).
-    The engine-wide `trading_ready` flag is not asserted here: it latches once RUNNING
-    is reached (engine/src/host.cpp `running_`) and is not a per-market readiness.
+    The engine-wide live `trading_ready` (false once owner 101 fails) and the owner's
+    root cause are asserted for every scenario by `readiness_checks`.
     """
     want = X.GAP_POST_RUNNING
     owner = want['owner']
@@ -1050,6 +1061,97 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
                    len(fault) == 1 and len(orders) == 1 and orders[0]['source'] == 1 and
                    orders[0]['position'] < fault[0]['position'] and
                    orders[0]['effective'] < fault[0]['effective']))
+
+
+def readiness_checks(spec, final, events, status, checks):
+    """Engine-wide readiness truthfulness, checked in every scenario from saved files.
+
+    Expected (from the scenario definition, not from engine output): a scenario that
+    reaches RUNNING (`ready`, default True) records exactly one `readiness.running`, and
+    its first post-RUNNING `readiness.gates` line is healthy (RUNNING requires every gate
+    to hold). `trading_ready` is live: at the final status it must equal `final_ready`
+    (default: `ready`), and a scenario that loses an owner after RUNNING must also record
+    that degradation as a post-RUNNING line naming exactly the `final_down` owners, with
+    each owner's root `cause` (and, where pinned, latest `withdrawal` and worst state).
+    Every line and the final status must be self-consistent: trading_ready is true exactly
+    when RUNNING was reached and `failed_gates` is empty, and the failed owners are exactly
+    the unavailable market rows. The run's last line is the stop flush (lifecycle no longer
+    RUNNING, `lifecycle` among the failed gates), and projection.json carries one final
+    market row per owner whose `withdrawal`/`cause` are null exactly when it is available.
+    """
+    lines = [e for e in events if e['kind'] == 'readiness.gates']
+    running = [e for e in events if e['kind'] == 'readiness.running' and e.get('running')]
+    gates = status.get('gates', {})
+
+    def consistent(row):
+        """trading_ready and the failed-owner lists agree with the row's own gates."""
+        down = sorted(m['owner'] for m in row.get('markets', []) if not m['available'])
+        named = sorted(int(g.split(':')[1]) for g in row.get('failed_gates', [])
+                       if g.startswith('owner:'))
+        return (row.get('trading_ready') == (bool(row.get('reached_running')) and
+                                             not row.get('failed_gates'))
+                and sorted(row.get('failed_required_owners', [])) == down == named)
+
+    checks.append((f'readiness: all {len(lines)} readiness.gates lines and the final status '
+                   'are self-consistent (trading_ready iff reached_running and no failed '
+                   'gate; failed owners = unavailable rows)',
+                   bool(lines) and all(consistent(r) for r in lines + [gates])))
+    want_ready = spec.get('ready', True)
+    if want_ready:
+        start = running[0]['seq'] if running else None
+        after = [r for r in lines if start is not None and r['seq'] > start]
+        first = after[0] if after else {}
+        checks.append((f'readiness: exactly one readiness.running (got {len(running)}); the '
+                       f'first line after it is healthy (ready {first.get("trading_ready")}, '
+                       f'failed {first.get("failed_gates")})',
+                       len(running) == 1 and first.get('reached_running') is True and
+                       first.get('trading_ready') is True and first.get('failed_gates') == []
+                       and not any(r.get('reached_running') for r in lines
+                                   if r['seq'] < start)))
+    else:
+        checks.append(('readiness: never RUNNING (no readiness.running, no line with '
+                       'reached_running)',
+                       not running and not any(r.get('reached_running') for r in lines)))
+    final_ready = spec.get('final_ready', want_ready)
+    checks.append((f'readiness: final status trading_ready {gates.get("trading_ready")} '
+                   f'(want {final_ready}), reached_running {gates.get("reached_running")} '
+                   f'(want {want_ready})',
+                   gates.get('trading_ready') is final_ready and
+                   gates.get('reached_running') is want_ready))
+    down = spec.get('final_down', {})
+    if want_ready and down:
+        want_gates = [f'owner:{owner}' for owner in sorted(down)]
+        degraded = [r for r in lines if r.get('lifecycle') == 'RUNNING' and
+                    r.get('reached_running') and r.get('trading_ready') is False]
+        checks.append((f'readiness: degradation after RUNNING exported as a readiness.gates '
+                       f'line with failed_gates {want_gates} '
+                       f'(got {[r["failed_gates"] for r in degraded]})',
+                       bool(degraded) and degraded[0]['failed_gates'] == want_gates and
+                       gates.get('failed_gates') == want_gates))
+        rows = {m['owner']: m for m in gates.get('markets', [])}
+        for owner, want in sorted(down.items()):
+            row = rows.get(owner, {})
+            got = {'cause': (row.get('cause') or {}).get('reason'),
+                   'withdrawal': (row.get('withdrawal') or {}).get('reason'),
+                   'worst': row.get('worst_synchronization_state')}
+            checks.append((f'readiness: owner {owner} final cause/withdrawal/worst {got} '
+                           f'match {want}',
+                           row.get('available') is False and
+                           all(got[k] == v for k, v in want.items())))
+    last = lines[-1] if lines else {}
+    stop = next((e['seq'] for e in events if e['kind'] == 'run.stop'), None)
+    checks.append((f'readiness: last readiness.gates line is the stop flush (lifecycle '
+                   f'{last.get("lifecycle")}, failed {last.get("failed_gates")})',
+                   bool(last) and last.get('lifecycle') != 'RUNNING' and
+                   'lifecycle' in last.get('failed_gates', []) and
+                   stop is not None and last['seq'] < stop))
+    markets = final.get('markets', [])
+    owners = sorted(m['owner'] for m in gates.get('markets', []))
+    checks.append((f'readiness: projection.json markets has one row per owner {owners}; '
+                   'withdrawal and cause are null exactly when available',
+                   sorted(m['owner'] for m in markets) == owners and
+                   all(m['available'] == (m.get('withdrawal') is None) ==
+                       (m.get('cause') is None) for m in markets)))
 
 
 def simulator_checks(name, run_dir, checks):
@@ -1281,6 +1383,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
                                run_dir, checks)
     if name == 'gap-post-running':
         gap_post_running_checks(projection, events, status, run_dir, checks)
+    readiness_checks(spec, final, events, status, checks)
     simulator_checks(name, run_dir, checks)
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
