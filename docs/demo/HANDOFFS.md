@@ -116,6 +116,27 @@ because the Actions allowance is exhausted.
    RUN/engine/core.atjr` replays a run's core journal through the real reducers and prints
    one `atlas-engine-replay/1` JSON line (exit 0 only when VERIFIED). Each scenario's
    `checks.json` keeps that report as `journal.replay`.
+   **Coming in the next checkpoint (staging `engine/int-stage2`; not yet validated or
+   recorded — do not build on it until the checkpoint SHA appears here):**
+   - **Meaning change:** `trading_ready` (status gates, `readiness.gates`, `wait-ready`) is
+     now *live*: true only while RUNNING and every required gate holds. It goes false if
+     a required receiver owner fails after RUNNING (the core stays RUNNING and other
+     segments keep trading). The old latched meaning is the new `reached_running`.
+     New `failed_required_owners` (owner ids whose gate does not hold).
+   - `readiness.gates` lines continue after RUNNING on a state change (flow fields such as
+     `cut` excluded; lines at least 250 ms apart, a change inside the window is deferred,
+     not dropped; a change that reverts inside 250 ms appears only in `market.commit`).
+   - Each markets row (and book row) gains `synchronization_state` (name string; the
+     integer `synchronization` is kept) and `withdrawal`: null, or `{reason, applied_ns,
+     clock: "LOCAL_MONOTONIC", synchronization_state}` for the owner's most recent
+     withdrawal. This shows why an owner is down when `unrecovered_gaps` is `[]` (e.g.
+     post-RUNNING `RECOVERY_EXHAUSTED`). `projection.json` gains `markets`.
+   - Status `receiver` block gains `unowned`, `unreadable`, `recovery_frames`.
+   - Core: parent reason `CANCEL_REJECTED`; `child.cancel_rejected` may carry detail
+     `CANCEL_RETRY_CEILING` and can now come from an OrderReport; new no-op decision code
+     `CANCEL_REJECT_AFTER_TERMINAL`.
+   - Two new scenarios: `gap-unrecovered` (non-empty `unrecovered_gaps`, fail closed before
+     RUNNING) and `gap-post-running` (data loss after RUNNING; dispatch stops).
 4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
    payload carries no request id for them); a frame first buffered and applied later never
    gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
