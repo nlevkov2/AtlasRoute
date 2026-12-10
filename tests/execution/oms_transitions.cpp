@@ -1931,3 +1931,124 @@ BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_fails_closed) {
     BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_NATIVE_TERMINAL") == 0);
   }
 }
+
+// Review T7t-2 on T10n item 5: what the fail-closed late group above leaves credited and
+// where its wave stands. The late group carries a publication fence and a covering
+// public cut follows, so a credited fence or an advancing wave would show. The group is
+// posted (parent confirmed 3) but credits nothing: its fence is not recorded (no covered
+// history, no required cut), no terminal native state reaches finance (the 4-lot
+// commitment stays, U = Q - H = 1) and the wave stays OPEN with its source holds and
+// component locks through the covering cut and a full wave lifetime, the parent keeping
+// that wave and getting no new grant or activation. The control group within the
+// reported cumulative records the same fence, releases the commitment and reconciles
+// its wave on the same cut, after which the parent receives its next grant.
+BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_credits_nothing) {
+  // Committed events of `kind`, whatever their detail.
+  const auto events_kind = [](Harness &h, const std::string &kind) {
+    const auto &events = h.state().events;
+    return std::count_if(events.begin(), events.end(),
+                         [&](const auto &e) { return e.kind == kind; });
+  };
+  // Terminal native-state releases prepared for `child` (the only ApplyNativeState use).
+  const auto releases = [](const Harness &h, const ChildId &child) {
+    return std::count_if(h.finance.seen.begin(), h.finance.seen.end(), [&](const auto &op) {
+      const auto *native = std::get_if<ApplyNativeState>(&op);
+      return native && native->child == child;
+    });
+  };
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto holds = h.state().waves.at(wave)->holds.size();
+    const auto grants = h.parent(id).grants.size();
+    const auto activations = h.gateway.activations.size();
+    BOOST_REQUIRE(locks > 0u);
+    BOOST_REQUIRE(holds > 0u);
+    BOOST_REQUIRE(!h.child(child).fenced_through.has_value());
+    BOOST_REQUIRE(h.state().waves.at(wave)->required_fence.empty());
+    auto late = h.report(h.fill(child, 1, 3, 3, 1, fence_at(10, 1)));
+    BOOST_TEST(static_cast<int>(late.kind) == static_cast<int>(DecisionKind::fault));
+    BOOST_TEST(late.code == "LATE_GROUP_AFTER_NATIVE_TERMINAL");
+    BOOST_TEST(h.parent(id).confirmed == q(3)); // posted, never dropped
+    // Gap 1: nothing is credited. The fence would have covered history 3.
+    BOOST_TEST(!h.child(child).fenced_through.has_value());
+    BOOST_TEST(h.state().waves.at(wave)->required_fence.empty());
+    BOOST_TEST(!h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 0);
+    const auto &fake = static_cast<const FakeFinanceState &>(*h.state().finance);
+    BOOST_TEST(!fake.children.at(child).released);
+    BOOST_TEST(h.child(child).unresolved == 1);
+    BOOST_TEST(static_cast<int>(h.child(child).certainty) ==
+               static_cast<int>(c::ExecutionCertainty::unknown));
+    BOOST_TEST(!h.child(child).terminal_reason.has_value());
+    // Gap 2: the wave does not advance and the parent cannot complete or re-grant.
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().waves.at(wave)->any_execution);
+    BOOST_TEST((h.parent(id).open_wave == std::optional<WaveId>{wave}));
+    BOOST_TEST((h.parent(id).blockers ==
+                std::set<Blocker>{Blocker::unknown_child, Blocker::reconciliation, Blocker::risk}));
+    BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+               static_cast<int>(c::ParentLifecycle::active));
+    BOOST_TEST(!h.parent(id).outcome.has_value());
+    // A cut covering the uncredited fence changes nothing: no fence is required of it.
+    h.market({h.candidate()}, {cut_through(10)});
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+    BOOST_TEST(h.parent(id).grants.size() == grants);
+    BOOST_TEST(h.gateway.activations.size() == activations);
+    // Elapsed time never releases: at lifetime expiry the unresolved wave is re-armed,
+    // neither reconciled nor BLOCKED.
+    h.now += h.policy.wave_lifetime_ns;
+    fire_due(h);
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+    BOOST_TEST((h.parent(id).open_wave == std::optional<WaveId>{wave}));
+    BOOST_TEST(h.parent(id).grants.size() == grants);
+    BOOST_TEST(h.gateway.activations.size() == activations);
+    BOOST_TEST(!h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 0);
+    BOOST_TEST(events_kind(h, "child.terminal") == 0);
+    BOOST_TEST(events_kind(h, "wave.private_resolved") == 0);
+    BOOST_TEST(events_kind(h, "wave.reconciled") == 0);
+    BOOST_TEST(events_kind(h, "wave.blocked") == 0);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto grants = h.parent(id).grants.size();
+    auto done = h.report(h.fill(child, 1, 2, 2, 2, fence_at(10, 1)));
+    BOOST_TEST(static_cast<int>(done.kind) == static_cast<int>(DecisionKind::committed));
+    BOOST_TEST(h.parent(id).confirmed == q(2));
+    BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+    BOOST_TEST(h.state().waves.at(wave)->required_fence.size() == 1u);
+    BOOST_TEST(h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 1);
+    const auto &fake = static_cast<const FakeFinanceState &>(*h.state().finance);
+    BOOST_TEST(fake.children.at(child).released);
+    BOOST_TEST(h.child(child).unresolved == 0);
+    BOOST_TEST(static_cast<int>(h.child(child).certainty) ==
+               static_cast<int>(c::ExecutionCertainty::known));
+    BOOST_TEST(!h.parent(id).deficit);
+    // Privately resolved; public depletion still pending, so locks stay until the cut.
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    h.market({h.candidate()}, {cut_through(10)});
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::reconciled));
+    BOOST_TEST(h.state().component_locks.empty());
+    BOOST_TEST(!h.parent(id).open_wave.has_value());
+    BOOST_TEST(events_kind(h, "wave.reconciled") == 1);
+    // Residual 3 of 5 remains, so the reconciled parent receives its next grant.
+    BOOST_TEST(h.parent(id).grants.size() == grants + 1);
+  }
+}
