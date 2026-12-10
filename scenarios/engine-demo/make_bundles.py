@@ -37,6 +37,11 @@ Ownership and assumptions
     * Scenario contents are constructed LAB inputs, not market observations. Expected
       economics for each bundle live in `scenarios/engine-demo/expectations.py`, written
       from these prices/quantities and the catalog fee policy, never from engine output.
+    * Fault bundles use only the shared scenario's FEED faults: fence-uncovered silences
+      the CL incremental/snapshot channels mid-run; gap-unrecovered silences the CL
+      definition loop from scenario time 0 (its one event before OFFSET_NS, deliberately
+      ahead of the first definition loop) and floods the CL incremental channel past the
+      receiver's startup successor bound. No simulator behaviour or binding is altered.
     * The deep-demo bundles bind the migrated `scenarios/ticker-plant/deep-demo/v2`
       scenarios with every event time shifted by `OFFSET_NS`; event order, prices,
       quantities and `native_depth` are preserved, so the README's hand computation holds.
@@ -98,9 +103,36 @@ def feed_loss(channel, feed, at_ns):
             'time_ns': str(OFFSET_NS + at_ns)}
 
 
+def definition_loss(time_ns):
+    """Total loss on both paths of the CL native definition loop (201) from absolute `time_ns`.
+
+    Unlike `feed_loss`, the time is scenario-absolute, so a fault at 0 is admitted before
+    the simulator posts its first native definition loop (`LiveExchange::start` admits
+    time-zero events first): no CL definition packet reaches any receiver afterwards.
+    """
+    return {'type': 'FAULT', 'fault': 'FEED', 'channel': str(CL_DEFINITION),
+            'feed': 'DEFINITION', 'path': 'BOTH', 'loss_bp': '10000', 'delay_ns': '0',
+            'jitter_ns': '0', 'time_ns': str(time_ns)}
+
+
+def flood():
+    """FLOOD_ORDERS resting M03 SELL 1 @ 70.00 offers, FLOOD_STEP_NS apart from OFFSET_NS."""
+    return [place(f'flood-{k}', M03, 'SELL', '70', 1, k * FLOOD_STEP_NS)
+            for k in range(FLOOD_ORDERS)]
+
+
 # Native segment-1 channels of the publisher configuration: CL incrementals on 101, its
 # snapshot loop on 301 (the definition loop 201 keeps running).
 CL_INCREMENTAL, CL_SNAPSHOT = 101, 301
+# The CL native definition loop channel (gap-unrecovered silences it).
+CL_DEFINITION = 201
+# gap-unrecovered: the receiver binding's startup successor bound (publisher limits.json
+# `successor_packets`) is 256, so a FROM_PACKET_ONE receiver without CL definitions can
+# hold incremental packets 1..256 and must record a DEFINITION_STARTUP_BOUND gap when 257
+# arrives. FLOOD_ORDERS one-lot M03 offers at one price, one every FLOOD_STEP_NS, each
+# change the displayed top level, so the publisher emits at least one incremental packet
+# per order (more than 256 in total) while the definitions are lost.
+FLOOD_ORDERS, FLOOD_STEP_NS = 300, 2_000_000
 # fence-uncovered: the marker offer is published 1 s after the M03 offer; both native
 # channels then go silent 1 ms later, before any engine order can reach the matcher (the
 # engine only submits after its own receiver shows the marker).
@@ -172,6 +204,17 @@ BUNDLES = {
          place('marker', M01, 'SELL', '80', 1, MARKER_NS),
          feed_loss(CL_INCREMENTAL, 'INCREMENTAL', SILENCE_NS),
          feed_loss(CL_SNAPSHOT, 'SNAPSHOT', SILENCE_NS)]),
+    'gap-unrecovered': scenario(
+        'Engine demo unrecovered receiver gap: every packet of the CL native definition loop '
+        '(201) is lost on both paths from t=0, before the first loop, for the whole run; '
+        'from t=1.5 s 300 one-lot M03 SELL @ 70.00 offers (2 ms apart) push more than 256 '
+        'CL incremental packets past a FROM_PACKET_ONE receiver that cannot apply them. Its '
+        'startup successor bound (256) is crossed, so it must record a channel-wide '
+        'DEFINITION_STARTUP_BOUND gap at packet 1 that no recovery can cover (installation '
+        'needs verified definitions; the owner never committed, so no snapshot loop can '
+        'anchor; ALRC V1 recovery is refused as RECOVERY_CONTRACT_UNAVAILABLE); the engine '
+        'must never reach RUNNING or route.',
+        [definition_loss(0)] + flood()),
     'deep-depth2': shifted(DEEP / 'depth2.scenario.json'),
     'deep-depth1': shifted(DEEP / 'depth1.scenario.json'),
 }

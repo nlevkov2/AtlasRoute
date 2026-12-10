@@ -21,9 +21,13 @@ What is checked, per bundle
       receiver binding is byte-identical to the committed publisher bundle (no economic,
       limit, channel or identity drift);
     * every scenario event happens at or after 1.5 s (after the first two definition
-      loops), PLACE prices lie on the instrument's tick grid inside its price band and
-      catalog guards, and quantities are positive integers;
-    * the deep-demo bundles are the migrated v2 scenarios with times shifted by 1.5 s.
+      loops), except gap-unrecovered's definition-loss fault at t=0, PLACE prices lie on
+      the instrument's tick grid inside its price band and catalog guards, and quantities
+      are positive integers;
+    * the deep-demo bundles are the migrated v2 scenarios with times shifted by 1.5 s;
+    * fence-uncovered and gap-unrecovered carry exactly their documented FEED faults, and
+      gap-unrecovered's flood exceeds the receiver's startup successor bound read from the
+      bundle's own limits (with expectations.GAP agreeing with the bundle).
     And once: the catalog terms copied into expectations.py (fees, margins, anchors,
     multipliers, caps, initial cash, volume profile) equal the committed catalog files.
 
@@ -162,10 +166,16 @@ def check_bundle(directory, catalog_by_id):
         check(f'{name}: {path} differs only in {sorted(allowed)} (drift {sorted(drift)})',
               not drift)
 
-    # Event timing and order validity against the catalog.
-    times = [int(e['time_ns']) for e in scenario['events']]
-    check(f'{name}: every event at or after 1.5 s (first at {min(times)} ns)',
-          min(times) >= OFFSET_NS)
+    # Event timing and order validity against the catalog. The single documented
+    # exception is gap-unrecovered's definition-loop FEED fault at t=0, which must precede
+    # the first loop (checked in detail by check_gap_bundle).
+    early = [e for e in scenario['events'] if int(e['time_ns']) < OFFSET_NS
+             and not (name == 'gap-unrecovered' and e['type'] == 'FAULT'
+                      and e['feed'] == 'DEFINITION')]
+    times = [int(e['time_ns']) for e in scenario['events'] if e['type'] != 'FAULT'
+             or name != 'gap-unrecovered']
+    check(f'{name}: every event at or after 1.5 s apart from documented definition-loss '
+          f'faults (first other event at {min(times)} ns, {len(early)} early)', not early)
     for event in scenario['events']:
         if event['type'] != 'PLACE':
             continue
@@ -228,6 +238,52 @@ def check_fence_bundle():
           {e['instrument'] for e in places} <= set(owner['native']['instrument_ids']))
 
 
+def check_gap_bundle():
+    """gap-unrecovered: whole-run total loss of the CL definition loop from t=0 plus a flood
+    of one-lot M03 offers larger than the receiver's startup successor bound.
+
+    The owner, its definition channel and the bound are read from the bundle's own
+    configuration and limits, not from make_bundles.py; expectations.GAP must agree.
+    """
+    directory = DEMO / 'bundles/gap-unrecovered'
+    scenario = json.loads((directory / 'scenarios/gap-unrecovered.json').read_bytes())
+    configuration = json.loads((directory / 'configuration.json').read_bytes())
+    limits = json.loads((directory / 'limits.json').read_bytes())
+    owner = next(c for c in configuration['channels'] if 'native' in c
+                 and X.CL_M03 in c['native']['instrument_ids'])
+    bound = int(limits['successor_packets'])
+    faults = [e for e in scenario['events'] if e['type'] == 'FAULT']
+    places = [e for e in scenario['events'] if e['type'] == 'PLACE']
+    check(f"gap-unrecovered: exactly one fault, a FEED DEFINITION fault on the M03 owner's "
+          f"definition channel {owner['native']['definition_channel_id']} "
+          f"({[(f['channel'], f['feed']) for f in faults]})",
+          [(f['fault'], f['channel'], f['feed']) for f in faults] ==
+          [('FEED', str(owner['native']['definition_channel_id']), 'DEFINITION')])
+    check('gap-unrecovered: the fault is total loss on both paths, no delay/jitter, at t=0 '
+          '(before the first definition loop) and never lifted',
+          all(f['path'] == 'BOTH' and f['loss_bp'] == '10000' and f['delay_ns'] == '0'
+              and f['jitter_ns'] == '0' and f['time_ns'] == '0' for f in faults))
+    times = [int(e['time_ns']) for e in places]
+    check(f'gap-unrecovered: {len(places)} offers > successor bound {bound}, all SELL 1 @ 70 on '
+          f'M03 at strictly increasing times, and nothing else is scheduled',
+          len(places) > bound and len(places) + len(faults) == len(scenario['events'])
+          and all(e['instrument'] == X.CL_M03 and e['side'] == 'SELL' and e['price'] == '70'
+                  and e['quantity'] == '1' for e in places)
+          and times == sorted(set(times)))
+    healthy = [c['id'] for c in configuration['channels'] if 'native' in c
+               and X.ES in c['native']['instrument_ids']]
+    check(f"gap-unrecovered: expectations.GAP owner {X.GAP['owner']}, bound "
+          f"{X.GAP['successor_packets']} (trigger {X.GAP['trigger_packet']}) and healthy owner "
+          f"{X.GAP['healthy_owners']} match the bundle ({owner['id']}, {bound}, {healthy})",
+          X.GAP['owner'] == owner['id'] and X.GAP['successor_packets'] == bound
+          and X.GAP['trigger_packet'] == bound + 1
+          and list(X.GAP['healthy_owners']) == healthy)
+    check(f"gap-unrecovered: the owner's recovery mode is {owner['native']['recovery_mode']} "
+          f"(the V1 ALRC aggregate the receiver refuses, expectations.GAP recovery_failure)",
+          owner['native']['recovery_mode'] == 'LAB_ALRC_NATIVE_CUT_V1'
+          and X.GAP['recovery_failure'] == 'RECOVERY_CONTRACT_UNAVAILABLE')
+
+
 def check_expectation_terms():
     """Catalog terms copied into expectations.py equal the committed catalog."""
     foundation = PUBLISHER / 'foundation'
@@ -282,6 +338,7 @@ def main():
         check_bundle(directory, by_id)
     check_deep()
     check_fence_bundle()
+    check_gap_bundle()
     check_expectation_terms()
     reproducible = subprocess.run([sys.executable, str(DEMO / 'make_bundles.py'), '--check'],
                                   capture_output=True, text=True)

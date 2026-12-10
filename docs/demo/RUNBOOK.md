@@ -47,7 +47,8 @@ a byte copy of the v2 publisher bundle. Only the bound scenario changes, togethe
 the identities derived from it: the effective-configuration hash, the SCENARIO and
 CONFIGURATION references, the bundle root, and the receiver-binding hashes. Every
 scenario event is at t >= 1.5 s, after the first native definition loop, so the receiver
-builds each book from packet one.
+builds each book from packet one. The one deliberate exception is the `gap-unrecovered`
+definition-loss fault at t = 0, which must precede the first definition loop.
 
 ```sh
 python3.12 scenarios/engine-demo/make_bundles.py            # regenerate (deterministic)
@@ -65,6 +66,7 @@ python3.12 tests/acceptance/test_demo_bundles.py            # independent static
 | `schedule-nes` | NES SELL 60 @ 7000.50 |
 | `deep-depth2` | migrated deep demo (`scenarios/ticker-plant/deep-demo`), native_depth 2, +1.5 s |
 | `deep-depth1` | the same events at native_depth 1 (paired control), +1.5 s |
+| `gap-unrecovered` | FEED fault at t = 0: CL definition channel 201 lost on both paths for the whole run; 300 x M03 SELL 1 @ 70.00, 2 ms apart from 1.5 s |
 
 ## 4. Run one scenario
 
@@ -101,6 +103,7 @@ process, add `--recheck`:
 | `deep-depth2` | deep-depth2 | BUY 2 M01 immediate | one bundle 2 @ 70.00 via recipe 7 over 47 (RATIO 70.10 + CAL 0.20 + M03 69.70); direct 70.40 untouched; fees 2.00 |
 | `deep-depth1` | deep-depth1 | BUY 2 M01 immediate | control: only direct 1 @ 70.40 fills; position +1 M01; fees 1.00 |
 | `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
+| `gap-unrecovered` | gap-unrecovered | `wait-ready 20` must FAIL; await the owner-101 gap in the engine's gate; BUY 1 M03 immediate; sleep 5 | receiver gap `[{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}]` exported on `market.commit` (withdrawal on packet 257) and `readiness.gates`, never cleared; owner 102 gap-free; all 38 owner-101 book rows carry `unrecovered_gap`, no level; 3 recovery attempts FAILED `RECOVERY_CONTRACT_UNAVAILABLE`, then `RECOVERY_EXHAUSTED`; never RUNNING; BUY refused `RUN_NOT_RUNNING`; no parent, job, candidate, order, fill, fee or margin; core SEALED |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -134,6 +137,59 @@ Both need a new simulator fault, which the simulator owner would add:
   endpoint, including in status replies and replays;
 - a fault that sends one extra execution group for a client child after its terminal
   report.
+
+### Unrecovered receiver gap (`gap-unrecovered`)
+
+This scenario makes the receiver record a gap that no recovery covers, and checks that
+the engine stays closed. It uses only one shared `FEED` fault: from t = 0, before the
+simulator posts its first definition loop, every packet of the CL native definition
+channel 201 is dropped on both paths, for the whole run. From t = 1.5 s, 300 one-lot M03
+offers (2 ms apart) each change the displayed top level, so more than 256 CL incremental
+packets are published.
+
+Expected behavior, derived in `expectations.GAP` from the bundle and the receiver
+contract:
+
+1. With `FROM_PACKET_ONE`, the receiver holds incremental packets 1..256 while the CL
+   definitions are unresolved. That is the binding's startup successor bound
+   (`limits.json` `successor_packets` = 256).
+2. Packet 257 cannot be held. The receiver withdraws owner 101 and records one
+   channel-wide gap: `{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}`.
+3. Nothing can cover it. The definitions never verify. An owner that has never committed
+   cannot anchor a snapshot loop (`UNANCHORED`). The publisher's recovery mode is
+   `LAB_ALRC_NATIVE_CUT_V1`, whose aggregate the receiver refuses. All three recovery
+   attempts fail with `RECOVERY_CONTRACT_UNAVAILABLE`, and the episode ends in
+   `RECOVERY_EXHAUSTED`. Exhaustion is terminal: there is no automatic retry.
+4. The engine requires every receiver owner to be available, so it never reaches
+   RUNNING. The submission is refused with `RUN_NOT_RUNNING`. No parent, planning job,
+   candidate, order, fill, fee or margin exists. Owner 102 (segment 2) stays gap-free.
+
+Where to see the gap:
+
+- `engine/events.jsonl`: the `market.commit` line of owner 101 with
+  `withdrawal_reason` `DEFINITION_STARTUP_BOUND`, `packet_sequence` 257 and the gap list
+  in `unrecovered_gaps`; the later `RECOVERY_EXHAUSTED` and `ENGINE_STOP` lines keep the
+  same list; `readiness.gates` lines export it under `markets`.
+- `status.json` and `engine/projection.json` `books`: one row per owner-101 instrument
+  (38), each with `unrecovered_gap` and no level.
+- `engine/receiver.atjr`: the three `RECOVERY_REQUEST` records and the three FAILED
+  `RECOVERY_RESULT` records. `run_demo.py` reads them with a byte scan of the JSON
+  payloads, not a verified ATJR read, and requires exact counts.
+
+A recovered control (the same gap, then a covering recovery) cannot be produced with the
+current components. A trial that restored the definition loop at t = 2.5 s still ended
+in `RECOVERY_EXHAUSTED`, also with recovery backoff raised to 4 s / 8 s. Late definitions
+alone are handled correctly: the same loss without crossing the bound reaches RUNNING
+and trades. Covering this gap needs either a V2 ALRC recovery contract
+(`LAB_ALRC_NATIVE_CUT_V2` with its aggregate schema) from the simulator and receiver
+owners, or a post-commit gap that an anchored snapshot loop could cover. No existing
+fault can create a post-RUNNING unrecovered gap: verified definitions are never removed,
+and a sequence hole is handled as a recovery episode without an `UnrecoveredGap` entry.
+
+```sh
+docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \
+  --build build/linux-release --run-dir build/demo-runs/gap-unrecovered --scenario gap-unrecovered
+```
 
 ### Core journal verification
 
@@ -178,8 +234,15 @@ docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py 
   --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
 ```
 
-With no `--scenario`, the pass runs all 13 scenarios in the table above. The
+With no `--scenario`, the pass runs all 14 scenarios in the table above. The
 twap/vwap rows count as two scenarios each.
+
+After each scenario, the pass also runs the journal verifier's mutation self-test
+(`tests/acceptance/test_journal_check.py`) over that scenario's run directory. Its output
+is saved as `journal_mutation_test.log` in the scenario's evidence directory. Its result
+is recorded per scenario (`journal_mutation_test`) and for the whole pass
+(`journal_mutation_self_test` in `summary.json`). A failing self-test makes the pass
+exit 1, even if every scenario passed.
 
 The pass runs the scenarios one after another and writes
 `evidence/engine-demo/<label>/summary.json`. It records the revision, the binary

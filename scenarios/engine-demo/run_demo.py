@@ -54,6 +54,12 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
     fence-uncovered: BUY 1 M03 fills privately while the CL native channels are silent
                    (bundle FEED faults) -> wave.blocked FENCE_NOT_COVERED, holds kept, parent
                    never terminal, core stop times out to FAILED (never a false seal).
+    gap-unrecovered: CL definitions lost for the whole run while > 256 CL incremental
+                   packets arrive -> the receiver records a channel-wide
+                   DEFINITION_STARTUP_BOUND gap (exported on market.commit, readiness.gates
+                   and the CL book rows) that no recovery covers (3 attempts refused
+                   RECOVERY_CONTRACT_UNAVAILABLE, then RECOVERY_EXHAUSTED); the engine never
+                   reaches RUNNING, refuses the submission, and creates no order or exposure.
 
 Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
@@ -193,6 +199,21 @@ def halted(instrument):
     return check
 
 
+def owner_gap(owner, reason):
+    """Predicate: the engine's readiness gate of receiver `owner` lists a `reason` gap.
+
+    Reads `status.gates.markets[*].unrecovered_gaps`, the engine's export of its own
+    receiver's gap list; nothing about the simulator is consulted.
+    """
+    def check(status):
+        """True once the owner's gate carries an unrecovered gap with that reason."""
+        return any(row['owner'] == owner and
+                   any(gap['reason'] == reason for gap in row.get('unrecovered_gaps', []))
+                   for row in status.get('gates', {}).get('markets', []))
+    check.label = f'receiver owner {owner} reports an unrecovered {reason} gap'
+    return check
+
+
 def await_(predicate, timeout=30):
     """Scenario step: poll the engine `status` until `predicate` holds (or time out)."""
     return ('await', predicate, timeout)
@@ -279,6 +300,16 @@ def scenarios():
             after=[await_(m03_offer), await_(offer_visible(X.CL_M01, '80', 1)),
                    'submit fence-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 9',
                    'wait-terminal fence-1 1']),
+        # Unrecovered receiver gap. The engine must NOT become ready (ready=False): the
+        # 20 s wait covers the flood (t=1.5..2.1 s) and many 1 s definition intervals. The
+        # gap must then be visible in the engine's own gate, the submission must be
+        # refused, and 'sleep 5' lets further loops and recovery attempts pass before the
+        # final status proves the gap still stands.
+        'gap-unrecovered': dict(
+            bundle='gap-unrecovered', before=[], ready=False, ready_timeout=20,
+            refused={'submit gap-1 BUY LAB:CL:M03 1 immediate 4': 'RUN_NOT_RUNNING'},
+            after=[await_(owner_gap(X.GAP['owner'], X.GAP['reason'])),
+                   'submit gap-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 5']),
     }
 
 
@@ -551,6 +582,197 @@ def fence_checks(projection, events, results, checks):
                    [e['detail'] for e in failed] == ['SHUTDOWN_DRAIN_TIMEOUT']))
 
 
+def gap_lines(events, kind, owner):
+    """Export rows of receiver `owner` from `kind` lines, in export order.
+
+    `market.commit` lines are one row per owner; `readiness.gates` lines carry every
+    owner under `markets`, so each yields that owner's row (if listed).
+    """
+    if kind == 'market.commit':
+        return [e for e in events if e['kind'] == kind and e['owner'] == owner]
+    return [row for e in events if e['kind'] == kind
+            for row in e.get('markets', []) if row['owner'] == owner]
+
+
+def gap_recorded_checks(events, checks):
+    """The DEFINITION_STARTUP_BOUND gap of X.GAP was recorded and exported exactly.
+
+    The first withdrawal of the CL owner carrying the gap reason is the application of
+    the packet one past the startup successor bound, its exported gap list is exactly
+    the expected single channel-wide entry, no earlier line names a gap, the readiness
+    gate exports the same list with the owner unavailable, and the healthy owner never
+    exports a gap.
+    """
+    want, owner = X.GAP['gaps'], X.GAP['owner']
+    commits = gap_lines(events, 'market.commit', owner)
+    withdrawn = [e for e in commits if e.get('withdrawal_reason') == X.GAP['reason']]
+    first = withdrawn[0] if withdrawn else {}
+    checks.append((f"gap: owner {owner} withdrawn with reason {X.GAP['reason']} on packet "
+                   f"{X.GAP['trigger_packet']} (successor bound {X.GAP['successor_packets']} "
+                   f"+ 1; got packet {first.get('packet_sequence')}, "
+                   f"{len(withdrawn)} withdrawal line(s))",
+                   first.get('packet_sequence') == X.GAP['trigger_packet']))
+    checks.append((f"gap: that market.commit exports unrecovered_gaps == {want} "
+                   f"(got {first.get('unrecovered_gaps')})",
+                   first.get('unrecovered_gaps') == want))
+    # No owner-101 line before the withdrawal names any gap: the list is not stale noise.
+    before = commits[:commits.index(first)] if first else commits
+    checks.append((f'gap: no earlier owner {owner} market.commit lists a gap '
+                   f'({sum(bool(e["unrecovered_gaps"]) for e in before)} found)',
+                   bool(first) and all(e['unrecovered_gaps'] == [] for e in before)))
+    gated = [row for row in gap_lines(events, 'readiness.gates', owner)
+             if row['unrecovered_gaps']]
+    checks.append((f'gap: a readiness.gates line exports owner {owner} unavailable with '
+                   f'unrecovered_gaps == {want} ({len(gated)} line(s))',
+                   bool(gated) and all(row['unrecovered_gaps'] == want and
+                                       row['available'] is False for row in gated)))
+    for healthy in X.GAP['healthy_owners']:
+        rows = (gap_lines(events, 'market.commit', healthy) +
+                gap_lines(events, 'readiness.gates', healthy))
+        checks.append((f'gap: owner {healthy} never exports a gap ({len(rows)} lines)',
+                       bool(rows) and all(r['unrecovered_gaps'] == [] for r in rows)))
+
+
+def watermark(run_dir, channel):
+    """The simulator's final published packet sequence of `channel` (post-run, or None)."""
+    path = run_dir / 'marketlab.result.json'
+    if not path.exists():
+        return None
+    for row in json.loads(path.read_text()).get('stream_packet_watermarks', []):
+        if row['channel_id'] == channel:
+            return int(row['last_canonical_sequence'])
+    return None
+
+
+def receiver_recovery_records(run_dir, channel):
+    """RECOVERY_REQUEST and RECOVERY_RESULT records of `channel` in the receiver journal.
+
+    `engine/receiver.atjr` (ATJR v2, written by the engine's receiver adapter) stores each
+    record as a canonical JSON object (`schema_version` atlas-md-receiver-journal/1).
+    This is a byte scan, not a verified ATJR read: every object that starts with
+    `{"channel_ids":` is decoded and kept when its schema and channel match. CRC and
+    framing are not checked; a record split across fragments would not decode and a
+    nested copy would decode twice, so the caller requires exact counts and either
+    defect fails its check rather than passing it.
+    """
+    path = run_dir / 'engine/receiver.atjr'
+    if not path.exists():
+        return [], []
+    text = path.read_bytes().decode('latin-1')  # JSON payloads are ASCII; 1:1 byte map
+    decoder, found, cursor = json.JSONDecoder(), [], 0
+    while (cursor := text.find('{"channel_ids":', cursor)) >= 0:
+        try:
+            record, end = decoder.raw_decode(text, cursor)
+        except ValueError:
+            cursor += 1
+            continue
+        cursor = end
+        if record.get('schema_version') == 'atlas-md-receiver-journal/1' and \
+                record.get('channel_ids') == [channel]:
+            found.append(record)
+    return ([r for r in found if r.get('kind') == 'RECOVERY_REQUEST'],
+            [r for r in found if r.get('kind') == 'RECOVERY_RESULT'])
+
+
+def gap_unrecovered_checks(projection, books, events, status, run_dir, checks):
+    """Fail-closed handling of a receiver gap no recovery can cover (bundle gap-unrecovered).
+
+    Expected (X.GAP, derived from the bundle and receiver contract): the gap is recorded
+    and exported; it is never cleared, so the CL owner never becomes available, the
+    engine never reaches RUNNING, the CL book rows carry the gap reason with no level,
+    the submission is refused and no parent, job, candidate, order, fill or exposure
+    exists. The simulator's result (read after the run) confirms the scenario really
+    published past the bound and really published the definitions that were lost.
+    """
+    owner, want = X.GAP['owner'], X.GAP['gaps']
+    gap_recorded_checks(events, checks)
+    commits = gap_lines(events, 'market.commit', owner)
+    first = next((i for i, e in enumerate(commits) if e['unrecovered_gaps']), None)
+    after = commits[first:] if first is not None else []
+    checks.append((f'gap: never cleared: every later owner {owner} market.commit still '
+                   f'exports {want} and none is available ({len(after)} lines)',
+                   bool(after) and all(e['unrecovered_gaps'] == want and
+                                       not e.get('available') for e in after)))
+    # Why nothing covered it (X.GAP): the receiver's three recovery attempts (fixed policy)
+    # all fail, and exhaustion is terminal (owner_runtime.cpp: FAILED, no automatic
+    # retry). The owner never commits a generation, so no snapshot loop can anchor.
+    reasons = [e.get('withdrawal_reason') for e in after]
+    checks.append((f'gap: recovery exhausted after the gap: exactly one RECOVERY_EXHAUSTED '
+                   f'withdrawal of owner {owner} follows it ({reasons})',
+                   reasons.count('RECOVERY_EXHAUSTED') == 1))
+    checks.append((f'gap: owner {owner} never committed a book generation (commits '
+                   f'{sorted({e["commits"] for e in commits})})',
+                   bool(commits) and all(e['commits'] == 0 for e in commits)))
+    final = [row for row in status['gates']['markets'] if row['owner'] == owner]
+    checks.append((f"gap: final status gate of owner {owner} still unavailable with {want} "
+                   f"(got {final})",
+                   len(final) == 1 and final[0]['available'] is False and
+                   final[0]['unrecovered_gaps'] == want))
+    healthy = [row for row in status['gates']['markets']
+               if row['owner'] in X.GAP['healthy_owners']]
+    checks.append((f"gap: healthy owner(s) {X.GAP['healthy_owners']} available with no gap "
+                   f"in the final status ({healthy})",
+                   len(healthy) == len(X.GAP['healthy_owners']) and
+                   all(r['available'] and r['unrecovered_gaps'] == [] for r in healthy)))
+    attempts = X.GAP['recovery_attempts']
+    requests = status.get('receiver', {}).get('recovery_requests', 0)
+    checks.append((f'gap: the receiver made exactly {attempts} recovery requests '
+                   f'(status counter {requests})', requests == attempts))
+    # The engine's own receiver journal records why each attempt failed; the export has
+    # no recovery-result line, so the reasons are read from the journal's JSON payloads.
+    requested, results = receiver_recovery_records(run_dir, owner)
+    checks.append((f"gap: receiver journal: {attempts} RECOVERY_REQUEST records for channel "
+                   f"{owner}, the first for {X.GAP['reason']} "
+                   f"(got {[r.get('reason') for r in requested]})",
+                   len(requested) == attempts and bool(requested) and
+                   requested[0].get('reason') == X.GAP['reason']))
+    checks.append((f"gap: receiver journal: every attempt FAILED "
+                   f"{X.GAP['recovery_failure']}, none installed (got "
+                   f"{[(r.get('result'), r.get('reason')) for r in results]})",
+                   len(results) == attempts and
+                   all(r.get('result') == 'FAILED' and
+                       r.get('reason') == X.GAP['recovery_failure'] for r in results)))
+    # Book rows of the gapped owner, both in the last live status and in the final
+    # projection written at stop: exactly one row per instrument the bound configuration
+    # assigns to the owner (the gap is channel-wide), each carrying the reason and no level.
+    configuration = json.loads((run_dir / 'publisher/configuration.json').read_text())
+    scope = sorted(next(c['native']['instrument_ids'] for c in configuration['channels']
+                        if c['id'] == owner and 'native' in c))
+    for label, rows in (('status', status.get('books', [])), ('final projection', books)):
+        mine = [b for b in rows if b['owner'] == owner]
+        checks.append((f"gap: the {label} lists one owner {owner} book row per configured "
+                       f"instrument ({len(mine)} rows, {len(scope)} configured), each with "
+                       f"unrecovered_gap {X.GAP['reason']} and no level",
+                       sorted(b['instrument'] for b in mine) == scope and
+                       all(b.get('unrecovered_gap') == X.GAP['reason'] and not b['sides']
+                           for b in mine)))
+    running = [e for e in events if e['kind'] == 'readiness.running' and e.get('running')]
+    checks.append((f'gap: the engine never reached RUNNING ({len(running)} running lines)',
+                   not running))
+    # The refusal code of the submission itself is checked by `evaluate` (spec 'refused').
+    checks.append((f"gap: no parent admitted ({len(projection['parents'])} found)",
+                   not projection['parents']))
+    jobs = [e for e in events if e['kind'] == 'job.dispatched']
+    checks.append((f'gap: no planning job dispatched ({len(jobs)} found)', not jobs))
+    published = [c for e in events if e['kind'] == 'core.decision'
+                 for c in e.get('market', {}).get('candidates', [])]
+    checks.append((f"gap: no candidate published ({len(published)} in decisions, "
+                   f"{len(projection['candidates'])} in the projection)",
+                   not published and not projection['candidates']))
+    checks.append((f"gap: no child order ({len(projection['orders'])}) and no execution "
+                   f"({len(projection['fills'])})",
+                   not projection['orders'] and not projection['fills']))
+    wallet_checks(projection, X.account([]), checks)
+    published_101 = watermark(run_dir, owner)
+    checks.append((f"gap: simulator published > {X.GAP['successor_packets']} CL incremental "
+                   f"packets (channel {owner} watermark {published_101})",
+                   published_101 is not None and published_101 > X.GAP['successor_packets']))
+    definitions = watermark(run_dir, 201)
+    checks.append((f'gap: simulator published CL definitions that the FEED fault dropped '
+                   f'(channel 201 watermark {definitions})',
+                   definitions is not None and definitions >= 1))
+
+
 def simulator_checks(name, run_dir, checks):
     """Compare the simulator's own run result (read after the run) with expectations."""
     path = run_dir / 'marketlab.result.json'
@@ -651,8 +873,14 @@ def main():
 
     try:
         send('connect')
-        ready = send('wait-ready 90', timeout=120)
-        checks.append(('engine reached RUNNING through its readiness gates', ready['ok']))
+        ready_timeout = spec.get('ready_timeout', 90)
+        ready = send(f'wait-ready {ready_timeout}', timeout=ready_timeout + 30)
+        if spec.get('ready', True):
+            checks.append(('engine reached RUNNING through its readiness gates', ready['ok']))
+        else:
+            # A scenario whose market data must keep the engine closed (gap-unrecovered).
+            checks.append((f'engine did NOT reach RUNNING within {ready_timeout} s '
+                           f'(wait-ready ok={ready["ok"]})', ready['ok'] is False))
         for step in spec['after']:
             if isinstance(step, tuple):
                 _, predicate, timeout = step
@@ -734,7 +962,8 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
     `checks` arrives holding the live-only checks (readiness, awaits); everything added
     here is recomputed purely from files in `run_dir`, so `--recheck` reproduces it.
     """
-    projection = json.loads((run_dir / 'engine/projection.json').read_text())['projection']
+    final = json.loads((run_dir / 'engine/projection.json').read_text())
+    projection = final['projection']
     events = [json.loads(l) for l in (run_dir / 'engine/events.jsonl').read_text().splitlines()]
     checks.append(('export sequence is gap-free',
                    [e['seq'] for e in events] == list(range(1, len(events) + 1))))
@@ -743,8 +972,14 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
                        for e in events)))
     checks.append(('no reservation left live',
                    all(r['status'] != 1 for r in projection['reservations'])))
+    refused = spec.get('refused', {})
     for command, reply in results.items():
-        if command.startswith('submit ') and command not in spec['before']:
+        if command in refused:
+            # A submission the scenario requires the engine itself to refuse, with a code.
+            checks.append((f"{command.split()[1]} refused {refused[command]} "
+                           f"(got ok={reply.get('ok')} {reply.get('code')})",
+                           reply.get('ok') is False and reply.get('code') == refused[command]))
+        elif command.startswith('submit ') and command not in spec['before']:
             checks.append((f"{command.split()[1]} accepted by the core ({reply.get('code')})",
                            bool(reply.get('ok'))))
     if name in X.SCENARIOS:
@@ -762,6 +997,9 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
                        results['wait-terminal eq-1 20']['ok']))
     if name == 'fence-uncovered':
         fence_checks(projection, events, results, checks)
+    if name == 'gap-unrecovered':
+        gap_unrecovered_checks(projection, final.get('books', []), events, status,
+                               run_dir, checks)
     simulator_checks(name, run_dir, checks)
     lifecycle = spec.get('core_lifecycle', 'SEALED')
     checks.append((f"engine stop left the core {lifecycle} (got {summary.get('core_lifecycle')})",
