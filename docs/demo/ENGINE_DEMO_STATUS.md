@@ -431,6 +431,15 @@ from local engine/integration 99f8094; nothing pushed from it yet):
      Follow-ups as T10k (same branch) RUNNING: nothrow/RAII pin guard; deliver transport
      events without a span when bytes are unreadable; fault on hand_over release leak;
      stress-test robustness.
+     T10k DONE `a81607e` (merged at 92342b1): nothrow static_assert on pool callbacks;
+     `strip_unreadable_payload` delivers transport outcomes without a range; State::
+     return_slot + SLOT_LEAKED keep the seal honest; accounting-based stress tests.
+     Worker: Debug 79/79, ASan md-|engine-|shared 20/20. Delta review T7p-2: NO DEMO-PATH
+     BLOCKER. Lead follow-ups 25860d3/cd8842b: stress tests bound core-side unreadables
+     (≤ 2; catches a retry regression), count unreadable transport outcomes and SLOT_LEAKED;
+     receiver runner delivers unreadable transport outcomes like MarketFeed; README no
+     longer claims the seal exports io_faults; clang-format. Open (non-blocking): status
+     copies the whole io fault list per poll; the list itself is unbounded (pre-existing).
      Lead to add at integration: status receiver `unreadable_recovery`, `unreleased`,
      io_faults list; market_data/src/main.cpp standalone runner still drops unreadable
      handles silently (should call `io.report_unreadable`).
