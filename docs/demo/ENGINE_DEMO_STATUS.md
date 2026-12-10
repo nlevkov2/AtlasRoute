@@ -307,7 +307,14 @@ from local engine/integration 99f8094; nothing pushed from it yet):
   claim verified). Follow-ups assigned as T10g on the same branch: pre-existing unbounded
   re-cancel of a confirmed/native-terminal child with missing fills; record/replay test
   of the new timer arms; OrderReport-carried cancel reject parity; comment fixes; edge
-  tests (explicit cancel/stop after ceiling, reject of terminal child). RUNNING.
+  tests (explicit cancel/stop after ceiling, reject of terminal child).
+  T10g DONE `c78b564`: lifetime never re-cancels a native-terminal/CONFIRMED child; ceiling
+  applies to every other non-none state; OrderReport-carried cancel rejection now emits
+  child.cancel_rejected and arms child_status (shared `note_cancel_rejected`); Reject for
+  an already-terminal child is a no-op decision CANCEL_REJECT_AFTER_TERMINAL; record/
+  replay test of the escalation; edge tests. Worker: Debug 77/77, ASan targeted 13/13,
+  format + contracts PASS (logs saved in its build/). Release not rerun by the worker.
+  Merged at 6225389. Delta review T7l-2 RUNNING.
 - T9c receiver DONE `78bd75b` (acfb665, 6bbb359, 18e01f6): new md-native-gaps suite (14
   cases incl. every reachable discard reason); real defect fixed — §6.4 category rows after
   that category's final marker now discarded (EVENT_INDICATOR / CATEGORY_AFTER_FINAL,
