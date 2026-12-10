@@ -201,7 +201,35 @@ owner publishes an available (VALID/LIVE) generation; every ticker plant has pub
 every configured gateway session is READY in the core (reconciled, no gap, not frozen)
 and READY_NEW in the gateway; and no durable writer has failed. Submissions before that
 are refused by the core (`RUN_NOT_RUNNING`). The gates are exported as `readiness.gates`
-lines whenever they change.
+lines whenever they change before RUNNING; after RUNNING they are read through `status`
+(and the CLI `gates` command), and the final owner rows are saved as `markets` in
+`projection.json`.
+
+Each `markets` row (one per receiver owner) is
+`{owner, available, validity, synchronization, synchronization_state, cut,
+unrecovered_gaps, withdrawal}`. `validity` and `synchronization` keep their integer
+encoding (0 with no published generation). `synchronization_state` is the stable name of
+the owner's published synchronization: `UNSYNCHRONIZED`, `LIVE`, `GAP_DETECTED`,
+`SNAPSHOT_PENDING`, `APPLYING_SUCCESSORS` or `FAILED` (`NONE` with no generation).
+`withdrawal` says why the owner is unavailable even when `unrecovered_gaps` is `[]`, for
+example after a post-RUNNING incremental loss whose recovery ended `RECOVERY_EXHAUSTED`:
+
+```json
+{"owner": 101, "available": false, "validity": 3, "synchronization": 6,
+ "synchronization_state": "FAILED", "cut": {"channel": 101, "epoch": 1, "packet": 812,
+ "message": 0, "event": 2240}, "unrecovered_gaps": [],
+ "withdrawal": {"reason": "RECOVERY_EXHAUSTED", "applied_ns": 91234567890,
+                "clock": "LOCAL_MONOTONIC", "synchronization_state": "FAILED"}}
+```
+
+`withdrawal` is the owner's most recent receiver withdrawal (`AvailabilityChange`
+reason, the `applied_ns` of that receiver application on the engine steady clock, which
+is also the `t_ns` of its `market.commit` line, and the synchronization state it left).
+The host keeps one record per owner and no history: a later withdrawal replaces it, and
+the owner becoming available again clears it to `null` (the earlier withdrawals remain
+in their `market.commit` lines). It is `null` for a healthy owner and for an owner that
+has never been available and was never withdrawn. Observability only: neither field
+takes part in any readiness decision.
 
 ## Run directory artifacts
 
@@ -210,7 +238,7 @@ lines whenever they change.
 | `events.jsonl` | engine export (schema below) |
 | `core.atjr` | core journal, ATJR v6 kind 4 (`atlas-core-journal/1`; state digest layout tag 4; v3/v4/v5 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
-| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level) |
+| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level; every book row carries its `synchronization_state` and its owner's `withdrawal`, since a withdrawn owner keeps its last depth diagnostically), and `markets` = the final readiness owner rows (see Readiness), taken before the receiver's stop barrier |
 | `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
 
 `run_demo.py` adds `engine.json`, `publisher/` (bound companion), `status.json`,
@@ -247,7 +275,7 @@ are integer coefficients at the instrument's catalog scale; money is
 | `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core accepted the event's input as, decided from the core decision for that input and never from the events it happened to cause: a report frame the core committed, or matched as a duplicate of history it already applied (a repeated report, fence or execution, `LATE_FENCE_DUPLICATE`), exports the child its payload names when the core knows that child on the frame's session (an execution fragment exports the child of the economic group it completes, nothing while the group is incomplete); a transport outcome exports the child of its activation. Refused, quarantined (`UNKNOWN_CHILD`, `GROUP_OWNER_MISMATCH`, `REPORT_IDENTITY_CONFLICT`, any session freeze), buffered (`BUFFERED`) and no-op (`FENCE_UNKNOWN_CHILD`, `SESSION_FROZEN`, non-material) inputs export an empty `child`, even when a freeze withdraws another undelivered child (`child.withdrawn`); the fence frame that closes a wave exports the fenced child; events with no core input (gateway duplicates, deadlines) export none. `decisions` = the core decision of each input (`kind`, `code`), `gateway_child` = the raw gateway payload child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
-| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability and `unrecovered_gaps` as on `market.commit`, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
+| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability, `synchronization_state`, `unrecovered_gaps` as on `market.commit` and `withdrawal` (see Readiness), plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
 | `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
 

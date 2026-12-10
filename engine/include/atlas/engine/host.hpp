@@ -107,6 +107,52 @@ nlohmann::json unrecovered_gaps_json(std::span<const UnrecoveredGap> gaps);
 std::optional<std::string> unrecovered_gap_reason(std::span<const UnrecoveredGap> gaps,
                                                   const InstrumentId &instrument);
 
+// Stable export name of a receiver synchronization state: UNSYNCHRONIZED, LIVE,
+// GAP_DETECTED, SNAPSHOT_PENDING, APPLYING_SUCCESSORS or FAILED (the names the receiver's
+// trace adapter writes). A value outside the enumeration renders UNKNOWN rather than
+// borrowing a real state's name.
+const char *synchronization_state_name(contracts::SynchronizationState state) noexcept;
+
+// Why one receiver owner is unavailable: its most recent availability withdrawal, which
+// the host retains (one bounded record per owner, never a history) while the owner stays
+// unavailable. It is needed because a withdrawal that discards no material event, such
+// as a recovery that ends RECOVERY_EXHAUSTED after a post-RUNNING incremental loss,
+// leaves `unrecovered_gaps` empty. Observability only: availability and readiness are
+// decided by the receiver and the gates, never by this record.
+struct OwnerWithdrawal {
+  // AvailabilityChange::reason, e.g. GAP_DETECTED, RECOVERY_EXHAUSTED, AUX_FRESHNESS.
+  std::string reason;
+  // Engine steady-clock time (LOCAL_MONOTONIC, clock id 3 epoch 1) of the receiver
+  // application that withdrew the owner: the `linkage.applied_ns` that is also the `t_ns`
+  // of that application's `market.commit` line.
+  std::int64_t applied_ns = 0;
+  // Synchronization state the withdrawal left the owner in (AvailabilityChange).
+  contracts::SynchronizationState synchronization = contracts::SynchronizationState::unsynchronized;
+};
+// The owner's retained withdrawal after one receiver application. An owner available
+// after the application has none (a restoration clears the record: the export then
+// reports `withdrawal: null`, and the earlier withdrawal stays in its `market.commit`
+// line). Otherwise the last of the application's `invalidations` replaces the record,
+// stamped `applied_ns`; an application that withdraws nothing keeps `retained`, so an
+// owner that has never been available (startup) has none until a withdrawal names a
+// reason.
+std::optional<OwnerWithdrawal>
+next_owner_withdrawal(std::optional<OwnerWithdrawal> retained,
+                      std::span<const market_data::AvailabilityChange> invalidations,
+                      std::int64_t applied_ns, bool available);
+// Export form of a retained withdrawal: null for none, else
+// `{reason, applied_ns, clock: "LOCAL_MONOTONIC", synchronization_state}`.
+nlohmann::json owner_withdrawal_json(const std::optional<OwnerWithdrawal> &withdrawal);
+// One receiver owner's `markets` row of the readiness gates, read from its published
+// store generation and reducer (either may be absent, e.g. an unadmitted owner):
+// `{owner, available, validity, synchronization, synchronization_state, cut,
+// unrecovered_gaps, withdrawal}`. `validity`/`synchronization` keep their integer
+// encoding (0 with no generation); `synchronization_state` is its stable name, NONE
+// with no generation. Read-only.
+nlohmann::json market_gate_row(ChannelId owner, const market_data::BookStore *store,
+                               const market_data::ReceiverReducer *reducer,
+                               const std::optional<OwnerWithdrawal> &withdrawal);
+
 class EngineHost {
 public:
   struct Options {
@@ -169,6 +215,8 @@ private:
   // Plant-side copy and direct-row gate of every basic ticker instrument (diagnostics).
   nlohmann::json ticker_inputs() const;
   const execution::CoreState &state() const;
+  // Retained withdrawal of one owner, if it has one (see withdrawals_).
+  std::optional<OwnerWithdrawal> withdrawal(ChannelId owner) const;
 
   Options options_;
   std::shared_ptr<const SharedContractBundle> bundle_;
@@ -213,6 +261,9 @@ private:
   std::int64_t last_lifecycle_ns_ = 0, started_ns_ = 0;
   std::uint64_t gateway_events_ = 0;
   std::string last_gate_signature_;
+  // Retained withdrawal of every currently unavailable receiver owner that has one
+  // (next_owner_withdrawal); at most one entry per configured owner.
+  std::map<ChannelId, OwnerWithdrawal> withdrawals_;
 };
 
 } // namespace atlas::engine

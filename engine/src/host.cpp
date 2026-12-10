@@ -560,9 +560,24 @@ events:
 }
 
 // One committed receiver application: plant first (withdrawal before publication), then
-// the core's public cut/withdrawal input, then the export line.
+// the core's public cut/withdrawal input, then the export line. The owner's retained
+// withdrawal (gates/books `withdrawal`) is updated before any of them.
 void EngineHost::on_market(const OwnerApplication &application) {
   const auto *runtime = feed_->runtime(application.owner);
+  // Retain why the owner is unavailable after this application (read-only; see
+  // next_owner_withdrawal). The receiver has already applied the input, so its store
+  // shows the final availability; recording first means nothing below (core inputs,
+  // exports) can observe a record that lags the store.
+  {
+    const bool available = runtime && runtime->store().available();
+    auto next = next_owner_withdrawal(withdrawal(application.owner),
+                                      application.output.reducer.invalidations,
+                                      application.linkage.applied_ns, available);
+    if (next)
+      withdrawals_[application.owner] = std::move(*next);
+    else
+      withdrawals_.erase(application.owner);
+  }
   for (auto &ticker : tickers_)
     if (ticker->serves(application.owner) && runtime) {
       (void)ticker->on_receiver(CoreSeq::make(++plant_sequence_).value(), application,
@@ -739,21 +754,15 @@ bool EngineHost::gates_hold() const {
   return !journal_->failed() && !export_->failed();
 }
 
+// Every gate's current state: one `markets` row per receiver owner (market_gate_row, with
+// its retained withdrawal), plants, sessions, writers and lifecycle. Read-only.
 json EngineHost::gates() const {
   const auto &root = state();
   json markets = json::array(), plants = json::array(), sessions = json::array();
   for (const auto owner : feed_->owners()) {
     const auto *runtime = feed_->runtime(owner);
-    const auto generation = runtime ? runtime->store().current() : nullptr;
-    markets.push_back(
-        {{"owner", owner.value()},
-         {"available", runtime && runtime->store().available()},
-         {"validity", generation ? static_cast<int>(generation->validity) : 0},
-         {"synchronization", generation ? static_cast<int>(generation->synchronization) : 0},
-         {"cut", generation ? cut_json(generation->cut) : json()},
-         // Why the owner cannot become available yet, if a discarded event caused it.
-         {"unrecovered_gaps",
-          runtime ? unrecovered_gaps_json(runtime->reducer().unrecovered_gaps()) : json::array()}});
+    markets.push_back(market_gate_row(owner, runtime ? &runtime->store() : nullptr,
+                                      runtime ? &runtime->reducer() : nullptr, withdrawal(owner)));
   }
   for (const auto &ticker : tickers_)
     plants.push_back({{"owners", owner_list(ticker->owners())},
@@ -953,6 +962,80 @@ std::optional<std::string> unrecovered_gap_reason(std::span<const UnrecoveredGap
     if (!gap.instrument || *gap.instrument == instrument)
       return gap.reason;
   return std::nullopt;
+}
+
+// Stable name of a receiver synchronization state (see host.hpp).
+const char *synchronization_state_name(c::SynchronizationState state) noexcept {
+  switch (state) {
+  case c::SynchronizationState::unsynchronized:
+    return "UNSYNCHRONIZED";
+  case c::SynchronizationState::live:
+    return "LIVE";
+  case c::SynchronizationState::gap_detected:
+    return "GAP_DETECTED";
+  case c::SynchronizationState::snapshot_pending:
+    return "SNAPSHOT_PENDING";
+  case c::SynchronizationState::applying_successors:
+    return "APPLYING_SUCCESSORS";
+  case c::SynchronizationState::failed:
+    return "FAILED";
+  }
+  return "UNKNOWN";
+}
+
+// The owner's retained withdrawal after one receiver application (see host.hpp).
+std::optional<OwnerWithdrawal>
+next_owner_withdrawal(std::optional<OwnerWithdrawal> retained,
+                      std::span<const md::AvailabilityChange> invalidations,
+                      std::int64_t applied_ns, bool available) {
+  // Availability after the whole application wins: an input that withdrew and then
+  // restored the owner leaves nothing to explain.
+  if (available)
+    return std::nullopt;
+  if (invalidations.empty())
+    return retained;
+  // The receiver appends changes in publication order; the last is the state it left.
+  const auto &last = invalidations.back();
+  return OwnerWithdrawal{last.reason, applied_ns, last.synchronization};
+}
+
+// Export form of a retained withdrawal (see host.hpp).
+json owner_withdrawal_json(const std::optional<OwnerWithdrawal> &withdrawal) {
+  if (!withdrawal)
+    return json();
+  return {{"reason", withdrawal->reason},
+          {"applied_ns", withdrawal->applied_ns},
+          // The scope of `applied_ns`: the export header's `t_ns` clock.
+          {"clock", "LOCAL_MONOTONIC"},
+          {"synchronization_state", synchronization_state_name(withdrawal->synchronization)}};
+}
+
+// One receiver owner's readiness `markets` row (see host.hpp).
+json market_gate_row(ChannelId owner, const md::BookStore *store,
+                     const md::ReceiverReducer *reducer,
+                     const std::optional<OwnerWithdrawal> &withdrawal) {
+  const auto generation = store ? store->current() : nullptr;
+  return {{"owner", owner.value()},
+          {"available", store && store->available()},
+          {"validity", generation ? static_cast<int>(generation->validity) : 0},
+          {"synchronization", generation ? static_cast<int>(generation->synchronization) : 0},
+          {"synchronization_state",
+           generation ? synchronization_state_name(generation->synchronization) : "NONE"},
+          {"cut", generation ? cut_json(generation->cut) : json()},
+          // Why the owner cannot become available yet, if a discarded event caused it.
+          {"unrecovered_gaps",
+           reducer ? unrecovered_gaps_json(reducer->unrecovered_gaps()) : json::array()},
+          // Why the owner is unavailable when no discarded event explains it (e.g. a
+          // recovery that ended RECOVERY_EXHAUSTED); null while it is available.
+          {"withdrawal", owner_withdrawal_json(withdrawal)}};
+}
+
+// Retained withdrawal of one owner, if it has one.
+std::optional<OwnerWithdrawal> EngineHost::withdrawal(ChannelId owner) const {
+  const auto found = withdrawals_.find(owner);
+  if (found == withdrawals_.end())
+    return std::nullopt;
+  return found->second;
 }
 
 // One turn: receiver, plants, candidates, gateway events, worker outputs, timers.
@@ -1201,7 +1284,9 @@ std::optional<std::string> EngineHost::terminal_outcome(const std::string &instr
 
 // Top of book per instrument of every owner, from the receiver's published generation.
 // A book under an unrecovered receiver gap carries the gap's reason and is listed even
-// with no level: its emptiness is not a proven empty book.
+// with no level: its emptiness is not a proven empty book. Every row also names its own
+// synchronization state and the owner's retained withdrawal (null while the owner is
+// available); a withdrawal does not by itself list a row.
 json EngineHost::books() const {
   json rows = json::array();
   for (const auto owner : feed_->owners()) {
@@ -1210,6 +1295,9 @@ json EngineHost::books() const {
     if (!generation)
       continue;
     const auto &gaps = runtime->reducer().unrecovered_gaps();
+    // The owner's withdrawal, on each of its rows: a withdrawn owner keeps its last
+    // depth diagnostically, so listed levels alone would not show that they are stale.
+    const auto withdrawn = owner_withdrawal_json(withdrawal(owner));
     for (const auto &instrument : generation->instruments) {
       const auto gap = unrecovered_gap_reason(gaps, instrument.instrument);
       json sides = json::array();
@@ -1228,8 +1316,10 @@ json EngineHost::books() const {
       json row = {{"owner", owner.value()},
                   {"instrument", instrument.instrument.hex()},
                   {"validity", static_cast<int>(instrument.validity)},
+                  {"synchronization_state", synchronization_state_name(instrument.synchronization)},
                   {"cut", cut_json(generation->cut)},
-                  {"sides", sides}};
+                  {"sides", sides},
+                  {"withdrawal", withdrawn}};
       if (gap)
         row["unrecovered_gap"] = *gap;
       rows.push_back(std::move(row));
@@ -1431,6 +1521,10 @@ json EngineHost::stop(std::int64_t drain_ns) {
   // Final projections are taken before the gateway and receiver stop.
   const auto final_projection = projection();
   const auto final_books = books();
+  // Owner rows as the readiness gates export them, before the receiver's STOP barrier
+  // withdraws every owner: why an owner was unavailable during the run (readiness.gates
+  // lines stop at RUNNING, so a post-RUNNING withdrawal is otherwise only in market.commit).
+  const auto final_markets = gates()["markets"];
   // Gateway: no new dispatch, then retire reactor operations. The client reports
   // `shutdown_ack` only once the supervisor stops the IO host, so events are pumped for
   // a short grace period, the host is stopped and joined, and the remaining events
@@ -1483,7 +1577,9 @@ json EngineHost::stop(std::int64_t drain_ns) {
   const bool export_ok = export_->close();
   summary["export"] = {{"ok", export_ok}, {"lines", export_->lines()}};
   std::ofstream(options_.run_dir / "projection.json")
-      << json{{"projection", final_projection}, {"books", final_books}}.dump(2) << '\n';
+      << json{{"projection", final_projection}, {"books", final_books}, {"markets", final_markets}}
+             .dump(2)
+      << '\n';
   std::ofstream(options_.run_dir / "run.json") << summary.dump(2) << '\n';
   return summary;
 }
