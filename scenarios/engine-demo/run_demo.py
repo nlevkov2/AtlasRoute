@@ -687,6 +687,13 @@ def receiver_recovery_records(run_dir, channel):
     framing are not checked; a record split across fragments would not decode and a
     nested copy would decode twice, so the caller requires exact counts and either
     defect fails its check rather than passing it.
+
+    Returns (requests, attempt results, all results). An attempt result is a
+    RECOVERY_RESULT tied to one of the requests by both `attempt_id` and `request_id` and
+    not a REJECTED snapshot-candidate refusal: a passively received snapshot candidate
+    refused while an ALRC attempt is in flight is journaled under that attempt's id, so
+    counting every result would miscount the attempts. `all results` keeps every record
+    for the no-installation safety check.
     """
     path = run_dir / 'engine/receiver.atjr'
     if not path.exists():
@@ -703,8 +710,14 @@ def receiver_recovery_records(run_dir, channel):
         if record.get('schema_version') == 'atlas-md-receiver-journal/1' and \
                 record.get('channel_ids') == [channel]:
             found.append(record)
-    return ([r for r in found if r.get('kind') == 'RECOVERY_REQUEST'],
-            [r for r in found if r.get('kind') == 'RECOVERY_RESULT'])
+    requests = [r for r in found if r.get('kind') == 'RECOVERY_REQUEST']
+    results = [r for r in found if r.get('kind') == 'RECOVERY_RESULT']
+    pairs = {(r.get('data', {}).get('attempt_id'), r.get('data', {}).get('request_id'))
+             for r in requests}
+    attempts = [r for r in results if r.get('result') != 'REJECTED' and
+                (r.get('data', {}).get('attempt_id'), r.get('data', {}).get('request_id'))
+                in pairs]
+    return requests, attempts, results
 
 
 def gap_unrecovered_checks(projection, books, events, status, run_dir, checks):
@@ -753,7 +766,10 @@ def gap_unrecovered_checks(projection, books, events, status, run_dir, checks):
                    f'(status counter {requests})', requests == attempts))
     # The engine's own receiver journal records why each attempt failed; the export has
     # no recovery-result line, so the reasons are read from the journal's JSON payloads.
-    requested, results = receiver_recovery_records(run_dir, owner)
+    requested, results, every = receiver_recovery_records(run_dir, owner)
+    checks.append((f'receiver journal: no recovery result for channel {owner} installed '
+                   f'anything ({len(every)} results, none OK)',
+                   not any(r.get('result') == 'OK' for r in every)))
     checks.append((f"gap: receiver journal: {attempts} RECOVERY_REQUEST records for channel "
                    f"{owner}, the first for {X.GAP['reason']} "
                    f"(got {[r.get('reason') for r in requested]})",
@@ -933,7 +949,10 @@ def gap_post_running_checks(projection, events, status, run_dir, checks):
                    all(r['available'] for r in healthy)))
     # (a) Why it failed: the receiver journal's recovery records for the CL channel.
     attempts = want['recovery_attempts']
-    requested, results = receiver_recovery_records(run_dir, owner)
+    requested, results, every = receiver_recovery_records(run_dir, owner)
+    checks.append((f'receiver journal: no recovery result for channel {owner} installed '
+                   f'anything ({len(every)} results, none OK)',
+                   not any(r.get('result') == 'OK' for r in every)))
     request_reasons = [r.get('reason') for r in requested]
     checks.append((f"gpr: receiver journal: RECOVERY_REQUEST reasons for channel {owner} are "
                    f"{want['request_reasons']} (got {request_reasons})",
