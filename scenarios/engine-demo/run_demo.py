@@ -1177,6 +1177,16 @@ def readiness_checks(spec, final, events, status, checks):
                    sorted(m['owner'] for m in markets) == owners and
                    all(m['available'] == (m.get('withdrawal') is None) ==
                        (m.get('cause') is None) for m in markets)))
+    # Book rows repeat their owner's withdrawal and cause, in status and in projection.json.
+    for label, books, rows in (('status', status.get('books', []), gates.get('markets', [])),
+                               ('projection.json', final.get('books', []), markets)):
+        by_owner = {m['owner']: m for m in rows}
+        checks.append((f'readiness: {label} book rows ({len(books)}) carry their owner\'s '
+                       'withdrawal and cause',
+                       all('cause' in b and b['owner'] in by_owner and
+                           b.get('cause') == by_owner[b['owner']].get('cause') and
+                           b.get('withdrawal') == by_owner[b['owner']].get('withdrawal')
+                           for b in books)))
 
 
 def receiver_integrity_checks(spec, status, run_dir, checks):
@@ -1201,22 +1211,41 @@ def receiver_integrity_checks(spec, status, run_dir, checks):
                    all(value == 0 for value in counters.values())))
     # Owner ids are their incremental channel ids, which is what a recovery fault carries.
     allowed = set(spec.get('recovery_channels', ()))
-    faults = receiver.get('io_faults', [])
-    unexpected = [f for f in faults
-                  if not (f.get('error') == 'CONNECT_FAILED' and f.get('channel') in allowed)]
-    # io_faults lists at most the first 16 faults; the count must equal the listed rows,
-    # so no fault beyond the list goes unchecked.
-    checks.append((f"receiver: no unexpected I/O fault (count {receiver.get('io_fault_count')}, "
-                   f'recovery-transport channels allowed {sorted(allowed)}, unexpected '
-                   f'{unexpected})',
-                   receiver.get('io_fault_count') == len(faults) and not unexpected))
     run = json.loads((run_dir / 'engine/run.json').read_text())
     seal = run.get('receiver_seal', {})
+    # The live status (last poll) and the stop seal (the whole run, after the reactor
+    # sealed) carry the same fault fields; both must hold the same rule.
+    for label, block in (('status', receiver), ('stop seal', seal)):
+        io_fault_checks(label, block, allowed, checks)
     checks.append((f"receiver: capture sealed (success {seal.get('success')}, reason "
                    f"{seal.get('reason')}) and core journal ok "
                    f"({run.get('core_journal', {}).get('ok')})",
                    seal.get('success') is True and
                    run.get('core_journal', {}).get('ok') is True))
+
+
+def io_fault_checks(label, block, allowed, checks):
+    """One receiver fault block (`io_fault_count`, `io_fault_counts`, first 16 `io_faults`).
+
+    Expected: the per-error counts sum to the exact total; every error other than
+    CONNECT_FAILED counts zero; CONNECT_FAILED is allowed only when the scenario names
+    `recovery_channels`, and then every listed row is CONNECT_FAILED on one of them. The
+    total must fit in the 16 listed rows, so no fault goes unchecked (a recovery scenario
+    makes at most a handful of attempts).
+    """
+    total = block.get('io_fault_count')
+    counts = block.get('io_fault_counts')
+    rows = block.get('io_faults')
+    unexpected = [f for f in rows or []
+                  if not (f.get('error') == 'CONNECT_FAILED' and f.get('channel') in allowed)]
+    other = {k: v for k, v in (counts or {}).items()
+             if v and not (k == 'CONNECT_FAILED' and allowed)}
+    checks.append((f'receiver: no unexpected I/O fault in {label} (count {total}, counts '
+                   f'nonzero {other or {}}, recovery-transport channels allowed '
+                   f'{sorted(allowed)}, unexpected rows {unexpected})',
+                   isinstance(counts, dict) and isinstance(rows, list) and
+                   total == sum(counts.values()) == len(rows) and not other
+                   and not unexpected))
 
 
 def simulator_checks(name, run_dir, checks):
