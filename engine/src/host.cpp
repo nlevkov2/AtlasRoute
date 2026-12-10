@@ -33,9 +33,8 @@ constexpr std::size_t kRetainedParentReferences = 256;
 constexpr std::uint32_t kRefreshSlicesPerTurn = 64;
 // The plant's lifecycle clock advances at most this often.
 constexpr std::int64_t kLifecycleIntervalNs = 100'000'000;
-// Receiver batches drained per turn and the readiness evaluation cadence.
+// Receiver batches drained per turn (the readiness cadence is ReadinessDriver's).
 constexpr std::uint32_t kMarketRoundsPerTurn = 16;
-constexpr std::int64_t kGateIntervalNs = 20'000'000;
 // Event pumping around the gateway IO host's stop at shutdown.
 constexpr std::int64_t kGatewayGraceNs = 500'000'000;
 
@@ -387,6 +386,7 @@ Result<bool, std::string> EngineHost::start() {
     return R::failure("RECEIVER_START: " + started.error());
   if (!io_host_->start())
     return R::failure("ENGINE_IO_START");
+  readiness_hooks_ = readiness_hooks();
   started_ = true;
   return true;
 }
@@ -565,19 +565,12 @@ events:
 void EngineHost::on_market(const OwnerApplication &application) {
   const auto *runtime = feed_->runtime(application.owner);
   // Retain why the owner is unavailable after this application (read-only; see
-  // next_owner_withdrawal). The receiver has already applied the input, so its store
-  // shows the final availability; recording first means nothing below (core inputs,
-  // exports) can observe a record that lags the store.
-  {
-    const bool available = runtime && runtime->store().available();
-    auto next = next_owner_withdrawal(withdrawal(application.owner),
-                                      application.output.reducer.invalidations,
-                                      application.linkage.applied_ns, available);
-    if (next)
-      withdrawals_[application.owner] = std::move(*next);
-    else
-      withdrawals_.erase(application.owner);
-  }
+  // update_owner_unavailability). The receiver has already applied the input, so its
+  // store shows the final availability; recording first means nothing below (core
+  // inputs, exports) can observe a record that lags the store.
+  update_owner_unavailability(
+      unavailable_, application.owner, application.output.reducer.invalidations,
+      application.linkage.applied_ns, owner_gate_holds(runtime ? &runtime->store() : nullptr));
   for (auto &ticker : tickers_)
     if (ticker->serves(application.owner) && runtime) {
       (void)ticker->on_receiver(CoreSeq::make(++plant_sequence_).value(), application,
@@ -733,39 +726,50 @@ void EngineHost::publish_holds() {
   candidates_dirty_ = true;
 }
 
-// Every startup readiness gate at this moment: every configured receiver owner available,
-// every plant published, every session READY in the core and READY_NEW in the gateway, no
-// failed writer. Admits RUNNING, and after RUNNING feeds the live `trading_ready`.
-bool EngineHost::gates_hold() const {
+// Every readiness gate's structured input at this moment (see GateInputs). Read-only.
+GateInputs EngineHost::gate_inputs() const {
   const auto &root = state();
+  GateInputs inputs;
   for (const auto owner : feed_->owners()) {
     const auto *runtime = feed_->runtime(owner);
-    if (!runtime || !runtime->store().available())
-      return false;
+    inputs.owners.push_back({owner, owner_gate_holds(runtime ? &runtime->store() : nullptr)});
   }
   for (const auto &ticker : tickers_)
-    if (ticker->plant().current().publication_revision == 0)
-      return false;
+    inputs.plants_published.push_back(ticker->plant().current().publication_revision != 0);
   for (std::size_t slot = 0; slot < settings_->sessions.size(); ++slot) {
+    GateInputs::Session session;
+    session.slot = slot;
     auto row = root.sessions.find(settings_->sessions[slot].key);
-    if (row == root.sessions.end() || !row->second->ready || row->second->frozen ||
-        row->second->gap)
-      return false;
-    if (client_->session_state(static_cast<std::uint8_t>(slot)) != gw::SessionState::ready_new)
-      return false;
+    if (row != root.sessions.end()) {
+      session.known = true;
+      session.core_ready = row->second->ready;
+      session.frozen = row->second->frozen;
+      session.gap = row->second->gap;
+    }
+    session.gateway_ready_new =
+        client_->session_state(static_cast<std::uint8_t>(slot)) == gw::SessionState::ready_new;
+    inputs.sessions.push_back(session);
   }
-  return !journal_->failed() && !export_->failed();
+  inputs.journal_ok = !journal_->failed();
+  inputs.export_ok = !export_->failed();
+  inputs.lifecycle = root.lifecycle;
+  return inputs;
 }
 
+// Every startup readiness gate holds now: admits RUNNING (startup_gates_hold).
+bool EngineHost::gates_hold() const { return startup_gates_hold(gate_inputs()); }
+
 // Every gate's current state: one `markets` row per receiver owner (market_gate_row, with
-// its retained withdrawal), plants, sessions, writers and lifecycle. Read-only.
+// its retained unavailability record), plants, sessions (with the core's `frozen`/`gap`),
+// writers, lifecycle and the readiness summary (compose_gates). Read-only.
 json EngineHost::gates() const {
   const auto &root = state();
   json markets = json::array(), plants = json::array(), sessions = json::array();
   for (const auto owner : feed_->owners()) {
     const auto *runtime = feed_->runtime(owner);
     markets.push_back(market_gate_row(owner, runtime ? &runtime->store() : nullptr,
-                                      runtime ? &runtime->reducer() : nullptr, withdrawal(owner)));
+                                      runtime ? &runtime->reducer() : nullptr,
+                                      unavailability(owner)));
   }
   for (const auto &ticker : tickers_)
     plants.push_back({{"owners", owner_list(ticker->owners())},
@@ -781,40 +785,44 @@ json EngineHost::gates() const {
                         {"gateway", gw::session_state_name(
                                         client_->session_state(static_cast<std::uint8_t>(slot)))},
                         {"core_ready", row != root.sessions.end() && row->second->ready},
+                        // The core's own session gate parts (startup readiness reads them).
+                        {"frozen", row != root.sessions.end() && row->second->frozen},
+                        {"gap", row != root.sessions.end() && row->second->gap},
                         {"applied", row != root.sessions.end() ? row->second->applied : 0},
                         {"acked", acked_[slot]}});
   }
-  return compose_gates(std::move(markets), std::move(plants), std::move(sessions),
-                       !journal_->failed() && !export_->failed(),
-                       run_lifecycle_name(root.lifecycle), running_, trading_ready());
+  return compose_gates(std::move(markets), std::move(plants), std::move(sessions), gate_inputs(),
+                       readiness_.reached_running());
 }
 
-// Live readiness of this host (see live_trading_ready).
+// Live readiness of this host (live_trading_ready over the current gate inputs).
 bool EngineHost::trading_ready() const {
-  // Short-circuit before RUNNING: gates_hold walks every owner and session.
-  return running_ && live_trading_ready(running_, state().lifecycle, gates_hold());
+  // Short-circuit before RUNNING: gate_inputs walks every owner and session.
+  return readiness_.reached_running() && live_trading_ready(true, gate_inputs());
 }
 
-// Readiness export on every gate change (before and after RUNNING); READY then RUNNING,
-// only once every gate holds simultaneously (never forced). After RUNNING this only
-// reports: the core stays RUNNING whatever the gates show.
-void EngineHost::check_readiness() {
-  if (stopped_)
-    return;
-  const auto now = monotonic_ns();
-  auto snapshot = gates();
-  if (gate_lines_.offer(readiness_signature(snapshot), running_, now))
-    export_->emit("readiness.gates", now, snapshot);
-  if (running_ || !gates_hold())
-    return;
-  auto ready =
-      apply(ex::AdminInput{ex::AdminKind::ready, {}, 0, "ENGINE_GATES_HELD"}, ex::Producer::admin);
-  if (ready.kind != ex::DecisionKind::committed)
-    return;
-  auto running = apply(ex::AdminInput{ex::AdminKind::start_running, {}, 0, "ENGINE_GATES_HELD"},
+// The driver's view of this host: gates, gate inputs, the core's READY/RUNNING inputs
+// (never forced: the core decides) and the two readiness export lines.
+ReadinessDriver::Hooks EngineHost::readiness_hooks() {
+  ReadinessDriver::Hooks hooks;
+  hooks.snapshot = [this] { return gates(); };
+  hooks.inputs = [this] { return gate_inputs(); };
+  hooks.start_running = [this]() -> std::optional<bool> {
+    auto ready = apply(ex::AdminInput{ex::AdminKind::ready, {}, 0, "ENGINE_GATES_HELD"},
                        ex::Producer::admin);
-  running_ = running.kind == ex::DecisionKind::committed;
-  export_->emit("readiness.running", monotonic_ns(), {{"running", running_}});
+    if (ready.kind != ex::DecisionKind::committed)
+      return std::nullopt;
+    auto running = apply(ex::AdminInput{ex::AdminKind::start_running, {}, 0, "ENGINE_GATES_HELD"},
+                         ex::Producer::admin);
+    return running.kind == ex::DecisionKind::committed;
+  };
+  hooks.emit_gates = [this](std::int64_t now, const json &snapshot) {
+    export_->emit("readiness.gates", now, snapshot);
+  };
+  hooks.emit_running = [this](bool running) {
+    export_->emit("readiness.running", monotonic_ns(), {{"running", running}});
+  };
+  return hooks;
 }
 
 // Each job action by ordinal, so planner.decision ordinals resolve from the export.
@@ -985,23 +993,65 @@ const char *synchronization_state_name(c::SynchronizationState state) noexcept {
   return "UNKNOWN";
 }
 
-// The owner's retained withdrawal after one receiver application (see host.hpp).
-std::optional<OwnerWithdrawal>
-next_owner_withdrawal(std::optional<OwnerWithdrawal> retained,
-                      std::span<const md::AvailabilityChange> invalidations,
-                      std::int64_t applied_ns, bool available) {
+// Severity rank of a synchronization state (see host.hpp).
+int synchronization_severity(c::SynchronizationState state) noexcept {
+  switch (state) {
+  case c::SynchronizationState::live:
+    return 0;
+  case c::SynchronizationState::applying_successors:
+    return 1;
+  case c::SynchronizationState::snapshot_pending:
+    return 2;
+  case c::SynchronizationState::gap_detected:
+    return 3;
+  case c::SynchronizationState::unsynchronized:
+    return 4;
+  case c::SynchronizationState::failed:
+    return 5;
+  }
+  return 6;
+}
+
+// The owner's unavailability record after one receiver application (see host.hpp).
+std::optional<OwnerUnavailability>
+next_owner_unavailability(std::optional<OwnerUnavailability> retained,
+                          std::span<const md::AvailabilityChange> invalidations,
+                          std::int64_t applied_ns, bool available) {
   // Availability after the whole application wins: an input that withdrew and then
   // restored the owner leaves nothing to explain.
   if (available)
     return std::nullopt;
-  if (invalidations.empty())
-    return retained;
-  // The receiver appends changes in publication order; the last is the state it left.
-  const auto &last = invalidations.back();
-  return OwnerWithdrawal{last.reason, applied_ns, last.synchronization};
+  // The receiver appends changes in publication order: the first one of an owner with no
+  // record is the cause, the last one is the state the application left.
+  for (const auto &change : invalidations) {
+    const OwnerWithdrawal withdrawal{change.reason, applied_ns, change.synchronization};
+    if (!retained) {
+      retained = OwnerUnavailability{withdrawal, withdrawal, change.synchronization};
+      continue;
+    }
+    retained->latest = withdrawal;
+    if (synchronization_severity(change.synchronization) >
+        synchronization_severity(retained->worst))
+      retained->worst = change.synchronization;
+  }
+  return retained;
 }
 
-// Export form of a retained withdrawal (see host.hpp).
+// The host's per-owner records after one receiver application (see host.hpp).
+void update_owner_unavailability(std::map<ChannelId, OwnerUnavailability> &records, ChannelId owner,
+                                 std::span<const md::AvailabilityChange> invalidations,
+                                 std::int64_t applied_ns, bool available) {
+  std::optional<OwnerUnavailability> retained;
+  if (const auto found = records.find(owner); found != records.end())
+    retained = found->second;
+  auto next = next_owner_unavailability(std::move(retained), invalidations, applied_ns, available);
+  if (next)
+    records[owner] = std::move(*next);
+  else
+    records.erase(owner);
+}
+
+// Export form of one withdrawal (see host.hpp).
 json owner_withdrawal_json(const std::optional<OwnerWithdrawal> &withdrawal) {
   if (!withdrawal)
     return json();
@@ -1012,13 +1062,19 @@ json owner_withdrawal_json(const std::optional<OwnerWithdrawal> &withdrawal) {
           {"synchronization_state", synchronization_state_name(withdrawal->synchronization)}};
 }
 
+// The market gate of one owner (see host.hpp).
+bool owner_gate_holds(const md::BookStore *store) noexcept { return store && store->available(); }
+
 // One receiver owner's readiness `markets` row (see host.hpp).
 json market_gate_row(ChannelId owner, const md::BookStore *store,
                      const md::ReceiverReducer *reducer,
-                     const std::optional<OwnerWithdrawal> &withdrawal) {
+                     const std::optional<OwnerUnavailability> &unavailability) {
   const auto generation = store ? store->current() : nullptr;
+  const auto field = [&](OwnerWithdrawal OwnerUnavailability::*member) {
+    return unavailability ? owner_withdrawal_json((*unavailability).*member) : json();
+  };
   return {{"owner", owner.value()},
-          {"available", store && store->available()},
+          {"available", owner_gate_holds(store)},
           {"validity", generation ? static_cast<int>(generation->validity) : 0},
           {"synchronization", generation ? static_cast<int>(generation->synchronization) : 0},
           {"synchronization_state",
@@ -1028,33 +1084,88 @@ json market_gate_row(ChannelId owner, const md::BookStore *store,
           {"unrecovered_gaps",
            reducer ? unrecovered_gaps_json(reducer->unrecovered_gaps()) : json::array()},
           // Why the owner is unavailable when no discarded event explains it (e.g. a
-          // recovery that ended RECOVERY_EXHAUSTED); null while it is available.
-          {"withdrawal", owner_withdrawal_json(withdrawal)}};
+          // recovery that ended RECOVERY_EXHAUSTED): the latest withdrawal, the first one
+          // since the owner was last available, and the worst state; null while available.
+          {"withdrawal", field(&OwnerUnavailability::latest)},
+          {"cause", field(&OwnerUnavailability::cause)},
+          {"worst_synchronization_state",
+           unavailability ? json(synchronization_state_name(unavailability->worst)) : json()}};
 }
 
-// Live readiness from its three inputs (see host.hpp).
-bool live_trading_ready(bool reached_running, ex::RunLifecycle lifecycle,
-                        bool gates_hold) noexcept {
-  return reached_running && lifecycle == ex::RunLifecycle::running && gates_hold;
-}
-
-// Owners whose market gate does not hold, in row order (see host.hpp).
-json failed_required_owners(const json &markets) {
-  json failed = json::array();
-  for (const auto &row : markets)
-    if (!row.at("available").get<bool>())
-      failed.push_back(row.at("owner"));
+// Every gate failing now, in the documented order (see host.hpp).
+std::vector<std::string> failed_gates(const GateInputs &inputs) {
+  std::vector<std::string> failed;
+  for (const auto &owner : inputs.owners)
+    if (!owner.holds)
+      failed.push_back("owner:" + std::to_string(owner.owner.value()));
+  for (std::size_t index = 0; index < inputs.plants_published.size(); ++index)
+    if (!inputs.plants_published[index])
+      failed.push_back("plant:" + std::to_string(index));
+  for (const auto &session : inputs.sessions) {
+    const auto prefix = "session:" + std::to_string(session.slot) + ":";
+    // A session the core has no row for has no ready/frozen/gap parts to report.
+    if (!session.known)
+      failed.push_back(prefix + "missing");
+    else {
+      if (!session.core_ready)
+        failed.push_back(prefix + "not_ready");
+      if (session.frozen)
+        failed.push_back(prefix + "frozen");
+      if (session.gap)
+        failed.push_back(prefix + "gap");
+    }
+    if (!session.gateway_ready_new)
+      failed.push_back(prefix + "gateway");
+  }
+  if (!inputs.journal_ok)
+    failed.push_back("writer:journal");
+  if (!inputs.export_ok)
+    failed.push_back("writer:events");
+  if (inputs.lifecycle != ex::RunLifecycle::running)
+    failed.push_back("lifecycle");
   return failed;
 }
 
-// The gates snapshot from its parts (see host.hpp).
-json compose_gates(json markets, json tickers, json sessions, bool writers_ok,
-                   std::string lifecycle, bool reached_running, bool trading_ready) {
-  auto failed = failed_required_owners(markets);
-  return {{"markets", std::move(markets)},      {"tickers", std::move(tickers)},
-          {"sessions", std::move(sessions)},    {"writers_ok", writers_ok},
-          {"lifecycle", std::move(lifecycle)},  {"trading_ready", trading_ready},
-          {"reached_running", reached_running}, {"failed_required_owners", std::move(failed)}};
+// The startup rule: every gate but the lifecycle holds (see host.hpp).
+bool startup_gates_hold(const GateInputs &inputs) {
+  const auto failed = failed_gates(inputs);
+  return std::all_of(failed.begin(), failed.end(),
+                     [](const std::string &gate) { return gate == "lifecycle"; });
+}
+
+// Live readiness (see host.hpp).
+bool live_trading_ready(bool reached_running, const GateInputs &inputs) {
+  return reached_running && failed_gates(inputs).empty();
+}
+
+// Owners whose market gate does not hold, in owner order (see host.hpp).
+json failed_required_owners(const GateInputs &inputs) {
+  json failed = json::array();
+  for (const auto &owner : inputs.owners)
+    if (!owner.holds)
+      failed.push_back(owner.owner.value());
+  return failed;
+}
+
+// The gates snapshot from its rows and inputs (see host.hpp).
+json compose_gates(json markets, json tickers, json sessions, const GateInputs &inputs,
+                   bool reached_running) {
+  return {{"markets", std::move(markets)},
+          {"tickers", std::move(tickers)},
+          {"sessions", std::move(sessions)},
+          {"writers_ok", inputs.journal_ok && inputs.export_ok},
+          {"lifecycle", run_lifecycle_name(inputs.lifecycle)},
+          {"trading_ready", live_trading_ready(reached_running, inputs)},
+          {"reached_running", reached_running},
+          {"failed_required_owners", failed_required_owners(inputs)},
+          {"failed_gates", failed_gates(inputs)}};
+}
+
+// The projection.json document (see host.hpp).
+json projection_document(json projection, json books, const json &gates) {
+  return {{"projection", std::move(projection)},
+          {"books", std::move(books)},
+          {"markets", gates.at("markets")}};
 }
 
 // Change signature of a gates snapshot (see host.hpp).
@@ -1070,8 +1181,9 @@ std::string readiness_signature(const json &gates) {
   // or report would make every gate check a "change".
   for (auto &row : stable["markets"]) {
     row.erase("cut");
-    if (row["withdrawal"].is_object())
-      row["withdrawal"].erase("applied_ns");
+    for (const char *record : {"withdrawal", "cause"})
+      if (row[record].is_object())
+        row[record].erase("applied_ns");
   }
   for (auto &ticker : stable["tickers"])
     ticker.erase("direct_rows");
@@ -1084,21 +1196,54 @@ std::string readiness_signature(const json &gates) {
 
 // Whether a readiness line carrying `signature` is due now (see host.hpp).
 bool ReadinessLinePolicy::offer(const std::string &signature, bool post_running,
-                                std::int64_t now_ns) {
+                                std::int64_t now_ns, bool flush) {
   if (signature == last_signature_)
     return false;
   // Deferred, not dropped: last_signature_ stays, so a later offer emits the change.
-  if (post_running && last_emit_ns_ && now_ns - *last_emit_ns_ < kPostRunningSpacingNs)
+  if (!flush && post_running && last_emit_ns_ && now_ns - *last_emit_ns_ < kPostRunningSpacingNs)
     return false;
   last_signature_ = signature;
   last_emit_ns_ = now_ns;
   return true;
 }
 
-// Retained withdrawal of one owner, if it has one.
-std::optional<OwnerWithdrawal> EngineHost::withdrawal(ChannelId owner) const {
-  const auto found = withdrawals_.find(owner);
-  if (found == withdrawals_.end())
+// One turn's readiness duty: a check once the interval has passed (see host.hpp).
+bool ReadinessDriver::poll(std::int64_t now_ns, const Hooks &hooks) {
+  // Deliberately not conditioned on RUNNING: degradation after RUNNING must be exported.
+  if (last_check_ns_ && now_ns - *last_check_ns_ < kCheckIntervalNs)
+    return false;
+  last_check_ns_ = now_ns;
+  check(now_ns, hooks);
+  return true;
+}
+
+// One readiness check: line first, then (before RUNNING only) the transition.
+void ReadinessDriver::check(std::int64_t now_ns, const Hooks &hooks) {
+  const auto snapshot = hooks.snapshot();
+  if (lines_.offer(readiness_signature(snapshot), reached_, now_ns))
+    hooks.emit_gates(now_ns, snapshot);
+  // After RUNNING the core is never moved again from here, whatever the gates show.
+  if (reached_ || !startup_gates_hold(hooks.inputs()))
+    return;
+  if (const auto running = hooks.start_running()) {
+    reached_ = *running;
+    hooks.emit_running(*running);
+  }
+}
+
+// Stop: the current state once, ignoring the post-RUNNING spacing (see host.hpp).
+bool ReadinessDriver::flush(std::int64_t now_ns, const Hooks &hooks) {
+  const auto snapshot = hooks.snapshot();
+  if (!lines_.offer(readiness_signature(snapshot), reached_, now_ns, true))
+    return false;
+  hooks.emit_gates(now_ns, snapshot);
+  return true;
+}
+
+// Retained unavailability record of one owner, if it has one.
+std::optional<OwnerUnavailability> EngineHost::unavailability(ChannelId owner) const {
+  const auto found = unavailable_.find(owner);
+  if (found == unavailable_.end())
     return std::nullopt;
   return found->second;
 }
@@ -1230,12 +1375,9 @@ bool EngineHost::turn() {
     publish_candidates();
   }
   core_->retry_outbox(monotonic_ns());
-  // Gate evaluation walks every owner and session; a bounded cadence is enough. It goes
-  // on after RUNNING so a later degradation (or recovery) reaches the readiness export.
-  if (monotonic_ns() - last_gate_check_ns_ >= kGateIntervalNs) {
-    last_gate_check_ns_ = monotonic_ns();
-    check_readiness();
-  }
+  // Readiness export and the RUNNING transition at the driver's bounded cadence, before
+  // and after RUNNING (a later degradation or recovery must reach the export).
+  (void)readiness_.poll(monotonic_ns(), readiness_hooks_);
   return progressed;
 }
 
@@ -1363,7 +1505,9 @@ json EngineHost::books() const {
     const auto &gaps = runtime->reducer().unrecovered_gaps();
     // The owner's withdrawal, on each of its rows: a withdrawn owner keeps its last
     // depth diagnostically, so listed levels alone would not show that they are stale.
-    const auto withdrawn = owner_withdrawal_json(withdrawal(owner));
+    const auto record = unavailability(owner);
+    const auto withdrawn =
+        owner_withdrawal_json(record ? std::optional(record->latest) : std::nullopt);
     for (const auto &instrument : generation->instruments) {
       const auto gap = unrecovered_gap_reason(gaps, instrument.instrument);
       json sides = json::array();
@@ -1590,13 +1734,16 @@ json EngineHost::stop(std::int64_t drain_ns) {
   }
   const auto drained = state().lifecycle;
   summary["drained_lifecycle"] = run_lifecycle_name(drained);
+  // The readiness state as the drain left it (lifecycle DRAINING, or STOPPING/FAILED when
+  // the drain did not complete), exported once even if the post-RUNNING spacing deferred
+  // it: the turn() checks stop with this host, and nothing later would emit it.
+  (void)readiness_.flush(monotonic_ns(), readiness_hooks_);
   // Final projections are taken before the gateway and receiver stop.
   const auto final_projection = projection();
   const auto final_books = books();
-  // Owner rows as the readiness gates export them, before the receiver's STOP barrier
-  // withdraws every owner: why an owner was unavailable during the run (readiness.gates
-  // lines stop at RUNNING, so a post-RUNNING withdrawal is otherwise only in market.commit).
-  const auto final_markets = gates()["markets"];
+  // The final gates, before the receiver's STOP barrier withdraws every owner: their
+  // owner rows go into projection.json as `markets` (projection_document).
+  const auto final_gates = gates();
   // Gateway: no new dispatch, then retire reactor operations. The client reports
   // `shutdown_ack` only once the supervisor stops the IO host, so events are pumped for
   // a short grace period, the host is stopped and joined, and the remaining events
@@ -1649,9 +1796,7 @@ json EngineHost::stop(std::int64_t drain_ns) {
   const bool export_ok = export_->close();
   summary["export"] = {{"ok", export_ok}, {"lines", export_->lines()}};
   std::ofstream(options_.run_dir / "projection.json")
-      << json{{"projection", final_projection}, {"books", final_books}, {"markets", final_markets}}
-             .dump(2)
-      << '\n';
+      << projection_document(final_projection, final_books, final_gates).dump(2) << '\n';
   std::ofstream(options_.run_dir / "run.json") << summary.dump(2) << '\n';
   return summary;
 }
