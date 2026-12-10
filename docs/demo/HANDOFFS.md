@@ -172,6 +172,10 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `io_fault_counts` and `io_faults` for the whole run, taken after the receiver sealed.
    - Book rows (status and projection.json `books`) gain `cause`, equal to their owner's
      market row.
+   - Status `receiver` gains `releases_deferred` and `releases_pending` (pool releases
+     retried later under contention; `unreleased` now counts only releases the pool
+     refused), run.json `receiver_seal` gains `releases_deferred`, and the fault counts gain
+     `RELEASE_REFUSED`.
    - Core: new parent reason `AWAITING_FILL_GROUP` (the venue's normal "already terminal"
      cancel race, where every live child is venue-proven terminal and awaits its fill
      group; condition BLOCKED_UNKNOWN_CHILD). While any other child is still in flight the

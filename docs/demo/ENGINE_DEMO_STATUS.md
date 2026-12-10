@@ -476,6 +476,17 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   contention) — watch with kCoreUnreadableBound. Lead 524dab1:
   run_demo applies the fault rule to status and the stop seal, and checks book rows'
   withdrawal/cause.
+- T10o DONE `1174b7a` (merged at abe76dd; conflicts in io.hpp/README resolved, c281dc4):
+  a core-side release that exhausts its contention retry is queued inside NativeReceiverIo
+  (bounded by pool slots; still core-owned and counted outstanding), retried at every
+  try_pop and after the reactor join in seal(); still queued after the drain wait →
+  SLOT_LEAKED (DRAIN_INCOMPLETE). New IoError RELEASE_REFUSED (repeat while queued, or
+  refused by the pool). Fields: status receiver `releases_deferred`, `releases_pending`
+  (`unreleased` = refused only); run.json receiver_seal `releases_deferred`; runner
+  evidence gains unreleased_handles/releases_deferred/io fault fields. Test-only seam
+  Settings::test_contended_releases. Worker: Debug full 80/80, ASan targeted 4/4, format +
+  contracts PASS, mutation caught; T6f repro saw no leak before or after (24 runs each).
+  Delta review T7r-2 RUNNING.
 - T9f DONE `044a17a` (merged at 9f3795a): FAILED is sticky (§7.3/§8.5) — new hole
   evidence after exhaustion is recorded with the owner held at FAILED; the only in-run
   exit is a validated anchored installation. Real defect found by its replay test: an SBE
