@@ -1957,8 +1957,8 @@ BOOST_AUTO_TEST_CASE(readiness_stays_truthful_after_running) {
   for (int n = 0; n < 5; ++n)
     (void)h.poll(kAfterSpacing);
   BOOST_TEST(h.lines.size() == lines_at_failure);
-  // A different-reason re-record (the hole's repair deadline: UNREPAIRED_GAP, FAILED ->
-  // GAP_DETECTED) is a state change: exactly one line, the cause and worst state intact.
+  // A different-reason re-record (the hole's repair deadline: UNREPAIRED_GAP, recorded with
+  // the owner held at FAILED) is a state change: exactly one line, cause and worst intact.
   (void)h.b.fire(md::TimerKind::ab_repair);
   for (int n = 0; n < 3; ++n)
     (void)h.poll(kAfterSpacing);

@@ -280,9 +280,9 @@ race in the receiver I/O, fixed in T10h); the reason check stays exact, and
 
 A lifted loss window followed by a delivered packet was tried and rejected. The first
 snapshot loop after that packet re-arms the repair deadline once more. Depending on
-timing, this happens before or after `RECOVERY_EXHAUSTED`. When it happens after, the
-owner's synchronization goes back from FAILED (6) to GAP_DETECTED (3), though the owner
-stays unavailable.
+timing, this happens before or after `RECOVERY_EXHAUSTED`. (Before T9f the receiver then
+moved the owner's synchronization back from FAILED to GAP_DETECTED; FAILED is now sticky,
+so only the latest withdrawal reason would change.)
 
 ```sh
 docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_demo.py \

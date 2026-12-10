@@ -493,7 +493,11 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   exhausted; comment and quarantine wording. Worker: Debug full 77/80 (engine-host
   expected — fixed in staging 5dd7491; correction-accounting and md-native-live timed out
   under load, both pass alone), ASan md-native 5/5, format + contracts PASS, negative check.
-  Delta review T7s-2 RUNNING.
+  Delta review T7s-2: NO DEMO-PATH BLOCKER (no install/restore path after exhaustion;
+  backoff withdrawal removes only a no-op firing, not journaled; gap scenarios' journals
+  unchanged; u32 handling correct). Wording nits fixed by the lead (RUNBOOK, engine-host
+  comment, receiver README). To track: correction-accounting stalled 1500 s once under load
+  (0.87 s alone).
 - Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
   gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
 - T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/

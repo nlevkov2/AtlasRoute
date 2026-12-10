@@ -113,8 +113,9 @@ synchronization episode, and no restart exists yet. The exhausted runtime sends 
 request. It still takes a native snapshot loop's freshness and tail evidence, but it
 does not offer even an anchored loop for installation, and it reports no
 `RECOVERY_RESULT` for one. The reducer's `install` also refuses a FAILED owner
-(`/install/failed`). STOP keeps FAILED. Before exhaustion, between retries, an anchored
-loop can still install and resets the episode. If no ALRC attempt is in flight at that
+(`/install/failed`). STOP keeps FAILED. Before exhaustion (before the first attempt, while an
+ALRC attempt is in flight, or between retries) an anchored loop can still install and
+resets the episode. If no ALRC attempt is in flight at that
 moment, the runtime gives its `RECOVERY_RESULT` a generated attempt identity, because
 the journal refuses a zero one.
 
