@@ -327,10 +327,24 @@ from local engine/integration 99f8094; nothing pushed from it yet):
 - T10f runtime (`engine/runtime-t10f` from 8274787, owns engine/ + tests/engine/): export
   per-owner `synchronization_state` and `withdrawal` {reason, applied_ns, clock,
   synchronization_state} on readiness.gates markets rows. RUNNING.
-- T6d verification (`engine/verify-t6d` from 8274787, owns scenarios/engine-demo/,
-  tests/acceptance/, RUNBOOK section): `gap-post-running` scenario — INCREMENTAL loss
-  after the first fill; prove FAILED owner, no dispatch after withdrawal (gateway and
-  simulator reports), exact reconciliation, replay VERIFIED. RUNNING.
+- T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
+  lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
+  available again; no dispatch/authorization/gateway send after the withdrawal; simulator
+  journal has exactly one NewOrder, before the fault; one child BUY 2 @ 70.00, fees 2.00,
+  cash 999,998.00, parent ACTIVE with 8 unexecuted; replay VERIFIED. Worker acceptance
+  15/15, 627/627, mutation 15/15 (Release engine + marketlab targets only; Python/docs
+  change). Merged at 47d1070. Review T7n RUNNING. Findings:
+  1. ~25% of runs: first recovery attempt CHUNK_CONFLICT — a received ALRC chunk is
+     dropped. Lead root cause (to confirm): `OwnedPool::read` uses try_to_lock
+     (core/include/atlas/queues/pool.hpp:62), `NativeReceiverIo::read` (io.cpp:1003) does
+     not retry, market_feed.cpp drops the frame/datagram as `unreadable` (not exported).
+     Can also drop live datagrams → spurious gaps on a healthy feed (fail-closed but false).
+     → T10h runtime fix (`engine/runtime-t10h` from f799e58) RUNNING.
+  2. `status.gates.trading_ready` latches true after RUNNING even when a required owner
+     FAILS; no readiness.gates lines after RUNNING. Dispatch is still gated per owner.
+     Decision pending review T7n; planned for T10f follow-up (host.cpp owner).
+  3. Receiver FAILED is not sticky: new hole evidence after RECOVERY_EXHAUSTED moves
+     synchronization back to GAP_DETECTED (owner stays unavailable, no new requests).
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
