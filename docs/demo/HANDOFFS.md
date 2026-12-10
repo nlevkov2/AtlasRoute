@@ -172,6 +172,11 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      `io_fault_counts` and `io_faults` for the whole run, taken after the receiver sealed.
    - Book rows (status and projection.json `books`) gain `cause`, equal to their owner's
      market row.
+   - Core: new parent reason `AWAITING_FILL_GROUP` (the venue's normal "already terminal"
+     cancel race, where the child awaits its fill group; condition BLOCKED_UNKNOWN_CHILD)
+     instead of `CANCEL_REJECTED`, which now means a genuinely stuck rejected cancel; new
+     `child.report` detail `CANCEL_REJECT_SUPERSEDED` (a report about an earlier, retired
+     cancel request; the current cancel is unchanged).
    - Receiver FAILED is now sticky: after `RECOVERY_EXHAUSTED`, new evidence (e.g.
      `UNREPAIRED_GAP`) still updates `withdrawal`, but its `synchronization_state` is
      FAILED rather than GAP_DETECTED; only a validated installation restores the owner.

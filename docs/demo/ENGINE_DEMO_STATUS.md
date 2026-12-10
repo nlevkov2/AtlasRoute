@@ -405,6 +405,17 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
 - T6f verification (`engine/verify-t6f`; owns tools/test_receiver_live.py + md-native-live
   test properties): diagnose md-native-live `--admit` timeout and DRAIN_INCOMPLETE under
   load; robust, honest test (receiver defects reported, not patched). RUNNING.
+- T10m DONE `bfe58df` (merged at 3f9679d): T7l-2 deferred nits. (1) projection parent reason
+  AWAITING_FILL_GROUP when every live rejected-cancel child is native_terminal without an
+  integrity fault (venue "already terminal" race; condition stays BLOCKED_UNKNOWN_CHILD);
+  CANCEL_REJECTED kept for a genuinely stuck reject; digested blocker set unchanged.
+  (2) a report-carried REJECTED cancel naming a retired cancel request is superseded
+  (current cancel untouched, child.report detail CANCEL_REJECT_SUPERSEDED); other untied
+  reports apply to the current cancel (pinned limitation). (4) late reject of a TERMINAL
+  child: no status query — decided and documented (core-oms §5.2/§8.2). No ATJR/digest
+  format change; only (2) changes state for an input marketlab never sends. Worker: Debug
+  full 80/80, ASan core-/engine-/gateway-core 10/10, format + contracts PASS, negative
+  control. Review T7t RUNNING.
 - T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
   with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
   bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
