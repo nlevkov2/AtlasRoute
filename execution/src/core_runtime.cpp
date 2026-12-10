@@ -457,9 +457,11 @@ void CoreRuntime::reduce_timer(CoreTransaction &txn, const TimerFired &fired) {
     // deadline revocation) is re-requested (§5.2 REJECTED -> REQUESTED), but only while
     // it has fewer than kLifetimeCancelCeiling cancel requests: the timer re-arms every
     // lifetime while a child is unresolved, so an unbounded retry would grow its retired
-    // requests forever. Past the ceiling the reject's status query and the child-status
-    // escalation (status attempts, then BLOCKED_UNKNOWN_CHILD) own it, the parent shows
-    // CANCEL_REJECTED and its holds stay in place (fail closed).
+    // requests forever. A natively terminal or cancel-CONFIRMED child (non-terminal only
+    // because economic groups are missing) is never re-cancelled. Past the ceiling the
+    // reject's status query and the child-status escalation (status attempts, then
+    // BLOCKED_UNKNOWN_CHILD) own it, the parent shows CANCEL_REJECTED and its holds stay
+    // in place (fail closed).
     if (auto id = entity_id<WaveId>(fired.entity); id && txn.find_wave(*id)) {
       const auto children = txn.find_wave(*id)->children;
       for (const auto &child : children)
