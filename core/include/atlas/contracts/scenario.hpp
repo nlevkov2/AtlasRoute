@@ -44,8 +44,9 @@ struct EndpointFault {
     partial_write,
     forwarding_hold,
     // atlas-scenario/2 only. FENCE_DROP: the next `value` children of the endpoint that
-    // trade and end are never fenced. LATE_GROUP: the endpoint's latest client execution
-    // is repeated after its terminal report (value unused, 0).
+    // trade and end are never fenced; `value` replaces any remaining budget, so 0 cancels
+    // drops not yet spent. LATE_GROUP: the endpoint's latest client execution is repeated
+    // after its terminal report (value unused, 0).
     fence_drop,
     late_group
   } kind;

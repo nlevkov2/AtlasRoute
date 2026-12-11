@@ -56,6 +56,8 @@ struct Seen {
   std::vector<wire::EconomicGroup> groups;
   std::vector<wire::Id> fenced;
 };
+// Decode every frame in `frames` and collect its single-fragment economic groups and the
+// children named by PublicationFence frames; any other frame type is ignored.
 Seen scan(const Frames &frames) {
   Seen seen;
   for (const auto &bytes : frames) {
@@ -72,6 +74,10 @@ Seen scan(const Frames &frames) {
   return seen;
 }
 
+// Load a v3 atlas-scenario/2 bundle through the shared loaders, check the typed faults
+// carry their endpoint and count, then drive Exchange::scripted and the endpoint gateway:
+// FENCE_DROP must suppress exactly one fence, LATE_GROUP must repeat the last group
+// unfenced with a new execution ID, and the truth log must record both faults.
 void shared_faults_reach_scripted() {
   f::Bundle bundle;
   f::build(bundle, ATLAS_SOURCE_DIR,

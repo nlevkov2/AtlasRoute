@@ -25,7 +25,7 @@ Top-level keys: `schema_version`, `events`, and optionally `background`, `native
 | `FORWARDING_HOLD` | `endpoint`, `delay_ns` | Holds incoming frames before they apply |
 | `STALE_HOLDINGS` | `stale` `TRUE`/`FALSE` | Freezes the fund record |
 | `STALL` | `duration_ns` (at most 5 s) | Blocks the whole simulator |
-| `FENCE_DROP` | `endpoint`, `count` | Never fences the next `count` children that trade and end: no PublicationFence is sent, replayed or shown in a status reply |
+| `FENCE_DROP` | `endpoint`, `count` | Never fences the next `count` children that trade and end: no PublicationFence is sent, replayed or shown in a status reply. `count` replaces the endpoint's remaining budget, so `0` cancels drops not yet spent |
 | `LATE_GROUP` | `endpoint` | Repeats the endpoint's latest client execution under a new execution ID after its terminal report, raising cumulative quantity; posted to the account, never fenced. With nothing to repeat, the run fails |
 
 Report faults never touch the gateway: its reports stay sequenced and replayable. `FENCE_DROP` and `LATE_GROUP` are the exception: they change what the gateway produces, so they apply in the exchange and a journal replay repeats them. Besides `marketlab-scenario/1`, both are admitted by the shared `atlas-scenario/2` format (`contracts/scenario-v2.schema.json`, proposed), which only a v3 (`atlas-contracts/3.0.0`) owning bundle may bind; the shared `atlas-scenario/1` contract does not admit them.

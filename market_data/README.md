@@ -45,7 +45,7 @@ generated file is older than its source.
 | --- | --- |
 | `market_data/src/native_layout.inc` | `tools/shared/generate_native_layout.py` |
 | `contracts/market-data-receiver-v1.schema.json`, `contracts/receiver-journal-v1.schema.json`, `protocol/md-receiver-v1.json`, `core/src/receiver_schema.inc`, `core/src/receiver_journal_schema.inc` | `tools/shared/generate_receiver_schemas.py` |
-| `contracts/shared-v3.schema.json`, `contracts/schemas/foundations-v3.schema.json`, `contracts/native-market-snapshot-v2.schema.json`, `core/src/shared_v3_schema.inc`, `core/src/native_snapshot_v2_schema.inc` | `tools/shared/generate_v3_schemas.py` |
+| `contracts/shared-v3.schema.json`, `contracts/schemas/foundations-v3.schema.json`, `contracts/native-market-snapshot-v2.schema.json`, `contracts/scenario-v2.schema.json`, `core/src/shared_v3_schema.inc`, `core/src/native_snapshot_v2_schema.inc` | `tools/shared/generate_v3_schemas.py` |
 | `scenarios/catalog-contract-v2/publisher/receiver-*.json` | `tools/shared/generate_receiver_fixture.py` |
 | `tests/fuzz/corpus/native/*`, `tests/fuzz/corpus/recovery-aggregate/*` | `tools/shared/generate_receiver_fuzz_corpus.py` |
 

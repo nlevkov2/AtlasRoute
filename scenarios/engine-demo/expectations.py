@@ -305,6 +305,83 @@ SCENARIOS['gap-post-running'] = {
     'account': account([(CL_M03, GAP_POST_RUNNING['filled_before_loss'], '70')]),
 }
 
+# Missing publication fence (tag-three bundle fence-missing), derived from the bundle and
+# the core/simulator source, never from a run:
+#   * FENCE_DROP endpoint 1 count 1 is applied at t=1.5 s, before any engine order
+#     (marketlab/src/exchange.cpp `Exchange::scripted` -> Gateway::drop_fences(1)). The
+#     engine's only child on endpoint 1 is the BUY 1 M03 that trades, so
+#     `Gateway::fence` skips exactly it: no PublicationFence (wire type 14) is ever sent,
+#     replayed or carried on a status reply, while its OrderReports and its economic group
+#     are delivered as usual.
+#   * The group is a valid fact and the child is within its original quantity, so the
+#     real ledger posts it (core/src/execution/ledger.cpp; correction_accounting.cpp
+#     `original`): position 1 M03, fee policy 1 charges 1 USD, FEES_ONLY cash 999,999,
+#     margin 5,000 and reference gross 70,000 -- exactly first-trade's account. The parent
+#     confirms 1 lot, but it can never become terminal: terminal_guards (execution/src/
+#     oms.cpp) require its open wave reconciled, and refresh_wave never reconciles a wave
+#     whose executed child has no fence covering its history.
+#   * When the wave lifetime (5 s) expires, expire_wave finds the wave privately resolved
+#     with an executed child whose `fenced_through` is unset, so it becomes BLOCKED with
+#     reason FENCE_MISSING (not FENCE_NOT_COVERED, which needs fences present). Source
+#     holds stay published, no order is added and no account fence is raised (nothing is
+#     inconsistent: one fact simply never arrives).
+#   * Market data stays healthy: the public depletion IS published and committed by the
+#     receiver; only the private association is missing. The stop drain can never finish
+#     (the parent stays ACTIVE), so the core stops FAILED with SHUTDOWN_DRAIN_TIMEOUT.
+FENCE_MISSING = {
+    'instruction': 'fm-1',
+    'reason': 'FENCE_MISSING',
+    'endpoint': 1,
+    'faults': ['FENCE_DROP'],
+}
+SCENARIOS['fence-missing'] = {
+    'parent': {'fm-1': {'outcome': None, 'confirmed': 1}},
+    'children': [(CL_M03, 'BUY', 1, 1, '70')],
+    'account': account([(CL_M03, 1, '70')]),
+}
+
+# Late execution group (tag-three bundle late-group), derived from the bundle and the core,
+# ledger and simulator source, never from a run:
+#   * The BUY 1 M03 child fills 1 @ 70.00, is fenced and covered, its wave reconciles and
+#     the parent ends FILLED (as first-trade) long before LATE_GROUP fires at t=11.5 s.
+#   * Gateway::late_group repeats that group under a new execution ID with
+#     cumulative_target_quantity 1 + 1 = 2, target 1, leaves 0, cumulative fee 2 USD, as
+#     one ExecutionFragment (wire type 10) with no fence.
+#   * The core passes it to finance (execution/src/oms.cpp apply_group posts every group
+#     first). The accounting owner accepts the history step (cumulative 2 = 1 + 1, target
+#     1 <= original 1), but the ledger's `synchronize` then refuses a posted history above
+#     the child's original order (core/src/execution/reservations.cpp observe_posted:
+#     posted 2 > original 1 -> EXECUTION_HISTORY_GAP), which throws a Quarantine for this
+#     fact: the ledger state is rolled back to before the group, the quarantine and freeze
+#     reason are retained, and the projected delta is `quarantined` with `account_fence`.
+#   * So apply_group takes its quarantined branch and returns before the terminal-history
+#     rule: it fences the account (account.fenced FINANCE_ACCOUNT_FENCE) and emits
+#     execution.quarantined for the child; no position, fee, cash, confirmed quantity or
+#     ledger revision changes. The OMS late-group codes LATE_GROUP_AFTER_TERMINAL /
+#     LATE_GROUP_AFTER_NATIVE_TERMINAL and wave.late_execution belong to finance ports
+#     that post such a group (the T10c/T10p OMS tests use a fake finance that does); the
+#     real ledger quarantines first, so neither appears here. The decision is a committed
+#     no-effect one (code OK), so the export carries no ledger code.
+#   * The parent stays TERMINAL FILLED with confirmed 1 (refresh_parent only corrects a
+#     FILLED outcome on a residual, and nothing changed) and its wave stays reconciled. The
+#     stop can therefore drain and seal: execution/src/core_runtime.cpp enters DRAINING
+#     once no child is unresolved, every wave is reconciled and every requested dispatch
+#     fence (including the account fence's) is acknowledged; the account fence itself only
+#     blocks new work.
+LATE_GROUP = {
+    'instruction': 'lg-1',
+    'account_fence': 'FINANCE_ACCOUNT_FENCE',
+    'event': 'execution.quarantined',
+    'endpoint': 1,
+    'faults': ['LATE_GROUP'],
+    'absent_codes': ('LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'),
+}
+SCENARIOS['late-group'] = {
+    'parent': {'lg-1': {'outcome': 'FILLED', 'confirmed': 1}},
+    'children': [(CL_M03, 'BUY', 1, 1, '70')],
+    'account': account([(CL_M03, 1, '70')]),
+}
+
 # Self-consistency of the hand derivations above (run on import; cheap and exact).
 assert twap_releases(27, 4) == [6, 7, 7, 7]
 assert vwap_releases(27, [1, 2, 4, 3]) == [2, 6, 10, 9]
@@ -321,3 +398,6 @@ assert GAP_POST_RUNNING['releases'] == [2, 3, 2, 3]
 assert SCENARIOS['gap-post-running']['account']['fees'] == Fraction(2)
 assert SCENARIOS['gap-post-running']['account']['held_margin'] == Fraction(10_000)
 assert SCENARIOS['gap-post-running']['account']['reference_gross'] == Fraction(140_000)
+# Neither tag-three fault changes the one credited fill: both keep first-trade's account.
+assert SCENARIOS['fence-missing']['account'] == SCENARIOS['first-trade']['account']
+assert SCENARIOS['late-group']['account'] == SCENARIOS['first-trade']['account']

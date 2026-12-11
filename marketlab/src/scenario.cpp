@@ -528,7 +528,9 @@ Scenario load_shared_scenario(const std::filesystem::path &file,
                        action.kind == c::EndpointFault::Kind::report_drop ||
                        action.kind == c::EndpointFault::Kind::fence_drop)
                 fault.count = static_cast<std::uint32_t>(action.value);
-              else
+              else if (action.kind == c::EndpointFault::Kind::late_group) {
+                // LATE_GROUP has no field: its value is unused (always 0).
+              } else
                 fault.delay = static_cast<SimTime>(action.value);
             }
           }

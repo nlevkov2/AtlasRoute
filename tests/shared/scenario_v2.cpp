@@ -13,10 +13,12 @@
 //       because the native-artifact check demanded shared-v2 bytes);
 //     * every mixed or malformed combination is refused with a stable code and path:
 //       the new faults under format one, a format-two document under a format-one
-//       binding, a format-two binding with the format-one schema artifact, format two
+//       binding and the reverse, a format-two binding with the format-one schema
+//       artifact and the reverse, format two
 //       under a tag-two owning contract, a v3 bundle with the v2 shared schema,
 //       malformed or missing counts, an unknown endpoint, a count above the reviewed
-//       report-fault limit, and LATE_GROUP with a count.
+//       report-fault limit, and LATE_GROUP with a count; the pure event validator's own
+//       FENCE_DROP count bound is exercised directly.
 //
 // Ownership and assumptions
 //   * Fixtures are derived at run time by `scenario_v3_fixture.hpp` from the committed v2
@@ -122,7 +124,9 @@ BOOST_AUTO_TEST_CASE(v3_format_two_admits_both_faults) {
   BOOST_CHECK_EQUAL(late->value, 0U);
 }
 
-// The count follows atlas-scenario/1 numeric text, so zero (a no-op budget) is admitted.
+// The count follows atlas-scenario/1 numeric text, so zero is admitted. It is not a no-op:
+// the simulator's FENCE_DROP replaces the endpoint's remaining budget
+// (Gateway::drop_fences), so count 0 cancels any drop budget not yet spent.
 BOOST_AUTO_TEST_CASE(v3_format_two_admits_zero_count) {
   f::Bundle bundle;
   f::build(bundle, kSource, Json::array({f::m03_offer(), fence_drop("0")}));
@@ -163,6 +167,41 @@ BOOST_AUTO_TEST_CASE(format_two_document_under_format_one_binding) {
   options.document_version = "atlas-scenario/2";
   f::build(bundle, kSource, Json::array({f::m03_offer()}), options);
   both_refuse(bundle, "SCHEMA_CONST", "/schema_version");
+}
+
+// The symmetric case: a format-one binding must not carry the format-two schema artifact.
+BOOST_AUTO_TEST_CASE(format_one_refuses_scenario_v2_schema) {
+  f::Bundle bundle;
+  auto options = format_one();
+  options.scenario_schema = "scenario-v2";
+  f::build(bundle, kSource, Json::array({f::m03_offer()}), options);
+  both_refuse(bundle, "SCHEMA_IDENTITY", "/artifacts/SCENARIO_SCHEMA");
+}
+
+// The symmetric case: a format-two binding refuses an atlas-scenario/1 document (the
+// ScenarioV2 definition's schema_version const).
+BOOST_AUTO_TEST_CASE(format_two_binding_refuses_format_one_document) {
+  f::Bundle bundle;
+  f::Options options;
+  options.document_version = "atlas-scenario/1";
+  f::build(bundle, kSource, Json::array({f::m03_offer()}), options);
+  both_refuse(bundle, "SCHEMA_CONST", "/schema_version");
+}
+
+// The pure event validator's own FENCE_DROP bound (1,000,000, shared with the report
+// count faults). The loaders cannot reach it: the bound limit report_fault_count is
+// itself at most 1,000,000 and refuses first, so it is exercised directly.
+BOOST_AUTO_TEST_CASE(validator_bounds_fence_drop_count) {
+  c::ScenarioSupport support;
+  support.metadata_only = true;
+  support.endpoints.push_back(EndpointId(1));
+  c::Scenario scenario;
+  scenario.events.push_back(
+      {1, c::EndpointFault{c::EndpointFault::Kind::fence_drop, EndpointId(1), 1000000}});
+  BOOST_CHECK(c::validate_scenario_events(scenario, support));
+  scenario.events.back().action =
+      c::EndpointFault{c::EndpointFault::Kind::fence_drop, EndpointId(1), 1000001};
+  refused(c::validate_scenario_events(scenario, support), "BOUND_EXCEEDED", "/events/0/fault");
 }
 
 // A format-two binding must carry the format-two schema artifact.

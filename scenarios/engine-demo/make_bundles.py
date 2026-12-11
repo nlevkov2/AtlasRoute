@@ -37,7 +37,8 @@ Ownership and assumptions
     * Scenario contents are constructed LAB inputs, not market observations. Expected
       economics for each bundle live in `scenarios/engine-demo/expectations.py`, written
       from these prices/quantities and the catalog fee policy, never from engine output.
-    * Fault bundles use only the shared scenario's FEED faults: fence-uncovered silences
+    * Tag-two fault bundles use only the shared scenario's FEED faults (the tag-three
+      bundles below add the two atlas-scenario/2 gateway faults): fence-uncovered silences
       the CL incremental/snapshot channels mid-run; gap-unrecovered silences the CL
       definition loop from scenario time 0 (its one event before OFFSET_NS, deliberately
       ahead of the first definition loop) and floods the CL incremental channel past the
@@ -48,6 +49,32 @@ Ownership and assumptions
     * The deep-demo bundles bind the migrated `scenarios/ticker-plant/deep-demo/v2`
       scenarios with every event time shifted by `OFFSET_NS`; event order, prices,
       quantities and `native_depth` are preserved, so the README's hand computation holds.
+
+Tag-three bundles (`TAG_THREE`: fence-missing, late-group)
+    The simulator faults FENCE_DROP and LATE_GROUP exist only in the proposed shared
+    `atlas-scenario/2` format, which only a tag-three (`atlas-contracts/3.0.0`) owning
+    contract may bind (core/src/config.cpp `manifest()`; docs/contracts/ownership.md,
+    Proposed, unapproved). For these two bundles only, `promote_tag_three` moves the
+    owning artifacts to tag three as the loader requires, then the common rebinding in
+    `build` reseals every identity from the resulting bytes:
+      * `configuration.json` and `run-manifest.json`: `schema_version` and
+        `software.contract_version` `atlas-contracts/3.0.0`, `software.config_version`
+        "3", `scenario_binding.format_version` `atlas-scenario/2`; the scenario document
+        itself says `atlas-scenario/2`;
+      * `bundle.json`: `schema_version` 3.0.0, SHARED_SCHEMA `shared-v3.schema.json` and
+        SCENARIO_SCHEMA `scenario-v2.schema.json` (core `validate_native_artifacts`
+        compares SHARED_SCHEMA with the compiled v3 bytes and SCENARIO_SCHEMA with the
+        pinned scenario-v2 hash); the run manifest binds the same two schemas plus the v3
+        CONFIG_SCHEMA `foundations-v3.schema.json`. All three are byte copies of
+        `contracts/`;
+      * native recovery stays mode V1 (`LAB_ALRC_NATIVE_CUT_V1`, the committed source's
+        binding): no `recovery_schema_sha256` and no NATIVE_RECOVERY_SCHEMA artifact is
+        added (the v3 schema forbids the hash under V1), and the receiver companion's V1
+        recovery rows keep naming the released shared-v2 MarketSnapshot fragment, so
+        `shared-v2.schema.json` stays in the bundle. The now-unbound
+        `scenario-v1.schema.json` is removed. No run, epoch, catalog, economic, limit or
+        channel field changes, and no configuration hash is written anywhere else.
+    The eleven tag-two bundles never enter this path, so their bytes are unchanged.
 """
 import argparse
 import copy
@@ -63,6 +90,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PUBLISHER = ROOT / 'scenarios/catalog-contract-v2/publisher'
 OUT = Path(__file__).resolve().parent / 'bundles'
 DEEP = ROOT / 'scenarios/ticker-plant/deep-demo/v2'
+CONTRACTS = ROOT / 'contracts'
 sys.path.insert(0, str(ROOT / 'tools'))
 from shared.migrate_scenario import effective_settings  # noqa: E402  (shared loader mirror)
 
@@ -118,6 +146,21 @@ def definition_loss(time_ns):
             'jitter_ns': '0', 'time_ns': str(time_ns)}
 
 
+def fence_drop(endpoint, count, at_ns):
+    """FENCE_DROP at OFFSET_NS + at_ns: the endpoint's next `count` trading children are
+    never fenced (an atlas-scenario/2 fault; marketlab/src/gateway.cpp `Gateway::fence`)."""
+    return {'type': 'FAULT', 'fault': 'FENCE_DROP', 'endpoint': str(endpoint),
+            'count': str(count), 'time_ns': str(OFFSET_NS + at_ns)}
+
+
+def late_group(endpoint, at_ns):
+    """LATE_GROUP at OFFSET_NS + at_ns: repeat the endpoint's latest client execution under
+    a new execution ID (an atlas-scenario/2 fault; `Gateway::late_group`, which throws if
+    the endpoint has no execution yet, so the time must follow the engine's fill)."""
+    return {'type': 'FAULT', 'fault': 'LATE_GROUP', 'endpoint': str(endpoint),
+            'time_ns': str(OFFSET_NS + at_ns)}
+
+
 def flood():
     """FLOOD_ORDERS resting M03 SELL 1 @ 70.00 offers, FLOOD_STEP_NS apart from OFFSET_NS."""
     return [place(f'flood-{k}', M03, 'SELL', '70', 1, k * FLOOD_STEP_NS)
@@ -154,6 +197,14 @@ MARKER_NS, SILENCE_NS = 1_000_000_000, 1_001_000_000
 # packet after a lifted window was tried and rejected: the first loop after it re-arms the
 # deadline a second time, before or after recovery exhaustion depending on timing.)
 LOSS_NS, LOST_NS = 1_500_000_000, 1_700_000_000
+# late-group: the engine buys as soon as its receiver shows the M03 offer (published at
+# OFFSET_NS); recorded first-trade runs fill and end the parent about 0.1 s after the
+# submit, roughly 2 s after market open. LATE_GROUP_NS (10 s after the offer) leaves a
+# wide margin, so the endpoint has an execution to repeat (Gateway::late_group throws
+# otherwise) and the child is TERMINAL with its wave reconciled before the late group.
+LATE_GROUP_NS = 10_000_000_000
+# Gateway endpoint of segment 1 (LAB:CL), the engine's only route for M03.
+CL_ENDPOINT = 1
 
 
 # The segment-2 books of the denomination demo (also the deep demo's equity rows):
@@ -173,9 +224,12 @@ def shifted(path):
     return scenario
 
 
-def scenario(description, events, native_depth=None):
-    """An atlas-scenario/1 document (no background, no matching overrides)."""
-    document = {'schema_version': 'atlas-scenario/1', 'description': description,
+def scenario(description, events, native_depth=None, version='atlas-scenario/1'):
+    """A shared scenario document (no background, no matching overrides).
+
+    `version` is atlas-scenario/1, or atlas-scenario/2 for a TAG_THREE bundle.
+    """
+    document = {'schema_version': version, 'description': description,
                 'events': events}
     if native_depth is not None:
         document['native_depth'] = str(native_depth)
@@ -245,7 +299,24 @@ BUNDLES = {
          place('lost', M01, 'SELL', '80', 1, LOST_NS)]),
     'deep-depth2': shifted(DEEP / 'depth2.scenario.json'),
     'deep-depth1': shifted(DEEP / 'depth1.scenario.json'),
+    'fence-missing': scenario(
+        'Engine demo missing publication fence (atlas-scenario/2, tag three): FENCE_DROP '
+        'endpoint 1 count 1 at t=1.5 s, before any engine order, then M03 SELL 5 @ 70.00. '
+        "The engine's one BUY 1 child trades and ends with no PublicationFence, so its "
+        'wave must become BLOCKED (FENCE_MISSING) with holds kept and the fill credited.',
+        [fence_drop(CL_ENDPOINT, 1, 0), place('m03-ask', M03, 'SELL', '70', 5)],
+        version='atlas-scenario/2'),
+    'late-group': scenario(
+        'Engine demo late execution group (atlas-scenario/2, tag three): M03 SELL 5 @ 70.00 '
+        "from t=1.5 s and LATE_GROUP endpoint 1 at t=11.5 s, long after the engine's BUY 1 "
+        'child filled and its parent ended FILLED. The repeated execution (new ID, '
+        'cumulative 2 of an original 1) must be quarantined, changing no engine economics.',
+        [place('m03-ask', M03, 'SELL', '70', 5), late_group(CL_ENDPOINT, LATE_GROUP_NS)],
+        version='atlas-scenario/2'),
 }
+# Bundles promoted to the tag-three owning contract (see the module docstring).
+TAG_THREE = {'fence-missing', 'late-group'}
+OWNING_THREE = 'atlas-contracts/3.0.0'
 
 
 def encoded(value):
@@ -277,6 +348,34 @@ def replace_ref(artifacts, role, new):
     artifacts[hits[0]] = new
 
 
+def promote_tag_three(dest, configuration, manifest, bundle):
+    """Move one bundle's owning artifacts to tag three with scenario format two.
+
+    Mutates the parsed configuration, run manifest and bundle index in place (the caller
+    then reseals the scenario, configuration, index root and receiver companion) and
+    copies the three trusted v3 schemas from `contracts/` into `dest`. Native recovery
+    stays V1; see the module docstring.
+    """
+    for name in ('shared-v3.schema.json', 'scenario-v2.schema.json'):
+        shutil.copyfile(CONTRACTS / name, dest / name)
+    shutil.copyfile(CONTRACTS / 'schemas/foundations-v3.schema.json',
+                    dest / 'foundations-v3.schema.json')
+    (dest / 'scenario-v1.schema.json').unlink()  # bound by nothing once format two is bound
+    for document in (configuration, manifest):
+        document['schema_version'] = OWNING_THREE
+        document['software']['contract_version'] = OWNING_THREE
+        document['software']['config_version'] = '3'
+        document['scenario_binding']['format_version'] = 'atlas-scenario/2'
+    bundle['schema_version'] = OWNING_THREE
+    for artifacts in (manifest['artifacts'], bundle['artifacts']):
+        replace_ref(artifacts, 'SHARED_SCHEMA',
+                    reference(dest, 'SHARED_SCHEMA', 'shared-v3.schema.json'))
+        replace_ref(artifacts, 'SCENARIO_SCHEMA',
+                    reference(dest, 'SCENARIO_SCHEMA', 'scenario-v2.schema.json'))
+    replace_ref(manifest['artifacts'], 'CONFIG_SCHEMA',
+                reference(dest, 'CONFIG_SCHEMA', 'foundations-v3.schema.json'))
+
+
 def build(name, document, out):
     """Write one bundle directory `out/name` binding `document` as its SCENARIO."""
     dest = out / name
@@ -291,16 +390,18 @@ def build(name, document, out):
     # separate identity from the scenario bytes; the loader recomputes and compares it.
     catalog = json.loads((dest / 'foundation/catalog.json').read_bytes())
     configuration = json.loads((dest / 'configuration.json').read_bytes())
+    manifest = json.loads((dest / 'run-manifest.json').read_bytes())
+    bundle = json.loads((dest / 'bundle.json').read_bytes())
+    if name in TAG_THREE:
+        promote_tag_three(dest, configuration, manifest, bundle)
     effective = effective_settings(document, catalog, configuration)
     configuration['scenario_binding']['effective_configuration_sha256'] = effective
     (dest / 'configuration.json').write_bytes(encoded(configuration))
 
-    manifest = json.loads((dest / 'run-manifest.json').read_bytes())
     manifest['scenario_binding']['effective_configuration_sha256'] = effective
     replace_ref(manifest['artifacts'], 'SCENARIO', reference(dest, 'SCENARIO', scenario_path))
     (dest / 'run-manifest.json').write_bytes(encoded(manifest))
 
-    bundle = json.loads((dest / 'bundle.json').read_bytes())
     replace_ref(bundle['artifacts'], 'SCENARIO', reference(dest, 'SCENARIO', scenario_path))
     replace_ref(bundle['artifacts'], 'CONFIGURATION',
                 reference(dest, 'CONFIGURATION', 'configuration.json'))
@@ -318,6 +419,7 @@ def build(name, document, out):
     return {'bundle': name, 'root': bundle['root'],
             'scenario_sha256': binding['scenario_sha256'],
             'effective_configuration_sha256': effective,
+            'owning': bundle['schema_version'], 'format': document['schema_version'],
             'native_depth': int(document.get('native_depth', '1')),
             'first_event_ns': min(int(e['time_ns']) for e in document['events'])}
 

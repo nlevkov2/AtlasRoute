@@ -67,6 +67,14 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
                    no later slice creates a job, child or send (cross-checked in the
                    simulator's own journal: one NewOrder, before the loss); the wallet holds
                    the 2 pre-loss lots only.
+    fence-missing: (tag-three bundle, atlas-scenario/2 FENCE_DROP before any order) BUY 1
+                   M03 fills and is credited but never fenced -> wave.blocked FENCE_MISSING,
+                   holds kept, no account fence, parent never terminal, core stop FAILED;
+                   the simulator truth log shows FENCE_DROP fired.
+    late-group   : (tag-three bundle, atlas-scenario/2 LATE_GROUP at t=11.5 s) BUY 1 M03
+                   ends FILLED; the repeated execution is refused by the ledger ->
+                   execution.quarantined + account.fenced FINANCE_ACCOUNT_FENCE with no
+                   economic change; the truth log shows LATE_GROUP fired.
 
 Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
@@ -108,6 +116,8 @@ SELL = 'SELL'
 HALTED = 4
 # contracts::AccountScope (core/include/atlas/contracts/execution.hpp).
 FUTURES, BROKER = 1, 2
+# The simulator's hidden truth log (atlas-marketlab --truth) in a run directory.
+SIM_TRUTH = 'marketlab.truth.jsonl'
 
 
 def compact(value):
@@ -343,6 +353,24 @@ def scenarios():
                 'worst': 'FAILED'}},
             after=[await_(offer_visible(X.CL_M03, '70', 12)),
                    'submit gpr-1 BUY LAB:CL:M03 10 twap 20', 'sleep 18']),
+        # Missing publication fence (tag-three bundle, atlas-scenario/2 FENCE_DROP before
+        # any engine order). The fill is reported and posted but never fenced, so after one
+        # wave lifetime (5 s; 'sleep 9' covers it) the wave must be BLOCKED FENCE_MISSING
+        # and the parent can never become terminal: as in fence-uncovered, the stop drain
+        # cannot complete and the core must time out to FAILED. Market data stays healthy,
+        # so readiness stays true to the end. `truth` records the simulator's hidden truth
+        # log (read only after the run) to prove the fault fired.
+        'fence-missing': dict(
+            bundle='fence-missing', before=[], drain=3, core_lifecycle='FAILED', truth=True,
+            after=[await_(m03_offer), 'submit fm-1 BUY LAB:CL:M03 1 immediate 4', 'sleep 9',
+                   'wait-terminal fm-1 1']),
+        # Late execution group (tag-three bundle, LATE_GROUP at t=11.5 s). The parent fills
+        # and ends FILLED about 0.1 s after the submit (t ~ 2 s); 'sleep 14' then outlasts
+        # the late group by about 2 s before the final status and stop.
+        'late-group': dict(
+            bundle='late-group', before=[], truth=True,
+            after=[await_(m03_offer), 'submit lg-1 BUY LAB:CL:M03 1 immediate 4',
+                   'wait-terminal lg-1 30', 'sleep 14']),
     }
 
 
@@ -613,6 +641,181 @@ def fence_checks(projection, events, results, checks):
     failed = [e for e in events if e['kind'] == 'core.event' and e['event'] == 'run.failed']
     checks.append((f"core stop timed out its drain (run.failed {[e['detail'] for e in failed]})",
                    [e['detail'] for e in failed] == ['SHUTDOWN_DRAIN_TIMEOUT']))
+
+
+# LAB v1 gateway frame type of ExecutionFragment (GatewayPayload variant index + 1), the
+# carrier of every economic group, including a late one.
+EXECUTION_FRAGMENT = 10
+# Scenario fault names whose firing only the simulator's truth log can show.
+GATEWAY_FAULTS = ('FENCE_DROP', 'LATE_GROUP')
+
+
+def truth_fault_checks(run_dir, want, checks):
+    """The scripted gateway faults of the bound scenario fired exactly as scheduled.
+
+    Expected (from the bundle the run bound, never from engine output): the simulator's
+    truth log (`atlas-marketlab --truth`, written by Exchange::scripted as one
+    `{"type":"fault","fault":NAME,"script_index":I}` row per applied FAULT event) lists
+    exactly the FENCE_DROP/LATE_GROUP events of the run's bound scenario copy
+    (`publisher/`), each once, with its scenario event index, and their names are `want`.
+    Read after the run only; the engine never sees it.
+    """
+    bundle = json.loads((run_dir / 'publisher/bundle.json').read_text())
+    path = next(a['path'] for a in bundle['artifacts'] if a['role'] == 'SCENARIO')
+    events = json.loads((run_dir / 'publisher' / path).read_text())['events']
+    scheduled = [(e['fault'], index) for index, e in enumerate(events)
+                 if e['type'] == 'FAULT' and e['fault'] in GATEWAY_FAULTS]
+    truth = run_dir / SIM_TRUTH
+    rows = [json.loads(line) for line in truth.read_text().splitlines()] \
+        if truth.exists() else None
+    fired = [(r['fault'], r['script_index']) for r in rows or []
+             if r.get('type') == 'fault' and r.get('fault') in GATEWAY_FAULTS]
+    checks.append((f'simulator truth log: gateway faults fired exactly as scheduled in the '
+                   f'bound scenario (scheduled {scheduled}, fired {fired}, want names {want})',
+                   rows is not None and fired == scheduled and
+                   [name for name, _ in scheduled] == want))
+
+
+def fence_missing_checks(projection, events, results, checks):
+    """Fail-closed reconciliation of a wave whose executed child is never fenced.
+
+    Expected (expectations.FENCE_MISSING, derived from source): the child fills and ends
+    privately, but no PublicationFence ever arrives for it, so after one wave lifetime the
+    core emits exactly one `wave.blocked` FENCE_MISSING for the parent, never reconciles
+    the wave or terminates the parent, keeps the source holds published, sends no further
+    order and raises no account fence; the receiver keeps committing the CL owner (the
+    block is about the missing private association, not missing market data).
+    """
+    want = X.FENCE_MISSING
+    instruction = want['instruction']
+    parent = parents_by_instruction(projection).get(instruction, {})
+    pid = parent.get('parent')
+    mine = [e for e in events if e['kind'] == 'core.event' and e.get('parent') == pid]
+    blocked = [e for e in mine if e['event'] == 'wave.blocked']
+    checks.append((f"{instruction}: exactly one wave.blocked {want['reason']} "
+                   f"(got {[e['detail'] for e in blocked]})",
+                   pid is not None and [e['detail'] for e in blocked] == [want['reason']]))
+    names = [e['event'] for e in mine]
+    checks.append((f'{instruction}: no wave.reconciled, parent.terminal, wave.late_execution '
+                   f'or execution.quarantined ({names})',
+                   not {'wave.reconciled', 'parent.terminal', 'wave.late_execution',
+                        'execution.quarantined'} & set(names)))
+    checks.append((f"{instruction}: parent not terminal in the final projection "
+                   f"(lifecycle {parent.get('lifecycle')})",
+                   pid is not None and parent.get('lifecycle') != 'TERMINAL'))
+    checks.append((f'{instruction}: wait-terminal did not see a terminal parent',
+                   results.get(f'wait-terminal {instruction} 1', {}).get('ok') is False))
+    authorized = [e['t_ns'] for e in mine if e['event'] == 'wave.authorized']
+    resolved = [e['t_ns'] for e in mine if e['event'] == 'wave.private_resolved']
+    checks.append((f'{instruction}: blocked only after private resolution and >= one wave '
+                   f'lifetime ({WAVE_LIFETIME_NS} ns) after authorization',
+                   len(authorized) == 1 and len(resolved) == 1 and len(blocked) == 1
+                   and blocked[0]['t_ns'] >= resolved[0]
+                   and blocked[0]['t_ns'] - authorized[0] >= WAVE_LIFETIME_NS))
+    # The fault removed the venue's fence: no type-14 frame on the endpoint after the
+    # child's authorization (contrast fence-uncovered, where it arrives). Its private
+    # reports did arrive (checked per child by reconcile).
+    frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
+              and e['type'] == PUBLICATION_FENCE and e['endpoint'] == want['endpoint']
+              and authorized and e['t_ns'] >= authorized[0]]
+    checks.append((f"{instruction}: no PublicationFence frame on endpoint {want['endpoint']} "
+                   f'after authorization ({len(frames)} found)',
+                   bool(authorized) and not frames))
+    # Market data stayed live: the trade's public depletion is published by the matcher
+    # when the child executes (before its private report), so the receiver commits the CL
+    # owner after the child's authorization; the block cannot be a missing public cut.
+    later = [e for e in events if e['kind'] == 'market.commit' and e['owner'] == CL_NATIVE
+             and e['commits'] and authorized and e['t_ns'] > authorized[0]]
+    checks.append((f'{instruction}: receiver committed owner {CL_NATIVE} after the child\'s '
+                   f'authorization ({len(later)} commits)', bool(later)))
+    holds = [e['holds'] for e in events if e['kind'] == 'ticker.holds']
+    first = next((i for i, h in enumerate(holds) if h), None)
+    checks.append((f'{instruction}: ticker source holds kept to the end ({holds})',
+                   first is not None and all(h >= 1 for h in holds[first:])))
+    checks.append((f"{instruction}: exactly one child order ({len(projection['orders'])})",
+                   len(projection['orders']) == 1))
+    fenced = [e for e in events if e['kind'] == 'core.event' and e['event'] == 'account.fenced']
+    checks.append((f"{instruction}: no account fence (account_fenced "
+                   f"{projection.get('account_fenced')}, events {len(fenced)})",
+                   projection.get('account_fenced') is False and not fenced))
+    failed = [e for e in events if e['kind'] == 'core.event' and e['event'] == 'run.failed']
+    checks.append((f"core stop timed out its drain (run.failed {[e['detail'] for e in failed]})",
+                   [e['detail'] for e in failed] == ['SHUTDOWN_DRAIN_TIMEOUT']))
+
+
+def late_group_checks(projection, events, checks):
+    """Quarantine of an execution group arriving after its child and parent ended.
+
+    Expected (expectations.LATE_GROUP, derived from source): the parent ends FILLED (its
+    wave reconciled) before the late group; the group is delivered as one more
+    ExecutionFragment on endpoint 1, the real ledger refuses it (posted history above the
+    original order) and rolls it back, so the core emits exactly one
+    `execution.quarantined` for the child and one `account.fenced` FINANCE_ACCOUNT_FENCE
+    in the same committed decision, whose finance revision does not move; no late-group
+    OMS code, wave.late_execution or outcome correction appears, and only one fill exists.
+    """
+    want = X.LATE_GROUP
+    instruction = want['instruction']
+    parent = parents_by_instruction(projection).get(instruction, {})
+    pid = parent.get('parent')
+    child = projection['orders'][0]['child'] if len(projection['orders']) == 1 else None
+    core = [e for e in events if e['kind'] == 'core.event']
+    quarantined = [e for e in core if e['event'] == want['event']]
+    checks.append((f"{instruction}: exactly one {want['event']}, for its child and parent "
+                   f"(got {[(e.get('parent'), e.get('child')) for e in quarantined]})",
+                   pid is not None and child is not None and len(quarantined) == 1
+                   and quarantined[0].get('parent') == pid
+                   and quarantined[0].get('child') == child))
+    fenced = [e for e in core if e['event'] == 'account.fenced']
+    checks.append((f"{instruction}: exactly one account.fenced {want['account_fence']} in the "
+                   f"same input as the quarantine; projection account fenced with reasons "
+                   f"{projection.get('account_fence_reasons')} "
+                   f"(got {[(e['detail'], e.get('input')) for e in fenced]})",
+                   len(fenced) == 1 and fenced[0]['detail'] == want['account_fence']
+                   and len(quarantined) == 1
+                   and fenced[0].get('input') == quarantined[0].get('input')
+                   and projection.get('account_fenced') is True
+                   and projection.get('account_fence_reasons') == [want['account_fence']]))
+    # Ordering pins the timing: the wave reconciled and the parent ended FILLED before the
+    # late group arrived, so it is a group after a TERMINAL child.
+    reconciled = [e['seq'] for e in core if e['event'] == 'wave.reconciled'
+                  and e.get('parent') == pid]
+    terminal = [e for e in core if e['event'] == 'parent.terminal' and e.get('parent') == pid]
+    checks.append((f'{instruction}: wave.reconciled and parent.terminal FILLED precede the '
+                   f'quarantine (reconciled {reconciled}, terminal '
+                   f'{[(e["seq"], e["detail"]) for e in terminal]})',
+                   len(reconciled) == 1 and len(terminal) == 1
+                   and terminal[0]['detail'] == 'FILLED' and len(quarantined) == 1
+                   and reconciled[0] < quarantined[0]['seq']
+                   and terminal[0]['seq'] < quarantined[0]['seq']))
+    # The late group itself: an economic-group frame on the endpoint after the parent ended.
+    frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
+              and e['type'] == EXECUTION_FRAGMENT and e['endpoint'] == want['endpoint']
+              and terminal and e['t_ns'] > terminal[0]['t_ns']]
+    checks.append((f"{instruction}: one ExecutionFragment frame on endpoint {want['endpoint']} "
+                   f'after the parent ended ({len(frames)} found)', len(frames) == 1))
+    # The quarantining decision committed with no financial effect: its finance revision
+    # equals the one before it (the ledger rolled the group back).
+    decisions = [e for e in events if e['kind'] == 'core.decision']
+    at = [i for i, e in enumerate(decisions)
+          if quarantined and e.get('input') == quarantined[0].get('input')]
+    before = decisions[at[0] - 1].get('finance_revision') if at and at[0] > 0 else None
+    after = decisions[at[0]].get('finance_revision') if at else None
+    checks.append((f'{instruction}: the quarantining decision is COMMITTED and leaves the '
+                   f'finance revision unchanged ({before} -> {after}, decision '
+                   f"{decisions[at[0]].get('decision') if at else None})",
+                   len(at) == 1 and before is not None and before == after
+                   and decisions[at[0]].get('decision') == 'COMMITTED'))
+    codes = sorted({e.get('code') for e in decisions})
+    names = [e['event'] for e in core if e.get('parent') == pid]
+    checks.append((f'{instruction}: no OMS late-group code {list(want["absent_codes"])}, '
+                   f'wave.late_execution or parent.outcome_corrected (codes {codes})',
+                   not set(want['absent_codes']) & set(codes)
+                   and not {'wave.late_execution', 'parent.outcome_corrected'} & set(names)))
+    checks.append((f"{instruction}: exactly one fill recorded ({len(projection['fills'])})",
+                   len(projection['fills']) == 1))
+    checks.append((f"{instruction}: final parent TERMINAL (lifecycle {parent.get('lifecycle')})",
+                   parent.get('lifecycle') == 'TERMINAL'))
 
 
 def gap_lines(events, kind, owner):
@@ -1379,9 +1582,12 @@ def main():
 
     log('starting simulator')
     sim_out = open(run_dir / 'marketlab.stdout.log', 'w')
+    # A scenario that must prove a scripted simulator fault fired asks for the simulator's
+    # hidden truth log; it is written for the run record and read only after the run.
+    truth = ['--truth', str(run_dir / SIM_TRUTH)] if spec.get('truth') else []
     sim = subprocess.Popen([str(marketlab), '--bundle', str(bundle_dir / 'bundle.json'),
                             '--port-offset', '0', '--journal', str(run_dir / 'marketlab.journal'),
-                            '--result', str(run_dir / 'marketlab.result.json')],
+                            '--result', str(run_dir / 'marketlab.result.json')] + truth,
                            stdout=subprocess.PIPE, stderr=open(run_dir / 'marketlab.stderr.log', 'w'),
                            text=True)
     if not Lines(sim.stdout, sim_out).until(lambda l: 'atlas-marketlab ready:' in l, 60):
@@ -1513,6 +1719,12 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
                        results['wait-terminal eq-1 20']['ok']))
     if name == 'fence-uncovered':
         fence_checks(projection, events, results, checks)
+    if name == 'fence-missing':
+        fence_missing_checks(projection, events, results, checks)
+        truth_fault_checks(run_dir, X.FENCE_MISSING['faults'], checks)
+    if name == 'late-group':
+        late_group_checks(projection, events, checks)
+        truth_fault_checks(run_dir, X.LATE_GROUP['faults'], checks)
     if name == 'gap-unrecovered':
         gap_unrecovered_checks(projection, final.get('books', []), events, status,
                                run_dir, checks)
