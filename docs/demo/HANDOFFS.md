@@ -40,6 +40,20 @@ Release full 83/83, ASan targeted, contracts, and acceptance 18/18 (1002 checks)
 every core journal replay VERIFIED in `evidence/engine-demo/release-f73fce9/` (reviews
 T7y, T7z, T7aa, T7ab, T7ac). Hosted CI pending (Actions allowance exhausted).
 
+Newer local checkpoint: `release-e36ab05` (staging merge `e36ab05` plus its evidence
+commit, pushed to origin `engine/demo-baseline`). It implements Richard's 2026-12-11 V2
+run-manifest change: a v3 shared bundle may carry the source run manifest as
+`SOURCE_RUN_MANIFEST`. Details are in Richard's item 8. The export is unchanged.
+Validated locally only:
+
+- Debug and Release full ctest 84/84 and ASan targeted 59/59;
+- contracts and the bundle-loader probe;
+- acceptance 18/18 (1002 checks), with every core journal replay VERIFIED, in
+  `evidence/engine-demo/release-e36ab05/`.
+
+The change had an independent review (MERGE WITH FIXES, then MERGE after the fixes).
+Hosted CI is still pending.
+
 ## For Richard (simulator / publisher)
 
 1. **Time-zero events before the first definition loop: no change needed.**
@@ -62,13 +76,10 @@ T7y, T7z, T7aa, T7ab, T7ac). Hosted CI pending (Actions allowance exhausted).
    `scenarios/engine-demo/bundles/` that are byte copies of the publisher bundle with only
    the scenario and its derived hashes rebound (`make_bundles.py --check`). If you want
    these as first-class publisher scenarios, they can be resealed from those files.
-4. **Still open on your side:** V2 run-manifest hash (the engine must not stamp the config
-   hash as the run-manifest hash, so V2 recovery stays unavailable until a manifest is
-   admitted; the format is already proposed in spec 02 — SHA-256 of the exact admitted
-   RunManifest bytes under `atlas-contracts/3.0.0`, `recovery_mode`/`recovery_schema_sha256`
-   and the `NATIVE_RECOVERY_SCHEMA` artifact — and awaits the simulator owner's review);
-   spec 02 §5 sign-off (given by Richard 2026-12-10); the "Publisher V2 recovery mode" row
-   of `docs/contracts/ownership.md`, which is still Proposed. The stale pin is a hash *of*
+4. **V2 run-manifest hash: agreed 2026-12-11; engine side delivered** (see item 8).
+   Richard approved the spec 02 proposal with his SOURCE_RUN_MANIFEST change and signed
+   off the "Publisher V2 recovery mode" row of `docs/contracts/ownership.md` on behalf
+   of the simulator owner. Spec 02 §5 was signed off on 2026-12-10. The stale pin is a hash *of*
    that file: `evidence/task1a-release.json` and `task1b-release.json` record
    `docs/contracts/ownership.md` as `658536ff…` (6228 bytes, 2026-11-30), but the 2026-12-08
    receiver work appended the receiver-boundary section, so it is now `8cd856c5…` (8222
@@ -168,6 +179,66 @@ T7y, T7z, T7aa, T7ab, T7ac). Hosted CI pending (Actions allowance exhausted).
      fence FENCE_DROP suppressed; LATE_GROUP's original/new execution ids and cumulative);
      (c) define LATE_GROUP with no earlier client execution on the endpoint (today
      `Gateway::late_group` throws and the simulator run aborts).
+
+### Richard's responses (2026-12-11, reviewed at `98e3391`)
+
+- **Adapter `marketlab/src/scenario.cpp`:** approved. `scenario_v3_test` and `faults_test`
+  pass, and marketlab is 21/21 on macOS.
+- **`ownership.md` row `atlas-scenario/2`:** signed off as simulator owner.
+- **V2 run manifest / "Publisher V2 recovery mode":** approved, with one change.
+  `OwnerContext` already gets every field except `run_manifest_sha256`, so the v3 bundle
+  should carry the run manifest as an artifact with role SOURCE_RUN_MANIFEST. That
+  introduces no cycle, because the manifest does not reference the bundle.
+  - The spec should name the fields `recovery_mode`/`recovery_schema_sha256`.
+  - The publisher should check that the cut is the last message in its packet before
+    setting `cut_packet_message_count`.
+
+8. **Delivered: SOURCE_RUN_MANIFEST in the v3 shared bundle** (checkpoint `release-e36ab05`;
+   commits `aaf293d` and `f8b6228`; your simulator side of V2 is now unblocked).
+   - **What the core loader enforces (`load_shared_bundle`):**
+     - The artifact is required whenever any channel selects `LAB_ALRC_NATIVE_CUT_V2`
+       (RECOVERY_CONTRACT_UNAVAILABLE without it). It is optional under V1, and refused
+       in a tag-two bundle.
+     - The carried manifest must be `atlas-contracts/3.0.0` and must admit on its own. Its
+       own refusals keep their code, with the path prefixed `/SOURCE_RUN_MANIFEST`.
+     - It must be **exactly equal to the bundle's CONFIGURATION document apart from
+       `kind` and `artifacts`**: every channel, epoch, endpoint, selection, limit, the
+       scenario binding and the free-form `annotations`. Generate both from the same
+       source.
+     - Every artifact it lists must be one the bundle admitted. CONFIGURATION may be the
+       bundle's own or the foundation's.
+     - The RunManifest artifact enum has no such role, so no cycle is possible.
+   - **The receiver** refuses a companion whose `source_run_manifest` differs from the
+     carried bytes.
+   - **Schema changes (v3 only, unreleased):**
+     - The SharedBundle artifact bound is 32 → 64, because the 31-artifact publisher
+       baseline plus NATIVE_RECOVERY_SCHEMA plus SOURCE_RUN_MANIFEST is 33. The
+       SharedArtifact role is free text, so no new enum value was needed.
+     - The schema hashes changed: `shared-v3` `4807e8c1…` → `45d264fd…`, `foundations-v3`
+       `2c536e7d…` → `002114d1…`, `scenario-v2` `027cf8b3…` → `ca0e0dc6…`. The engine-demo
+       v3 bundles are resealed. marketlab's tests derive their bundles at run time, so
+       nothing on your side pins the old hashes.
+   - **Spec 02 §8.4.2 now states the delivery rule:**
+     - the fields are named `recovery_mode` (in `CmePublisher::Options`) and
+       `recovery_schema_sha256` (in `OwnerContext`);
+     - your last-message check is added: before setting `cut_packet_message_count =
+       message_ordinal+1`, the publisher verifies that the cut message is the last
+       complete message of its packet, and refuses the response otherwise.
+   - **For the simulator side:** in `marketlab/src/exchange.cpp` (about lines 213–219),
+     replace the V2 refusal with `owner.run_manifest_sha256 = shared_artifact_hash(shared,
+     "SOURCE_RUN_MANIFEST").bytes;`. Its comment ("the bundle does not carry those bytes")
+     becomes stale. Also add the last-message check in `CmePublisher::recover`. Keep
+     reading channels and epochs from the bundle CONFIGURATION, as today; the loader
+     guarantees they equal the manifest's.
+     - A V2 bundle needs NATIVE_RECOVERY_SCHEMA in both the manifest and the bundle, and
+       `recovery_schema_sha256` on every V2 native channel.
+     - The manifest file must sit inside the bundle directory, with its own artifacts
+       reachable from it.
+     - `tests/shared/scenario_v3_fixture.hpp` options `recovery_v2` and
+       `source_run_manifest` build such bundles at run time.
+       `tests/market_data/source_run_manifest.cpp` shows the admitted and refused cases.
+   - **Ownership:** the shared-contract owner (the v3 role and the bound) and the API/data
+     owners remain Proposed in `ownership.md`.
 
 ## For Miguel (observability export / capture)
 
@@ -333,6 +404,7 @@ T7y, T7z, T7aa, T7ab, T7ac). Hosted CI pending (Actions allowance exhausted).
    `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
-5. **Sample runs to capture from:** `evidence/engine-demo/release-f73fce9/<scenario>/`
+5. **Sample runs to capture from:** `evidence/engine-demo/release-e36ab05/<scenario>/`
+   (export unchanged from `release-f73fce9`)
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.

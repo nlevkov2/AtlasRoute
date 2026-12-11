@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-09 (lead session; staging `engine/int-stage2` round in progress).
+Last updated: 2026-12-11 (lead session; round 5 T11g checkpoint release-e36ab05).
 
 ## Demo scope (agreed, engine side)
 
@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
+| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `e36ab05` + status/evidence commit (round 5: T11g v3 SOURCE_RUN_MANIFEST, reviews T7ad/T7ad-2; acceptance `evidence/engine-demo/release-e36ab05` 18/18, 1002 checks). Previous: `f73fce9` + evidence `98e3391` (round 4, release-f73fce9). Earlier: staging `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -681,6 +681,54 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   (aryan/demo-stack → engine/demo-baseline) is open and not the lead's; its hosted run
   failed (Actions). Deferred (recorded): F3 benign-frame relabel, outcome_revision export,
   account-snapshot recovery, partial-fill race-free simulator mechanism.
+- **Round 5 (2026-12-11; user go-ahead after Richard's reply):**
+  - **Richard's review at `98e3391`:**
+    - approved the scenario.cpp adapter (marketlab 21/21 on macOS);
+    - signed off ownership row `atlas-scenario/2` as simulator owner;
+    - approved the V2 run-manifest row with one change: the v3 bundle carries the run
+      manifest as SOURCE_RUN_MANIFEST so the publisher can stamp run_manifest_sha256.
+  - **T11g (lead, branch `engine/source-run-manifest` from 98e3391), commits `aaf293d`
+    and `f8b6228`:**
+    - v3 SharedBundle artifact bound raised from 32 to 64 (31 baseline + recovery schema
+      + manifest = 33);
+    - `validate_source_run_manifest` in core/src/config.cpp: the artifact is required
+      under V2, optional under V1, and refused below tag 3. The carried manifest must be
+      tag 3, must admit on its own (refusal path prefixed /SOURCE_RUN_MANIFEST), must be
+      re-hashed after load, and must equal CONFIGURATION exactly minus kind/artifacts.
+      Its artifacts must have been admitted by the bundle; CONFIGURATION may be the
+      bundle's own or the foundation's;
+    - `admit_receiver` binds the companion's manifest to the carried one;
+    - new test md-source-run-manifest (13 cases, mutation-checked);
+    - spec 02 §8.4.2 and ownership.md updated; three v3 bundles resealed.
+  - **Review T7ad (engine-review):** MERGE WITH FIXES.
+    - F1: the field-wise comparison missed channel epochs and the like. Fixed with exact
+      JSON equality.
+    - F2: tests sharing a code and path. Fixed by asserting the detail.
+    - F3: CONFIGURATION source. Fixed.
+    - F5: path prefix. Fixed.
+    - F4: re-read window. Accepted and documented.
+  - **T7ad-2 re-review of `f8b6228`:** MERGE.
+  - **Validation at `f8b6228`** (container atlas-int5-build, logs build/int5-*):
+    - Debug and Release 84/84; ASan targeted 59/59;
+    - format, contracts, corpus, make_bundles --check, test_demo_bundles; probe 0
+      failures;
+    - binaries atlas-engine 6be1777c… and atlas-marketlab faf0a78d….
+  - **Merge `e36ab05`** into engine/int-stage2 (tree identical to f8b6228). Acceptance
+    at e36ab05 (dirty_tree false): 18/18, 1002 checks, all replays VERIFIED, mutation
+    self-test 18/18. Economics equal to release-f73fce9 in all 18; two-segment differs
+    only in reservation/wave id order. Evidence is in
+    `evidence/engine-demo/release-e36ab05/`.
+  - **HANDOFFS:** Richard's responses recorded, item 4 updated, new item 8 (simulator
+    side now unblocked: fill run_manifest_sha256 from the artifact, last-message check);
+    Miguel's sample path updated (export unchanged).
+- **Round 5 state:** checkpoint release-e36ab05 pushed to origin engine/demo-baseline (no
+  hosted run expected; hosted CI PENDING). No local task open.
+  - External, Richard: the simulator side of V2 (HANDOFFS item 8), the ATJR/receiver rows
+    for the API/data owners, and the optional requests a–c from item 7.
+  - External, shared-contract owner: the v3 role and bound row, which is still Proposed.
+  - External, Miguel: capture and GCP.
+  - Later, engine side: re-record the ownership.md hash in task1a/task1b-release.json
+    once the rows settle.
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
@@ -941,8 +989,9 @@ pending; never reported as passed.
 ## External handoffs
 
 Maintained in `docs/demo/HANDOFFS.md` (text for Nate to forward; Richard and Miguel are not
-messaged directly). Richard: run-manifest hash for V2 recovery, receiver spec §5 sign-off,
-stale `ownership.md` pin. Miguel: engine export contract, new fields and known gaps.
+messaged directly). Richard: simulator side of V2 recovery using the bundle's
+SOURCE_RUN_MANIFEST (item 8), optional fault requests (item 7). Miguel: engine export
+contract, new fields and known gaps; capture from release-e36ab05.
 
 ## Next commands
 
@@ -954,28 +1003,32 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (state 2026-12-10, lead). Local `engine/integration` = origin
-`engine/demo-baseline` = `9392b96` (round 3 checkpoint release-1d1c032 + test/check-only
-follow-ups: run_demo release_deferral_check, T10p core test, T7x fixes; atlas-engine
-Release hash 290eb36f… unchanged since the acceptance run). Each push was a fast-forward to
-demo-baseline only; no PR has it as head; no hosted run was created (`gh run list`).
-Origin `engine/integration` stays at 9c6e611. Hosted validation of 9392b96: PENDING.
-
-No locally actionable engine task remains open. Closed since the checkpoint: T7r-2 F4
-(run_demo check), T7t-2 nit (T10p), correction-accounting stall (environmental). Not
-pursued, by choice: optimizing core/src/sha256.cpp in Debug/ASan (test wall time only; it
-would change core build flags for no demo effect).
+Next work (state 2026-12-11, lead).
+- **Branch state:** local `engine/integration` = origin `engine/demo-baseline` =
+  staging `e36ab05` + evidence commit (release-e36ab05). Each push is a fast-forward to
+  demo-baseline only; no PR has it as head. Origin `engine/integration` stays at 9c6e611.
+  Hosted validation: PENDING.
+- **No locally actionable engine task is open.** Deferred, recorded:
+  - F3 benign-frame relabel (round 4);
+  - outcome_revision export;
+  - account-snapshot recovery (excluded scope);
+  - a race-free simulator partial-fill mechanism (Richard request a);
+  - T11g F4 manifest re-read window.
 
 Externally blocked (exact inputs needed):
-- Hosted CI on the exact revision: Actions allowance exhausted and paid usage not
-  authorized. Needed before promoting origin engine/integration (push 9392b96 there, which
-  triggers foundations.yml) or merging to main via PR; native TSan (md-native-pool, shared
-  contracts, gateway io) runs only there.
-- Richard: V2 recovery contract + admitted run-manifest hash, FENCE_MISSING and late-group
-  simulator faults, receiver spec §5 sign-off, ownership.md pin (docs/demo/HANDOFFS.md).
-- Miguel: GCP capture/analytics against the export contract in HANDOFFS.md.
+- **Hosted CI on the exact revision:** the Actions allowance is exhausted and paid usage
+  is not authorized. Hosted CI is needed before promoting origin engine/integration or
+  merging to main. Native TSan runs only there.
+- **Richard:**
+  - the simulator side of V2 (exchange.cpp run_manifest_sha256 from SOURCE_RUN_MANIFEST,
+    last-message check), after which a covered-gap V2 recovery scenario becomes possible;
+  - optional requests a–c (HANDOFFS item 7).
+- **Shared-contract and API/data owners:** the Proposed ownership.md rows.
+- **Miguel:** GCP capture/analytics against the export contract in HANDOFFS.md.
 
-Restart: read the controller packet, then this file; staging worktree
-/Users/natelevkov/AtlasRoute/worktrees/int-stage2 (`engine/int-stage2` = 9392b96 + this
-status commit). Rebuild with a fresh container from the pinned image (atlas-int2-build was
-removed at the end of round 3) and validate per "Next commands".
+Restart:
+- Read the controller packet, then this file.
+- The staging worktree is /Users/natelevkov/AtlasRoute/worktrees/int-stage2
+  (`engine/int-stage2`).
+- Container atlas-int5-build is removed at the end of round 5. Rebuild in a fresh
+  container from the pinned image and validate per "Next commands".
