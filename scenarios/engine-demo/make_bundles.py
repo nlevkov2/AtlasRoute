@@ -223,17 +223,23 @@ CL_ENDPOINT = 1
 # (execution/src/planning_coordinator.cpp: quantum x bundles, gated by the public
 # capacity), so a child can only fill partly if the book shrinks while it is in flight.
 # Two LAB offers (2 + 3 lots) rest at OFFSET_NS, so the engine sees SELL 5 and sends a
-# BUY 5 IOC child (recorded runs submit about 0.35-0.4 s after the offer). From OFFSET_NS
-# every endpoint-1 client frame is applied HOLD_NS later (FORWARDING_HOLD), so the child
-# reaches matching about 1.9 s after the offer; the 3-lot offer is cancelled at
-# WITHIN_CANCEL_NS (1.0 s), after the submit and before the held child applies, so the
-# child fills 2 and the venue cancels its IOC remainder 3. HOLD_NS stays below 2 s:
+# BUY 5 IOC child (three recorded runs sent it about 0.13-0.16 s after the offers). From
+# OFFSET_NS every endpoint-1 client frame is applied HOLD_NS later (FORWARDING_HOLD), so
+# the child reaches matching HOLD_NS after it was sent (recorded trades 1.63-1.67 s after
+# the offers). The 3-lot offer is cancelled WITHIN_CANCEL_NS after the offers, below
+# HOLD_NS, so any child sent after the offers is applied after the cancel: it fills 2
+# and the venue cancels its IOC remainder 3. The engine must also authorize its child
+# before its receiver commits the cancel (else it would size the child to 2); that
+# margin (1.26 s measured in a development run; 0.85-0.88 s at the former 1.0 s) is a
+# timing precondition which run_demo.py measures and reports. HOLD_NS stays below 2 s:
 # the simulator gateway drops a client silent for 3 heartbeat intervals (3 x 1 s,
 # marketlab/src/gateway.cpp), and the hold onset adds HOLD_NS to one interval. The hold
-# ends (delay 0) at WITHIN_RELEASE_NS, after the child; the late group then repeats the
-# 2-lot group as cumulative 4, within the child's original 5.
+# ends (delay 0) WITHIN_RELEASE_NS after the offers, after the child; the late group then
+# repeats the 2-lot group as cumulative 4, within the child's original 5. All three
+# times, like every helper's `at_ns`, are relative to OFFSET_NS (absolute scenario time =
+# OFFSET_NS + value: hold 1.5 s, cancel 2.9 s, release 4.5 s).
 HOLD_NS = 1_500_000_000
-WITHIN_CANCEL_NS = 1_000_000_000
+WITHIN_CANCEL_NS = 1_400_000_000
 WITHIN_RELEASE_NS = 3_000_000_000
 
 
@@ -345,10 +351,11 @@ BUNDLES = {
         version='atlas-scenario/2'),
     'late-group-within': scenario(
         'Engine demo late execution group within the original order (atlas-scenario/2, '
-        'tag three): M03 SELL 2 and SELL 3 @ 70.00 from t=1.5 s; FORWARDING_HOLD endpoint '
-        '1 delays client frames by 1.5 s from t=1.5 s to t=4.5 s; the 3-lot offer is '
-        "cancelled at t=2.5 s, while the engine's BUY 5 IOC child is held, so it fills 2 "
-        'and its remainder is cancelled; LATE_GROUP endpoint 1 at t=11.5 s repeats that '
+        'tag three; times are absolute scenario time): M03 SELL 2 and SELL 3 @ 70.00 from '
+        't=1.5 s; FORWARDING_HOLD endpoint 1 delays client frames by 1.5 s from t=1.5 s '
+        "to t=4.5 s; the 3-lot offer is cancelled at t=2.9 s, while the engine's BUY 5 "
+        'IOC child is held, so it fills 2 and its remainder is cancelled; LATE_GROUP '
+        'endpoint 1 at t=11.5 s repeats that '
         'group as cumulative 4 of the original 5, which the ledger posts and the core must '
         'treat as execution after a terminal child.',
         [forwarding_hold(CL_ENDPOINT, HOLD_NS, 0),

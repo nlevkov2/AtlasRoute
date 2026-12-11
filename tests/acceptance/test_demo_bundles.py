@@ -391,11 +391,15 @@ def check_late_group_within(catalog_by_id):
           and int(late.get('time_ns', 0)) > int(release.get('time_ns', 0)))
     visible = sum(int(p['quantity']) for p in places)
     surviving = visible - int(cancelled.get('quantity', 0))
+    # run_demo.py locates the cancel's market.commit by this offset from the offers.
+    offset = int(cancel.get('time_ns', 0)) - OFFSET_NS
     check(f"{name}: expectations agree (original {want['original']} = visible {visible}, "
           f"first fill {want['first_fill']} = surviving {surviving}, late fill "
-          f"{want['late_fill']}; late cumulative {2 * surviving} <= original)",
+          f"{want['late_fill']}; late cumulative {2 * surviving} <= original; cancel "
+          f"{want['cancel_after_offer_ns']} ns = {offset} ns after the offers)",
           want['original'] == visible and want['first_fill'] == surviving
-          and want['late_fill'] == surviving and 2 * surviving <= visible)
+          and want['late_fill'] == surviving and 2 * surviving <= visible
+          and want['cancel_after_offer_ns'] == offset)
 
 
 def probe_checks(probe, directories):

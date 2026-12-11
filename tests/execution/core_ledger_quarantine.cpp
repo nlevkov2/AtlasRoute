@@ -5,8 +5,9 @@
 //   reports `delta.quarantined`; the test-only FakeFinance never does, so the isolated core
 //   suites cannot reach it. This suite binds a live CoreRuntime to the production
 //   LedgerFinancialPort (core/src/execution/ledger_financial_port.cpp) over the committed
-//   catalog-contract-v2 shared bundle, exactly as engine/src/assembly.cpp does (policy
-//   hashes = ledger binding, catalog futures cash and limits), and drives one LAB:CL:M01
+//   catalog-contract-v2 shared bundle, with the same binding shape as engine/src/assembly.cpp
+//   (policy hashes = ledger binding, catalog futures cash and limits; the catalog and
+//   profile hashes here are fixed placeholders, not the bundle's), and drives one LAB:CL:M01
 //   BUY 1 child through the real codec:
 //     * an ordinary first group posts (decision OK, no quarantine event);
 //     * a repeated group above the original order (cumulative 2 of 1, the simulator's

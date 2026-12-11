@@ -67,7 +67,12 @@ docker exec atlas-demo-$USER sh -c 'ninja -C build/linux-debug atlas-contract-pr
   python3.12 tests/acceptance/test_demo_bundles.py --probe build/linux-debug/atlas-contract-probe'
 ```
 
-| Bundle | Scenario content (all from t = 1.5 s) |
+Times in this table, in the bundle descriptions and in the scenario sections below are
+absolute scenario time (t = 0 is the simulator's start). The `make_bundles.py` helpers
+and constants such as `HOLD_NS` and `WITHIN_CANCEL_NS` are relative to `OFFSET_NS`
+(1.5 s), so absolute = 1.5 s + value.
+
+| Bundle | Scenario content (absolute scenario time; all from t = 1.5 s) |
 |---|---|
 | `first-trade` | LAB:CL:M03 SELL 5 @ 70.00 |
 | `refusal` | M03 SELL 5 @ 70.00; M02 SELL 5 @ 70.00, M02 HALTED at 2.0 s |
@@ -81,7 +86,7 @@ docker exec atlas-demo-$USER sh -c 'ninja -C build/linux-debug atlas-contract-pr
 | `gap-post-running` | M03 SELL 12 @ 70.00 at 1.5 s; FEED fault at 3.0 s: CL incremental channel 101 lost on both paths to the end of the run; M01 SELL 1 @ 80.00 at 3.2 s (lost: the channel's last packet) |
 | `fence-missing` | tag three, `atlas-scenario/2`: FENCE_DROP endpoint 1 count 1 at 1.5 s, then M03 SELL 5 @ 70.00 |
 | `late-group` | tag three, `atlas-scenario/2`: M03 SELL 5 @ 70.00 at 1.5 s; LATE_GROUP endpoint 1 at 11.5 s |
-| `late-group-within` | tag three, `atlas-scenario/2`: FORWARDING_HOLD endpoint 1 delay 1.5 s at 1.5 s; M03 SELL 2 and SELL 3 @ 70.00 at 1.5 s; CANCEL of the 3-lot offer at 2.5 s; FORWARDING_HOLD delay 0 at 4.5 s; LATE_GROUP endpoint 1 at 11.5 s |
+| `late-group-within` | tag three, `atlas-scenario/2`: FORWARDING_HOLD endpoint 1 delay 1.5 s at 1.5 s; M03 SELL 2 and SELL 3 @ 70.00 at 1.5 s; CANCEL of the 3-lot offer at 2.9 s; FORWARDING_HOLD delay 0 at 4.5 s; LATE_GROUP endpoint 1 at 11.5 s |
 
 ## 4. Run one scenario
 
@@ -97,7 +102,9 @@ The script does the following:
 2. Starts `atlas-engine`, then `atlas-marketlab --bundle bundles/<name>/bundle.json`.
 3. Sends `connect` and `wait-ready`, then the scenario steps. An `await` step polls the
    engine's own `status`. One example is waiting for the M03 offer to appear in the
-   receiver book.
+   receiver book. `wait-terminal INSTR S` waits up to `S` seconds (default 30) for the
+   parent of instruction `INSTR` to become terminal and replies `ok` false on timeout
+   (`engine/README.md`, `engine/src/main.cpp`).
 4. Sends `status` and `stop`, then writes `checks.json`.
 
 Each line prints `PASS`/`FAIL`. The exit status is 0 only when every check passed.
@@ -122,7 +129,7 @@ process, add `--recheck`:
 | `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; M03 candidates published while live, none after the withdrawal, first market decision after it invalidates M03; no job, child authorization or gateway send/unsent/progress after the withdrawal (one transport outcome in the run) while grants keep being re-created and returned unused; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
 | `fence-missing` | fence-missing | await M03 offer; BUY 1 M03 immediate; sleep 9; wait-terminal fm-1 1 (must not see a terminal parent); `stop 3` | fill economics of first-trade; no PublicationFence; one `wave.blocked` FENCE_MISSING; owner 101 still committing; holds kept; no account fence; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`); truth log FENCE_DROP |
 | `late-group` | late-group | await M03 offer; BUY 1 M03 immediate; wait-terminal; sleep 14; BUY 1 M03 | parent FILLED before the late group; one `execution.quarantined` EXECUTION_HISTORY_GAP + `account.fenced` FINANCE_ACCOUNT_FENCE in one decision COMMITTED EXECUTION_QUARANTINED, finance revision unchanged; economics of first-trade, one fill; no LATE_GROUP_* code; follow-up BUY refused 503 `ACCOUNT_FENCED`, no second parent or order; core SEALED; truth log LATE_GROUP |
-| `late-group-within` | late-group-within | await M03 SELL 5; BUY 5 M03 immediate; sleep 5; cancel; wait-terminal; sleep 9; BUY 1 M03 | child original 5 fills 2, IOC_REMAINDER_CANCELLED; one benign `wave.late_fence` DUPLICATE; parent CANCELLED_WITH_RESIDUAL before the late group; late group posted: `wave.late_execution` AFTER_RECONCILED, `account.fenced` TERMINAL_HISTORY_EXCEEDED, decision FAULT LATE_GROUP_AFTER_TERMINAL, finance revision advances, second `child.fill` 2; no `execution.quarantined` or outcome correction; confirmed 4, position +4 M03, fees 4.00, cash 999,996.00, margin 20,000, gross 280,000; readiness fails `session:0:frozen`; follow-up BUY refused 503 `ACCOUNT_FENCED`; core SEALED; truth log FORWARDING_HOLD x2, LATE_GROUP |
+| `late-group-within` | late-group-within | await M03 SELL 5; BUY 5 M03 immediate; sleep 5; cancel; wait-terminal; sleep 9; BUY 1 M03 | TIMING PRECONDITION (child authorized before the cancel's commit, margins printed); child original 5 fills 2, IOC_REMAINDER_CANCELLED; one benign `wave.late_fence` DUPLICATE per status request sent before the child ended (at least one, count from the export); parent CANCELLED_WITH_RESIDUAL before the late group; late group posted: `wave.late_execution` AFTER_RECONCILED, `account.fenced` TERMINAL_HISTORY_EXCEEDED, decision FAULT LATE_GROUP_AFTER_TERMINAL, finance revision advances, second `child.fill` 2; no `execution.quarantined` or outcome correction; confirmed 4, position +4 M03, fees 4.00, cash 999,996.00, margin 20,000, gross 280,000; readiness fails `session:0:frozen`; follow-up BUY refused 503 `ACCOUNT_FENCED`; core SEALED; truth log FORWARDING_HOLD x2, LATE_GROUP |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -199,15 +206,25 @@ if the book shrinks while the child is in flight. Two LAB offers, M03 SELL 2 and
 @ 70.00, rest from t = 1.5 s; the engine sees SELL 5 and sends a BUY 5 IOC child. From
 t = 1.5 s, `FORWARDING_HOLD` applies every endpoint-1 client frame 1.5 s after the
 simulator observed it (below the gateway's 3 s client-silence limit). The 3-lot offer is
-cancelled at t = 2.5 s, after the engine's submit (recorded runs submit about 0.1-0.4 s
-after the offer) and before the held child reaches matching (about 1.6-1.9 s after the
-offer). The child fills 2 and the venue cancels its IOC remainder 3 (child terminal
-IOC_REMAINDER_CANCELLED). The hold ends at t = 4.5 s.
+cancelled at t = 2.9 s, 1.4 s after the offers, so any child sent after the offers is
+applied after the cancel (recorded runs sent the child about 0.13-0.16 s after the
+offers and traded at 1.63-1.67 s). The child fills 2 and the venue cancels its IOC
+remainder 3 (child terminal IOC_REMAINDER_CANCELLED). The hold ends at t = 4.5 s.
 
-Two side effects follow from the hold, both derived from source. The child's first report
-cannot arrive within the core's 1 s `status_after_ns`, so the core sends one status
-request; it is held too, and its reply repeats the already covered fence after the wave
-reconciled, which the core classifies as one benign `wave.late_fence` DUPLICATE. And an
+The engine must authorize its child before its receiver commits the cancel; otherwise it
+would size the child to the 2 lots left. That is a timing precondition, not a source
+fact (1.26 s of margin measured in a development run). run_demo's `TIMING PRECONDITION`
+check verifies it and prints the authorize-to-cancel-commit margin, the venue trade time
+after the cancel, the child's send-to-terminal latency and the number of status requests.
+
+Two side effects follow from the hold. The child's first report cannot arrive within the
+core's 1 s `status_after_ns`, so the core sends at least one status request, and one more
+every 1 s (`status_interval_ns`, at most 3) while the child is not terminal. Each is held
+too, and its reply repeats the already covered fence after the wave reconciled, which
+the core classifies as a benign `wave.late_fence` DUPLICATE. Recorded runs saw the
+reports about 1.5 s after the send, so one request; a host where they take more than
+about 2 s sends a second. That bound is a timing assumption, so the check reads the
+number of status requests from the export and requires as many DUPLICATEs. And an
 immediate parent's deadline is at least 60 s (`engine/src/commands.cpp`), so the scenario
 cancels the parent after the child ended: CANCELLED_WITH_RESIDUAL with 2 confirmed.
 

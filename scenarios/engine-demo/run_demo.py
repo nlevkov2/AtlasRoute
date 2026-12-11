@@ -383,9 +383,10 @@ def scenarios():
                    'wait-terminal lg-1 30', 'sleep 14', X.LATE_GROUP['refused']]),
         # Late execution group within the original order (tag-three bundle; see
         # make_bundles.HOLD_NS): the engine must see both LAB offers (SELL 5 in total) and
-        # submit before the 3-lot offer is cancelled 1 s later, so its BUY 5 IOC child
-        # fills 2. An immediate parent's deadline is at least 60 s (engine/src/commands.cpp),
-        # so after the held child has ended ('sleep 5') the client cancels the parent,
+        # submit before the 3-lot offer is cancelled 1.4 s later (a timing precondition the
+        # TIMING PRECONDITION check measures), so its BUY 5 IOC child fills 2. An
+        # immediate parent's deadline is at least 60 s (engine/src/commands.cpp), so
+        # after the held child has ended ('sleep 5') the client cancels the parent,
         # which ends CANCELLED_WITH_RESIDUAL; 'sleep 9' then outlasts the LATE_GROUP
         # (t=11.5 s, about 10 s after the offer) before a follow-up submission, which the
         # account fence must refuse. The frozen session keeps trading_ready false.
@@ -889,14 +890,16 @@ def late_group_within_checks(projection, events, results, status, checks):
 
     Expected (expectations.LATE_GROUP_WITHIN, derived from source): one BUY 5 IOC child
     fills 2 and ends IOC_REMAINDER_CANCELLED; its wave reconciles (one benign
-    wave.late_fence DUPLICATE from the held status request) and the cancelled parent ends
-    CANCELLED_WITH_RESIDUAL before the late group. The group (cumulative 4 <= original 5)
-    arrives as one ExecutionFragment, the real ledger posts it (finance revision advances,
-    no execution.quarantined, no FINANCE_ACCOUNT_FENCE) and the core applies the
-    terminal-history rule in that same decision: wave.late_execution AFTER_RECONCILED,
-    account.fenced TERMINAL_HISTORY_EXCEEDED and decision FAULT LATE_GROUP_AFTER_TERMINAL,
-    then child.fill 2. The parent outcome is not corrected, the frozen session fails
-    readiness gate session:0:frozen to the end, and a follow-up submission is refused.
+    wave.late_fence DUPLICATE per held status request, a count read from the export) and
+    the cancelled parent ends CANCELLED_WITH_RESIDUAL before the late group. The group
+    (cumulative 4 <= original 5) arrives as one ExecutionFragment, the real ledger posts
+    it (finance revision advances, no execution.quarantined, no FINANCE_ACCOUNT_FENCE)
+    and the core applies the terminal-history rule in that same decision:
+    wave.late_execution AFTER_RECONCILED, account.fenced TERMINAL_HISTORY_EXCEEDED and
+    decision FAULT LATE_GROUP_AFTER_TERMINAL, then child.fill 2. The parent outcome is
+    not corrected, the frozen session fails readiness gate session:0:frozen to the end,
+    and a follow-up submission is refused. A TIMING PRECONDITION check reports the
+    measured margins, so a miss explains itself.
     """
     want = X.LATE_GROUP_WITHIN
     instruction = want['instruction']
@@ -953,22 +956,39 @@ def late_group_within_checks(projection, events, results, status, checks):
                    f'FINANCE_ACCOUNT_FENCE or EXTERNAL_OVERFILL (fence reasons {sorted(reasons)})',
                    not {'execution.quarantined', 'parent.outcome_corrected'} & set(names)
                    and not {'FINANCE_ACCOUNT_FENCE', 'EXTERNAL_OVERFILL'} & reasons))
-    # Ordering: the child ended, its wave reconciled (the held status request's repeated
-    # fence classified as a benign duplicate) and the parent ended before the late group.
+    # Ordering: the child ended, its wave reconciled and the parent ended before the late
+    # group. Every status request the core sent while the held child was unresolved
+    # (child_status timer, execution/src/core_runtime.cpp: one per status_interval_ns
+    # while the child is not terminal) is answered after the wave reconciled with a
+    # repeat of the covered fence, a benign wave.late_fence DUPLICATE. How many requests
+    # go out depends on when the held reports reach the engine (a timing fact, not a
+    # source fact), so the expected count is read from the export: the ClientEventKind
+    # control_outcome (5) rows naming the child before child.terminal, distinct by
+    # request. At least one is required (the hold outlasts status_after_ns).
     mine = [e for e in core if e.get('parent') == pid]
     seq = {name: [e['seq'] for e in mine if e['event'] == name]
-           for name in ('child.terminal', 'wave.reconciled', 'wave.late_fence')}
+           for name in ('child.terminal', 'wave.reconciled')}
     terminal = [e for e in mine if e['event'] == 'parent.terminal']
-    duplicates = [e['detail'] for e in mine if e['event'] == 'wave.late_fence']
+    late_fences = [e for e in mine if e['event'] == 'wave.late_fence']
+    ended = seq['child.terminal'][0] if len(seq['child.terminal']) == 1 else None
+    requests = sorted({e['request'] for e in events if e['kind'] == 'gateway.event'
+                       and e['event'] == 5 and e.get('gateway_child') == child
+                       and ended is not None and e['seq'] < ended})
     checks.append((f"{instruction}: child.terminal, wave.reconciled, one wave.late_fence "
-                   f"DUPLICATE and parent.terminal {want['parent_reason']} precede the late "
-                   f"execution ({seq}, terminal {[(e['seq'], e['detail']) for e in terminal]})",
+                   f"DUPLICATE per status request sent before child.terminal (>= 1; "
+                   f"{len(requests)} sent, late fences "
+                   f"{[(e['seq'], e['detail']) for e in late_fences]}) and parent.terminal "
+                   f"{want['parent_reason']} precede the late execution ({seq}, terminal "
+                   f"{[(e['seq'], e['detail']) for e in terminal]})",
                    len(late) == 1 and len(terminal) == 1
                    and terminal[0]['detail'] == want['parent_reason']
-                   and duplicates == ['DUPLICATE']
+                   and len(requests) >= 1
+                   and [e['detail'] for e in late_fences] == ['DUPLICATE'] * len(requests)
                    and all(len(v) == 1 and v[0] < late[0]['seq'] for v in seq.values())
                    and terminal[0]['seq'] < late[0]['seq']
-                   and seq['wave.reconciled'][0] < seq['wave.late_fence'][0]))
+                   and all(seq['wave.reconciled'][0] < e['seq'] < late[0]['seq']
+                           for e in late_fences)))
+    timing_checks(want, events, mine, child, requests, checks)
     frames = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 2
               and e['type'] == EXECUTION_FRAGMENT and e['endpoint'] == want['endpoint']
               and terminal and e['t_ns'] > terminal[0]['t_ns']]
@@ -990,6 +1010,46 @@ def late_group_within_checks(projection, events, results, status, checks):
                    and status.get('gates', {}).get('failed_gates') == [gate]))
     fenced_refusal_checks(projection, events, results, want['refused'],
                           fenced[0]['seq'] if len(fenced) == 1 else None, checks)
+
+
+def timing_checks(want, events, mine, child, requests, checks):
+    """TIMING PRECONDITION of late-group-within, with the measured margins in its text.
+
+    The bundle cancels the 3-lot offer `cancel_after_offer_ns` after the offers. The
+    engine sizes its child to SELL 5 only if it authorized the child before its receiver
+    committed that cancel (the channel's market.commit whose publisher sending time is
+    exactly the offer commit's plus `cancel_after_offer_ns`); this margin depends on the
+    host's speed, which no source fact bounds. The text also reports the venue's trade
+    after the cancel (the next commit on the channel, scenario time), the child's
+    send-to-terminal latency and the number of status requests, so a FAIL elsewhere in
+    this scenario can be read against the timing that produced it.
+    """
+    commits = [e for e in events if e['kind'] == 'market.commit'
+               and e.get('channel') == want['channel'] and 'source_sending_time' in e]
+    sent = [e['source_sending_time']['value_ns'] for e in commits]
+    cancel = next((i for i, value in enumerate(sent)
+                   if value - sent[0] == want['cancel_after_offer_ns']), None)
+    authorized = [e for e in mine if e['event'] == 'child.authorized' and e.get('child') == child]
+    ended = [e for e in mine if e['event'] == 'child.terminal' and e.get('child') == child]
+    sends = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 3
+             and e.get('gateway_child') == child]
+
+    def seconds(ns):
+        """Signed nanoseconds as seconds with millisecond precision, or None."""
+        return None if ns is None else f'{ns / 1e9:+.3f} s'
+
+    margin = (commits[cancel]['t_ns'] - authorized[0]['t_ns']
+              if cancel is not None and len(authorized) == 1 else None)
+    trade = (sent[cancel + 1] - sent[cancel]
+             if cancel is not None and cancel + 1 < len(sent) else None)
+    latency = ended[0]['t_ns'] - sends[0]['t_ns'] if ended and sends else None
+    checks.append((f"TIMING PRECONDITION: child.authorized precedes the channel-"
+                   f"{want['channel']} market.commit of the cancel (authorize -> cancel "
+                   f"commit {seconds(margin)}; venue trade after the cancel "
+                   f"{seconds(trade)} scenario time; send -> child.terminal "
+                   f"{seconds(latency)}; status requests {len(requests)})",
+                   cancel is not None and len(authorized) == 1
+                   and authorized[0]['seq'] < commits[cancel]['seq'] and margin > 0))
 
 
 def gap_lines(events, kind, owner):

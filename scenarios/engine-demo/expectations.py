@@ -401,13 +401,24 @@ SCENARIOS['late-group'] = {
 #     (execution/src/planning_coordinator.cpp: original = quantum x bundles), so the child
 #     is BUY 5 IOC @ 70.00 (exchange children of the direct planner are IOC).
 #   * FORWARDING_HOLD delays the child's NewOrder by 1.5 s; the 3-lot offer is cancelled
-#     inside that window, so matching fills 2 against the 2-lot offer and the venue
-#     cancels the IOC remainder 3 (child.terminal IOC_REMAINDER_CANCELLED). The fill's
-#     fence covers the wave, which reconciles. Because the child's first report cannot
-#     arrive within status_after_ns (1 s, execution/include/atlas/execution/
-#     runtime_types.hpp) of its authorization, the core sends exactly one status request;
-#     it is held too, and its reply repeats the already covered fence after the wave
-#     reconciled: one benign wave.late_fence DUPLICATE (decision LATE_FENCE_DUPLICATE).
+#     1.4 s after the offers (cancel_after_offer_ns), which is before any child sent after
+#     the offers can be applied (sent at offer + x, applied at offer + x + 1.5 s), so
+#     matching fills 2 against the 2-lot offer and the venue cancels the IOC remainder 3
+#     (child.terminal IOC_REMAINDER_CANCELLED). The fill's fence covers the wave, which
+#     reconciles. That the engine authorizes the child before its receiver commits the
+#     cancel is a timing precondition, not a source fact; run_demo's TIMING PRECONDITION
+#     check measures it.
+#   * Because the held child's first report cannot arrive within status_after_ns (1 s,
+#     execution/include/atlas/execution/runtime_types.hpp) of its authorization, the core
+#     sends at least one status request, and one more every status_interval_ns (1 s, at
+#     most status_attempts = 3) while the child is not terminal
+#     (execution/src/core_runtime.cpp, child_status timer). Each is held too, and its
+#     reply repeats the already covered fence after the wave reconciled: one benign
+#     wave.late_fence DUPLICATE (decision LATE_FENCE_DUPLICATE) per request. Recorded
+#     runs saw the reports about 1.5 s after the send, so one request; a host on which
+#     they take more than about 2 s sends a second. That bound is a timing assumption,
+#     so run_demo reads the request count from the export and requires that many
+#     DUPLICATEs (at least one).
 #   * An immediate parent's deadline is at least 60 s (engine/src/commands.cpp), so the
 #     scenario cancels it once the child has ended: residual 3 > 0, wave reconciled ->
 #     CANCELLED_WITH_RESIDUAL (refresh_parent, cancel_requested), confirmed 2.
@@ -441,6 +452,11 @@ LATE_GROUP_WITHIN = {
     'parent_reason': 'CANCELLED',
     'frozen_gate': 'session:0:frozen',
     'endpoint': 1,
+    # The CL native incremental channel (owner 101, see GAP) and the bundle's cancel time
+    # relative to the offers (make_bundles.WITHIN_CANCEL_NS; test_demo_bundles.py checks
+    # the committed bundle agrees), which locate the cancel's market.commit exactly.
+    'channel': 101,
+    'cancel_after_offer_ns': 1_400_000_000,
     'faults': ['FORWARDING_HOLD', 'FORWARDING_HOLD', 'LATE_GROUP'],
     'refused': 'submit lw-2 BUY LAB:CL:M03 1 immediate 4',
 }
