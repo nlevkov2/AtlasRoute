@@ -1,0 +1,700 @@
+{
+  "version": 1,
+  "datasets": {
+    "runs": {
+      "primary_key": [
+        "run_id"
+      ],
+      "columns": {
+        "run_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "configuration_root": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "environment": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "qualification": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "topology": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "model_parameters": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "workload_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "sealed_manifest": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "run_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    },
+    "packets": {
+      "primary_key": [
+        "capture_id",
+        "packet_ordinal"
+      ],
+      "columns": {
+        "capture_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "packet_ordinal": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": false,
+          "unit": "named counter"
+        },
+        "object_id": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "archive object/path identity"
+        },
+        "record_offset": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "data_offset": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "captured_length": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "original_length": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "outer_protocol_offset": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "inner_protocol_offset": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "payload_offset": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "flow_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "direction": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "geneve_source": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "geneve_destination": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "geneve_options_hex": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "timestamp": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "timestamp_method": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "ab_path": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "capture_id",
+        "packet_ordinal",
+        "object_id",
+        "flow_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    },
+    "events": {
+      "primary_key": [
+        "run_id",
+        "event_id"
+      ],
+      "columns": {
+        "run_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "node_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "named registry ID"
+        },
+        "owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "core_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "stage": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "protocol/lab-v1.json#/enums/Stage"
+        },
+        "stamp": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "entities": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "outcome": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "reason": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "cut": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "value": {
+          "logical_type": "INT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "dimensionless diagnostic integer"
+        },
+        "event_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "journal record identity or fixture event identity"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "run_id",
+        "node_id",
+        "producer_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    },
+    "links": {
+      "primary_key": [
+        "run_id",
+        "link_id"
+      ],
+      "columns": {
+        "run_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "link_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "source_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "destination_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "message_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "capture_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "packet_ordinal": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "message_begin": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "message_end": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "packet_begin": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "packet_end": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "quality": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "reason": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "retransmission": {
+          "logical_type": "BOOLEAN",
+          "nullable": true,
+          "unit": "0/1"
+        },
+        "overlap": {
+          "logical_type": "BOOLEAN",
+          "nullable": true,
+          "unit": "0/1"
+        },
+        "connection_incarnation": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "direction": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "observable_fields": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "correlation_group_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "run_id",
+        "link_id",
+        "source_id",
+        "destination_id",
+        "message_id",
+        "capture_id",
+        "packet_ordinal",
+        "correlation_group_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    },
+    "orders": {
+      "primary_key": [
+        "run_id",
+        "child_id",
+        "report_id"
+      ],
+      "columns": {
+        "run_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "parent_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "child_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "report_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "session_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "session_epoch": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "endpoint_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "named registry ID"
+        },
+        "send_attempt_id": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "stream_begin": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "stream_end": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "original_quantity": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "native steps"
+        },
+        "filled_quantity": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "native steps"
+        },
+        "maximum_still_fillable": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "cumulative_fees": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "postings": {
+          "logical_type": "TYPED_STRUCT_OR_LIST",
+          "nullable": true,
+          "unit": "see shared-v1 schema definition"
+        },
+        "execution_certainty": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "cancellation": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "lifecycle": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "run_id",
+        "parent_id",
+        "child_id",
+        "report_id",
+        "session_id",
+        "session_epoch",
+        "endpoint_id",
+        "send_attempt_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    },
+    "health_clocks": {
+      "primary_key": [
+        "run_id",
+        "producer_id",
+        "health_sequence"
+      ],
+      "columns": {
+        "run_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": false,
+          "unit": "canonical bytes"
+        },
+        "producer_id": {
+          "logical_type": "UINT32",
+          "nullable": false,
+          "unit": "named registry ID"
+        },
+        "health_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": false,
+          "unit": "named counter"
+        },
+        "capture_drops": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "queue_high_water": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "pool_high_water": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "spool_bytes": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "bytes"
+        },
+        "upload_state": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "clock_epoch": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "named counter"
+        },
+        "mapping_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "canonical bytes"
+        },
+        "uncertainty_ns": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "nanoseconds"
+        },
+        "packet_completeness": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "trace_completeness": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "counter_unavailable_reason": {
+          "logical_type": "UTF8",
+          "nullable": true,
+          "unit": "named registry/text"
+        },
+        "record_id": {
+          "logical_type": "FIXED_BINARY_16",
+          "nullable": true,
+          "unit": "ATJR record identity"
+        },
+        "record_owner_sequence": {
+          "logical_type": "UINT64_DECIMAL_STRING",
+          "nullable": true,
+          "unit": "file owner sequence"
+        },
+        "record_type": {
+          "logical_type": "UINT16_ENUM_CODE",
+          "nullable": true,
+          "unit": "LAB journal payload tag"
+        },
+        "file_producer_id": {
+          "logical_type": "UINT32",
+          "nullable": true,
+          "unit": "producer registry"
+        },
+        "config_hash": {
+          "logical_type": "FIXED_BINARY_32",
+          "nullable": true,
+          "unit": "SHA-256"
+        }
+      },
+      "join_keys": [
+        "run_id",
+        "producer_id",
+        "mapping_id"
+      ],
+      "schema": "shared-v1.schema.json"
+    }
+  },
+  "financial_encoding": "integers/decimal strings and reduced rational structs only"
+}

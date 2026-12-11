@@ -451,6 +451,202 @@ BOOST_AUTO_TEST_CASE(demo_mirrored_journal_replays_deterministically) {
   BOOST_TEST(report.final_digest == digest(h.state()));
 }
 
+// T10g item 2: record and replay of the T10e escalation paths. The journal holds a
+// status-attempt exhaustion, the child_status re-arm by a late report that clears it,
+// lifetime cancels each rejected by a Reject frame (each arming child_status) up to
+// kLifetimeCancelCeiling, lifetimes past the ceiling that issue nothing, a cancel
+// rejection carried by an OrderReport, and the terminal report that reconciles the
+// wave. Replay reproduces every decision and state digest (layout 4).
+BOOST_AUTO_TEST_CASE(cancel_reject_escalation_replays_deterministically) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  const auto fire = [&h] {
+    for (const auto &fired : h.runtime->due_timers(h.now, 64))
+      h.apply(fired, Producer::timer);
+  };
+  const auto cancels = [&h, &child] {
+    return std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(), [&](const auto &c) {
+      return c.kind == ControlKind::cancel && c.child == std::optional<ChildId>{child};
+    });
+  };
+  const auto reject_cancel = [&h, &child] {
+    wire::Reject reject;
+    reject.request_id = h.child(child).cancel_request->bytes();
+    reject.child_id = child.bytes();
+    reject.reason = 9;
+    h.report(reject);
+  };
+  const TimerKey status_key{TimerKind::child_status, child.bytes()};
+  h.report(h.order_report(child, 4, 0, 1));
+  for (std::uint32_t i = 0; i <= h.policy.status_attempts; ++i) {
+    h.now += h.policy.status_interval_ns;
+    fire();
+  }
+  BOOST_REQUIRE(h.child(child).status_attempts == h.policy.status_attempts);
+  BOOST_REQUIRE(!h.state().timers.find(status_key).has_value());
+  h.report(h.order_report(child, 4, 0, 1)); // re-arms the exhausted escalation
+  BOOST_REQUIRE(h.state().timers.find(status_key).has_value());
+  const auto authorized = h.child(child).authorized_ns;
+  for (std::size_t issued = 1; issued <= kLifetimeCancelCeiling; ++issued) {
+    // The wave-lifetime timer fires at each multiple of the lifetime after authorization.
+    h.now = authorized + static_cast<std::int64_t>(issued) * h.policy.wave_lifetime_ns;
+    fire();
+    BOOST_REQUIRE(cancels() == static_cast<long>(issued));
+    if (issued == 2) {
+      h.report(h.order_report(child, 4, 0, 1, 5)); // rejection carried by a report
+    } else {
+      reject_cancel();
+    }
+    BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                  static_cast<int>(c::Cancellation::rejected));
+    BOOST_REQUIRE(h.state().timers.find(status_key).has_value());
+  }
+  for (int lifetime = 0; lifetime < 3; ++lifetime) {
+    h.now += h.policy.wave_lifetime_ns;
+    fire();
+  }
+  BOOST_REQUIRE(cancels() == static_cast<long>(kLifetimeCancelCeiling));
+  BOOST_REQUIRE(h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  h.report(h.order_report(child, 4, 0, 3, 5));
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::reconciled));
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  for (const auto &m : report.mismatches)
+    BOOST_TEST_MESSAGE("mismatch at " << m.admission << " " << m.field << ": " << m.recorded
+                                      << " vs " << m.replayed);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.applied == h.runtime->decisions().size());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+}
+
+// T10m: record/replay over the paths T10m touched, on one child: a Reject-frame cancel
+// rejection, a report-carried rejection naming the RETIRED cancel (superseded, the
+// current cancel stays REQUESTED), an untied rejection carried by the status answer
+// (applied to the current cancel), the "already terminal" race (venue terminal report
+// with its group missing, then the reject of the last cancel, which still queries
+// status), the group completing the child and a late reject of the same cancel
+// (CANCEL_REJECT_AFTER_TERMINAL, no query). Replay must match every decision digest
+// and the final state digest; the recorded outcomes are also checked here so the
+// journal provably covers each path.
+BOOST_AUTO_TEST_CASE(t10m_cancel_reject_paths_replay_deterministically) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  const auto fire = [&h] {
+    for (const auto &fired : h.runtime->due_timers(h.now, 64))
+      h.apply(fired, Producer::timer);
+  };
+  const auto controls = [&h, &child](ControlKind kind) {
+    return std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(), [&](const auto &c) {
+      return c.kind == kind && c.child == std::optional<ChildId>{child};
+    });
+  };
+  const auto reject_cancel = [&h, &child] {
+    wire::Reject reject;
+    reject.request_id = h.child(child).cancel_request->bytes();
+    reject.child_id = child.bytes();
+    reject.reason = 9;
+    return h.report(reject);
+  };
+  const auto superseded = [&h] {
+    const auto &events = h.state().events;
+    return std::count_if(events.begin(), events.end(), [](const auto &e) {
+      return e.kind == "child.report" && e.detail == "CANCEL_REJECT_SUPERSEDED";
+    });
+  };
+  const auto authorized = h.child(child).authorized_ns;
+  const auto lifetime = [&](std::int64_t n) {
+    h.now = authorized + n * h.policy.wave_lifetime_ns;
+    fire();
+  };
+  h.report(h.order_report(child, 4, 0, 1));
+  lifetime(1);
+  const auto first = *h.child(child).cancel_request;
+  reject_cancel();
+  const auto status = *h.child(child).status_request;
+  lifetime(2);
+  BOOST_REQUIRE(controls(ControlKind::cancel) == 2);
+  auto stale = h.order_report(child, 4, 0, 1, 5);
+  stale.originating_request = first.bytes();
+  h.report(stale);
+  BOOST_REQUIRE(superseded() == 1);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  auto untied = h.order_report(child, 4, 0, 1, 5);
+  untied.originating_request = status.bytes();
+  h.report(untied);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::rejected));
+  lifetime(3);
+  BOOST_REQUIRE(controls(ControlKind::cancel) == static_cast<long>(kLifetimeCancelCeiling));
+  h.report(h.order_report(child, 4, 2, 3)); // venue terminal, 2-lot group missing
+  const auto statuses = controls(ControlKind::status);
+  reject_cancel();
+  BOOST_REQUIRE(controls(ControlKind::status) == statuses + 1);
+  BOOST_REQUIRE(project_parent(h.state(), h.policy, h.parent(id)).reason == "AWAITING_FILL_GROUP");
+  h.report(h.fill(child, 1, 2, 2, 2));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_REQUIRE(reject_cancel().code == "CANCEL_REJECT_AFTER_TERMINAL");
+  BOOST_REQUIRE(controls(ControlKind::status) == statuses + 1);
+  FakeFinance finance;
+  auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+  for (const auto &m : report.mismatches)
+    BOOST_TEST_MESSAGE("mismatch at " << m.admission << " " << m.field << ": " << m.recorded
+                                      << " vs " << m.replayed);
+  BOOST_TEST(report.mismatches.empty());
+  BOOST_TEST(report.deterministic());
+  BOOST_TEST(report.applied == h.runtime->decisions().size());
+  BOOST_TEST(report.final_digest == digest(h.state()));
+}
+
+// T10n-5: record/replay of both native-terminal contradiction paths, each in its own
+// journal (the first contradiction freezes the session): a report stating more than the
+// venue's terminal cumulative (NATIVE_TERMINAL_HISTORY_CONFLICT) and a group beyond it
+// (posted, then LATE_GROUP_AFTER_NATIVE_TERMINAL with deficit and account fence). Each
+// journal also holds the compatible restating and older reports before it. Replay must
+// match every decision digest and the final state digest.
+BOOST_AUTO_TEST_CASE(t10n_native_terminal_conflicts_replay_deterministically) {
+  for (const bool by_group : {false, true}) {
+    Harness h;
+    h.start();
+    h.market({h.candidate()});
+    auto id = h.submit(h.spec(5));
+    auto child = h.authorize(id, 4);
+    h.report(h.order_report(child, 4, 0, 1));
+    h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+    h.report(h.order_report(child, 4, 2, 3)); // restates it
+    h.report(h.order_report(child, 4, 1, 1)); // older working report
+    const auto decision =
+        by_group ? h.report(h.fill(child, 1, 3, 3, 1)) : h.report(h.order_report(child, 4, 3, 1));
+    BOOST_REQUIRE(decision.code == (by_group ? "LATE_GROUP_AFTER_NATIVE_TERMINAL"
+                                             : "NATIVE_TERMINAL_HISTORY_CONFLICT"));
+    BOOST_REQUIRE(h.child(child).integrity_fault);
+    BOOST_REQUIRE(h.parent(id).deficit == by_group);
+    // A timer pass over the faulted child: status escalation and lifetime still run.
+    h.now += h.policy.wave_lifetime_ns;
+    for (const auto &fired : h.runtime->due_timers(h.now, 64))
+      h.apply(fired, Producer::timer);
+    FakeFinance finance;
+    auto report = replay_journal(h.journal->bytes(), h.binding(), finance);
+    for (const auto &m : report.mismatches)
+      BOOST_TEST_MESSAGE("mismatch at " << m.admission << " " << m.field << ": " << m.recorded
+                                        << " vs " << m.replayed);
+    BOOST_TEST(report.mismatches.empty());
+    BOOST_TEST(report.deterministic());
+    BOOST_TEST(report.applied == h.runtime->decisions().size());
+    BOOST_TEST(report.final_digest == digest(h.state()));
+  }
+}
+
 // A gap buffers later reports, fences the session and requests replay; the missing
 // report drains the buffer in original order.
 BOOST_AUTO_TEST_CASE(report_gap_buffers_and_drains) {

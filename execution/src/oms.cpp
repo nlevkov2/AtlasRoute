@@ -18,6 +18,12 @@
 namespace atlas::execution {
 namespace {
 
+// Decision code of a commit in which finance quarantined an execution group (T10q-2).
+constexpr const char *kExecutionQuarantined = "EXECUTION_QUARANTINED";
+// `execution.quarantined` detail when the financial port quarantines without naming a
+// reason (FinancialDelta.quarantine_code empty, e.g. another port): never an empty detail.
+constexpr const char *kFinanceQuarantineFallback = "FINANCE_QUARANTINE";
+
 // Resolve a wire identity into a typed engine identity; zero/invalid refuses.
 template <class T> T from_wire(const wire::Id &bytes) {
   auto parsed = T::parse(id_hex(bytes));
@@ -528,6 +534,40 @@ void request_cancel(CoreTransaction &txn, const ChildId &id) {
   txn.event("child.cancel_requested", child.parent, id);
 }
 
+// Count the current cancel request and every retired one. request_cancel is the only
+// writer of retired_requests, so the count is exact and needs no extra state.
+std::size_t cancel_requests_issued(const ChildRow &child) noexcept {
+  return child.retired_requests.size() + (child.cancel_request ? 1u : 0u);
+}
+
+// Lifetime re-cancel policy (see kLifetimeCancelCeiling). A child the venue reports
+// natively terminal, or whose cancel is CONFIRMED, has nothing left to cancel even
+// while missing economic groups keep it non-terminal: re-requesting would loop (the
+// venue rejects as already terminal, the next status reply re-confirms). Otherwise the
+// ceiling bounds the timer's requests in every cancellation state; REQUESTED/PENDING
+// are coalesced by request_cancel anyway.
+bool lifetime_may_cancel(const ChildRow &child) noexcept {
+  if (child.native_terminal || child.cancellation == c::Cancellation::confirmed)
+    return false;
+  return cancel_requests_issued(child) < kLifetimeCancelCeiling;
+}
+
+namespace {
+// Shared consequences of a newly REJECTED cancel of a live child, whichever private
+// fact carried it (a Reject frame or an OrderReport cancel state): arm the child-status
+// escalation so a silent venue reaches the status attempts and BLOCKED_UNKNOWN_CHILD
+// instead of leaving the wave re-arming silently, and emit `child.cancel_rejected`
+// (detail CANCEL_RETRY_CEILING once the lifetime timer will not retry). The parent's
+// CANCEL_REJECTED blocker is derived by refresh_parent in maintain().
+void note_cancel_rejected(CoreTransaction &txn, const ChildId &id) {
+  const auto &child = *txn.find_child(id);
+  const auto parent = child.parent;
+  const bool ceiling = cancel_requests_issued(child) >= kLifetimeCancelCeiling;
+  txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_interval_ns);
+  txn.event("child.cancel_rejected", parent, id, ceiling ? "CANCEL_RETRY_CEILING" : "");
+}
+} // namespace
+
 // Latch account-wide dispatch fencing; existing commitments keep being managed.
 void fence_account(CoreTransaction &txn, const std::string &reason) {
   auto &state = txn.next();
@@ -561,6 +601,29 @@ void freeze_session(CoreTransaction &txn, const SessionKey &key, const std::stri
   txn.next().quarantine.push_back({txn.commit_seq(), code, hash});
   txn.kind = DecisionKind::fault;
   txn.code = code;
+}
+// Severity of the transaction's decision outcome so far: a FAULT (a frozen session)
+// outranks a finance quarantine (EXECUTION_QUARANTINED, kind committed), which outranks
+// every other outcome (T10r-2).
+int outcome_severity(const CoreTransaction &txn) {
+  if (txn.kind == DecisionKind::fault)
+    return 2;
+  return txn.code == kExecutionQuarantined ? 1 : 0;
+}
+// Apply one frame step of a multi-frame input (a ReplayBatch original or a buffered frame
+// drained after the in-order one) so that a later, less severe frame cannot hide an
+// earlier fault or quarantine. Each frame assigns kind/code as if it were alone, so a
+// DUPLICATE_FENCE or NON_MATERIAL_FRAME after a quarantining group would otherwise label
+// the whole commit a duplicate/no-op. Only the decision label is kept; state is unchanged.
+template <class Step> void keep_severest_outcome(CoreTransaction &txn, Step &&step) {
+  const auto kind = txn.kind;
+  const auto code = txn.code;
+  const auto before = outcome_severity(txn);
+  step();
+  if (outcome_severity(txn) < before) {
+    txn.kind = kind;
+    txn.code = code;
+  }
 }
 // Outcome of recording one publication fence for one child.
 enum class FenceRecord : std::uint8_t {
@@ -613,7 +676,9 @@ FenceRecord record_fence(CoreTransaction &txn, const SessionKey &key, const Chil
   refresh_wave(txn, wave_id);
   return changed ? FenceRecord::changed : FenceRecord::unchanged;
 }
-// Apply a validated order report to native facts (no economic posting).
+// Apply a validated order report to native facts (no economic posting). A REJECTED
+// cancel state ties to a cancel request only as far as the report's fields allow: one
+// naming a retired cancel request is a superseded rejection (T10m-2, below).
 void apply_order_report(CoreTransaction &txn, const SessionKey &key,
                         const wire::OrderReport &report) {
   auto id = from_wire<ChildId>(report.child_id);
@@ -681,11 +746,35 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
     txn.code = "STALE_REPORT";
     return;
   }
+  // T10n-5: a child the venue already reported natively terminal (terminal report, or a
+  // complete-fill group) but still non-TERMINAL because a group of that history is
+  // missing has a fixed final cumulative `known`. A later report stating more, or a
+  // later terminal report stating less, contradicts the venue's own terminal fact
+  // (core-oms §5.1 "conflicting counter": no speculative mutation, quarantine). Checked
+  // before any mutation; integrity_fault keeps the commitment and holds (refresh_child
+  // treats the child as UNKNOWN), like REPORT_IDENTITY_CONFLICT above.
+  if (existing->native_terminal) {
+    const bool terminal_report =
+        st.lifecycle == static_cast<std::uint8_t>(wire::GatewayLifecycleCode::terminal_value);
+    if (filled > known || (terminal_report && filled < known)) {
+      txn.child(id).integrity_fault = true;
+      freeze_session(txn, key, "NATIVE_TERMINAL_HISTORY_CONFLICT", {});
+      return;
+    }
+  }
   auto &child = txn.child(id);
   // Native cumulative is corroboration; a lower count is an old report, not a reversal.
   child.native_cumulative = std::max(known, filled);
   child.last_private_ns = txn.now();
+  // Once status attempts are exhausted the child_status timer stops re-arming (the
+  // firing that used the last attempt re-arms once more; the next one does not), so
+  // after this report clears BLOCKED_UNKNOWN_CHILD nothing may be armed. Restart the
+  // escalation chain so a later silence, such as a lost status reply after a cancel
+  // reject, is detected again. A terminal result below disarms it in refresh_child.
+  const bool status_exhausted = child.status_attempts >= txn.policy().status_attempts;
   child.status_attempts = 0;
+  if (status_exhausted)
+    txn.arm(TimerKind::child_status, id.bytes(), txn.now() + txn.policy().status_after_ns);
   if (child.send == SendState::unsent || child.send == SendState::possibly_started)
     child.send = SendState::frame_submitted; // an authoritative report proves the order arrived
   retire_activation(txn, child.activation);
@@ -700,18 +789,40 @@ void apply_order_report(CoreTransaction &txn, const SessionKey &key,
     child.terminal_reported = true;
   }
   auto cancel = static_cast<wire::CancellationCode>(st.cancel_state);
+  const auto prior_cancellation = child.cancellation;
+  // Request tie of a report-carried REJECTED (T10m-2). The report names the command that
+  // elicited it (originating_request), not the cancel its cancel state describes. When
+  // that command is one of this child's RETIRED cancel requests, the rejection provably
+  // belongs to a superseded cancel: request_cancel issues a new cancel only once the
+  // previous one is resolved, so a late report for it must not reject the current
+  // outstanding cancel (or overwrite a CONFIRMED one). The current cancellation is left
+  // unchanged (no release, no escalation change). A report naming the current cancel,
+  // a status/new-order request, an unretained id or nothing is order-level state that
+  // cannot be tied more exactly and keeps the rule below (see INTEGRATION.md T10m-2).
+  const bool superseded_reject =
+      cancel == wire::CancellationCode::rejected_value && report.originating_request &&
+      std::find(child.retired_requests.begin(), child.retired_requests.end(),
+                from_wire<CommandId>(*report.originating_request)) != child.retired_requests.end();
   if (cancel == wire::CancellationCode::confirmed_value && child.native_terminal)
     child.cancellation = c::Cancellation::confirmed;
-  else if (cancel == wire::CancellationCode::rejected_value)
+  else if (cancel == wire::CancellationCode::rejected_value && !superseded_reject)
     child.cancellation = c::Cancellation::rejected;
   else if (cancel == wire::CancellationCode::pending_value &&
            child.cancellation == c::Cancellation::requested)
     child.cancellation = c::Cancellation::pending;
+  // The report itself rejected an outstanding cancel (no Reject frame).
+  const bool newly_rejected = child.cancellation == c::Cancellation::rejected &&
+                              (prior_cancellation == c::Cancellation::requested ||
+                               prior_cancellation == c::Cancellation::pending);
   const auto parent = child.parent;
   if (report.publication_fence)
     (void)record_fence(txn, key, id, *report.publication_fence, filled);
-  txn.event("child.report", parent, id);
+  txn.event("child.report", parent, id, superseded_reject ? "CANCEL_REJECT_SUPERSEDED" : "");
   refresh_child(txn, id);
+  // Same escalation and event as a Reject frame for a child still live after the
+  // report. No extra status query: this report is the authoritative status.
+  if (newly_rejected && txn.find_child(id)->lifecycle != c::ChildLifecycle::terminal)
+    note_cancel_rejected(txn, id);
 }
 // Assemble one execution fragment; returns a complete verified group when available.
 std::optional<std::pair<wire::EconomicGroup, ContentHash>>
@@ -766,6 +877,8 @@ assemble_fragment(CoreTransaction &txn, const SessionKey &key, const wire::Execu
   return std::pair{std::move(*decoded.frame), computed};
 }
 // Post one complete economic group through finance and update native/economic state.
+// A group beyond the final cumulative of a TERMINAL or natively terminal child is still
+// posted, then fails closed (T10c-5, T10n-5).
 void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::EconomicGroup &group,
                  const ContentHash &content) {
   auto id = from_wire<ChildId>(group.child_id);
@@ -778,8 +891,13 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   // A terminal child's execution is bounded by what was known when it became terminal
   // (its reported cumulative or posted history); a group that raises the history or
   // the native cumulative above that bound contradicts the terminal facts (§5.1). It is
-  // still posted (a valid financial fact is never dropped), then handled below.
+  // still posted (a valid financial fact is never dropped), then handled below. The
+  // same bound applies once the venue reported the child natively terminal while a
+  // group of that history is still missing (T10n-5): only groups within the reported
+  // final cumulative belong to it (§5.1 "late economic group belonging to the terminal
+  // cumulative history").
   const bool was_terminal = existing->lifecycle == c::ChildLifecycle::terminal;
+  const bool was_native_terminal = !was_terminal && existing->native_terminal;
   const auto terminal_accounted =
       std::max(existing->native_cumulative.value_or(0), existing->historical);
   // Finance posts once by execution identity/version/content and classifies
@@ -797,7 +915,17 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     // Finance decides whether a quarantine also fences the account; honor it here too.
     if (delta.account_fence)
       fence_account(txn, "FINANCE_ACCOUNT_FENCE");
-    txn.event("execution.quarantined", existing->parent, id);
+    // The event names finance's reason (e.g. EXECUTION_HISTORY_GAP), or the fixed
+    // fallback when the port named none. The decision still commits (the fences and
+    // finance's retained quarantine are committed state), under its own code, so a
+    // quarantining group is never exported as an ordinary OK decision.
+    txn.event("execution.quarantined", existing->parent, id,
+              delta.quarantine_code.empty() ? std::string(kFinanceQuarantineFallback)
+                                            : delta.quarantine_code);
+    // Committed explicitly: an earlier frame of the same transaction (e.g. an in-order
+    // duplicate fence before this drained group) may have left kind duplicate/noop.
+    txn.kind = DecisionKind::committed;
+    txn.code = kExecutionQuarantined;
     return;
   }
   auto &child = txn.child(id);
@@ -814,21 +942,31 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
   retire_activation(txn, child.activation);
   child.last_private_ns = txn.now();
   txn.wave(child.wave).any_execution = true;
-  if (was_terminal && std::max(child.historical, cumulative) > terminal_accounted) {
+  if ((was_terminal || was_native_terminal) &&
+      std::max(child.historical, cumulative) > terminal_accounted) {
     // Execution beyond a terminal child's known cumulative: its wave may already have
     // released source holds and locks, and nothing held this depletion. Fail closed:
     // record a deficit, fence the account and quarantine the session (§5.1 conflicting
     // counter; §5.3 unknown native source). The group's fence is not credited: it
     // cannot prove a depletion the core never held. Restating groups (cumulative and
     // history within the terminal bound) are unaffected.
+    // A natively terminal (not yet TERMINAL) child still holds its commitment and its
+    // wave cannot have reconciled; integrity_fault keeps it so (refresh_child below
+    // treats the child as UNKNOWN instead of completing terminal proof and releasing).
     const auto parent_id = child.parent;
     const auto *wave = txn.find_wave(child.wave);
+    if (was_native_terminal)
+      child.integrity_fault = true;
     txn.event("wave.late_execution", parent_id, id,
-              wave && wave->state == c::WaveReconciliation::reconciled ? "AFTER_RECONCILED"
-                                                                       : "AFTER_TERMINAL");
+              was_native_terminal                                        ? "AFTER_NATIVE_TERMINAL"
+              : wave && wave->state == c::WaveReconciliation::reconciled ? "AFTER_RECONCILED"
+                                                                         : "AFTER_TERMINAL");
     txn.parent(parent_id).deficit = true;
     fence_account(txn, "TERMINAL_HISTORY_EXCEEDED");
-    freeze_session(txn, key, "LATE_GROUP_AFTER_TERMINAL", content);
+    freeze_session(txn, key,
+                   was_native_terminal ? "LATE_GROUP_AFTER_NATIVE_TERMINAL"
+                                       : "LATE_GROUP_AFTER_TERMINAL",
+                   content);
   } else if (group.public_fence) {
     // A fence on the group covers this child's native cumulative through this group.
     (void)record_fence(txn, key, id, *group.public_fence, std::max(child.historical, cumulative));
@@ -909,11 +1047,28 @@ void apply_reject(CoreTransaction &txn, const SessionKey &key, const wire::Rejec
     return;
   }
   if (request && existing->cancel_request && *request == *existing->cancel_request) {
+    // A reject of the cancel of a child already proven terminal is a too-late result
+    // (core-oms §5.2): the terminal facts stand, so nothing is changed, queried or armed.
+    // No status query is needed (T10m-3): lifecycle TERMINAL already requires every unit
+    // of the venue's native cumulative to have a validated economic group (refresh_child)
+    // or a certified never-sent withdrawal (withdraw_child), so no fill can be missing,
+    // and a status reply cannot supply one anyway (a status with no new execution posts
+    // nothing, core-oms §8.2). A fence still missing for such a child is owned by the
+    // wave-lifetime backstop (BLOCKED FENCE_MISSING, holds kept), not by this incidental
+    // reject. A child that is natively terminal but still missing a group is not
+    // TERMINAL: it takes the branch below and does get the status query.
+    if (existing->lifecycle == c::ChildLifecycle::terminal) {
+      txn.kind = DecisionKind::noop;
+      txn.code = "CANCEL_REJECT_AFTER_TERMINAL";
+      return;
+    }
+    // A cancel reject is not a new-order reject: the child may remain live/UNKNOWN, so
+    // query its status and keep every hold (core-oms §5.2).
     auto &child = txn.child(id);
     child.cancellation = c::Cancellation::rejected;
     child.status_request = txn.new_command();
     txn.effect(ControlIntent{ControlKind::status, *child.status_request, child.session, id, 0, 0});
-    txn.event("child.cancel_rejected", child.parent, id);
+    note_cancel_rejected(txn, id);
     return;
   }
   txn.kind = DecisionKind::noop;
@@ -1075,7 +1230,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       // Embedded originals carry no coverage proof: the strict consecutive rule applies.
       GatewayInputV1 expanded{key,           input.incarnation,         original.wire_sequence,
                               bytes.value(), hash_bytes(bytes.value()), std::nullopt};
-      apply_gateway_input(txn, expanded);
+      keep_severest_outcome(txn, [&] { apply_gateway_input(txn, expanded); });
       if (txn.find_session(key)->frozen)
         return;
     }
@@ -1134,8 +1289,8 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
     return;
   }
   // In order (previous == applied): apply, then drain buffered frames whose proof now
-  // chains from the advanced cursor.
-  apply_frame(txn, key, input.report_seq, input.frame);
+  // chains from the advanced cursor. Inside a ReplayBatch this frame may follow others.
+  keep_severest_outcome(txn, [&] { apply_frame(txn, key, input.report_seq, input.frame); });
   if (txn.find_session(key)->frozen)
     return;
   {
@@ -1162,7 +1317,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       m.window.erase(seq);
       m.window_bytes -= pending.frame.size();
     }
-    apply_frame(txn, key, seq, pending.frame);
+    keep_severest_outcome(txn, [&] { apply_frame(txn, key, seq, pending.frame); });
     if (txn.find_session(key)->frozen)
       return;
     auto &m = txn.session(key);
@@ -1718,7 +1873,11 @@ bool terminal_guards(const CoreTransaction &txn, const ParentRow &parent) {
 c::OperationalCondition primary_condition(const ParentRow &parent) noexcept {
   if (parent.blockers.contains(Blocker::unknown_child))
     return c::OperationalCondition::blocked_unknown_child;
-  if (parent.blockers.contains(Blocker::reconciliation))
+  // A live child whose cancel was rejected awaits status/reconciliation; its specific
+  // reason (CANCEL_REJECTED, or AWAITING_FILL_GROUP for a venue-proven terminal child)
+  // is carried by the projection's reason text.
+  if (parent.blockers.contains(Blocker::cancel_rejected) ||
+      parent.blockers.contains(Blocker::reconciliation))
     return c::OperationalCondition::waiting_for_reconciliation;
   if (parent.blockers.contains(Blocker::risk))
     return c::OperationalCondition::blocked_risk;
@@ -1735,7 +1894,7 @@ void refresh_parent(CoreTransaction &txn, const ParentId &id) {
   if (!existing)
     return;
   std::set<Blocker> blockers;
-  bool unknown = false;
+  bool unknown = false, cancel_rejected = false;
   for (const auto &child_id : existing->children) {
     const auto *child = txn.find_child(child_id);
     if (child && child->lifecycle != c::ChildLifecycle::terminal &&
@@ -1743,9 +1902,18 @@ void refresh_parent(CoreTransaction &txn, const ParentId &id) {
       unknown = true;
     if (child && child->status_attempts >= txn.policy().status_attempts)
       unknown = true;
+    // A still-live child whose latest cancel the venue rejected. This includes a
+    // venue-proven terminal child awaiting a missing group: the blocker set feeds
+    // primary_condition, which is recorded in digested API outcomes, so it is kept
+    // as is; the projection's reason text tells the two cases apart (T10m-1).
+    if (child && child->lifecycle != c::ChildLifecycle::terminal &&
+        child->cancellation == c::Cancellation::rejected)
+      cancel_rejected = true;
   }
   if (unknown)
     blockers.insert(Blocker::unknown_child);
+  if (cancel_rejected)
+    blockers.insert(Blocker::cancel_rejected);
   if (existing->open_wave || existing->correction_state == c::CorrectionState::pending_group ||
       existing->correction_state == c::CorrectionState::reconciling)
     blockers.insert(Blocker::reconciliation);

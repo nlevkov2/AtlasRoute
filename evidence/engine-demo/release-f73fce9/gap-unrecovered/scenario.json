@@ -1,0 +1,6 @@
+{
+  "scenario": "gap-unrecovered",
+  "bundle": "scenarios/engine-demo/bundles/gap-unrecovered",
+  "planner": "direct",
+  "bundle_root": "a1e82feb41d57aa4ed9de0ee4c0d352cc6e326dc1d3284ade09dd1b35ea8ad9f"
+}

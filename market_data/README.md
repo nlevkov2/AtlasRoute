@@ -45,7 +45,7 @@ generated file is older than its source.
 | --- | --- |
 | `market_data/src/native_layout.inc` | `tools/shared/generate_native_layout.py` |
 | `contracts/market-data-receiver-v1.schema.json`, `contracts/receiver-journal-v1.schema.json`, `protocol/md-receiver-v1.json`, `core/src/receiver_schema.inc`, `core/src/receiver_journal_schema.inc` | `tools/shared/generate_receiver_schemas.py` |
-| `contracts/shared-v3.schema.json`, `contracts/schemas/foundations-v3.schema.json`, `contracts/native-market-snapshot-v2.schema.json`, `core/src/shared_v3_schema.inc`, `core/src/native_snapshot_v2_schema.inc` | `tools/shared/generate_v3_schemas.py` |
+| `contracts/shared-v3.schema.json`, `contracts/schemas/foundations-v3.schema.json`, `contracts/native-market-snapshot-v2.schema.json`, `contracts/scenario-v2.schema.json`, `core/src/shared_v3_schema.inc`, `core/src/native_snapshot_v2_schema.inc` | `tools/shared/generate_v3_schemas.py` |
 | `scenarios/catalog-contract-v2/publisher/receiver-*.json` | `tools/shared/generate_receiver_fixture.py` |
 | `tests/fuzz/corpus/native/*`, `tests/fuzz/corpus/recovery-aggregate/*` | `tools/shared/generate_receiver_fuzz_corpus.py` |
 
@@ -81,8 +81,14 @@ established cut. A zero identity, a zero cut or a zero clock is refused by the c
 rather than written out.
 
 **Engine state is independent of simulator state.** No receiver header includes a
-simulator header and no receiver target links a simulator target. The real-socket test
-runs both binaries as separate processes; the receiver never reads simulator truth.
+simulator header and no receiver library or executable links a simulator target. The
+real-socket test runs both binaries as separate processes; the receiver never reads
+simulator truth. One test-only exception: `md-native-publisher-bytes-tests` links
+`marketlab_core` in-process purely as a byte source, so the reducer is proven to commit
+the real `CmePublisher`'s native output exactly. It reads no simulator state beyond the
+bytes the publisher emits. This is narrower than the receiver spec's row on reusing
+marketlab_core ("only in integration tests as a separate process"), and is recorded here
+as a deliberate deviation for that one test. Production targets are unaffected.
 
 **One owner runtime for live, replay and tests.** `OwnerRuntime` owns an owner group's
 store, reducer, recovery coordinator, timer schedule and recovery attempt lifecycle
@@ -90,6 +96,40 @@ store, reducer, recovery coordinator, timer schedule and recovery attempt lifecy
 supplies clocks, sockets and the journal: every datagram, ALRC frame, recovery transport
 outcome, ingress fault, barrier and expired timer is journaled first and then applied.
 Timers carry a generation; a cancelled or superseded timer is stale and has no effect.
+
+**FAILED is sticky.** Retry exhaustion (`RECOVERY_EXHAUSTED`, or
+`RECOVERY_BACKOFF_OVERFLOW`) and integrity conflicts make the owner INVALID/FAILED (spec
+§7.3, §8.5). Later hole or loss evidence is still recorded. An unrepaired gap, a late
+unverifiable copy, a reorder or malformed bound, unsupported material or ingress loss
+each records its receiver fault, its recovery floor and replay-target position, and one
+availability change with its own reason. A definition quarantine records its fault and
+a change for its instrument; it has no floor or replay-target position. Every such
+change, and the published generation, stays INVALID/FAILED; none goes back to
+GAP_DETECTED, SNAPSHOT_PENDING or UNSYNCHRONIZED. The availability gates refuse a FAILED
+owner even if its hole is later repaired, and the exhausted runtime starts no attempt.
+
+There is no exit within the run. §8.5 requires an explicit operator/core restart of the
+synchronization episode, and no restart exists yet. The exhausted runtime sends no ALRC
+request. It still takes a native snapshot loop's freshness and tail evidence, but it
+does not offer even an anchored loop for installation, and it reports no
+`RECOVERY_RESULT` for one. The reducer's `install` also refuses a FAILED owner
+(`/install/failed`). STOP keeps FAILED. Before exhaustion (before the first attempt, while an
+ALRC attempt is in flight, or between retries) an anchored loop can still install and
+resets the episode. If no ALRC attempt is in flight at that
+moment, the runtime gives its `RECOVERY_RESULT` a generated attempt identity, because
+the journal refuses a zero one.
+
+The engine host therefore exports FAILED as the owner's live `synchronization_state`
+until the run stops. Its `withdrawal` (latest) can name newer evidence (for example
+`UNREPAIRED_GAP`) with `synchronization_state` FAILED, while `cause` and
+`worst_synchronization_state` are unchanged.
+
+**Drained startup events carry the drain's admission time.** Incrementals held for
+startup definitions (§5) are staged and committed only when they are drained. Their
+commit stamps and event deadlines therefore use that core admission time, not their
+arrival time (§10.1: staging is never timestamped as publication). Each held packet keeps
+its chosen observation, and its journaled input keeps the original receive ordinal and
+time, so the definition wait stays visible.
 
 **Recovery is one transaction.** A recovery candidate (ALRC or native SBE) is checked
 against the loss generation frozen when recovery began, replaces all four sides of every
@@ -157,6 +197,15 @@ A journal failure during the run follows the stop latch. A failed seal write, fi
 or close makes the run unsuccessful with INCOMPLETE traces and exit status 1; the output
 reports `journal_failed`.
 
+The run's evidence line also reports the receiver I/O layer's accounting:
+`unreadable_handles`, `unreleased_handles` (releases the pool refused outright),
+`releases_deferred` (core releases that met pool contention past the bounded retry and
+were queued; they are retried at every turn and once more after the reactor is joined,
+and only one still queued then is recorded `SLOT_LEAKED`), and the exact
+`io_fault_count`, per-error `io_fault_counts` and first 16 `io_faults`. A repeated or
+refused release is recorded `RELEASE_REFUSED`. Faults are capped at 64 retained rows, but
+every one is counted.
+
 Export a journal to its versioned sidecar:
 
 ```
@@ -173,9 +222,12 @@ exactly the datasets it always has; there is no downgrade and no mixed parsing.
 | `md-native-decode` | Decoder and price conversion against independently authored vectors |
 | `md-native-state` | Arbitration, event assembly, book reduction, report continuity |
 | `md-native-recovery` | Definition and snapshot loops, ALRC assembly, installation |
-| `md-native-runtime` | The owner runtime: full-scope recovery, validity restore, malformed/truncated repair, copy comparison, timers and retries, recovery journal replay, seal completeness |
+| `md-native-runtime` | The owner runtime: full-scope recovery, validity restore, malformed/truncated repair, copy comparison, timers and retries, recovery journal replay, seal completeness; FAILED stays FAILED on new hole evidence and on a matching anchored snapshot loop after exhaustion, the anchored-snapshot install between retries, and exact replay of a journal holding these |
 | `md-native-review` | Second-review regressions: successor budgets, auxiliary tail evidence, recovery under expired freshness, definition quarantine, the retention fence, ingress scope across two owners, snapshot coverage, journal finalization failures |
 | `md-native-io` | The reactor on real loopback sockets: asynchronous ALRC transport under a fixed deadline while UDP flows, retry, late replies, and acknowledged shutdown during reception, connect and a partial frame |
+| `md-native-gaps` | Every reachable discard reason holding an unrecovered gap until a covering recovery; §6.4 category continuation after its final marker (CATEGORY_AFTER_FINAL, also across packets and in an installation replay) and status messages carrying a category-final bit (EVENT_INDICATOR); multi-instrument report sequences; startup buffer drains; EVENT_TIMEOUT's recovery floor; the replay target of an exhausted u32 delivery domain and a full cut at its last packet; a FAILED owner whose hole is repaired stays unavailable |
+| `md-native-publisher-bytes` | Bytes emitted by the real `CmePublisher` (trades, explicit and implied chunks with their final bits, a status message, a status-only event) commit exactly; the one test-only in-process `marketlab_core` link (see above) |
+| `md-native-pool` | Descriptor-pool contention: copies happen outside the pool lock (pinned slots), invalid handles are refused at once, contention is retried within fixed bounds, and every residual unreadable payload is reported (INGRESS_HANDLE_UNREADABLE latch or HANDLE_UNREADABLE fault) rather than dropped; the fault list is capped with exact counts; a contended core release is deferred and completed after the reactor is joined, never doubled, and leaked only if still queued (test-only contention seam); loopback stress for 60 KB ALRC frames and a UDP burst |
 | `md-receiver-config` | Companion binding, admission, budget, readiness honesty |
 | `md-native-contracts` | The B1 correction and the v3 owning dispatch |
 | `md-native-trace` | Journal envelope, CRC, fragmentation, dispatch, completeness |

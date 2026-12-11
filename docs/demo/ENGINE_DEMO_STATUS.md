@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-09 (lead session; local checkpoint a9d0ab8 + status).
+Last updated: 2026-12-09 (lead session; staging `engine/int-stage2` round in progress).
 
 ## Demo scope (agreed, engine side)
 
@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `engine/integration` = staging `a9d0ab8` + status/evidence commit: c2d0368 (T3e+T10c) + T10d `b01722a` + T6b `aa69680` + T3f `0a03974` + T3g `1243ed8` + lead integration commits (ATJR v6 follow-through, owner filter, run_demo replay wiring, T7i/T7j replay strictness and recheck fixes) |
+| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -279,6 +279,590 @@ Validation (container atlas-stage, pinned image, Rosetta):
   (A first acceptance at d3c157d is discarded: a test compile error stopped the build, so
   binaries were stale.) Recheck exercised: intact PASS, altered journal FAIL, timed-out
   prior FAIL. TSan not run locally (emulation). Hosted: PENDING (not run — budget).
+Checkpoint push: origin engine/demo-baseline 3370144 → 8ffa61f; no hosted run created.
+Running from 8ffa61f (local only, no pushes; containers atlas-t10e / atlas-t9c / atlas-t6c):
+- T10e core (`engine/core-t10e`, owns execution/, tests/execution/): bounded lifetime
+  re-cancel of rejected-cancel children; stuck rejected child made visible (child_status
+  re-arm and/or explicit parent reason); T7h test nit.
+- T9c receiver (`engine/receiver-t9c`, owns tests/market_data/ and, only for a real defect,
+  market_data/): T7b coverage gaps (drain fails midway, holes while held, consume-triggered
+  drain, mixed trade/book RptSeq, baseline-0 trade-only, remaining discard reasons,
+  unrecovered_gaps contents) and receiver nits.
+- T6c verification (`engine/verify-t6c`, owns scenarios/engine-demo/, tests/acceptance/):
+  live scenario with a non-empty unrecovered receiver gap (fail closed), journal mutation
+  self-test wired into run_acceptance.
+Round status (staging `engine/int-stage2`, worktree `/Users/natelevkov/AtlasRoute/worktrees/int-stage2`,
+from local engine/integration 99f8094; nothing pushed from it yet):
+- T6c DONE `afe1fc6` (code 189d1f1): `gap-unrecovered` scenario + journal mutation self-test
+  in run_acceptance; worker acceptance 14/14, 569/569. Review T7k: NO DEMO-PATH BLOCKER;
+  nits applied in staging `8274787` (RUNBOOK: only ALRC V2 can cover a post-commit gap;
+  post-RUNNING `unrecovered_gaps: []` observability gap documented; mutation-test command
+  recorded relative to ROOT). Merged at e8ccac0.
+- T10e DONE `0d85403`: lifetime timer re-cancels a REJECTED cancel of any origin, bounded
+  by kLifetimeCancelCeiling = 3 requests per child (CANCEL_RETRY_CEILING past it; holds,
+  locks and wave kept); cancel reject arms child_status escalation; new parent blocker
+  CANCEL_REJECTED. Digest layout 4 / ATJR v6 unchanged (claimed; review checks it). Worker:
+  Debug 77/77, Release + ASan targeted 13/13, format + contracts PASS. Merged at 34220c6.
+  Review T7l: NO DEMO-PATH BLOCKER (ceiling exact, fail-closed, digest layout 4 / ATJR v6
+  claim verified). Follow-ups assigned as T10g on the same branch: pre-existing unbounded
+  re-cancel of a confirmed/native-terminal child with missing fills; record/replay test
+  of the new timer arms; OrderReport-carried cancel reject parity; comment fixes; edge
+  tests (explicit cancel/stop after ceiling, reject of terminal child).
+  T10g DONE `c78b564`: lifetime never re-cancels a native-terminal/CONFIRMED child; ceiling
+  applies to every other non-none state; OrderReport-carried cancel rejection now emits
+  child.cancel_rejected and arms child_status (shared `note_cancel_rejected`); Reject for
+  an already-terminal child is a no-op decision CANCEL_REJECT_AFTER_TERMINAL; record/
+  replay test of the escalation; edge tests. Worker: Debug 77/77, ASan targeted 13/13,
+  format + contracts PASS (logs saved in its build/). Release not rerun by the worker.
+  Merged at 6225389. Delta review T7l-2: NO DEMO-PATH BLOCKER (logs tie to c78b564 by
+  timestamps; native_terminal set only by venue-proven terminal facts; refresh_parent
+  removal leaves event order unchanged). Optional nits, deferred: (1) a native-terminal
+  child awaiting its fill group shows parent reason CANCEL_REJECTED during marketlab's
+  normal "already terminal" race (cosmetic; condition stays WAITING_FOR_RECONCILIATION);
+  (2) a report-carried REJECTED cancel isn't tied to a request id (marketlab never sends
+  it); (3) journals from 8ffa61f/0d85403 diverge under this binary (same-binary replay
+  unaffected; don't re-replay release-a9d0ab8 with it); (4) a terminal child's late cancel
+  reject no longer sends a status query.
+- T9c receiver DONE `78bd75b` (acfb665, 6bbb359, 18e01f6): new md-native-gaps suite (14
+  cases incl. every reachable discard reason); real defect fixed — §6.4 category rows after
+  that category's final marker now discarded (EVENT_INDICATOR / CATEGORY_AFTER_FINAL,
+  channel gap + recovery); three spec-invalid recovery test vectors corrected; md-native-live
+  asserts `unrecovered_gaps == []`. Worker: Debug/Release md-* 12/12, full Debug 78/78,
+  format + contracts PASS; ASan md-* 12/12 on one build, but md-native-live then timed out
+  3x at the 60 s `--admit` step under host load 7.4/8 (70 s measured, expected result) —
+  rerun on a quiet host at integration. Merged at c8fb508. Review T7m: NO DEMO-PATH
+  BLOCKER (§6.4 reading correct; cme_publisher sets each final bit only on the category's
+  last chunk on every path incl. recovery replay). Follow-ups assigned as T9d on the same
+  branch: positive publisher-shape commit test, CATEGORY_AFTER_FINAL install-replay and
+  multi-packet tests, uniform cross-template final bits (or documented), native_gaps
+  header wording (EVENT_TIMEOUT adds no gap entry), ASan md-* evidence. Integration
+  acceptance must confirm commits, `unrecovered_gaps: []`, no CATEGORY_AFTER_FINAL.
+  T9d DONE `34a4545` (8c3d40d, 8829f96): behaviour change — category-final bits are
+  recorded from whichever book/trade message carries them; a category-final bit on a
+  status message is refused (EVENT_INDICATOR). Tests: hand-mirrored publisher shape with
+  exact commit, multi-packet and install-replay CATEGORY_AFTER_FINAL, EVENT_TIMEOUT floor;
+  new md-native-publisher-bytes suite feeds real CmePublisher output to the reducer.
+  Worker: Debug full 79/79; ASan md-* 12/13 then md-native-live retry PASS at load ~4
+  (first try DRAIN_INCOMPLETE at load 9–11); format + contracts PASS. Merged at 51505e3.
+  Delta review T7m-2: NO DEMO-PATH BLOCKER (status refusal is §6.4-correct; real
+  publisher writes status indicator 0x00/0x80 only). Should-fix applied by the lead in
+  staging: market_data/README.md documents the test-only in-process marketlab_core link.
+  md-native-live has a second load-sensitive failure mode (DRAIN_INCOMPLETE at load 9–11,
+  distinct from the `--admit` timeout); native CI ASan should confirm. T9e (same branch)
+  DONE `39e6686`: real-publisher test now includes a status (template-30 indicator 0x00;
+  status-only event 0x80) and still commits exactly; FATAL_ERROR guard if marketlab_core
+  is missing; SHA-bound logs. Worker: Debug md-* 13/13, full 79/79, format + contracts
+  exit 0. Merged at cd1b94a (test/CMake only; covered by the final integrated review).
+- Integrated review T7q (99f8094..cd8842b): NO DEMO-PATH BLOCKER. Cross-merge paths
+  compose (unreadable latch → INGRESS_LOSS_STREAM withdrawal → cause/failed_gates; no bundle
+  can trip the §6.4 refusals; readiness expectations right for all 15 scenarios; merges
+  clean; ATJR v6 / layout 4 / journal_check unchanged; controller invariants untouched).
+  Applied in 329f995 (Python/docs only; no C++ change since cd8842b): receiver integrity
+  checks in every scenario (unreadable / unreadable_recovery / unreleased / io_fault_count /
+  ingress_faults == 0, receiver_seal.success, core_journal.ok); stale RUNBOOK
+  gap-post-running text; V2 wording; HANDOFFS item 6; receiver README tests table.
+  Deferred (next round, C++): host status copies the whole io fault list per poll and the
+  list is unbounded (S3); runner latch-order comment (N1); host comment "seal carries the
+  same list" (N2); dead EngineHost::gates_hold; book rows lack `cause`; watch
+  kCoreUnreadableBound under load (N8).
+- Integrated validation (container atlas-int2-build, pinned image, Rosetta):
+  - @cd8842b, fresh incremental builds, fail-hard: Debug full ctest 80/80, Release full ctest
+    80/80 (first Release since T10g), ASan/UBSan targeted (md-, engine-, core-, ledger-,
+    order-gateway-core-integration, shared) 32/32 (kCoreUnreadableBound not tripped),
+    format-check + check_contracts PASS. atlas-engine `3758f213…f2e0`.
+  - First acceptance @3d7a6c0: 12/15. Three new checks failed, none an engine fault:
+    first-trade-t0 stops 57 ms after RUNNING, so its healthy line coalesces into the stop
+    flush (documented 250 ms spacing); gap-unrecovered and gap-post-running each end one
+    refused recovery attempt on the ALRC transport deadline (CONNECT_FAILED, channel 101).
+    43e8a25 bounds both allowances (flush within 500 ms and lifecycle-only; CONNECT_FAILED
+    only on the spec's recovery channel); 9/9 injected faults are still caught.
+  - Acceptance @43e8a25 (clean tree, C++ = cd8842b): 15/15, 755/755 checks, every core
+    journal replay VERIFIED (digest_match), mutation self-test 15/15; no EVENT_INDICATOR or
+    CATEGORY_AFTER_FINAL discard; unreadable 0 everywhere; `unrecovered_gaps` non-empty only
+    in gap-unrecovered. Evidence: evidence/engine-demo/release-43e8a25.
+  - Not run: TSan (emulation; native TSan of md-native-pool, shared contracts and gateway io
+    is still REQUIRED before calling the pool race-free); full ASan; hosted CI (PENDING,
+    budget).
+- Checkpoint: local engine/integration fast-forwarded 99f8094 → 9721b24 (staging 43e8a25 +
+  status/evidence). Pushed to origin engine/demo-baseline 8ffa61f → 9721b24: workflow
+  pushes trigger only main/engine/integration, and no PR has demo-baseline as head, so no
+  hosted run was created (checked). Origin engine/integration stays 9c6e611: hosted
+  validation PENDING.
+Round 3 (from local engine/integration 0ceb7ed; staging engine/int-stage2 reused; started
+2026-12-10). Disk: with the user's approval the lead deleted only the gitignored build/ of
+4 more finished, merged, clean worker worktrees (a3390…, a8406…, aec74…, a883f…; each HEAD
+verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base 0ceb7ed):
+- T10l runtime (`engine/runtime-t10l`; owns market_data io.cpp/io.hpp/main.cpp, engine/,
+  pool/io tests): bounded receiver I/O fault list + bounded status accessor + per-error
+  counts (T7q S3); receiver_seal faults exported at stop (N2); runner latch order (N1);
+  dead EngineHost::gates_hold; book-row `cause`; gates() cost. RUNNING.
+- T9f receiver (`engine/receiver-t9f`; owns receiver*/owner_runtime*, other md headers and
+  tests, market_data/README.md): receiver FAILED stickiness (no regression to GAP_DETECTED
+  after RECOVERY_EXHAUSTED; spec-allowed exits kept); T7b leftovers. RUNNING.
+- T10m core (`engine/core-t10m`; owns execution/, tests/execution/): T7l-2 deferred nits
+  (parent reason in the terminal race, report-carried reject request id, status query after
+  terminal reject); no journal/digest change allowed without stopping. RUNNING.
+- T6f verification (`engine/verify-t6f`; owns tools/test_receiver_live.py + md-native-live
+  test properties): diagnose md-native-live `--admit` timeout and DRAIN_INCOMPLETE under
+  load; robust, honest test (receiver defects reported, not patched). RUNNING.
+- T6f DONE `3760591`/`cd90454`/`32892f6` (merged at 02ac3db): md-native-live diagnosed —
+  (a) `--admit` timeout = every receiver start hashes its own executable with the
+  unoptimized in-tree SHA-256 (ASan 76 MB: 21 s quiet, up to 94 s at load ~16); (b)
+  DRAIN_INCOMPLETE = the publisher kept sending while the slow emulated core checked its
+  deadline only between 64-datagram batches (ASan admitted 308–672 datagrams). Test-only
+  fix: per-step bounds × ATLAS_TEST_TIMEOUT_SCALE (default 1, validated 1–20), feed stopped
+  after the receive window once all 12 sockets are bound, drain budget scaled, ctest
+  TIMEOUT 600 → 2400 as a hang backstop. After: Debug 5/5 quiet, 3/3 loaded (scale 4);
+  ASan 2/2 quiet, 2/2 loaded; main run 20/20 loaded; full Debug 80/80. Proposed
+  ctest_emulated.py default scale NOT applied: that file is hash-pinned in
+  evidence/task1a-release.json and task1b-release.json; the lead sets
+  ATLAS_TEST_TIMEOUT_SCALE=4 explicitly for emulated validation instead. Receiver defect
+  found (inferred, 2/~54 loaded runs): a contended core-side release that exhausts its
+  retry leaks the slot permanently (no fault, never retried), forcing DRAIN_INCOMPLETE —
+  assigned as T10o (T10l worker, RUNNING). Noted for later: core/src/sha256.cpp is
+  unoptimized in Debug/ASan (18–50× slower than sha256sum).
+  Review T7u: NO DEMO-PATH BLOCKER (no assertion relaxed; /proc polling bounded and safe;
+  drain scaling honest — at scale 1 the effective binding hash is unchanged; diagnoses
+  supported by the logs; T10o mechanism confirmed in source, but only the Debug run is
+  clean evidence — handles > inputs can also be a recovery frame queued at the deadline).
+  Lead follow-ups (md-native-live passes at staging, scale 4): MAX_TIMEOUT_SCALE 20 → 6 so named step
+  bounds fire before the 2400 s ctest backstop; drain message names the queued-recovery
+  case; RECEIVE_NS comment; receiver always killed on any failure; fallback logged;
+  CMake comment wrapped. Coverage note: on an emulated host the feed stop means the
+  receiver no longer drains a multi-batch backlog in this test.
+- T10m DONE `bfe58df` (merged at 3f9679d): T7l-2 deferred nits. (1) projection parent reason
+  AWAITING_FILL_GROUP when every live rejected-cancel child is native_terminal without an
+  integrity fault (venue "already terminal" race; condition stays BLOCKED_UNKNOWN_CHILD);
+  CANCEL_REJECTED kept for a genuinely stuck reject; digested blocker set unchanged.
+  (2) a report-carried REJECTED cancel naming a retired cancel request is superseded
+  (current cancel untouched, child.report detail CANCEL_REJECT_SUPERSEDED); other untied
+  reports apply to the current cancel (pinned limitation). (4) late reject of a TERMINAL
+  child: no status query — decided and documented (core-oms §5.2/§8.2). No ATJR/digest
+  format change; only (2) changes state for an input marketlab never sends. Worker: Debug
+  full 80/80, ASan core-/engine-/gateway-core 10/10, format + contracts PASS, negative
+  control. Review T7t: NO DEMO-PATH BLOCKER (reason not digested/journaled — the digested
+  outcome builds its own projection; superseded inference sound under in-order venue
+  semantics; marketlab never sends the input; no scenario reads the parent reason).
+  Follow-ups assigned as T10n (same branch, RUNNING): tests (integrity_fault branch,
+  CONFIRMED current cancel untouched, other facts applied), reason precedence with a
+  working sibling's outstanding cancel, stale comments, TERMINAL child's cancel request
+  listed in pending_requests (projection); assess native_terminal never clearing.
+  T10n DONE `84027eb` + `ff5aec5` (merged at 4ec6351): T7t tests; reason precedence
+  (CANCEL_REJECTED > control reason/BLOCKED while any other child is in flight >
+  AWAITING_FILL_GROUP); stale comments; TERMINAL child lists no pending cancel
+  (projection only). ff5aec5 (lead accepted, pending review): history contradicting a
+  native-terminal cumulative fails closed — report refused + NATIVE_TERMINAL_HISTORY_CONFLICT
+  quarantine; a group beyond it is posted then deficit/account fence TERMINAL_HISTORY_EXCEEDED,
+  LATE_GROUP_AFTER_NATIVE_TERMINAL quarantine, wave.late_execution AFTER_NATIVE_TERMINAL;
+  existing fields only, marketlab cannot produce the input. Worker: Debug full 80/80, ASan
+  10/10, format + contracts PASS, negative controls. Delta review T7t-2: NO DEMO-PATH
+  BLOCKER (precedence truthful, blocker set unchanged; project_child projection-only; no
+  legitimate venue sequence — incl. marketlab's group-then-terminal order — trips the new
+  checks; posted-then-fail-closed economically correct; replay deterministic). HANDOFFS
+  already updated (3c4d790). Open nits: the group-path test doesn't assert the fence is
+  uncredited or the wave state; first terminal report stating less than a known cumulative
+  is still absorbed (documented, fail-safe); checkpoint acceptance must confirm.
+- T10l DONE `e42cece` (merged at 854d997): receiver I/O faults capped at 64 retained rows
+  with exact total + per-IoError counts (one State::add_fault path); `faults()` replaced by
+  bounded `fault_summary(limit)`; status copies 16 rows; new `io_fault_counts`; run.json
+  `receiver_seal` (and run.stop) export io_fault_count/io_fault_counts/io_faults; runner
+  applies the latch immediately like MarketFeed; dead gates_hold removed; book rows carry
+  `cause`; gates() cadence checked (no change). Worker: Debug full 80/80, ASan targeted
+  4/4, format + contracts PASS, cap mutation caught. Review T7r: NO DEMO-PATH BLOCKER
+  (single add_fault path under bookkeeping; no lock nesting; seal honest; runner reorder
+  matches MarketFeed). F1 (seal faults unchecked) already covered by 524dab1; nits fixed in
+  cbd90f8 (out-of-range IoError counted under NONE, comments, README). Noted: the stress
+  helper recovery_frame_drops hard-fails above 64 faults (only under catastrophic
+  contention) — watch with kCoreUnreadableBound. Lead 524dab1:
+  run_demo applies the fault rule to status and the stop seal, and checks book rows'
+  withdrawal/cause.
+- T10p DONE `569bd47` (merged at 64989e0; test-only, tests/execution/oms_transitions.cpp):
+  new case group_beyond_native_terminal_cumulative_credits_nothing closes the T7t-2 nit — the
+  late group's fence is not recorded, no ApplyNativeState release, U = 1 and UNKNOWN, wave
+  OPEN with locks and open_wave through a covering cut and a full lifetime; a control group
+  within the cumulative records the fence, releases once, reconciles and regrants. Negative
+  controls: fence credited → 2 failures; integrity_fault removed → 18; both → 20. Worker:
+  core suites Debug/ASan 7/7, format + contracts PASS. Review T7x: NO DEMO-PATH BLOCKER, no
+  defect; its findings applied by the lead (two never-failing holds checks dropped — WaveRow
+  holds are fixed at creation; header says which checks detect a wave advance; const
+  lambda). Lead: core suites Debug/Release/ASan 7/7 at 64989e0 (atlas-engine hash
+  unchanged, 290eb36f…), core-oms-transitions Debug/ASan pass after the edits. Noted by T7x
+  (deferred scope): after a late group, the wave can only be recovered by the snapshot/rebase
+  path, which is not implemented (documented in INTEGRATION.md).
+- Round 4 (2026-12-10, user go-ahead): Richard built `FENCE_DROP`/`LATE_GROUP` in marketlab
+  (`43afebb`, branch marketlab/fail-closed-faults, on 0fb3daf; macOS only, not yet built in
+  the pinned image) and signed off spec 02 §5. The engine side owns the shared scenario
+  contract change (core parser, schemas, bundle reseal). Decision: released contract bytes
+  (scenario-v1 / shared-v2, released evidence) are not edited in place; the new faults go
+  into a new version. T11a RUNNING (engine-runtime worker, branch engine/scenario-faults,
+  base 43afebb, read-only design study) DONE: the fault vocabulary is one $defs set copied
+  into 7 v2 schemas plus v3; adding in place would rehash ~50 released/bundle pins. No v3
+  bundle can load today (validate_native_artifacts hard-codes the v2 SHARED_SCHEMA while
+  load_shared_bundle requires v3 for tag 3). Demo rejection point: atlas-engine's
+  load_shared_bundle (SCHEMA_VARIANT) before the simulator starts. Engine/execution need no
+  change (FENCE_MISSING and late-group quarantine already come from wire reports).
+  Decision (lead): option B+C — new tag `atlas-scenario/2` only in the unreleased v3
+  vocabulary with contracts/scenario-v2.schema.json; no released hash changes; `count`
+  follows v1 (0 allowed); marketlab adapter mapping (~6 lines) included as a minimal
+  compatibility fix, Richard informed. Prototype: v3+/2 with both faults loads, 9/9
+  negatives refused, all existing bundles still load.
+- T11b DONE (same worker, phase 1): commit `e3d28a8` on engine/scenario-faults (base
+  43afebb; not merged yet). v3 generator + contracts/scenario-v2.schema.json (027cf8b3…),
+  core loader (`V2RunConfiguration::scenario_format`, /2 refused under tag < 3, tag-aware
+  validate_native_artifacts, `v3:ScenarioV2` for format 2, fence_drop count bounded by
+  report_fault_count), marketlab adapter mapping, Proposed ownership.md row. Only v3 bytes
+  rehash (shared-v3 4807e8c1…, foundations-v3 2c536e7d…); scenario-v1 26fc6db2… (now pinned
+  by a test), shared-v2 2ead9f58…, evidence and the 11 bundles unchanged. Worker results
+  (container atlas-t11b, logs build/t11b-*.log in its worktree): Debug full 82/82, Release
+  focused 39/39, ASan focused 39/39 after a test-only use-after-free fix, check_contracts
+  build + catalog-contract-v2 corpus PASS, make_bundles --check reproducible,
+  test_demo_bundles 0 failures, format clean, 2 mutations caught.
+- T7y DONE (engine-review, read-only): verdict MERGE, no blockers. Verified released bytes
+  unchanged, generator reproducible byte-for-byte, v3 $defs structurally consistent (only
+  ScenarioBinding.format_version widened; ScenarioEventV2 = v1 14 variants + 2), every
+  tag/format selection path in config.cpp correct (no /2 under tag 2, no cross-format
+  validation), only three EndpointFault::Kind consumers, count bounds safe. Should-fix:
+  (1) worker logs predate the final tree → lead re-runs full validation at the merge SHA
+  with identity recorded; (2) no test ties scenario-v2.schema.json to shared-v3. Nits:
+  FENCE_DROP count *replaces* the remaining budget (comment says "no-op"), three missing
+  symmetric negatives, two test purpose comments + README table row, explicit LATE_GROUP
+  no-op branch. (2)–nits sent to the worker as one separate fix commit. Demo notes:
+  LATE_GROUP before any execution aborts the simulator (author must time it after a fill).
+- Merged e3d28a8 into engine/int-stage2 as `a8a7328` (tree d859dd5d…, HANDOFFS auto-merged
+  with Richard's responses section). Validation part A RUNNING in container atlas-int4-build
+  (build/int4-validate.sh: incremental Debug full ctest, format, check_contracts build +
+  corpus, make_bundles --check + test_demo_bundles, Release full ctest, ASan targeted incl.
+  shared/marketlab/catalog). Acceptance (17 scenarios) deferred to after the T11c merge.
+  RESULT at a8a7328 (tree d859dd5d…, clean; build/int4-*.log): Debug full 82/82, format
+  rc 0, check_contracts build PASS (14 artifacts, 48 negatives) + catalog-contract-v2 corpus
+  PASS (98 instruments, 76 recipes, 15 negatives), make_bundles --check + test_demo_bundles
+  0 failures, Release full 82/82, ASan+UBSan targeted 57/57. atlas-engine bb477517…
+  (changed: config.cpp is linked in), atlas-marketlab 10332239…. Evidence restored.
+- T11c DONE (same worker): `4eec388` (T7y fixes: scenario-v2 ↔ shared-v3 tie test with byte
+  mutation caught, count-"replaces" semantics, 3 negatives → 13 Boost cases, purpose
+  comments, README row, explicit LATE_GROUP no-op) and `62aa0e4` (tag-3 bundles via
+  `promote_tag_three`, recovery mode V1 kept; fence-missing root f99887b1…, late-group
+  root fc8286c9…; 11 old bundles unchanged; run_demo fence_missing/late_group/truth_fault
+  checks; DEFAULT 17; test_demo_bundles `--probe`). Worker results at 62aa0e4 (clean tree):
+  acceptance 17/17, 0 failed checks, journal mutation self-test 17/17; e2e fence-missing
+  59/59, late-group 57/57; 17/17 check mutations caught; check_contracts, make_bundles
+  --check, test_demo_bundles --probe 678 PASS; changed tests Debug/ASan pass. Not rerun by
+  the worker after 4eec388: full Debug/ASan ctest and corpus (lead will at the merge SHA).
+  Observed behaviour:
+  - fence-missing: FILLED child with no PublicationFence → `wave.blocked` FENCE_MISSING,
+    holds kept, parent ACTIVE, account = first-trade economics, core stop FAILED
+    (SHUTDOWN_DRAIN_TIMEOUT: drain requires reconciled waves).
+  - late-group: **differs from the brief.** With the real ledger, the late group
+    (cumulative 2 > original 1) is refused by finance first (`observe_posted`
+    EXECUTION_HISTORY_GAP → rollback) and the core emits `execution.quarantined` +
+    `account.fenced` FINANCE_ACCOUNT_FENCE; decision COMMITTED code OK, finance revision
+    unchanged; the OMS LATE_GROUP_AFTER_* branch (fake-finance T10c/T10p tests) is not
+    reached. Parent stays FILLED, account = first-trade, core SEALED. HANDOFFS item 5 must
+    be corrected after review.
+- T7z DONE (engine-review, read-only): verdict MERGE, no blocker. Confirmed from source:
+  FENCE_MISSING is the source code (oms.cpp:1791-1798), crediting the fill is required
+  (core-oms §5.1), FAILED drain stop matches fence-uncovered. Late-group finance-first
+  quarantine + account fence is designed (core-oms.md:690: an overfill fact is quarantined
+  and account dispatch stopped); the OMS LATE_GROUP_AFTER_* rule stays reachable with the
+  real ledger for late groups within the original quantity. Tag-3 bundles correct (no
+  misplaced hash; shared-v2 pinned as LEGACY_MARKET_SCHEMA for V1 recovery rows). Host
+  rechecks of saved runs pass (59/57/60). Findings: F1 quarantine reason dropped
+  (`execution.quarantined` detail ''), F2 quarantining decision code OK, F3 truth log not
+  kept in acceptance evidence, F4 docs overgeneralize where the OMS rule applies, F5
+  account-fence refusal claimed but untested, F7 "fired" = dispatched, F8 RUNBOOK probe form,
+  F9 some worker evidence from pre-commit trees, F10 probe prints "v2" for tag 3.
+- Merged 62aa0e4 (with 4eec388) into engine/int-stage2 as `78cb993` (tree f2797b69…).
+  Validation part B at 78cb993, clean (build/int4b-*.log): incremental Debug/ASan/Release
+  builds; changed tests (shared-scenario-v2, marketlab-scenario_v3, python-reference,
+  md-native-contracts, catalog-v2-contracts, contract-fixtures, marketlab-faults,
+  marketlab-exchange) Debug 8/8 and ASan 8/8; format rc 0; check_contracts PASS;
+  make_bundles --check + test_demo_bundles --probe 678 PASS, 0 failures (all 13 bundles
+  admitted by the real core loader). Release acceptance (`--revision 78cb993`,
+  dirty_tree false, build/int4-acc/summary.json): **17/17 scenarios, 933 checks, 0
+  failed, journal replay digest match + mutation self-test 17/17**. atlas-engine
+  d463f9ab…, atlas-marketlab 7c98f420…. Checkpoint: local engine/integration
+  fast-forwarded to 78cb993 and pushed to origin engine/demo-baseline (no hosted run
+  triggered; hosted CI remains PENDING, Actions allowance exhausted). Evidence for the
+  17-scenario set is committed after T11d/T10q land, to avoid churn.
+- T11d RUNNING (same worker): F3, F4 (+ new 18th scenario `late-group-within`: late group
+  within original quantity → LATE_GROUP_AFTER_TERMINAL with the real ledger), F5, F7, F8.
+  Then T10q (same worker, core): F1 carry the ledger quarantine code into the
+  `execution.quarantined` detail; F2 distinct decision code for quarantining inputs.
+  HANDOFFS item 5 (late-group codes for Richard/Miguel) is rewritten after T10q lands.
+- T11d DONE `e5bf9ac` (on 62aa0e4): F3 truth log kept, F4 docs, F5 `fenced_refusal_checks`
+  (follow-up submit → 503 ACCOUNT_FENCED, no new parent/order), F7, F8, and scenario 18
+  `late-group-within` (root 0a6eebc4…): child original 5 fills 2 (client-frame hold +
+  cancelled offer), parent cancelled → CANCELLED_WITH_RESIDUAL, LATE_GROUP 2→4 ≤ 5 posted by
+  the real ledger → `wave.late_execution` AFTER_RECONCILED, `account.fenced`
+  TERMINAL_HISTORY_EXCEEDED, decision FAULT LATE_GROUP_AFTER_TERMINAL, position +4, fees 4.
+  Worker: acceptance 18/18 at clean e5bf9ac; 43 dev-run mutations caught. Timing note:
+  ~0.87 s slack in the hold window on this host.
+- T10q DONE `a8c454e` (core): `FinancialDelta.quarantine_code` (first quarantined
+  operation's ledger code, else REPLACEMENT_BEFORE_ASSOCIATION, else empty) →
+  `execution.quarantined` detail (EXECUTION_HISTORY_GAP in late-group); decision code
+  EXECUTION_QUARANTINED (kind stays COMMITTED). New suite core-ledger-quarantine (real
+  LedgerFinancialPort). Worker: Debug full 83/83, ASan targeted 19/19, format, contracts,
+  4 source mutations caught, acceptance 18/18 at clean a8c454e (atlas-engine 2691429f…),
+  45 demo mutations caught. Pre-T10q journals of quarantining inputs replay as a code
+  mismatch under the new binary → late-group evidence must be re-recorded (none committed).
+- T7aa DONE (engine-review): merge-with-fixes, no blocker. Verified: late fill crediting
+  within quantity is spec-required (core-oms 251/424/478), parent/order counts not falsified,
+  T10q code is deterministic/bounded/never empty from the real ledger, decision codes are
+  free-form (no closed enum), ATJR v6 / digest layout 4 unchanged, no committed journal
+  replays old quarantines. Host rechecks 61/61, 63/63. Findings: (1) late-group-within's
+  exactly-one DUPLICATE check flakes when held reports take > 2 s (fails closed); (2) no
+  timing-precondition diagnostic; (3) trading_ready ignores the account fence (pre-existing,
+  host.cpp:1179-1221); (4) a later benign frame can overwrite a quarantine/fault decision
+  code in multi-frame transactions; nits: timing comments, wait-terminal definition, test
+  header wording, empty-code fallback. Deferred scope noted: core-oms 252 'request
+  recovery' (account-snapshot recovery excluded); OMS EXTERNAL_OVERFILL unreachable with
+  the real ledger. HANDOFFS text for Richard/Miguel drafted by T7aa (used after T10r).
+- T11e + T10r RUNNING (same worker): T11e fixes (1),(2), nits, WITHIN_CANCEL_NS ≈ 1.4 s;
+  T10r `account:fenced` readiness gate, decision-code precedence, empty-code fallback.
+  Then lead merges a8c454e..T10r into staging, validates, records 18-scenario evidence.
+- T11e DONE `5af746e`: duplicate count derived from exported status requests (≥ 1, after
+  wave.reconciled), WITHIN_CANCEL_NS 1.4 s after offers (2.9 s absolute), TIMING
+  PRECONDITION check with printed margins, timing comments, wait-terminal definition, test
+  header wording. late-group-within root 5047e64c…, scenario 7bbc8435…; other 13 bundles
+  byte-identical. Measured margin authorize→cancel commit +1.259 s (was ~0.86 s).
+- T10r DONE `1b6bb58`: `account:fenced` gate (GateInputs.account_fenced from CoreState;
+  also blocks startup) → late-group final not ready ['account:fenced'], late-group-within
+  ['session:0:frozen','account:fenced'], other 16 unchanged; `keep_severest_outcome`
+  (FAULT > EXECUTION_QUARANTINED > other) across in-order/drained/ReplayBatch frames;
+  empty quarantine code → FINANCE_QUARANTINE. Also touched host.hpp, INTEGRATION.md
+  T10r-2/3, RUNBOOK readiness text. Worker at clean 1b6bb58: Debug full 83/83, ASan
+  targeted 20/20, format, check_contracts, make_bundles --check, probe 0 failures,
+  acceptance 18/18 (atlas-engine 44688b3b…), demo mutations 0 missed, 3/3 C++ mutations.
+- T7ab DONE (engine-review): verdict MERGE. Host rechecks of all 18 clean runs pass; bundle
+  diff only late-group-within. Findings (none can cause a false PASS): F1 status-request
+  count filter `seq < ended` can false-FAIL in a narrow race (drop it); F2 quarantined
+  branch should also set kind COMMITTED (pre-existing label nit); F3 deferred: a later
+  benign drained frame can relabel earlier real work DUPLICATE/NOOP (pre-existing, no demo
+  path); F4 'latches until explicit recovery' wording (no recovery path exists); F5 status
+  timer anchored at frame_submitted, not authorization; F6 timing anchor implicit; F7 no
+  dedicated ReplayBatch precedence case. → T11f (same worker).
+- Merged 1b6bb58 into engine/int-stage2 as `8beba53` (tree 81bec4a5…). Validation part C at
+  8beba53, clean (build/int4c-*.log; acceptance after host restore of catalog evidence):
+  Debug full 83/83, format rc 0, check_contracts PASS + corpus PASS, make_bundles --check +
+  test_demo_bundles 0 failures, Release full 83/83, ASan targeted 58/58, probe 0 failures,
+  **acceptance 18/18, 1002 checks, dirty_tree false, journal mutation self-test 18/18**.
+  atlas-engine 44688b3b…, atlas-marketlab 7c98f420….
+- T11f DONE `8634c08` (on 1b6bb58): F1 status-request count by exported `control` (2 =
+  status) and `outcome` (4 = frame_submitted) on every gateway.event row (export addition,
+  README documented), no seq filter; F2 quarantined branch sets kind COMMITTED (+ reverse-
+  order test); F4/F5 wording; F6 explicit offers anchor; F7 ReplayBatch buffered-original
+  precedence test; F3 recorded deferred in INTEGRATION.md. Worker at clean 8634c08: Debug
+  83/83, ASan 20/20, format, contracts, probe, acceptance 18/18, C++ + demo mutations 0
+  missed. atlas-engine f0fdbc08….
+- T7ac DONE (engine-review): MERGE. Enum values verified (TransportOutcomeKind 4 =
+  frame_submitted only when the whole frame is written; ControlKind 2 = status); host
+  recheck of all 18 clean runs 0 FAIL; 6 mutations FAIL as expected. Notes: HANDOFFS must
+  name the new export fields for Miguel; deferred: export outcome_revision/final and names
+  for transport outcomes; core treats a complete ReplayBatch's missing numbers as a gap
+  (gateway expands batches first, so no demo effect).
+- Merged 8634c08 into engine/int-stage2 as `f73fce9` (tree 5bd79f73…). Validation part D at
+  f73fce9, clean (build/int4d-*.log; incremental rebuild confirmed oms.cpp, host.cpp and the
+  new test recompiled): Debug full 83/83, format rc 0, check_contracts + corpus PASS,
+  make_bundles --check + test_demo_bundles 0 failures, Release full 83/83, ASan+UBSan
+  targeted 58/58, probe 0 failures; **acceptance 18/18, 1002 checks, dirty_tree false,
+  journal replay VERIFIED + mutation self-test 18/18** (atlas-engine f0fdbc08…, marketlab
+  7c98f420…). Evidence committed as `evidence/engine-demo/release-f73fce9/` (README
+  section); economics of the 15 scenarios shared with release-1d1c032 identical apart
+  from ids/timestamps/core_seq. HANDOFFS rewritten: Richard item 5 delivered, lead replies
+  to his three questions, new item 7 (engine use of the faults, timing, requests a–c);
+  Miguel block for release-f73fce9 (control/outcome fields, EXECUTION_QUARANTINED,
+  quarantine detail, account:fenced gate, per-scenario fault exports, replay note).
+- **Round 4 state:** checkpoint release-f73fce9 pushed to origin engine/demo-baseline (no
+  hosted run; hosted CI PENDING, Actions allowance exhausted). No local task open.
+  External: Richard — sign off the Proposed ownership.md rows (atlas-scenario/2;
+  Publisher V2 recovery mode), review the V2 run-manifest proposal in spec 02, review the
+  marketlab adapter lines, optional requests a–c (HANDOFFS item 7). Miguel — capture from
+  release-f73fce9, GCP. Hosted CI and native TSan when Actions are available. PR #7
+  (aryan/demo-stack → engine/demo-baseline) is open and not the lead's; its hosted run
+  failed (Actions). Deferred (recorded): F3 benign-frame relabel, outcome_revision export,
+  account-snapshot recovery, partial-fill race-free simulator mechanism.
+- T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
+  container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
+  buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
+  → quarantine, no economic change), run_demo/expectations checks with mutations,
+  DEFAULT 15 → 17, real runs + full acceptance.
+- Disk: 14 GiB free. Deleting the build/ dirs of six finished, merged, clean worker
+  worktrees (~37 GiB) was refused by the permission classifier; not retried. Work proceeds
+  with incremental builds in existing trees. Next lead steps: after T7y, merge e3d28a8 into
+  engine/int-stage2 (trial merge clean), revalidate incrementally in int-stage2's existing
+  build trees (Debug/Release/ASan focused + full Debug, check_contracts both modes,
+  make_bundles --check), then merge T11c and run 17-scenario acceptance.
+  HANDOFFS corrected: late-group code depends on timing (two codes); the stale "ownership.md
+  pin" is the release-evidence hash of that file; V2 manifest format already proposed in
+  spec 02.
+- Release acceptance @1d1c032 (product C++ identical to 4acba6f; atlas-engine hash
+  unchanged): 15/15 scenarios, 802/802 checks, journal replay VERIFIED and mutation
+  self-test PASS in all 15; every receiver seal successful; only fault one CONNECT_FAILED on
+  channel 101 in each gap scenario; releases_deferred 0 everywhere (deferral path not
+  exercised live); no SOCKET_FAILED/RELEASE_REFUSED/SLOT_LEAKED; projection economics equal
+  to release-43e8a25 in all 15 (only core_seq varies, as always). Evidence
+  `evidence/engine-demo/release-1d1c032`.
+- Validation part A @4acba6f (atlas-int2-build, ATLAS_TEST_TIMEOUT_SCALE=4): Debug full
+  80/80, Release full 80/80, ASan targeted 32/32, format-check and check_contracts PASS.
+  Release atlas-engine 290eb36f…, atlas-marketlab 502fec03….
+- Integrated review T7w (0ceb7ed..4acba6f): NO DEMO-PATH BLOCKER. Follow-ups applied by the
+  lead: docs (7f1ab0a: engine README cause rule, HANDOFFS NONE note, RUNBOOK receiver
+  checks, receiver README evidence fields); run_demo receiver_recovery_records arity when
+  the receiver journal is missing; md-native-live scale cap 5 inside the 2400 s backstop and
+  exact io-fault assertions; stale FAILED-regression comments. Watch item: a starved
+  reactor at stop records SOCKET_FAILED "did not acknowledge shutdown", which the stop-seal
+  rule rejects; if it appears in acceptance it is attributed to the environment, not
+  loosened. Open nits: no host-level test of releases_deferred/releases_pending (F4 of
+  T7r-2).
+- T10o DONE `1174b7a` (merged at abe76dd; conflicts in io.hpp/README resolved, c281dc4):
+  a core-side release that exhausts its contention retry is queued inside NativeReceiverIo
+  (bounded by pool slots; still core-owned and counted outstanding), retried at every
+  try_pop and after the reactor join in seal(); still queued after the drain wait →
+  SLOT_LEAKED (DRAIN_INCOMPLETE). New IoError RELEASE_REFUSED (repeat while queued, or
+  refused by the pool). Fields: status receiver `releases_deferred`, `releases_pending`
+  (`unreleased` = refused only); run.json receiver_seal `releases_deferred`; runner
+  evidence gains unreleased_handles/releases_deferred/io fault fields. Test-only seam
+  Settings::test_contended_releases. Worker: Debug full 80/80, ASan targeted 4/4, format +
+  contracts PASS, mutation caught; T6f repro saw no leak before or after (24 runs each).
+  Delta review T7r-2: NO DEMO-PATH BLOCKER (no double release possible — pool generations
+  plus the duplicate check; lock order true; seal honest; seam unreachable from
+  production; a healthy run never records RELEASE_REFUSED). Evidence caveat: the fix is
+  validated by the test seam and mutation only — the live repro showed no leak before or
+  after, and the deferral path was never taken live. Comment precision (F2) fixed by the
+  lead.
+- T9f DONE `044a17a` (merged at 9f3795a): FAILED is sticky (§7.3/§8.5) — new hole
+  evidence after exhaustion is recorded with the owner held at FAILED; the only in-run
+  exit is a validated anchored installation. Real defect found by its replay test: an SBE
+  install/refusal with no ALRC attempt in flight carried attempt id 0 and the receiver
+  journal refused its RECOVERY_RESULT; ids now from a deterministic runtime counter.
+  Replay target W includes the last packet of an exhausted u32 cursor; redundant
+  /install/discarded_material removed; drain-time stamping documented (§10.1). Closes
+  T7n finding 3 and the T7b leftovers (successor_packets comment already fixed in 6bbb359).
+  Worker: Debug full 79/80 (engine-host expected the old regression), ASan md-native 5/5,
+  format + contracts PASS. Lead 5dd7491: engine-host test expects sticky FAILED; RUNBOOK
+  wording. Review T7s: NO DEMO-PATH BLOCKER (no path regresses FAILED; attempt ids
+  deterministic, derived, disjoint from ALRC ids; W fix correct; scenario evidence
+  unaffected). Lead decision on finding 1: strict §8.5 — after exhaustion no automatic
+  passive SBE exit; only an explicit restart (not implemented). Assigned as T9g (same
+  branch, RUNNING): skip SBE install when exhausted + header/README; enforce stickiness in
+  availability_gates_pass (finding 3 repro test); u32-max non-interior cut wrap (finding
+  2); owner_runtime comment (finding 4); quarantine wording. Lead (run_demo): attempt
+  results matched by (attempt_id, request_id), REJECTED candidate refusals excluded, plus a
+  no-OK check over every result; RUNBOOK wording.
+  T9g DONE `8fc75fe` (merged at d611efc): no SBE install after exhaustion (strict §8.5;
+  freshness/tail evidence kept); an SBE install during backoff withdraws the stale backoff
+  timer (new); availability_gates_pass false while FAILED and install refuses FAILED
+  (/install/failed); u64 resume so a non-interior cut at u32 max keeps the cursor
+  exhausted; comment and quarantine wording. Worker: Debug full 77/80 (engine-host
+  expected — fixed in staging 5dd7491; correction-accounting and md-native-live timed out
+  under load, both pass alone), ASan md-native 5/5, format + contracts PASS, negative check.
+  Delta review T7s-2: NO DEMO-PATH BLOCKER (no install/restore path after exhaustion;
+  backoff withdrawal removes only a no-op firing, not journaled; gap scenarios' journals
+  unchanged; u32 handling correct). Wording nits fixed by the lead (RUNBOOK, engine-host
+  comment, receiver README). correction-accounting stalled 1500 s once under load (0.87 s
+  alone). Lead analysis 2026-12-10: the timed-out log (T9g worker build/t9g-ctest-full.log)
+  shows Boost's "*** No errors detected" — all 9 cases completed, then the process did not
+  exit. The test is single-threaded (no threads, subprocesses or waits; one static bundle
+  loaded from a file), so this is a process-exit stall under Rosetta at load ~16, not an
+  engine deadlock. It has not recurred: Debug/Release full suites at 4acba6f pass it. Closed
+  as environmental; reopen if it ever reproduces on a native host.
+- Disk: host hit 100% (3.9 GiB free). With the user's approval the lead deleted only the
+  gitignored build/ dirs of 12 finished, merged, clean worker worktrees (now 62 GiB free).
+- T10f DONE `cee5996`: gates markets rows carry `synchronization_state` (NONE/UNSYNCHRONIZED/
+  LIVE/GAP_DETECTED/SNAPSHOT_PENDING/APPLYING_SUCCESSORS/FAILED) and `withdrawal` (null or
+  {reason, applied_ns, clock LOCAL_MONOTONIC, synchronization_state}; one record per owner,
+  cleared on availability); book rows carry both; projection.json gains `markets`. Read-only
+  (no journal/digest/readiness-decision change). Worker: fresh Debug 76/77 (marketlab-tcp_server
+  120 s emulation stall, direct run rc=0 — UNVERIFIED in suite), Release engine-* 2/2, format +
+  contracts PASS. Merged at 1c3d0c4. Follow-up T10i (same branch) RUNNING: live
+  `trading_ready` + latched `reached_running` + `failed_required_owners`, readiness.gates
+  lines after RUNNING on change, status receiver counters unowned/unreadable/recovery_frames.
+  T10i DONE `c221e16` (merged at 7483838): live `trading_ready` (= reached RUNNING &&
+  lifecycle RUNNING && gates_hold()), latched `reached_running`, `failed_required_owners`,
+  post-RUNNING readiness.gates lines on state change (flow fields excluded, ≥ 250 ms apart,
+  deferred not dropped), status receiver unowned/unreadable/recovery_frames. Worker: Debug
+  77/77, Release engine-* 2/2, Release two-segment 47/47.
+  Review T7o (T10f+T10i): NO DEMO-PATH BLOCKER (no dispatch/startup gating change; single
+  core thread; bounded; clock LOCAL_MONOTONIC). Follow-ups as T10j (same branch) RUNNING:
+  keep root `cause` + worst sync state (AUX_FRESHNESS / FAILED→GAP_DETECTED re-records
+  overwrite RECOVERY_EXHAUSTED); export session `frozen`/`gap` and a `failed_gates` list;
+  test the real host glue; flush a deferred line at stop; README/comment fixes. Lead adds
+  run_demo invariants (post-RUNNING readiness line, final trading_ready, projection
+  `markets`) and RUNBOOK observability text at integration; full 15-scenario acceptance
+  covers the reruns T7o asked for (gap-unrecovered, fence-uncovered).
+  T10j DONE `8dcdfa9` (merged at ab850a8): owner rows add `cause` (first withdrawal since
+  available) and `worst_synchronization_state`; session rows add `frozen`/`gap`; top-level
+  `failed_gates` names every failing gate (trading_ready false ⇔ never RUNNING or
+  failed_gates non-empty); ReadinessDriver owns order/latch/cadence/stop flush (tested);
+  6 saved mutation runs caught. Worker: Debug 77/77, Release engine-* 2/2; Release
+  two-segment 47/47, gap-unrecovered 48/48, fence-uncovered 46/46 (trading_ready false
+  after RUNNING with failed_gates ["owner:101"]; status showed `unreadable: 1` — the T10h
+  race, not in that base). Delta review T7o-2: NO DEMO-PATH BLOCKER (startup decision
+  preserved exactly; failed_gates complete; flush bounded; mutation logs genuine). Open:
+  run_demo invariants for the host wiring (lead, after T6e lands); `cause` timing-dependent
+  for never-available owners (handoff note added); nits: dead EngineHost::gates_hold,
+  book rows lack `cause`. Lead commit ec240db adds `readiness:` invariants to every
+  scenario in run_demo.py (self-consistency, one RUNNING transition, healthy first
+  post-RUNNING line, final trading_ready vs spec `final_ready`, exported degradation line
+  and root cause for fence-uncovered / gap-post-running, stop flush, projection markets);
+  dry-run on T10j's saved runs PASS, and 4 injected export faults are each caught.
+  T6e DONE `ce9ae96` (merged at 1614115), verified from its saved logs: gap-post-running
+  3/3 runs 62/62, twap-cl 43/43, --recheck 0 FAIL, test_demo_bundles 0 failures (its
+  hand-back report could not be delivered). Lead commit 9e12a65 adds status
+  receiver `unreadable_recovery`, `unreleased`, `io_fault_count`, bounded `io_faults`.
+- T6d DONE `2707159`: `gap-post-running` (CL INCREMENTAL A+B loss from t=3.0 s, never
+  lifted; TWAP 10 lots in 4 bins). Proven: owner 101 FAILED (RECOVERY_EXHAUSTED) and never
+  available again; no dispatch/authorization/gateway send after the withdrawal; simulator
+  journal has exactly one NewOrder, before the fault; one child BUY 2 @ 70.00, fees 2.00,
+  cash 999,998.00, parent ACTIVE with 8 unexecuted; replay VERIFIED. Worker acceptance
+  15/15, 627/627, mutation 15/15 (Release engine + marketlab targets only; Python/docs
+  change). Merged at 47d1070. Review T7n: NO DEMO-PATH BLOCKER (dispatch stop proven by
+  whole-run child.authorized = 1, simulator NewOrder = 1 before the fault, grants [2];
+  expectations derived, not copied; a slow host can only fail, not pass wrongly). 5/7
+  matching runs pass; 2/7 fail only the reason check (CHUNK_CONFLICT). Follow-ups as T6e
+  on the same branch: assert core withdrew CL_M03 (candidates empty, `invalidated`);
+  reword/prove bin advance; split recovery check into safety + reason; guard reference
+  time; whole-run gateway counts; RUNBOOK "terminal unless new hole evidence". RUNNING.
+  Findings:
+  1. ~25% of runs: first recovery attempt CHUNK_CONFLICT — a received ALRC chunk is
+     dropped. Lead root cause (to confirm): `OwnedPool::read` uses try_to_lock
+     (core/include/atlas/queues/pool.hpp:62), `NativeReceiverIo::read` (io.cpp:1003) does
+     not retry, market_feed.cpp drops the frame/datagram as `unreadable` (not exported).
+     Can also drop live datagrams → spurious gaps on a healthy feed (fail-closed but false).
+     → T10h DONE `bd5aa98`: confirmed and reproduced (base: 3/3 stress runs lose a 60 KB
+     frame; 57/3979 datagrams unreadable). Pool mutex now guards metadata only (pin
+     protocol; fill/copy outside the lock); every receiver io pool op retries contention
+     ≥ 8 attempts and 10 ms; residual failures reported (INGRESS_HANDLE_UNREADABLE latch /
+     recovery-frame fault) instead of silently dropped; new evidence unreadable_recovery,
+     unreleased, io_faults. New md-native-pool suite. Worker: Debug 78/79 (tcp_server
+     emulation timeout, passes alone), ASan md-|engine- 15/15, gap-post-running 12/12
+     with no CHUNK_CONFLICT. TSan NOT run. Merged at 049a224. Review T7p: NO DEMO-PATH
+     BLOCKER (happens-before through the mutex; pinned slots exclusive and not
+     recyclable; refusals win over contention; gateway semantics unchanged, risk lower).
+     TSan not a hard gate for the demo, but REQUIRED before calling the pool race-free:
+     md-native-pool, shared contracts and gateway io tests on native x86-64 (tracked).
+     Follow-ups as T10k (same branch) RUNNING: nothrow/RAII pin guard; deliver transport
+     events without a span when bytes are unreadable; fault on hand_over release leak;
+     stress-test robustness.
+     T10k DONE `a81607e` (merged at 92342b1): nothrow static_assert on pool callbacks;
+     `strip_unreadable_payload` delivers transport outcomes without a range; State::
+     return_slot + SLOT_LEAKED keep the seal honest; accounting-based stress tests.
+     Worker: Debug 79/79, ASan md-|engine-|shared 20/20. Delta review T7p-2: NO DEMO-PATH
+     BLOCKER. Lead follow-ups 25860d3/cd8842b: stress tests bound core-side unreadables
+     (≤ 2; catches a retry regression), count unreadable transport outcomes and SLOT_LEAKED;
+     receiver runner delivers unreadable transport outcomes like MarketFeed; README no
+     longer claims the seal exports io_faults; clang-format. Open (non-blocking): status
+     copies the whole io fault list per poll; the list itself is unbounded (pre-existing).
+     (Status receiver fields and the standalone runner's report_unreadable were added by
+     the lead in 9e12a65 / fe77528 / 25860d3.)
+  2. `status.gates.trading_ready` latches true after RUNNING even when a required owner
+     FAILS; no readiness.gates lines after RUNNING. Dispatch is still gated per owner.
+     Decision (lead, per T7n): keep core lifecycle RUNNING (other segments keep trading);
+     add latched `reached_running`; make `trading_ready` live (`running_ && gates_hold()`)
+     plus a failed/degraded required-owner list; keep emitting `readiness.gates` on change
+     after RUNNING. Assigned to T10f follow-up (host.cpp owner); HANDOFFS update for Miguel.
+  3. Receiver FAILED is not sticky: new hole evidence after RECOVERY_EXHAUSTED moves
+     synchronization back to GAP_DETECTED (owner stays unavailable, no new requests).
 T7b receiver review (32078de..302e68d): SAFE TO INTEGRATE, no demo-path blocker; reviewer
 reran md-native-state ASan/UBSan 25/25 (919 assertions). Its "integrated evidence missing"
 point is satisfied by release-f85a6c6 (includes 302e68d). Follow-ups (not blocking): tests
@@ -370,10 +954,28 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (local only; no hosted runs): receiver T7b test gaps (drain fails midway, holes
-while held, multi-instrument mixed trade/book, discard reasons); live non-empty
-`unrecovered_gaps` evidence (a scenario that produces a receiver gap); wire
-tests/acceptance/test_journal_check.py into run_acceptance; T7h follow-ups (bounded
-lifetime re-cancel, explicit CANCEL_REJECTED blocker); simulator faults for FENCE_MISSING
-and late groups (Richard). Promote origin `engine/integration` only after hosted CI on the
-exact revision becomes possible again.
+Next work (state 2026-12-10, lead). Local `engine/integration` = origin
+`engine/demo-baseline` = `9392b96` (round 3 checkpoint release-1d1c032 + test/check-only
+follow-ups: run_demo release_deferral_check, T10p core test, T7x fixes; atlas-engine
+Release hash 290eb36f… unchanged since the acceptance run). Each push was a fast-forward to
+demo-baseline only; no PR has it as head; no hosted run was created (`gh run list`).
+Origin `engine/integration` stays at 9c6e611. Hosted validation of 9392b96: PENDING.
+
+No locally actionable engine task remains open. Closed since the checkpoint: T7r-2 F4
+(run_demo check), T7t-2 nit (T10p), correction-accounting stall (environmental). Not
+pursued, by choice: optimizing core/src/sha256.cpp in Debug/ASan (test wall time only; it
+would change core build flags for no demo effect).
+
+Externally blocked (exact inputs needed):
+- Hosted CI on the exact revision: Actions allowance exhausted and paid usage not
+  authorized. Needed before promoting origin engine/integration (push 9392b96 there, which
+  triggers foundations.yml) or merging to main via PR; native TSan (md-native-pool, shared
+  contracts, gateway io) runs only there.
+- Richard: V2 recovery contract + admitted run-manifest hash, FENCE_MISSING and late-group
+  simulator faults, receiver spec §5 sign-off, ownership.md pin (docs/demo/HANDOFFS.md).
+- Miguel: GCP capture/analytics against the export contract in HANDOFFS.md.
+
+Restart: read the controller packet, then this file; staging worktree
+/Users/natelevkov/AtlasRoute/worktrees/int-stage2 (`engine/int-stage2` = 9392b96 + this
+status commit). Rebuild with a fresh container from the pinned image (atlas-int2-build was
+removed at the end of round 3) and validate per "Next commands".

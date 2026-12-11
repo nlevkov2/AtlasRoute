@@ -18,6 +18,12 @@
 //   * Bytes are copied into a pool slot and ownership is transferred to the core before
 //     the descriptor is published, so the reactor can rearm its buffer immediately and
 //     no span outlives its owner.
+//   * Both threads share each pool's try_lock mutex, but the pool copies bytes outside
+//     it, so its critical sections are short metadata updates. Every pool operation on
+//     either thread retries contention (and only contention) within fixed bounds, so a
+//     valid handle is never reported unreadable, unreleasable or dropped merely because
+//     the other thread held the lock (task T10h). A read the core still cannot complete
+//     is reported back through `report_unreadable`, never dropped silently.
 //   * On a full lane or pool the observation is counted and the loss latch is advanced
 //     under its own mutex. The latch is the core's authority, so a lost fault descriptor
 //     cannot hide the loss.
@@ -68,10 +74,16 @@ constexpr std::size_t kRecoverySlots = 8;
 // loop never blocks (every socket operation is asynchronous and its wait is bounded by
 // `run_for`), so this is a safety bound reported as a fault, not an expected wait.
 constexpr std::chrono::milliseconds kShutdownAcknowledgement{2000};
-// How many times the reactor retries a contended pool acquisition before it reports a
-// dropped observation. The pool uses try_lock, so a failure under contention means the
-// core momentarily held the lock rather than that the pool is exhausted.
+// Bounds on retrying a contended pool operation, on either thread. The pool uses
+// try_lock and copies bytes outside its mutex, so contention means the other thread is
+// inside a short metadata-only critical section (or is pinning the same slot), never
+// that the pool is exhausted or the handle wrong. An operation is reported as failed
+// only after BOTH bounds are spent: at least `kAcquireAttempts` tries and
+// `kContentionBudget` of wall time. The time budget covers a lock holder descheduled
+// mid-section, which an emulated host can do for milliseconds; eight bare yields did
+// not (task T10h). A refused handle or a full pool returns on the first try.
 constexpr unsigned kAcquireAttempts = 8;
+constexpr std::chrono::milliseconds kContentionBudget{10};
 // Pool identities. Nonzero and distinct so a handle from one pool cannot alias another.
 constexpr std::uint32_t kIngressPoolId = 1, kRecoveryPoolId = 2, kControlPoolId = 3;
 // Owner tokens for the pool's ownership assertions.
@@ -109,6 +121,26 @@ static_assert(sizeof(ControlDescriptor) <= 256,
 static_assert(std::is_trivially_copyable_v<ControlDescriptor>,
               "control descriptors must be trivially copyable to cross an SPSC lane");
 
+// Run one pool operation, retrying only contention, within the receiver's bounds.
+template <class Attempt> queues::PoolAccess with_retry(Attempt &&attempt) {
+  return queues::retry_contended(std::forward<Attempt>(attempt), kContentionBudget,
+                                 kAcquireAttempts);
+}
+
+// Copy a handle's bytes out of `pool` into `out`, retrying contention only. An invalid
+// handle (wrong pool, slot, owner, generation or size) is refused on the first try.
+template <class Pool>
+queues::PoolAccess read_retrying(Pool &pool, const contracts::PoolHandle &handle,
+                                 std::span<std::uint8_t> out) {
+  return with_retry([&] { return pool.try_read(handle, out); });
+}
+
+// Release a handle back to `pool`, retrying contention only. A failed release would
+// leak the slot and leave the outstanding-handle count permanently high.
+template <class Pool> bool release_retrying(Pool &pool, const contracts::PoolHandle &handle) {
+  return with_retry([&] { return pool.try_release(handle); }) == queues::PoolAccess::ok;
+}
+
 } // namespace
 
 // Fold one dropped observation into the latch; see the header for the scope rule.
@@ -134,6 +166,17 @@ void merge_ingress_loss(IngressLatch &latch, std::optional<ChannelId> channel,
   latch.reason = std::move(reason);
 }
 
+// Keep only the deliverable part of an unreadable recovery descriptor; see the header.
+bool strip_unreadable_payload(RecoveryFrameDescriptor &descriptor) noexcept {
+  if (descriptor.transport_event == 0)
+    return false;
+  descriptor.has_span = 0;
+  descriptor.length = 0;
+  descriptor.payload = {};
+  descriptor.stream_begin = descriptor.stream_end = 0;
+  return true;
+}
+
 // Return the stable spelling used in journals, evidence and tests.
 const char *io_error_name(IoError error) noexcept {
   switch (error) {
@@ -155,6 +198,12 @@ const char *io_error_name(IoError error) noexcept {
     return "DRAIN_INCOMPLETE";
   case IoError::unbound_flow:
     return "UNBOUND_FLOW";
+  case IoError::handle_unreadable:
+    return "HANDLE_UNREADABLE";
+  case IoError::slot_leaked:
+    return "SLOT_LEAKED";
+  case IoError::release_refused:
+    return "RELEASE_REFUSED";
   }
   return "IO_UNKNOWN";
 }
@@ -226,17 +275,201 @@ struct NativeReceiverIo::State {
   std::condition_variable shutdown_acknowledged;
   mutable std::mutex bookkeeping;
   IngressLatch latch;
+  // Fault evidence: the first kRetainedIoFaults rows verbatim plus exact totals. Only
+  // `add_fault` writes them, always under `bookkeeping`.
   std::vector<IoFault> faults;
+  std::uint64_t fault_total = 0;
+  std::array<std::uint64_t, kIoErrorCount> fault_counts{};
   std::uint64_t receive_ordinal = 0;
   std::uint64_t id_counter = 0;
   std::uint64_t received = 0, dropped = 0;
   std::uint64_t queue_high_water = 0, pool_high_water = 0;
   std::uint64_t outstanding_handles = 0;
 
+  // Core releases deferred after the contention bounds (see `release`). A legitimate
+  // entry is still owned by the core and counted in `outstanding_handles`, and each
+  // core-owned slot appears at most once, so legitimate entries are bounded by the two
+  // core-receiving pools. Contention is reported before the pool validates a handle, so
+  // a stale or foreign handle (a caller bug) can also be queued; it is refused at its
+  // next retry, recorded RELEASE_REFUSED, and never stays queued past an uncontended one.
+  // Lock order: `deferred_mutex` is never held while a pool lock or `bookkeeping` is
+  // taken. Entries are moved out under it, retried without it, and the survivors put
+  // back under it, so no thread ever waits on a pool while holding this mutex.
+  std::mutex deferred_mutex;
+  std::vector<contracts::PoolHandle> deferred;
+  std::uint64_t deferred_total = 0; // guarded by deferred_mutex
+  // Mirrors `deferred.size()`, so a turn with nothing deferred costs one atomic load.
+  std::atomic<std::size_t> deferred_pending{0};
+  // Settings::test_contended_releases still to inject.
+  std::atomic<std::uint32_t> injected_contention{0};
+
+  // Count one fault exactly (total and per error) and keep its row only while fewer than
+  // kRetainedIoFaults rows are held, so the list is bounded but nothing goes uncounted.
+  // The caller holds `bookkeeping`.
+  void add_fault(IoFault fault) {
+    ++fault_total;
+    const auto index = static_cast<std::size_t>(fault.error);
+    // Every recording site passes a named IoError, all of which index the array. A value
+    // beyond it (an IoError added after RELEASE_REFUSED without updating kIoErrorCount) is
+    // counted under NONE, which is never recorded otherwise and is exported whenever
+    // nonzero, so the per-error counts still sum to the total and the anomaly is visible.
+    ++fault_counts[index < fault_counts.size() ? index : 0];
+    if (faults.size() < kRetainedIoFaults)
+      faults.push_back(std::move(fault));
+  }
+
   // Record one fault for evidence without clearing anything the core may still need.
   void record(IoFault fault) {
     std::lock_guard<std::mutex> lock(bookkeeping);
-    faults.push_back(std::move(fault));
+    add_fault(std::move(fault));
+  }
+
+  // One core release operation on the pool `handle` names: the bounded contention
+  // retry when `bounded`, otherwise a single attempt (a per-turn deferred retry must not
+  // stall the core for the contention budget). A handle naming no core-receiving pool is
+  // refused. An injected test contention is consumed instead of touching the pool.
+  queues::PoolAccess release_core(const contracts::PoolHandle &handle, bool bounded) {
+    auto injected = injected_contention.load(std::memory_order_relaxed);
+    while (injected != 0)
+      if (injected_contention.compare_exchange_weak(injected, injected - 1))
+        return queues::PoolAccess::contended;
+    const auto attempt = [&](auto &pool) {
+      return bounded ? with_retry([&] { return pool.try_release(handle); })
+                     : pool.try_release(handle);
+    };
+    if (handle.pool == kIngressPoolId)
+      return attempt(ingress_pool);
+    if (handle.pool == kRecoveryPoolId)
+      return attempt(recovery_pool);
+    return queues::PoolAccess::refused;
+  }
+
+  // Retry every deferred core release once (`bounded` as in `release_core`). A released
+  // handle leaves `outstanding_handles`; a still-contended one stays queued; a refused
+  // one is recorded RELEASE_REFUSED and leaves the queue. For a legitimate handle that
+  // means something else retired its slot and it stays outstanding (DRAIN_INCOMPLETE); a
+  // stale handle queued by a caller bug has no outstanding count behind it, so the seal
+  // may be clean while the RELEASE_REFUSED fault records the bug.
+  void retry_deferred(bool bounded) {
+    if (deferred_pending.load(std::memory_order_acquire) == 0)
+      return;
+    std::vector<contracts::PoolHandle> pending;
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      pending.swap(deferred);
+    }
+    std::vector<contracts::PoolHandle> kept, refused;
+    std::uint64_t released = 0;
+    for (const auto &handle : pending) {
+      const auto access = release_core(handle, bounded);
+      if (access == queues::PoolAccess::ok)
+        ++released;
+      else if (access == queues::PoolAccess::contended)
+        kept.push_back(handle);
+      else
+        refused.push_back(handle);
+    }
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      deferred.insert(deferred.end(), kept.begin(), kept.end());
+      deferred_pending.store(deferred.size(), std::memory_order_release);
+    }
+    if (released == 0 && refused.empty())
+      return;
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    outstanding_handles -= std::min(outstanding_handles, released);
+    for (const auto &handle : refused)
+      add_fault({IoError::release_refused, "deferred core release refused: " + describe(handle),
+                 std::nullopt, 0});
+  }
+
+  // Record every release still deferred as a leaked slot and empty the queue. Called by
+  // the seal after its final retry: the handles stay counted in `outstanding_handles`.
+  void leak_deferred() {
+    std::vector<contracts::PoolHandle> pending;
+    {
+      std::lock_guard<std::mutex> lock(deferred_mutex);
+      pending.swap(deferred);
+      deferred_pending.store(0, std::memory_order_release);
+    }
+    if (pending.empty())
+      return;
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    for (const auto &handle : pending)
+      add_fault({IoError::slot_leaked,
+                 "core release still deferred at the seal: " + describe(handle), std::nullopt, 0});
+  }
+
+  // A handle's pool, slot and generation, for fault details.
+  static std::string describe(const contracts::PoolHandle &handle) {
+    return "pool " + std::to_string(handle.pool) + " slot " + std::to_string(handle.slot) +
+           " generation " + std::to_string(handle.generation);
+  }
+
+  // Return a slot this side still holds (its own, or a transferred one it never
+  // published) to `pool`, retrying contention within bounds.
+  //
+  // `counted` says whether the handle is already in `outstanding_handles`. A returned
+  // slot leaves the count; a slot that even the bounded retry cannot return is leaked
+  // for the rest of the run, so it is recorded as SLOT_LEAKED and kept (or newly)
+  // counted as outstanding, and the seal reports DRAIN_INCOMPLETE rather than claiming
+  // `application_drained`. Callable from either thread; `lane` names the pool.
+  template <class Pool>
+  void return_slot(Pool &pool, const contracts::PoolHandle &handle,
+                   std::optional<ChannelId> channel, bool counted, const char *lane) {
+    const bool returned = release_retrying(pool, handle);
+    std::lock_guard<std::mutex> lock(bookkeeping);
+    if (returned) {
+      if (counted && outstanding_handles != 0)
+        --outstanding_handles;
+      return;
+    }
+    if (!counted) {
+      ++outstanding_handles;
+      pool_high_water = std::max(pool_high_water, outstanding_handles);
+    }
+    add_fault({IoError::slot_leaked, std::string(lane) + " slot could not be returned to its pool",
+               channel, 0});
+  }
+
+  // Copy `bytes` into a slot of `pool` owned by `producer` and transfer it to
+  // `receiver`, retrying contention (and only contention) at each step.
+  //
+  // On failure `failure` names the cause: "pool full", "pool contended", "pool refused
+  // the frame", "ownership transfer contended" or "ownership transfer refused"; the
+  // caller prefixes its lane. A slot reserved before a failed transfer is returned
+  // through `return_slot`, so even a slot that cannot be returned is recorded and
+  // counted rather than leaked silently.
+  template <class Pool>
+  std::optional<contracts::PoolHandle>
+  hand_over(Pool &pool, std::uint64_t producer, std::uint64_t receiver,
+            std::span<const std::uint8_t> bytes, std::optional<ChannelId> channel, const char *lane,
+            const char *&failure) {
+    queues::PoolGrant acquired;
+    const auto access = with_retry([&] {
+      acquired = pool.try_acquire(producer, bytes);
+      return acquired.access;
+    });
+    if (access != queues::PoolAccess::ok) {
+      failure = access == queues::PoolAccess::exhausted   ? "pool full"
+                : access == queues::PoolAccess::contended ? "pool contended"
+                                                          : "pool refused the frame";
+      return std::nullopt;
+    }
+    queues::PoolGrant transferred;
+    const auto moved = with_retry([&] {
+      transferred = pool.try_transfer(acquired.handle, receiver);
+      return transferred.access;
+    });
+    if (moved != queues::PoolAccess::ok) {
+      // Contention that outlasted the bounds is labelled as contention, not refusal.
+      failure = moved == queues::PoolAccess::contended ? "ownership transfer contended"
+                                                       : "ownership transfer refused";
+      return_slot(pool, acquired.handle, channel, false, lane);
+      return std::nullopt;
+    }
+    failure = nullptr;
+    return transferred.handle;
   }
 
   // Advance the monotone ingress-loss latch atomically with its counters.
@@ -244,24 +477,29 @@ struct NativeReceiverIo::State {
   // The latch is the core's authority: it sees the loss even when no fault descriptor
   // could be enqueued. An unknown scope fences every selected native group. `epoch` is
   // the losing socket's own epoch, the same value its datagrams carry, so the core
-  // attributes the loss to exactly the domain the lost packet belonged to.
+  // attributes the loss to exactly the domain the lost packet belonged to. `code` is
+  // the recorded fault's error, and `ordinal` the lost observation's own receive ordinal
+  // when it had one (otherwise the latest ordinal assigned). Callable from the reactor
+  // or the core thread: everything it touches is guarded by `bookkeeping`.
   void latch_loss(std::optional<ChannelId> channel, std::optional<ChannelEpoch> epoch,
-                  std::string reason, std::optional<std::uint32_t> header) {
+                  std::string reason, std::optional<std::uint32_t> header,
+                  IoError code = IoError::ingress_full,
+                  std::optional<std::uint64_t> ordinal = std::nullopt) {
     std::lock_guard<std::mutex> lock(bookkeeping);
     ++dropped;
     // Counter exhaustion requests a stop rather than wrapping a loss generation.
     if (latch.generation == UINT64_MAX) {
       stop.request();
-      faults.push_back({IoError::counter_exhausted, "ingress loss generation exhausted", channel,
-                        latch.generation});
+      add_fault({IoError::counter_exhausted, "ingress loss generation exhausted", channel,
+                 latch.generation});
       return;
     }
     ++latch.generation;
     // The loss is observed now, on the reactor's own clock, so the latch carries a real
     // observation time rather than a zero one.
-    merge_ingress_loss(latch, channel, epoch, std::move(reason), header, receive_ordinal,
-                       monotonic_now_ns());
-    faults.push_back({IoError::ingress_full, latch.reason, channel, latch.generation});
+    merge_ingress_loss(latch, channel, epoch, std::move(reason), header,
+                       ordinal.value_or(receive_ordinal), monotonic_now_ns());
+    add_fault({code, latch.reason, channel, latch.generation});
   }
 
   // Generate the next run-local identity bytes from the reactor's assigned prefix.
@@ -350,27 +588,16 @@ struct NativeReceiverIo::State {
     // no span outlives the reactor's own frame.
     //
     // The pool's ownership methods use try_lock, so contention is explicit backpressure
-    // rather than a blocked core. A momentary failure therefore means the core held the
-    // lock, not that the pool is exhausted, and the reactor yields and retries a bounded
-    // number of times before reporting a genuinely dropped observation. The core is
-    // never the thread that waits.
-    std::optional<contracts::PoolHandle> slot;
-    for (unsigned attempt = 0; attempt < kAcquireAttempts && !slot; ++attempt) {
-      slot = ingress_pool.acquire(kIoOwner,
-                                  std::span<const std::uint8_t>(socket.buffer.data(), retained));
-      if (!slot && attempt + 1 < kAcquireAttempts)
-        std::this_thread::yield();
-    }
-    if (!slot) {
-      latch_loss(socket.channel, socket.epoch, "ingress pool full", header);
-      return;
-    }
-    // Transfer ownership to the core before publishing; the reactor's handle is stale
-    // from this point on.
-    auto transferred = ingress_pool.transfer(*slot, kCoreOwner);
+    // rather than a blocked core. A momentary failure means the core held the lock, not
+    // that the pool is exhausted, so contention alone is retried within bounds before a
+    // genuinely dropped observation is reported. Ownership is transferred to the core
+    // before publishing; the reactor's handle is stale from that point on.
+    const char *failure = nullptr;
+    auto transferred = hand_over(ingress_pool, kIoOwner, kCoreOwner,
+                                 std::span<const std::uint8_t>(socket.buffer.data(), retained),
+                                 socket.channel, "ingress", failure);
     if (!transferred) {
-      ingress_pool.release(*slot);
-      latch_loss(socket.channel, socket.epoch, "ingress ownership transfer refused", header);
+      latch_loss(socket.channel, socket.epoch, std::string("ingress ") + failure, header);
       return;
     }
 
@@ -381,8 +608,7 @@ struct NativeReceiverIo::State {
       std::lock_guard<std::mutex> lock(bookkeeping);
       if (receive_ordinal == UINT64_MAX) {
         stop.request();
-        faults.push_back(
-            {IoError::counter_exhausted, "receive ordinal exhausted", socket.channel, 0});
+        add_fault({IoError::counter_exhausted, "receive ordinal exhausted", socket.channel, 0});
         return;
       }
       descriptor.receive_ordinal = ++receive_ordinal;
@@ -415,14 +641,9 @@ struct NativeReceiverIo::State {
       pool_high_water = std::max(pool_high_water, outstanding_handles);
     }
     if (!market_lane.try_push(descriptor)) {
-      // The lane is full: release the slot the core will never receive, undo the
-      // accounting, then latch the dropped observation.
-      ingress_pool.release(*transferred);
-      {
-        std::lock_guard<std::mutex> lock(bookkeeping);
-        if (outstanding_handles != 0)
-          --outstanding_handles;
-      }
+      // The lane is full: return the slot the core will never receive (undoing the
+      // accounting, or recording a leak), then latch the dropped observation.
+      return_slot(ingress_pool, *transferred, socket.channel, true, "ingress");
       latch_loss(socket.channel, socket.epoch, "ingress market lane full", header);
       return;
     }
@@ -438,8 +659,9 @@ struct NativeReceiverIo::State {
   // connect, write or read that never completes is closed at the deadline.
   void service_control(const ControlDescriptor &control) {
     std::vector<std::uint8_t> frame(control.length);
-    const bool readable = control_pool.read(control.frame, frame);
-    control_pool.release(control.frame);
+    const bool readable =
+        read_retrying(control_pool, control.frame, frame) == queues::PoolAccess::ok;
+    return_slot(control_pool, control.frame, ChannelId(control.channel), false, "control");
     if (stop.requested())
       return;
     if (!readable) {
@@ -714,13 +936,12 @@ struct NativeReceiverIo::State {
     descriptor.local_ipv4 = recovery_local_ipv4;
     descriptor.first_byte_ns = descriptor.final_byte_ns = monotonic_now_ns();
     if (has_span && !bytes.empty()) {
-      auto slot = recovery_pool.acquire(kIoOwner, bytes);
-      auto transferred = slot ? recovery_pool.transfer(*slot, kCoreOwner) : std::nullopt;
+      const char *failure = nullptr;
+      auto transferred = hand_over(recovery_pool, kIoOwner, kCoreOwner, bytes,
+                                   ChannelId(recovery_channel), "recovery", failure);
       if (!transferred) {
-        if (slot)
-          recovery_pool.release(*slot);
         // Without its bytes the outcome is still reported, honestly without a range.
-        record({IoError::ingress_full, "recovery pool full for transport bytes",
+        record({IoError::ingress_full, std::string("recovery ") + failure + " for transport bytes",
                 ChannelId(recovery_channel), 0});
         has_span = false;
       } else {
@@ -737,12 +958,9 @@ struct NativeReceiverIo::State {
       ++outstanding_handles;
     }
     if (!recovery_lane.try_push(descriptor)) {
-      if (holds) {
-        recovery_pool.release(descriptor.payload);
-        std::lock_guard<std::mutex> lock(bookkeeping);
-        if (outstanding_handles != 0)
-          --outstanding_handles;
-      }
+      if (holds)
+        return_slot(recovery_pool, descriptor.payload, ChannelId(recovery_channel), true,
+                    "recovery");
       record({IoError::ingress_full, "recovery lane full", ChannelId(recovery_channel), 0});
     }
   }
@@ -750,16 +968,15 @@ struct NativeReceiverIo::State {
   // Publish one complete received ALRC frame to the core.
   void publish_recovery_frame(std::uint32_t total) {
     const auto stamp = monotonic_now_ns();
-    auto slot = recovery_pool.acquire(kIoOwner,
-                                      std::span<const std::uint8_t>(recovery_buffer.data(), total));
-    if (!slot) {
-      record({IoError::ingress_full, "recovery pool full", ChannelId(recovery_channel), 0});
-      return;
-    }
-    auto transferred = recovery_pool.transfer(*slot, kCoreOwner);
+    // The frame is copied into its slot outside the pool mutex (see pool.hpp), so the
+    // core can read the previous frame while this one is copied; contention alone is
+    // retried within bounds.
+    const char *failure = nullptr;
+    auto transferred = hand_over(recovery_pool, kIoOwner, kCoreOwner,
+                                 std::span<const std::uint8_t>(recovery_buffer.data(), total),
+                                 ChannelId(recovery_channel), "recovery", failure);
     if (!transferred) {
-      recovery_pool.release(*slot);
-      record({IoError::ingress_full, "recovery ownership transfer refused",
+      record({IoError::ingress_full, std::string("recovery ") + failure,
               ChannelId(recovery_channel), 0});
       return;
     }
@@ -786,10 +1003,7 @@ struct NativeReceiverIo::State {
       ++outstanding_handles;
     }
     if (!recovery_lane.try_push(descriptor)) {
-      recovery_pool.release(*transferred);
-      std::lock_guard<std::mutex> lock(bookkeeping);
-      if (outstanding_handles != 0)
-        --outstanding_handles;
+      return_slot(recovery_pool, *transferred, ChannelId(recovery_channel), true, "recovery");
       record({IoError::ingress_full, "recovery lane full", ChannelId(recovery_channel), 0});
       return;
     }
@@ -848,6 +1062,7 @@ NativeReceiverIo::create(Settings settings, std::vector<DeliveryFlow> flows,
                              std::nullopt, 0});
   auto io = std::unique_ptr<NativeReceiverIo>(new NativeReceiverIo());
   io->state_->settings = std::move(settings);
+  io->state_->injected_contention.store(io->state_->settings.test_contended_releases);
   io->state_->flows = std::move(flows);
   io->state_->multicast = std::move(multicast);
   io->state_->id_prefix = id_prefix;
@@ -953,14 +1168,25 @@ SealResult NativeReceiverIo::seal() {
   if (state.reactor.joinable())
     // Join I/O before destroying callbacks or reducers.
     state.reactor.join();
+  // The reactor is joined, so nothing contends with the core's deferred releases any
+  // more: the bounded retry completes them now unless the pool refuses one. Done outside
+  // `bookkeeping` (retry_deferred takes pool locks, then `bookkeeping`), and repeated
+  // while waiting in case the caller is not the core thread and the core defers more.
+  state.retry_deferred(true);
   const auto deadline =
       monotonic_now_ns() + static_cast<std::int64_t>(state.settings.drain_timeout_ns);
   while (monotonic_now_ns() < deadline) {
-    std::lock_guard<std::mutex> lock(state.bookkeeping);
-    if (state.outstanding_handles == 0)
-      break;
+    state.retry_deferred(true);
+    {
+      std::lock_guard<std::mutex> lock(state.bookkeeping);
+      if (state.outstanding_handles == 0)
+        break;
+    }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+  // A release still deferred now cannot complete: its slot is recorded as leaked and
+  // stays outstanding, so the drain below is reported incomplete, never clean.
+  state.leak_deferred();
   SealResult result;
   std::lock_guard<std::mutex> lock(state.bookkeeping);
   result.outstanding_inputs = kMarketLaneCapacity - state.market_lane.write_available();
@@ -980,7 +1206,7 @@ SealResult NativeReceiverIo::seal() {
     result.success = false;
     result.packets = contracts::Completeness::incomplete;
     result.reason = "DRAIN_INCOMPLETE";
-    state.faults.push_back(
+    state.add_fault(
         {IoError::drain_incomplete, result.reason, std::nullopt, state.latch.generation});
   } else if (state.dropped != 0) {
     result.success = false;
@@ -995,17 +1221,27 @@ SealResult NativeReceiverIo::seal() {
 }
 
 // Dequeue one physical observation, or return false when the lane is empty.
+// Each call first retries deferred core releases once (single attempts, so a still
+// contended pool costs this turn nothing more than one try per handle).
 bool NativeReceiverIo::try_pop(IngressDescriptor &descriptor) {
+  state_->retry_deferred(false);
   return state_->market_lane.try_pop(descriptor);
 }
 
 // Copy a descriptor's retained bytes into caller-owned storage.
+//
+// The pool copies outside its mutex, so the reactor's critical sections are short
+// metadata updates; a read that meets one is retried within the contention bounds
+// (`kAcquireAttempts` tries and `kContentionBudget`) rather than reported unreadable.
+// A handle that is genuinely not ours (wrong pool, slot, owner, generation or size) is
+// refused on the first attempt. The core yields between attempts and never blocks on
+// the pool mutex.
 bool NativeReceiverIo::read(const contracts::PoolHandle &handle, std::vector<std::uint8_t> &out) {
   out.assign(handle.bytes, 0);
   if (handle.pool == kIngressPoolId)
-    return state_->ingress_pool.read(handle, out);
+    return read_retrying(state_->ingress_pool, handle, out) == queues::PoolAccess::ok;
   if (handle.pool == kRecoveryPoolId)
-    return state_->recovery_pool.read(handle, out);
+    return read_retrying(state_->recovery_pool, handle, out) == queues::PoolAccess::ok;
   return false;
 }
 
@@ -1014,28 +1250,85 @@ bool NativeReceiverIo::read(const contracts::PoolHandle &handle, std::vector<std
 // The pool's ownership methods use try_lock, so a release can fail because the reactor
 // momentarily held the lock rather than because the handle is wrong. Dropping such a
 // release would leak the slot and leave the outstanding-handle count permanently high,
-// so the attempt is retried a bounded number of times. A handle that is genuinely not
-// ours — wrong pool, owner or generation — fails every attempt and is reported as
-// refused. The core yields between attempts and never waits on the lock itself.
+// so contention is retried within the same bounds as `read`, and a release that outlasts
+// them is deferred (State::deferred) and retried later rather than given up. A handle
+// that is genuinely not ours (wrong pool, owner or generation) is refused on the first
+// attempt and recorded. The core yields between attempts and never waits on the lock.
 bool NativeReceiverIo::release(const contracts::PoolHandle &handle) {
-  bool released = false;
-  for (unsigned attempt = 0; attempt < kAcquireAttempts && !released; ++attempt) {
-    released = handle.pool == kIngressPoolId    ? state_->ingress_pool.release(handle)
-               : handle.pool == kRecoveryPoolId ? state_->recovery_pool.release(handle)
-                                                : false;
-    if (!released && attempt + 1 < kAcquireAttempts)
-      std::this_thread::yield();
+  auto &state = *state_;
+  // A handle already deferred is still owned by the core and will be released by the
+  // deferred retry; releasing it here as well would be a second release of one slot.
+  bool already_deferred = false;
+  {
+    std::lock_guard<std::mutex> lock(state.deferred_mutex);
+    already_deferred =
+        std::find(state.deferred.begin(), state.deferred.end(), handle) != state.deferred.end();
   }
-  if (released) {
-    std::lock_guard<std::mutex> lock(state_->bookkeeping);
-    if (state_->outstanding_handles != 0)
-      --state_->outstanding_handles;
+  // Recorded after deferred_mutex is released: record() takes `bookkeeping` (lock order).
+  if (already_deferred) {
+    state.record({IoError::release_refused,
+                  "core release repeated while deferred: " + State::describe(handle), std::nullopt,
+                  0});
+    return false;
   }
-  return released;
+  switch (state.release_core(handle, true)) {
+  case queues::PoolAccess::ok: {
+    std::lock_guard<std::mutex> lock(state.bookkeeping);
+    if (state.outstanding_handles != 0)
+      --state.outstanding_handles;
+    return true;
+  }
+  case queues::PoolAccess::contended: {
+    // Still the core's slot and still counted outstanding; the next try_pop (every core
+    // turn) or the seal's post-join retry releases it.
+    std::lock_guard<std::mutex> lock(state.deferred_mutex);
+    state.deferred.push_back(handle);
+    ++state.deferred_total;
+    state.deferred_pending.store(state.deferred.size(), std::memory_order_release);
+    return true;
+  }
+  default:
+    state.record({IoError::release_refused,
+                  "core release refused by the pool: " + State::describe(handle), std::nullopt, 0});
+    return false;
+  }
+}
+
+// Core release deferral counters; see the header contract.
+NativeReceiverIo::ReleaseStats NativeReceiverIo::release_stats() const {
+  std::lock_guard<std::mutex> lock(state_->deferred_mutex);
+  return {state_->deferred_total, state_->deferred.size()};
+}
+
+// Latch an unreadable market observation as an ingress loss; see the header contract.
+void NativeReceiverIo::report_unreadable(const IngressDescriptor &descriptor) {
+  // The descriptor's own stream, epoch and ordinal name the lost observation exactly.
+  // An epoch the descriptor cannot express (zero) widens the scope to ALL_SELECTED.
+  const auto epoch = ChannelEpoch::make(descriptor.channel_epoch);
+  state_->latch_loss(ChannelId(descriptor.channel),
+                     epoch ? std::optional<ChannelEpoch>(epoch.value()) : std::nullopt,
+                     "INGRESS_HANDLE_UNREADABLE", std::nullopt, IoError::handle_unreadable,
+                     descriptor.receive_ordinal);
+}
+
+// Record an unreadable recovery-lane descriptor; see the header contract.
+void NativeReceiverIo::report_unreadable(const RecoveryFrameDescriptor &descriptor) {
+  std::lock_guard<std::mutex> lock(state_->bookkeeping);
+  // Received bytes were lost before the core could journal them, so the seal must not
+  // report a clean capture.
+  ++state_->dropped;
+  state_->add_fault({IoError::handle_unreadable,
+                     "recovery descriptor unreadable: stream [" +
+                         std::to_string(descriptor.stream_begin) + ", " +
+                         std::to_string(descriptor.stream_end) + ") incarnation " +
+                         std::to_string(descriptor.incarnation),
+                     ChannelId(descriptor.channel), 0});
 }
 
 // Dequeue one received ALRC application frame, or return false when none is ready.
+// Like the market try_pop, it first retries deferred core releases once.
 bool NativeReceiverIo::try_pop(RecoveryFrameDescriptor &descriptor) {
+  state_->retry_deferred(false);
   return state_->recovery_lane.try_pop(descriptor);
 }
 
@@ -1046,14 +1339,14 @@ bool NativeReceiverIo::submit_recovery_request(ChannelId owner, const EndpointBi
                                                const std::vector<std::uint8_t> &frame) {
   if (stopping() || frame.empty() || frame.size() > kRecoverySlotBytes)
     return false;
-  auto slot = state_->control_pool.acquire(kCoreOwner, frame);
-  if (!slot)
+  // The core is the producer here; contention with the reactor's read of an earlier
+  // request is retried within bounds, a full pool is a bounded resource fault.
+  const char *failure = nullptr;
+  auto transferred =
+      state_->hand_over(state_->control_pool, kCoreOwner, kIoOwner,
+                        std::span<const std::uint8_t>(frame), owner, "control", failure);
+  if (!transferred)
     return false;
-  auto transferred = state_->control_pool.transfer(*slot, kIoOwner);
-  if (!transferred) {
-    state_->control_pool.release(*slot);
-    return false;
-  }
   ControlDescriptor control;
   control.attempt = attempt.bytes();
   control.request = request.bytes();
@@ -1067,8 +1360,10 @@ bool NativeReceiverIo::submit_recovery_request(ChannelId owner, const EndpointBi
   std::copy_n(recovery.address.begin(), copied, control.peer_address.begin());
   control.peer_port = recovery.port;
   if (!state_->control_lane.try_push(control)) {
-    // A full control lane is a bounded resource fault, not a retry loop.
-    state_->control_pool.release(*transferred);
+    // A full control lane is a bounded resource fault, not a retry loop. The slot the
+    // reactor will never receive is returned (contention alone is retried; a slot that
+    // cannot be returned is recorded and counted).
+    state_->return_slot(state_->control_pool, *transferred, owner, false, "control");
     return false;
   }
   return true;
@@ -1080,10 +1375,21 @@ IngressLatch NativeReceiverIo::latch() const {
   return state_->latch;
 }
 
-// Return the faults recorded so far, for evidence.
-std::vector<IoFault> NativeReceiverIo::faults() const {
+// Return the exact fault counts and the first `limit` retained rows, for evidence.
+IoFaultSummary NativeReceiverIo::fault_summary(std::size_t limit) const {
+  IoFaultSummary summary;
+  // The row vector is reserved before locking; inside the critical section only the
+  // counters and at most `limit` rows are copied (each row's detail string still
+  // allocates), so the hold time is O(limit) however many faults the run recorded.
+  const auto rows = std::min(limit, kRetainedIoFaults);
+  summary.first.reserve(rows);
   std::lock_guard<std::mutex> lock(state_->bookkeeping);
-  return state_->faults;
+  summary.total = state_->fault_total;
+  summary.counts = state_->fault_counts;
+  const auto copied = std::min(rows, state_->faults.size());
+  summary.first.assign(state_->faults.begin(),
+                       state_->faults.begin() + static_cast<std::ptrdiff_t>(copied));
+  return summary;
 }
 
 // Return the sockets actually bound, for admission evidence.

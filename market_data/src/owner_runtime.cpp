@@ -215,6 +215,8 @@ void OwnerRuntime::absorb(ReducerOutput produced, const contracts::ClockStamp &n
 // becomes a native SBE candidate only with an exact complete-event anchor, which this
 // runner derives from uninterrupted processing (the committed cut at the snapshot's
 // LastMsgSeqNumProcessed). An unanchored loop stays nonactionable and ALRC is used.
+// After the episode is exhausted an anchored loop still refreshes freshness and records
+// tail evidence, but its candidate is not offered for installation (§8.5).
 void OwnerRuntime::stage_auxiliary(const AuxiliaryMessage &message,
                                    const contracts::ClockStamp &now, RuntimeOutput &out) {
   if (message.feed == contracts::FeedKind::definition) {
@@ -291,7 +293,11 @@ void OwnerRuntime::stage_auxiliary(const AuxiliaryMessage &message,
   reducer_->auxiliary_cut_evidence(refresh->last_msg_seq_num_processed, now, refreshed);
   reducer_->loop_completed(message.channel, now, refreshed);
   absorb(std::move(refreshed), now, out);
-  if (reducer_->needs_recovery() && !reducer_->integrity_failed()) {
+  // The loop's evidence and freshness are taken above in every phase. Its candidate is
+  // offered only while an episode is open: between retries an anchored loop may still
+  // win (§8.1), but an exhausted episode is FAILED until an explicit operator/core
+  // restart (§8.5), so it is not attempted at all and no RECOVERY_RESULT is reported.
+  if (phase_ != Phase::exhausted && reducer_->needs_recovery() && !reducer_->integrity_failed()) {
     auto candidate = *offered.value();
     // The SBE candidate freezes the loss generation current when its loop completed.
     candidate.loss_generation = reducer_->loss_generation();
@@ -349,12 +355,22 @@ bool OwnerRuntime::install(BaselineCandidate candidate, const contracts::ClockSt
   result.channel = incremental_;
   result.emitted_at = now;
   // An ALRC candidate belongs to the in-flight attempt and reports its identities. An
-  // SBE candidate has no request on the wire: it reports its own coordinator identity
-  // with a request identity generated here, never an invented zero, and never the
-  // identity of an ALRC attempt it competes with (that attempt is cancelled separately,
-  // so both causal histories stay distinct).
+  // SBE candidate has no request on the wire, so its request identity is generated
+  // here, never an invented zero. Its attempt identity is the coordinator's: while an
+  // ALRC attempt is in flight that is the in-flight attempt's identity (recovery.cpp
+  // `build_sbe_candidate`), so an SBE result can share its attempt with the ALRC
+  // attempt it cancels, and only the request identities differ. That ALRC attempt still
+  // reports its own CANCELED result under its own request.
   const bool alrc = candidate.source == SnapshotSource::alrc && attempt_ && request_;
   result.attempt = alrc ? *attempt_ : candidate.attempt;
+  // With no ALRC attempt in flight (between retries) the SBE candidate has no attempt
+  // identity, and a zero one cannot be journaled, so the runtime generates one here
+  // from its own deterministic counter (T9f).
+  if (!alrc && !result.attempt.valid() && id_counter_ != UINT64_MAX) {
+    auto generated = contracts::AttemptId::generated(id_prefix_, ++id_counter_);
+    if (generated)
+      result.attempt = generated.value();
+  }
   if (alrc)
     result.request = *request_;
   else if (id_counter_ != UINT64_MAX) {
@@ -407,6 +423,12 @@ bool OwnerRuntime::install(BaselineCandidate candidate, const contracts::ClockSt
               {},
               attempt_});
   attempt_timer_.reset();
+  // An installation during the backoff ends the episode too, so its pending retry is
+  // withdrawn instead of being left armed as a stale firing (T9g).
+  if (backoff_timer_)
+    armed_.erase(backoff_timer_->bytes());
+  backoff_timer_.reset();
+  backoff_attempt_.reset();
   coordinator_->installed();
   attempt_.reset();
   request_.reset();

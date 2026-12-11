@@ -77,9 +77,21 @@ struct OwnerApplication {
 };
 
 // Run-level evidence counters reported at seal.
+//
+// `unreadable` counts every popped descriptor (datagram or recovery lane) whose pool
+// handle could not be read; `unreadable_recovery` is the recovery-lane subset. Neither is
+// dropped silently: an unreadable datagram is latched as an ingress loss and applied
+// as an IngressFault (so it also appears in `ingress_faults`), and both are recorded as
+// HANDLE_UNREADABLE reactor faults (counted exactly in `MarketFeed::io_faults`).
+// `unreleased` counts core releases the pool refused outright (RELEASE_REFUSED faults);
+// a release that only met contention is deferred and retried by the reactor
+// (`MarketFeed::release_stats`) and, if it still cannot complete at the seal, becomes a
+// SLOT_LEAKED fault and an outstanding handle. `unowned` counts readable datagrams no
+// selected owner claimed.
 struct MarketEvidence {
   std::uint64_t datagrams = 0, unowned = 0, unreadable = 0, recovery_frames = 0,
                 transport_events = 0, timers = 0, ingress_faults = 0;
+  std::uint64_t unreadable_recovery = 0, unreleased = 0;
   std::uint64_t commits = 0, invalidations = 0, recovery_requests = 0, recoveries_ok = 0,
                 recoveries_failed = 0;
   std::uint64_t acknowledged_loss_generation = 0;
@@ -90,6 +102,14 @@ struct MarketSeal {
   market_data::SealResult io;
   market_data::SealVerdict verdict;
   MarketEvidence evidence;
+  // Reactor faults of the whole run (ingress loss, unreadable handles, transport
+  // failures, the seal's own DRAIN_INCOMPLETE), taken after the reactor sealed: the exact
+  // total and per-error counts, and the first market_data::kRetainedIoFaults rows in
+  // recording order.
+  market_data::IoFaultSummary io_faults;
+  // Core release deferrals of the whole run, taken after the reactor sealed (`pending`
+  // is then 0: the seal released or recorded every deferred handle).
+  market_data::NativeReceiverIo::ReleaseStats releases;
 };
 
 class MarketFeed {
@@ -123,7 +143,16 @@ public:
   std::span<const InstrumentId> scope(ChannelId owner) const noexcept;
   // Admission result (binding, resolver, readiness reasons).
   const market_data::ReceiverAdmission &admission() const noexcept { return *admission_; }
+  // Run-level counters so far, including `unreadable`, `unreadable_recovery`,
+  // `unreleased`, `unowned` and `recovery_frames`, for the host's status export.
   const MarketEvidence &evidence() const noexcept { return evidence_; }
+  // Reactor faults recorded so far: exact total and per-error counts, and only the first
+  // `rows` rows copied (NativeReceiverIo::fault_summary; reading does not clear them).
+  // All zero and empty before the reactor exists.
+  market_data::IoFaultSummary io_faults(std::size_t rows) const;
+  // Core release deferral counters so far (NativeReceiverIo::release_stats); zero before
+  // the reactor exists.
+  market_data::NativeReceiverIo::ReleaseStats release_stats() const;
   // Whether any datagram has been applied by an owner.
   bool received() const noexcept { return evidence_.datagrams > 0; }
   // Reactor-bound sockets (evidence).
@@ -137,6 +166,11 @@ private:
   build_owner(const market_data::ReceiverAdmission &admission, ChannelId incremental);
   // Journal one owner output, count it and perform the sends it asks for.
   void settle(Owner &owner, OwnerApplication &application, const Sink &sink);
+  // Apply a newly advanced ingress-loss latch to every owner as one IngressFault;
+  // returns whether one was applied.
+  bool apply_latch(const Sink &sink);
+  // Return a popped descriptor's handle, counting a release the reactor refused.
+  void release_handle(const contracts::PoolHandle &handle);
   std::unique_ptr<market_data::ReceiverAdmission> admission_;
   std::vector<std::unique_ptr<Owner>> owners_;
   std::vector<ChannelId> owner_ids_;

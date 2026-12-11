@@ -75,8 +75,10 @@ enum class ReceiverError : std::uint16_t {
   unrepaired_gap = 3,
   // The reorder window, duplicate cache or successor store reached a bound.
   bound_exceeded = 4,
-  // An unsupported MatchEventIndicator bit, or a category continuing after its own
-  // final marker inside one event.
+  // An unsupported MatchEventIndicator bit, a category-final bit on a status message
+  // (which permits only its end bit), or a category continuing after its own final
+  // marker inside one event. A category's final marker counts from whichever book or
+  // trade message carries it.
   event_indicator = 5,
   // The event exceeded its record/byte bounds or its deadline.
   event_bounds = 6,
@@ -414,7 +416,9 @@ public:
     std::uint64_t event_timeout_ns = 100000000;
     // Multiplier applied to each auxiliary stream's manifest loop interval.
     std::uint32_t loop_freshness_multiplier = 3;
-    // Bounded successor store kept while the owner awaits recovery.
+    // Bounded successor store: recovery successors while the owner awaits recovery, and
+    // the incrementals a FROM_PACKET_ONE owner holds while its startup definitions are
+    // unresolved (§5). Both uses share this one packet and byte budget.
     std::uint32_t successor_packets = 256;
     std::uint64_t successor_bytes = 1048576;
   };
@@ -514,6 +518,22 @@ public:
   // Fail the owner's recovery episode closed: retries are exhausted (or cannot be
   // scheduled), so the owner becomes INVALID/FAILED with diagnostics kept and no further
   // automatic attempt. Only an explicit restart can begin a new episode.
+  //
+  // FAILED is sticky (§7.3, §8.5). Later hole or loss evidence (an unrepaired gap, a
+  // late unverifiable copy, a reorder or malformed bound, ingress loss, unsupported
+  // material) is still recorded: its fault, its recovery floor and replay-target
+  // evidence, and one INVALID/FAILED availability change carrying its own reason. A
+  // definition quarantine records its fault and an INVALID/FAILED change for its
+  // instrument (it has no floor or replay-target position). None of them moves the
+  // owner back to GAP_DETECTED, SNAPSHOT_PENDING or UNSYNCHRONIZED, the availability
+  // gates refuse a FAILED owner whatever else is repaired, and the exhausted runtime
+  // starts no attempt. There is no exit within the run: `install` refuses a FAILED
+  // owner, the exhausted runtime sends no ALRC request and offers no anchored native
+  // snapshot loop for installation (it still takes the loop's freshness and tail
+  // evidence). The only exit §8.5 allows is an explicit operator/core restart of the
+  // synchronization episode, which is not implemented, so FAILED lasts until STOP,
+  // which keeps FAILED and is terminal; a new run starts from a new owner. An integrity
+  // conflict is FAILED the same way (§8.5 "explicit review/barrier").
   void fail_recovery(std::string reason, const contracts::ClockStamp &stamp, ReducerOutput &output);
   // Record that a provably complete auxiliary loop was accepted on `channel` at `stamp`.
   //
@@ -699,6 +719,11 @@ private:
   void invalidate(const std::vector<InstrumentId> &scope, contracts::Validity validity,
                   contracts::SynchronizationState synchronization, std::string reason,
                   const contracts::ClockStamp &stamp, ReducerOutput &output);
+  // Replace a requested invalidation state by INVALID/FAILED while the owner is FAILED,
+  // so new evidence is published under its own reason without leaving FAILED (see
+  // `fail_recovery`). Leaves both values unchanged for an owner that is not FAILED.
+  void hold_failed(contracts::Validity &validity,
+                   contracts::SynchronizationState &synchronization) const noexcept;
   // Publish a whole-owner availability withdrawal without discarding staging.
   void publish_withdrawal(contracts::Validity validity,
                           contracts::SynchronizationState synchronization, std::string reason,
@@ -723,7 +748,14 @@ private:
                                     ReducerOutput &output);
   // Apply the packets held for startup definitions, in sequence order, once every required
   // definition is verified. Stops early if an applied event enters recovery: the rest stay
-  // retained as recovery successors.
+  // retained as recovery successors. The held packets are admitted to the core now, so
+  // their events are stamped with `stamp` (the completed loop's or the triggering packet's
+  // admission): commit stamps and event deadlines start there, not at arrival. This is
+  // deliberate (T9f review): `applied_at` is core admission time, the event is staged and
+  // published only now (§10.1 "never timestamp staging as publication"), and an arrival
+  // stamp would start the event deadline in the past. Receipt time is not lost: each held
+  // packet keeps its chosen observation, whose journaled input carries the original
+  // receive ordinal and admission, so the definition wait stays visible (§10.1).
   void drain_startup_buffer(const contracts::ClockStamp &stamp, ReducerOutput &output);
   // Enter the owner's recovery episode; `floor` is the triggering failed or known-lost
   // incremental packet, defaulting to the packet currently being applied.

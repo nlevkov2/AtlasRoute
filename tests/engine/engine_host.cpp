@@ -36,6 +36,9 @@
 //     * T3f receiver-gap export: a real ReceiverReducer that lost a startup event exports
 //       its channel-wide gap reason (and every book reports it) while staying unavailable;
 //       a healthy one exports `[]` and no reason; instrument/channel scope matching;
+//     * T10l: book rows carry the owner's `cause` and `withdrawal` (null exactly while no
+//       record exists); the receiver I/O fault fields of `status` and run.json's
+//       `receiver_seal` are exact counts plus a bounded row prefix;
 //   The live receiver/gateway/simulator path is covered by the acceptance script
 //   (scenarios/engine-demo/run_demo.py), never by doubles here.
 #define BOOST_TEST_MODULE AtlasEngineHost
@@ -1371,4 +1374,931 @@ BOOST_AUTO_TEST_CASE(receiver_gap_reason_matches_instrument_or_channel_scope) {
   BOOST_TEST(exported[0]["reason"].get<std::string>() == "REPORT_ZERO");
   BOOST_TEST(exported[1]["instrument"].is_null());
   BOOST_TEST(exported[1]["reason"].get<std::string>() == "DEFINITION_MISSING");
+}
+
+namespace {
+// One owner as EngineHost::on_market tracks it: every receiver output goes through
+// update_owner_unavailability (the function on_market calls) into a per-owner map, with
+// the owner's gate read by owner_gate_holds, and the `markets` row is rendered by the
+// same function EngineHost::gates() uses. Several owners may share one map, as in the
+// host. Armed receiver timers are kept so a test can fire them as the reactor would.
+struct TrackedOwner {
+  GapReceiver receiver;
+  std::map<ChannelId, OwnerUnavailability> &records;
+  std::uint32_t id;
+  std::int64_t last_applied_ns = 0;
+  std::vector<md::TimerCommand> timers;
+
+  TrackedOwner(std::map<ChannelId, OwnerUnavailability> &shared, std::uint32_t owner,
+               std::uint32_t successors = 8)
+      : receiver(successors), records(shared), id(owner) {}
+
+  // Fold one receiver output into the map, as on_market does after the receiver applied
+  // it. By default the input just applied was stamped `now_ns - 1000` (stamp() advances
+  // the counter by 1000 after use); a fired timer passes its own firing time.
+  const md::ReducerOutput &track(const md::ReducerOutput &output,
+                                 std::optional<std::int64_t> applied_ns = std::nullopt) {
+    last_applied_ns = applied_ns.value_or(receiver.now_ns - 1000);
+    for (const auto &timer : output.timers)
+      if (timer.arm)
+        timers.push_back(timer);
+    update_owner_unavailability(records, ChannelId(id), output.invalidations, last_applied_ns,
+                                owner_gate_holds(receiver.store.get()));
+    return output;
+  }
+  // Fire the most recently armed timer of `kind` at its deadline (or now, if later), as
+  // the receiver reactor would, and track the result.
+  md::ReducerOutput fire(md::TimerKind kind) {
+    const auto armed = std::find_if(timers.rbegin(), timers.rend(),
+                                    [&](const md::TimerCommand &t) { return t.kind == kind; });
+    BOOST_REQUIRE(armed != timers.rend());
+    md::TimerFired fired;
+    fired.timer = armed->timer;
+    fired.kind = armed->kind;
+    fired.channel = armed->channel;
+    fired.epoch = armed->epoch;
+    fired.processing_generation = armed->processing_generation;
+    fired.attempt = armed->attempt;
+    fired.scheduled = armed->deadline;
+    fired.fired = armed->deadline;
+    fired.fired.value_ns = std::max(armed->deadline.value_ns, receiver.now_ns);
+    // Later stamps follow the firing.
+    receiver.now_ns = fired.fired.value_ns + 1000;
+    auto output = receiver.reducer->apply(fired);
+    (void)track(output, fired.fired.value_ns);
+    return output;
+  }
+  // This owner's record in the shared map, if any.
+  std::optional<OwnerUnavailability> record() const {
+    const auto found = records.find(ChannelId(id));
+    return found == records.end() ? std::nullopt : std::optional(found->second);
+  }
+  // This owner's readiness `markets` row.
+  nlohmann::json row() const {
+    return market_gate_row(ChannelId(id), receiver.store.get(), receiver.reducer.get(), record());
+  }
+  // This owner's gate input, read as EngineHost::gate_inputs reads it.
+  GateInputs::Owner gate() const { return {ChannelId(id), owner_gate_holds(receiver.store.get())}; }
+};
+
+// The expected export form of one withdrawal.
+nlohmann::json withdrawal_json(const std::string &reason, std::int64_t applied_ns,
+                               const std::string &state) {
+  return {{"reason", reason},
+          {"applied_ns", applied_ns},
+          {"clock", "LOCAL_MONOTONIC"},
+          {"synchronization_state", state}};
+}
+} // namespace
+
+// T10f: every synchronization state has its stable export name, and a value outside the
+// enumeration is UNKNOWN rather than a real state's name. Severity ranks FAILED highest.
+BOOST_AUTO_TEST_CASE(synchronization_state_names_are_stable) {
+  using S = c::SynchronizationState;
+  BOOST_TEST(std::string(synchronization_state_name(S::unsynchronized)) == "UNSYNCHRONIZED");
+  BOOST_TEST(std::string(synchronization_state_name(S::live)) == "LIVE");
+  BOOST_TEST(std::string(synchronization_state_name(S::gap_detected)) == "GAP_DETECTED");
+  BOOST_TEST(std::string(synchronization_state_name(S::snapshot_pending)) == "SNAPSHOT_PENDING");
+  BOOST_TEST(std::string(synchronization_state_name(S::applying_successors)) ==
+             "APPLYING_SUCCESSORS");
+  BOOST_TEST(std::string(synchronization_state_name(S::failed)) == "FAILED");
+  BOOST_TEST(std::string(synchronization_state_name(static_cast<S>(0))) == "UNKNOWN");
+  BOOST_TEST(std::string(synchronization_state_name(static_cast<S>(7))) == "UNKNOWN");
+  const std::vector<S> ascending{S::live,         S::applying_successors, S::snapshot_pending,
+                                 S::gap_detected, S::unsynchronized,      S::failed};
+  for (std::size_t i = 1; i < ascending.size(); ++i)
+    BOOST_TEST(synchronization_severity(ascending[i - 1]) < synchronization_severity(ascending[i]));
+  BOOST_TEST(synchronization_severity(static_cast<S>(7)) > synchronization_severity(S::failed));
+}
+
+// T10f: a healthy owner reports LIVE with `withdrawal`/`cause` null. An incremental hole
+// after it committed withdraws it with reason GAP_DETECTED at that input's applied time
+// while `unrecovered_gaps` stays empty (nothing was discarded); the repair restores it,
+// which clears the record (and the map entry) again.
+BOOST_AUTO_TEST_CASE(owner_withdrawal_reports_gap_and_clears_on_repair) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  BOOST_REQUIRE(owner.track(owner.receiver.definitions_complete()).faults.empty());
+  // Never available yet and nothing withdrawn: no reason to report, no map entry.
+  BOOST_TEST(!owner.receiver.store->available());
+  BOOST_TEST(owner.row()["withdrawal"].is_null());
+  BOOST_TEST(records.empty());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  auto row = owner.row();
+  BOOST_TEST(row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  BOOST_TEST(row["synchronization"].get<int>() == static_cast<int>(c::SynchronizationState::live));
+  BOOST_TEST(row["withdrawal"].is_null());
+  BOOST_TEST(row["cause"].is_null());
+  BOOST_TEST(row["worst_synchronization_state"].is_null());
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+
+  // Packet 3 before packet 2: a hole, so availability is withdrawn now.
+  const auto hole = owner.track(owner.receiver.book(3, 1, 3, 6992, '0'));
+  BOOST_REQUIRE_EQUAL(hole.invalidations.size(), 1u);
+  const auto expected = withdrawal_json("GAP_DETECTED", owner.last_applied_ns, "GAP_DETECTED");
+  row = owner.row();
+  BOOST_TEST(!row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+  BOOST_TEST(row["withdrawal"] == expected, row["withdrawal"].dump());
+  BOOST_TEST(row["cause"] == expected, row["cause"].dump());
+  BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(records.size() == 1u);
+
+  // Packet 2 closes the hole: packets 2 and 3 commit (each a new, higher best bid) and the
+  // owner is LIVE again; the record and its map entry are gone.
+  const auto repair = owner.track(owner.receiver.book(2, 1, 2, 6991, '0'));
+  BOOST_TEST(repair.invalidations.empty());
+  BOOST_TEST(repair.commits.size() == 2u);
+  row = owner.row();
+  BOOST_TEST(row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  BOOST_TEST(row["withdrawal"].is_null());
+  BOOST_TEST(row["cause"].is_null());
+  BOOST_TEST(row["worst_synchronization_state"].is_null());
+  BOOST_TEST(records.empty());
+}
+
+// T10j: the root cause survives re-records with other reasons. A hole (GAP_DETECTED),
+// then recovery exhaustion (RECOVERY_EXHAUSTED, FAILED, `unrecovered_gaps` still []),
+// then the receiver's own A/B repair deadline firing on the still-open hole
+// (UNREPAIRED_GAP, recorded with the owner held at FAILED since T9f: FAILED is sticky and
+// only an explicit restart, not implemented, would leave it), then the definition stream's
+// freshness deadline (AUX_FRESHNESS re-record while down): `withdrawal` follows the latest each
+// time, `cause` stays the first withdrawal since the owner was available, and
+// `worst_synchronization_state` stays FAILED.
+BOOST_AUTO_TEST_CASE(owner_cause_and_worst_state_survive_rerecords) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  const auto cause = withdrawal_json("GAP_DETECTED", owner.last_applied_ns, "GAP_DETECTED");
+
+  md::ReducerOutput failed;
+  owner.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", owner.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(owner.track(failed).invalidations.size(), 1u);
+  auto row = owner.row();
+  BOOST_TEST(!row["available"].get<bool>());
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(row["unrecovered_gaps"] == nlohmann::json::array());
+  BOOST_TEST(row["withdrawal"] ==
+                 withdrawal_json("RECOVERY_EXHAUSTED", owner.last_applied_ns, "FAILED"),
+             row["withdrawal"].dump());
+  BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+  BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "FAILED");
+
+  // The repair deadline of the hole fires: new evidence is recorded with its own reason,
+  // but the owner stays FAILED (T9f; receiver spec §7.3/§8.5).
+  const auto evidence = owner.fire(md::TimerKind::ab_repair);
+  BOOST_REQUIRE_EQUAL(evidence.invalidations.size(), 1u);
+  BOOST_TEST(evidence.invalidations[0].reason == "UNREPAIRED_GAP");
+  row = owner.row();
+  BOOST_TEST(row["synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(row["withdrawal"] ==
+                 withdrawal_json("UNREPAIRED_GAP", owner.last_applied_ns, "FAILED"),
+             row["withdrawal"].dump());
+  BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+  BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "FAILED");
+
+  // The definition loop's freshness deadline passes while the owner is down: a
+  // different-reason re-record, which still names neither the cause nor the worst state.
+  const auto stale = owner.fire(md::TimerKind::auxiliary_freshness);
+  BOOST_REQUIRE_EQUAL(stale.invalidations.size(), 1u);
+  row = owner.row();
+  BOOST_TEST(row["withdrawal"]["reason"].get<std::string>() == "AUX_FRESHNESS");
+  BOOST_TEST(row["withdrawal"]["applied_ns"].get<std::int64_t>() == owner.last_applied_ns);
+  BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+  BOOST_TEST(row["worst_synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(!owner.receiver.store->available());
+}
+
+// T10j: the map on_market keeps, over two owners sharing it: a withdrawal adds only that
+// owner's entry, an application that withdraws nothing keeps it, a restoration erases
+// only that owner's entry.
+BOOST_AUTO_TEST_CASE(owner_unavailability_map_update_and_erase) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner a(records, 101), b(records, 102);
+  (void)a.track(a.receiver.definitions_complete());
+  (void)b.track(b.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(a.track(a.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(b.track(b.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_TEST(records.empty());
+  BOOST_REQUIRE_EQUAL(a.track(a.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(), 1u);
+  BOOST_REQUIRE_EQUAL(b.track(b.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(), 1u);
+  BOOST_TEST(records.size() == 2u);
+  const auto b_withdrawn_at = b.last_applied_ns;
+  // A no-withdrawal input on a down owner (a complete definition loop) keeps its entry.
+  md::ReducerOutput loop;
+  b.receiver.reducer->loop_completed(ChannelId(GapReceiver::kDefinitions), b.receiver.stamp(),
+                                     loop);
+  BOOST_TEST(b.track(loop).invalidations.empty());
+  BOOST_REQUIRE(b.record().has_value());
+  BOOST_TEST(b.record()->latest.applied_ns == b_withdrawn_at);
+  // Owner 101 repairs: only its entry goes.
+  BOOST_REQUIRE_EQUAL(a.track(a.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 2u);
+  BOOST_TEST(records.size() == 1u);
+  BOOST_TEST(!a.record().has_value());
+  BOOST_TEST(b.record().has_value());
+  BOOST_TEST(b.record()->cause.reason == "GAP_DETECTED");
+}
+
+// T10j: the fold rule. Within one application the first change of an owner with no
+// record is the cause and the last is the latest; later applications with other
+// reasons replace only the latest; worst keeps the most severe state; availability after
+// the application clears everything; no change keeps the record.
+BOOST_AUTO_TEST_CASE(owner_unavailability_rule_and_absent_owner_row) {
+  const auto change = [](c::SynchronizationState state, std::string reason) {
+    md::AvailabilityChange value;
+    value.synchronization = state;
+    value.reason = std::move(reason);
+    return value;
+  };
+  using S = c::SynchronizationState;
+  const std::vector<md::AvailabilityChange> both{change(S::gap_detected, "GAP_DETECTED"),
+                                                 change(S::failed, "RECOVERY_EXHAUSTED")};
+  auto record = next_owner_unavailability(std::nullopt, both, 50, false);
+  BOOST_REQUIRE(record.has_value());
+  BOOST_TEST(record->cause.reason == "GAP_DETECTED");
+  BOOST_TEST(record->latest.reason == "RECOVERY_EXHAUSTED");
+  BOOST_TEST(record->cause.applied_ns == 50);
+  BOOST_TEST(static_cast<int>(record->worst) == static_cast<int>(S::failed));
+  // A later, less severe state (the receiver no longer produces one after FAILED since T9f,
+  // but the rule must not depend on that) updates `latest` and never lowers `worst`.
+  const std::vector<md::AvailabilityChange> regress{change(S::gap_detected, "UNREPAIRED_GAP")};
+  record = next_owner_unavailability(record, regress, 70, false);
+  BOOST_TEST(record->latest.reason == "UNREPAIRED_GAP");
+  BOOST_TEST(record->latest.applied_ns == 70);
+  BOOST_TEST(record->cause.reason == "GAP_DETECTED");
+  BOOST_TEST(static_cast<int>(record->worst) == static_cast<int>(S::failed));
+  const auto kept = next_owner_unavailability(record, {}, 90, false);
+  BOOST_REQUIRE(kept.has_value());
+  BOOST_TEST(kept->latest.applied_ns == 70);
+  BOOST_TEST(!next_owner_unavailability(record, both, 90, true).has_value());
+  BOOST_TEST(!next_owner_unavailability(std::nullopt, {}, 90, false).has_value());
+
+  const auto absent = market_gate_row(ChannelId(7), nullptr, nullptr, std::nullopt);
+  BOOST_TEST(absent["owner"].get<std::uint32_t>() == 7u);
+  BOOST_TEST(!absent["available"].get<bool>());
+  BOOST_TEST(absent["synchronization"].get<int>() == 0);
+  BOOST_TEST(absent["synchronization_state"].get<std::string>() == "NONE");
+  BOOST_TEST(absent["cut"].is_null());
+  BOOST_TEST(absent["unrecovered_gaps"] == nlohmann::json::array());
+  BOOST_TEST(absent["withdrawal"].is_null());
+  BOOST_TEST(absent["cause"].is_null());
+  BOOST_TEST(absent["worst_synchronization_state"].is_null());
+  const auto with = market_gate_row(ChannelId(7), nullptr, nullptr, record);
+  BOOST_TEST(with["withdrawal"]["reason"].get<std::string>() == "UNREPAIRED_GAP");
+  BOOST_TEST(with["cause"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(with["cause"]["clock"].get<std::string>() == "LOCAL_MONOTONIC");
+  BOOST_TEST(with["worst_synchronization_state"].get<std::string>() == "FAILED");
+}
+
+// T10j: failed_gates names every failing gate in its fixed order, startup readiness
+// ignores only the lifecycle, and live readiness needs RUNNING reached and nothing
+// failing. The owner gates come from real receivers through owner_gate_holds.
+BOOST_AUTO_TEST_CASE(failed_gates_name_every_broken_gate) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner a(records, 101), b(records, 102);
+  (void)a.track(a.receiver.definitions_complete());
+  (void)b.track(b.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(a.track(a.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  const auto healthy = [](std::size_t slot) {
+    GateInputs::Session session;
+    session.slot = slot;
+    session.known = session.core_ready = session.gateway_ready_new = true;
+    return session;
+  };
+  GateInputs inputs;
+  inputs.owners = {a.gate(), b.gate()};
+  inputs.plants_published = {true};
+  inputs.sessions = {healthy(0), healthy(1)};
+  inputs.lifecycle = ex::RunLifecycle::synchronizing;
+  using Names = std::vector<std::string>;
+  BOOST_TEST((failed_gates(inputs) == Names{"owner:102", "lifecycle"}));
+  BOOST_TEST(failed_required_owners(inputs) == nlohmann::json::array({102}));
+  BOOST_TEST(!startup_gates_hold(inputs));
+  BOOST_REQUIRE_EQUAL(b.track(b.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  inputs.owners = {a.gate(), b.gate()};
+  BOOST_TEST((failed_gates(inputs) == Names{"lifecycle"}));
+  BOOST_TEST(startup_gates_hold(inputs));
+  BOOST_TEST(!live_trading_ready(false, inputs));
+  inputs.lifecycle = ex::RunLifecycle::running;
+  BOOST_TEST(failed_gates(inputs).empty());
+  BOOST_TEST(live_trading_ready(true, inputs));
+  BOOST_TEST(!live_trading_ready(false, inputs));
+  for (const auto after : {ex::RunLifecycle::stopping, ex::RunLifecycle::draining,
+                           ex::RunLifecycle::sealed, ex::RunLifecycle::failed}) {
+    auto stopped = inputs;
+    stopped.lifecycle = after;
+    BOOST_TEST((failed_gates(stopped) == Names{"lifecycle"}));
+    BOOST_TEST(!live_trading_ready(true, stopped));
+  }
+  // Every other gate part, at once, in the fixed order.
+  auto broken = inputs;
+  broken.plants_published = {true, false};
+  broken.sessions[0].frozen = true;
+  broken.sessions[0].gap = true;
+  broken.sessions[1].core_ready = false;
+  broken.sessions[1].gateway_ready_new = false;
+  broken.sessions.push_back(GateInputs::Session{2, false, false, false, false, true});
+  broken.account_fenced = true;
+  broken.journal_ok = false;
+  broken.export_ok = false;
+  BOOST_TEST((failed_gates(broken) == Names{"plant:1", "session:0:frozen", "session:0:gap",
+                                            "session:1:not_ready", "session:1:gateway",
+                                            "session:2:missing", "account:fenced", "writer:journal",
+                                            "writer:events"}));
+  BOOST_TEST(!startup_gates_hold(broken));
+  BOOST_TEST(!live_trading_ready(true, broken));
+  BOOST_TEST(failed_required_owners(broken) == nlohmann::json::array());
+  // A frozen session alone breaks readiness with no failed owner.
+  auto frozen = inputs;
+  frozen.sessions[1].frozen = true;
+  BOOST_TEST((failed_gates(frozen) == Names{"session:1:frozen"}));
+  BOOST_TEST(!live_trading_ready(true, frozen));
+  // T10r: a fenced account alone breaks live readiness (every submission would be
+  // refused ACCOUNT_FENCED) and, before RUNNING, the startup rule too.
+  auto fenced = inputs;
+  fenced.account_fenced = true;
+  BOOST_TEST((failed_gates(fenced) == Names{"account:fenced"}));
+  BOOST_TEST(!live_trading_ready(true, fenced));
+  BOOST_TEST(failed_required_owners(fenced) == nlohmann::json::array());
+  fenced.lifecycle = ex::RunLifecycle::synchronizing;
+  BOOST_TEST((failed_gates(fenced) == Names{"account:fenced", "lifecycle"}));
+  BOOST_TEST(!startup_gates_hold(fenced));
+}
+
+namespace {
+// A host stand-in for ReadinessDriver: two REAL receiver owners (101, 102) in one shared
+// unavailability map, one plant, one gateway session whose core `frozen` flag a test can
+// set, and a core lifecycle. Its hooks compose the gates exactly as EngineHost::gates()
+// does (market_gate_row, compose_gates with the gate inputs) and record every driver call
+// in order; start_running moves the lifecycle to RUNNING as the core would.
+struct DriverHarness {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner a{records, 101}, b{records, 102};
+  ReadinessDriver driver;
+  ex::RunLifecycle lifecycle = ex::RunLifecycle::synchronizing;
+  bool frozen = false;
+  bool account_fenced = false; // the core's latched account fence
+  std::uint64_t flow = 1;      // stands in for plant republication and session traffic
+  std::vector<std::string> calls;
+  std::vector<nlohmann::json> lines;
+  ReadinessDriver::Hooks hooks;
+  std::int64_t now_ns = 1'000'000;
+
+  DriverHarness() {
+    hooks.snapshot = [this] { return snapshot(); };
+    hooks.inputs = [this] { return inputs(); };
+    hooks.start_running = [this]() -> std::optional<bool> {
+      calls.push_back("start_running");
+      lifecycle = ex::RunLifecycle::running;
+      return true;
+    };
+    hooks.emit_gates = [this](std::int64_t, const nlohmann::json &gates) {
+      calls.push_back("emit_gates");
+      lines.push_back(gates);
+    };
+    hooks.emit_running = [this](bool running) {
+      calls.push_back(running ? "emit_running:true" : "emit_running:false");
+    };
+  }
+  // The gate inputs as EngineHost::gate_inputs collects them.
+  GateInputs inputs() const {
+    GateInputs value;
+    value.owners = {a.gate(), b.gate()};
+    value.plants_published = {true};
+    GateInputs::Session session;
+    session.known = session.core_ready = session.gateway_ready_new = true;
+    session.frozen = frozen;
+    value.sessions = {session};
+    value.account_fenced = account_fenced;
+    value.lifecycle = lifecycle;
+    return value;
+  }
+  // The gates snapshot as EngineHost::gates composes it.
+  nlohmann::json snapshot() const {
+    auto tickers = nlohmann::json::array({{{"owners", {101, 102}},
+                                           {"selection", "demo"},
+                                           {"matching_depth", 1},
+                                           {"publication_revision", flow},
+                                           {"direct_rows", flow % 7}}});
+    auto sessions = nlohmann::json::array({{{"slot", 0},
+                                            {"endpoint", 1},
+                                            {"gateway", "READY_NEW"},
+                                            {"core_ready", true},
+                                            {"frozen", frozen},
+                                            {"gap", false},
+                                            {"applied", flow},
+                                            {"acked", flow}}});
+    return compose_gates(nlohmann::json::array({a.row(), b.row()}), std::move(tickers),
+                         std::move(sessions), inputs(), driver.reached_running());
+  }
+  // One turn `advance_ns` after the previous: what EngineHost::turn does for readiness.
+  bool poll(std::int64_t advance_ns) {
+    now_ns += advance_ns;
+    return driver.poll(now_ns, hooks);
+  }
+  // Both owners definitions-complete and committed: every gate holds.
+  void both_live() {
+    (void)a.track(a.receiver.definitions_complete());
+    (void)b.track(b.receiver.definitions_complete());
+    BOOST_REQUIRE_EQUAL(a.track(a.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+    BOOST_REQUIRE_EQUAL(b.track(b.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  }
+};
+
+constexpr std::int64_t kAfterSpacing = ReadinessLinePolicy::kPostRunningSpacingNs + 1;
+constexpr std::int64_t kInterval = ReadinessDriver::kCheckIntervalNs;
+} // namespace
+
+// T10j: the driver's check order and the RUNNING transition. While a gate fails no
+// transition is attempted; the first check where every startup gate holds exports its
+// line BEFORE starting RUNNING and then exports readiness.running; after RUNNING the core
+// is never moved again by the driver, whatever the gates show.
+BOOST_AUTO_TEST_CASE(readiness_driver_order_and_single_transition) {
+  DriverHarness h;
+  (void)h.a.track(h.a.receiver.definitions_complete());
+  (void)h.b.track(h.b.receiver.definitions_complete());
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_TEST((h.calls == std::vector<std::string>{"emit_gates"}));
+  BOOST_TEST(!h.driver.reached_running());
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  h.calls.clear();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_TEST(
+      (h.calls == std::vector<std::string>{"emit_gates", "start_running", "emit_running:true"}));
+  BOOST_TEST(h.driver.reached_running());
+  BOOST_TEST(!h.lines.back()["reached_running"].get<bool>()); // the pre-transition snapshot
+  h.calls.clear();
+  for (int n = 0; n < 4; ++n)
+    (void)h.poll(kAfterSpacing);
+  BOOST_TEST(std::count(h.calls.begin(), h.calls.end(), "start_running") == 0);
+  // A refused READY exports nothing and does not latch RUNNING.
+  DriverHarness refused;
+  refused.hooks.start_running = [&]() -> std::optional<bool> {
+    refused.calls.push_back("start_running");
+    return std::nullopt;
+  };
+  refused.both_live();
+  BOOST_TEST(refused.poll(kInterval));
+  BOOST_TEST((refused.calls == std::vector<std::string>{"emit_gates", "start_running"}));
+  BOOST_TEST(!refused.driver.reached_running());
+}
+
+// T10j: the turn() cadence after RUNNING. poll runs a check at most once per interval and
+// keeps doing so after RUNNING, so a post-RUNNING degradation reaches the export through
+// poll alone (a poll conditioned on "not yet RUNNING" fails here).
+BOOST_AUTO_TEST_CASE(readiness_driver_polls_after_running) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_REQUIRE(h.driver.reached_running());
+  BOOST_TEST(!h.poll(kInterval - 1)); // inside the interval: no check
+  BOOST_TEST(h.poll(kAfterSpacing));  // checks continue after RUNNING
+  BOOST_TEST(h.lines.back()["reached_running"].get<bool>());
+  BOOST_TEST(h.lines.back()["trading_ready"].get<bool>());
+  const auto before = h.lines.size();
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(), 1u);
+  BOOST_TEST(h.poll(kAfterSpacing));
+  BOOST_REQUIRE_EQUAL(h.lines.size(), before + 1);
+  BOOST_TEST(!h.lines.back()["trading_ready"].get<bool>());
+  BOOST_TEST(h.lines.back()["failed_required_owners"] == nlohmann::json::array({101}));
+}
+
+// T10i/T10j: readiness after RUNNING, end to end through the driver. trading_ready goes
+// true at RUNNING, false when a required owner withdraws (hole), true when it repairs,
+// false when a session freezes (failed_gates names it, no owner failed), true when it
+// thaws, and false when an owner fails (RECOVERY_EXHAUSTED, unrecoverable).
+// reached_running stays true; failed_required_owners and failed_gates are exact; a
+// line is emitted on each change, never on steady flow (commits moving the cut, plant
+// republication, session traffic) and never on a same-reason re-record, but on a
+// different-reason re-record (a withdrawal state change).
+BOOST_AUTO_TEST_CASE(readiness_stays_truthful_after_running) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_REQUIRE(h.driver.reached_running());
+  BOOST_TEST(h.poll(kAfterSpacing));
+  auto line = h.lines.back();
+  BOOST_TEST(line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == nlohmann::json::array());
+  BOOST_TEST(line["failed_gates"] == nlohmann::json::array());
+  const auto lines_at_running = h.lines.size();
+  using Gates = nlohmann::json;
+
+  // Steady flow: a new commit on each owner (cut moves), plant and session counters move.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 1u);
+  ++h.flow;
+  (void)h.poll(kAfterSpacing);
+  ++h.flow;
+  (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.size() == lines_at_running);
+
+  // Owner 101 loses packet 3 (4 arrives first): withdrawn, readiness false, one line.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(4, 1, 4, 6993, '0')).invalidations.size(), 1u);
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(h.lines.size() == lines_at_running + 1);
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == Gates::array({101}));
+  BOOST_TEST(line["failed_gates"] == Gates::array({"owner:101"}));
+  BOOST_TEST(line["markets"][0]["withdrawal"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(line["markets"][1]["withdrawal"].is_null());
+  (void)h.poll(kAfterSpacing); // unchanged: no second line
+  BOOST_TEST(h.lines.size() == lines_at_running + 1);
+
+  // Packet 3 repairs it: readiness true again, one line.
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(3, 1, 3, 6992, '0')).commits.size(), 2u);
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(line["trading_ready"].get<bool>());
+  BOOST_TEST(line["failed_gates"] == Gates::array());
+  BOOST_TEST(line["markets"][0]["withdrawal"].is_null());
+
+  // The session freezes in the core: no owner failed, yet readiness is false and says why.
+  h.frozen = true;
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == Gates::array());
+  BOOST_TEST(line["failed_gates"] == Gates::array({"session:0:frozen"}));
+  BOOST_TEST(line["sessions"][0]["frozen"].get<bool>());
+  h.frozen = false;
+  (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.back()["trading_ready"].get<bool>());
+
+  // Owner 102 loses packet 3 and its recovery is exhausted. The FAILED transition comes
+  // inside the spacing window, so it is deferred to the next check, not dropped.
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(4, 1, 4, 6993, '0')).invalidations.size(), 1u);
+  (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.back()["markets"][1]["synchronization_state"].get<std::string>() ==
+             "GAP_DETECTED");
+  md::ReducerOutput failed;
+  h.b.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", h.b.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(h.b.track(failed).invalidations.size(), 1u);
+  const auto before_deferral = h.lines.size();
+  BOOST_TEST(h.poll(kInterval)); // a check runs, but the line is deferred
+  BOOST_TEST(h.lines.size() == before_deferral);
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(h.lines.size() == before_deferral + 1);
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == Gates::array({102}));
+  BOOST_TEST(line["failed_gates"] == Gates::array({"owner:102"}));
+  BOOST_TEST(line["markets"][1]["synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(line["markets"][1]["withdrawal"]["reason"].get<std::string>() == "RECOVERY_EXHAUSTED");
+  BOOST_TEST(line["markets"][1]["cause"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(line["markets"][1]["unrecovered_gaps"] == Gates::array());
+
+  // A same-reason re-record while FAILED moves only applied_ns; owner 101 keeps trading
+  // flow. Neither is a readiness change.
+  const auto lines_at_failure = h.lines.size();
+  md::ReducerOutput again;
+  h.b.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", h.b.receiver.stamp(), again);
+  BOOST_REQUIRE_EQUAL(h.b.track(again).invalidations.size(), 1u);
+  BOOST_TEST(h.b.record()->latest.applied_ns == h.b.last_applied_ns);
+  BOOST_REQUIRE_EQUAL(h.a.track(h.a.receiver.book(5, 1, 5, 6994, '0')).commits.size(), 1u);
+  ++h.flow;
+  for (int n = 0; n < 5; ++n)
+    (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.size() == lines_at_failure);
+  // A different-reason re-record (the hole's repair deadline: UNREPAIRED_GAP, recorded with
+  // the owner held at FAILED) is a state change: exactly one line, cause and worst intact.
+  (void)h.b.fire(md::TimerKind::ab_repair);
+  for (int n = 0; n < 3; ++n)
+    (void)h.poll(kAfterSpacing);
+  BOOST_REQUIRE_EQUAL(h.lines.size(), lines_at_failure + 1);
+  line = h.lines.back();
+  BOOST_TEST(line["markets"][1]["withdrawal"]["reason"].get<std::string>() == "UNREPAIRED_GAP");
+  BOOST_TEST(line["markets"][1]["cause"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(line["markets"][1]["worst_synchronization_state"].get<std::string>() == "FAILED");
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+}
+
+// T10r: an account fence after RUNNING, end to end through the driver. Every owner,
+// plant, session and writer holds, yet the fence must make trading_ready false with
+// failed_gates exactly ["account:fenced"] (one line), reached_running staying true;
+// together with a frozen session (the late-group-within shape) both are named in gate
+// order; the line never returns to ready while the fence stays latched.
+BOOST_AUTO_TEST_CASE(account_fence_fails_readiness_after_running) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_REQUIRE(h.driver.reached_running());
+  BOOST_TEST(h.poll(kAfterSpacing));
+  BOOST_REQUIRE(h.lines.back()["trading_ready"].get<bool>());
+  const auto lines_at_running = h.lines.size();
+  using Gates = nlohmann::json;
+  h.account_fenced = true;
+  (void)h.poll(kAfterSpacing);
+  BOOST_REQUIRE_EQUAL(h.lines.size(), lines_at_running + 1);
+  auto line = h.lines.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == Gates::array());
+  BOOST_TEST(line["failed_gates"] == Gates::array({"account:fenced"}));
+  for (int n = 0; n < 3; ++n) // latched and unchanged: no further line
+    (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.size() == lines_at_running + 1);
+  h.frozen = true;
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["failed_gates"] == Gates::array({"session:0:frozen", "account:fenced"}));
+}
+
+// T10j: stop. A change deferred by the post-RUNNING spacing when the run stops is
+// exported by flush (once), and the stop-time line shows the lifecycle (DRAINING, with
+// `lifecycle` in failed_gates and trading_ready false); a second flush adds nothing.
+BOOST_AUTO_TEST_CASE(readiness_driver_flushes_a_deferred_change_at_stop) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_TEST(h.poll(kAfterSpacing));
+  const auto at_running = h.lines.size();
+  h.lifecycle = ex::RunLifecycle::stopping;
+  BOOST_TEST(h.poll(kInterval)); // checked, but deferred by the spacing
+  BOOST_TEST(h.lines.size() == at_running);
+  h.lifecycle = ex::RunLifecycle::draining;
+  h.now_ns += 1;
+  BOOST_TEST(h.driver.flush(h.now_ns, h.hooks));
+  BOOST_REQUIRE_EQUAL(h.lines.size(), at_running + 1);
+  const auto line = h.lines.back();
+  BOOST_TEST(line["lifecycle"].get<std::string>() == "DRAINING");
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_gates"] == nlohmann::json::array({"lifecycle"}));
+  BOOST_TEST(!h.driver.flush(h.now_ns + 1, h.hooks));
+  BOOST_TEST(h.lines.size() == at_running + 1);
+}
+
+// T10j: projection.json carries the final owner rows of the gates snapshot, beside the
+// projection and the books, unchanged.
+BOOST_AUTO_TEST_CASE(projection_document_carries_the_gates_markets) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_REQUIRE_EQUAL(h.b.track(h.b.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(), 1u);
+  const auto gates = h.snapshot();
+  const auto document = projection_document({{"parents", nlohmann::json::array()}},
+                                            nlohmann::json::array({{{"owner", 101}}}), gates);
+  BOOST_TEST(document["markets"] == gates["markets"]);
+  BOOST_TEST(document["markets"][1]["cause"]["reason"].get<std::string>() == "GAP_DETECTED");
+  BOOST_TEST(document["projection"]["parents"] == nlohmann::json::array());
+  BOOST_TEST(document["books"][0]["owner"].get<int>() == 101);
+}
+
+// T10i/T10j: before RUNNING the signature keeps its original rule (a moving cut is a
+// change, publication revisions only count as "has published"); after RUNNING per-flow
+// fields (including `cause.applied_ns`) are ignored while every state field, the
+// session `frozen`/`gap` among them, still counts. The line policy defers a change inside
+// the post-RUNNING window, emits it after (or at once when flushed), and never emits an
+// unchanged state.
+BOOST_AUTO_TEST_CASE(readiness_signature_and_line_policy) {
+  const auto row = [](std::uint64_t packet, bool available, nlohmann::json withdrawal) {
+    return nlohmann::json{{"owner", 101},
+                          {"available", available},
+                          {"validity", available ? 1 : 2},
+                          {"synchronization", available ? 2 : 3},
+                          {"synchronization_state", available ? "LIVE" : "GAP_DETECTED"},
+                          {"cut", {{"channel", 101}, {"packet", packet}}},
+                          {"unrecovered_gaps", nlohmann::json::array()},
+                          {"withdrawal", withdrawal},
+                          {"cause", withdrawal},
+                          {"worst_synchronization_state",
+                           available ? nlohmann::json() : nlohmann::json("GAP_DETECTED")}};
+  };
+  const auto snapshot = [&](bool reached, nlohmann::json market, std::uint64_t revision,
+                            std::uint64_t applied, bool frozen = false) {
+    GateInputs inputs;
+    inputs.owners = {{ChannelId(101), market["available"].get<bool>()}};
+    inputs.plants_published = {true};
+    inputs.sessions = {GateInputs::Session{0, true, true, frozen, false, true}};
+    inputs.lifecycle = reached ? ex::RunLifecycle::running : ex::RunLifecycle::synchronizing;
+    return compose_gates(
+        nlohmann::json::array({market}),
+        nlohmann::json::array(
+            {{{"owners", {101}}, {"publication_revision", revision}, {"direct_rows", applied}}}),
+        nlohmann::json::array({{{"slot", 0},
+                                {"gateway", "READY_NEW"},
+                                {"frozen", frozen},
+                                {"gap", false},
+                                {"applied", applied},
+                                {"acked", applied}}}),
+        inputs, reached);
+  };
+  // Before RUNNING: unchanged rule.
+  BOOST_TEST(readiness_signature(snapshot(false, row(1, true, nullptr), 1, 0)) ==
+             readiness_signature(snapshot(false, row(1, true, nullptr), 9, 0)));
+  BOOST_TEST(readiness_signature(snapshot(false, row(1, true, nullptr), 1, 0)) !=
+             readiness_signature(snapshot(false, row(2, true, nullptr), 1, 0)));
+  // After RUNNING: cut, direct_rows, applied/acked and record times are flow, not state.
+  const auto gap = [](std::int64_t at) {
+    return withdrawal_json("GAP_DETECTED", at, "GAP_DETECTED");
+  };
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1)) ==
+             readiness_signature(snapshot(true, row(2, true, nullptr), 5, 9)));
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)) ==
+             readiness_signature(snapshot(true, row(3, false, gap(99)), 2, 4)));
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1)) !=
+             readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)));
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1)) !=
+             readiness_signature(snapshot(true, row(1, true, nullptr), 1, 1, true)));
+  auto other_reason = row(1, false, gap(10));
+  other_reason["withdrawal"]["reason"] = "AUX_FRESHNESS";
+  BOOST_TEST(readiness_signature(snapshot(true, row(1, false, gap(10)), 1, 1)) !=
+             readiness_signature(snapshot(true, other_reason, 1, 1)));
+
+  ReadinessLinePolicy policy;
+  constexpr auto spacing = ReadinessLinePolicy::kPostRunningSpacingNs;
+  // Before RUNNING every change is due at once, however close together.
+  BOOST_TEST(policy.offer("a", false, 0));
+  BOOST_TEST(policy.offer("b", false, 1));
+  BOOST_TEST(!policy.offer("b", false, 2));
+  // After RUNNING: a change inside the window is deferred, then emitted after it.
+  BOOST_TEST(!policy.offer("c", true, 1 + spacing - 1));
+  BOOST_TEST(policy.offer("c", true, 1 + spacing));
+  BOOST_TEST(!policy.offer("c", true, 1 + 3 * spacing));
+  // A change that reverts inside the window leaves nothing to report.
+  BOOST_TEST(!policy.offer("d", true, 1 + spacing + 1));
+  BOOST_TEST(!policy.offer("c", true, 1 + 3 * spacing));
+  // A flush ignores the window, never the equality.
+  BOOST_TEST(policy.offer("e", true, 1 + 3 * spacing + 1, true));
+  BOOST_TEST(!policy.offer("e", true, 1 + 3 * spacing + 2, true));
+}
+
+// T10l: book rows carry the owner's `cause` beside `withdrawal`, exactly the values of
+// the owner's readiness row. Both are null on every row of a healthy (available) owner;
+// after a hole both name the GAP_DETECTED withdrawal; after a recovery exhaustion
+// `withdrawal` follows the latest while `cause` keeps the first; after the repair both
+// are null again. The rows keep their depth throughout (stale while withdrawn).
+BOOST_AUTO_TEST_CASE(book_rows_carry_owner_cause_and_withdrawal) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  const auto rows = [&] {
+    return owner_book_rows(ChannelId(101), owner.receiver.store.get(), owner.receiver.reducer.get(),
+                           owner.record());
+  };
+  // No generation yet: no row, whatever the record says.
+  BOOST_TEST(owner_book_rows(ChannelId(101), nullptr, nullptr, std::nullopt).empty());
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE(owner.receiver.store->available());
+  auto listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_REQUIRE(row.contains("cause"));
+    BOOST_TEST(row["cause"].is_null());
+    BOOST_TEST(row["withdrawal"].is_null());
+    BOOST_TEST(row["owner"].get<int>() == 101);
+  }
+
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  const auto cause = withdrawal_json("GAP_DETECTED", owner.last_applied_ns, "GAP_DETECTED");
+  listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+    BOOST_TEST(row["withdrawal"] == cause, row["withdrawal"].dump());
+    BOOST_TEST(row["cause"] == owner.row()["cause"]);
+    BOOST_TEST(!row["sides"].empty());
+  }
+
+  md::ReducerOutput failed;
+  owner.receiver.reducer->fail_recovery("RECOVERY_EXHAUSTED", owner.receiver.stamp(), failed);
+  BOOST_REQUIRE_EQUAL(owner.track(failed).invalidations.size(), 1u);
+  const auto latest = withdrawal_json("RECOVERY_EXHAUSTED", owner.last_applied_ns, "FAILED");
+  listed = rows();
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"] == cause, row["cause"].dump());
+    BOOST_TEST(row["withdrawal"] == latest, row["withdrawal"].dump());
+    BOOST_TEST(row["withdrawal"] == owner.row()["withdrawal"]);
+  }
+}
+
+// T10l: the repair of a hole clears both records on every book row (the owner is
+// available again), in the same application that restores the owner's readiness row.
+BOOST_AUTO_TEST_CASE(book_row_cause_clears_when_the_owner_is_available) {
+  std::map<ChannelId, OwnerUnavailability> records;
+  TrackedOwner owner(records, 101);
+  (void)owner.track(owner.receiver.definitions_complete());
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(1, 1, 1, 6990, '0')).commits.size(), 1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(3, 1, 3, 6992, '0')).invalidations.size(),
+                      1u);
+  BOOST_REQUIRE_EQUAL(owner.track(owner.receiver.book(2, 1, 2, 6991, '0')).commits.size(), 2u);
+  BOOST_REQUIRE(owner.receiver.store->available());
+  const auto listed = owner_book_rows(ChannelId(101), owner.receiver.store.get(),
+                                      owner.receiver.reducer.get(), owner.record());
+  BOOST_REQUIRE(!listed.empty());
+  for (const auto &row : listed) {
+    BOOST_TEST(row["cause"].is_null());
+    BOOST_TEST(row["withdrawal"].is_null());
+    BOOST_TEST(row["synchronization_state"].get<std::string>() == "LIVE");
+  }
+  BOOST_TEST(owner.row()["cause"].is_null());
+}
+
+namespace {
+// A receiver fault summary as NativeReceiverIo::fault_summary returns it: `retained`
+// HANDLE_UNREADABLE rows with loss generations 1.., and the given exact counts.
+md::IoFaultSummary fault_summary(std::size_t retained, std::uint64_t unreadable,
+                                 std::uint64_t leaked, std::uint64_t drain) {
+  md::IoFaultSummary summary;
+  summary.counts[static_cast<std::size_t>(md::IoError::handle_unreadable)] = unreadable;
+  summary.counts[static_cast<std::size_t>(md::IoError::slot_leaked)] = leaked;
+  summary.counts[static_cast<std::size_t>(md::IoError::drain_incomplete)] = drain;
+  summary.total = unreadable + leaked + drain;
+  for (std::size_t index = 0; index < retained; ++index)
+    summary.first.push_back(
+        {md::IoError::handle_unreadable, "INGRESS_HANDLE_UNREADABLE", ChannelId(101), index + 1});
+  return summary;
+}
+} // namespace
+
+// T10l: the receiver I/O fault fields of `status` and `receiver_seal`. The total and the
+// per-error counts are exact however many rows exist (every error but NONE is named, the
+// counts sum to the total); only the first kExportedIoFaults rows are shown, verbatim
+// and in order. With no fault every count is zero and the rows are empty.
+BOOST_AUTO_TEST_CASE(io_fault_fields_are_exact_and_bounded) {
+  const auto fields = io_fault_fields(fault_summary(md::kRetainedIoFaults, 120, 9, 1));
+  BOOST_TEST(fields["io_fault_count"].get<std::uint64_t>() == 130u);
+  const auto &counts = fields["io_fault_counts"];
+  BOOST_TEST(counts.size() == md::kIoErrorCount - 1);
+  BOOST_TEST(!counts.contains("NONE"));
+  BOOST_TEST(counts["HANDLE_UNREADABLE"].get<std::uint64_t>() == 120u);
+  BOOST_TEST(counts["SLOT_LEAKED"].get<std::uint64_t>() == 9u);
+  BOOST_TEST(counts["DRAIN_INCOMPLETE"].get<std::uint64_t>() == 1u);
+  BOOST_TEST(counts["INGRESS_FULL"].get<std::uint64_t>() == 0u);
+  std::uint64_t summed = 0;
+  for (const auto &[name, value] : counts.items())
+    summed += value.get<std::uint64_t>();
+  BOOST_TEST(summed == 130u);
+  const auto &rows = fields["io_faults"];
+  BOOST_REQUIRE_EQUAL(rows.size(), kExportedIoFaults);
+  for (std::size_t index = 0; index < rows.size(); ++index) {
+    BOOST_TEST(rows[index]["error"].get<std::string>() == "HANDLE_UNREADABLE");
+    BOOST_TEST(rows[index]["detail"].get<std::string>() == "INGRESS_HANDLE_UNREADABLE");
+    BOOST_TEST(rows[index]["channel"].get<int>() == 101);
+    BOOST_TEST(rows[index]["loss_generation"].get<std::uint64_t>() == index + 1);
+  }
+
+  // Fewer rows than the export bound are all shown; a row without a channel says null.
+  auto few = fault_summary(2, 2, 0, 0);
+  few.first[1].channel.reset();
+  const auto shown = io_fault_fields(few);
+  BOOST_REQUIRE_EQUAL(shown["io_faults"].size(), 2u);
+  BOOST_TEST(shown["io_faults"][1]["channel"].is_null());
+
+  const auto none = io_fault_fields(md::IoFaultSummary{});
+  BOOST_TEST(none["io_fault_count"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(none["io_faults"] == nlohmann::json::array());
+  BOOST_TEST(none["io_fault_counts"].size() == md::kIoErrorCount - 1);
+  for (const auto &[name, value] : none["io_fault_counts"].items())
+    BOOST_TEST(value.get<std::uint64_t>() == 0u, name);
+}
+
+// T10l: run.json's `receiver_seal` keeps success, reason and packets from the seal and
+// adds the whole run's exact fault counts and first rows, so a DRAIN_INCOMPLETE or
+// SLOT_LEAKED beyond the retained rows is still visible at stop.
+BOOST_AUTO_TEST_CASE(receiver_seal_exports_the_run_faults) {
+  MarketSeal seal;
+  seal.verdict.success = false;
+  seal.verdict.reason = "DRAIN_INCOMPLETE";
+  seal.io.packets = c::Completeness::incomplete;
+  seal.io_faults = fault_summary(md::kRetainedIoFaults, 70, 2, 1);
+  // T10o: two releases were deferred during the run (their leaks are the SLOT_LEAKED 2).
+  seal.releases.deferred = 2;
+  const auto body = receiver_seal_json(seal);
+  BOOST_TEST(body["releases_deferred"].get<std::uint64_t>() == 2u);
+  BOOST_TEST(!body["success"].get<bool>());
+  BOOST_TEST(body["reason"].get<std::string>() == "DRAIN_INCOMPLETE");
+  BOOST_TEST(body["packets"] == nlohmann::json(c::Completeness::incomplete));
+  BOOST_TEST(body["io_fault_count"].get<std::uint64_t>() == 73u);
+  BOOST_TEST(body["io_fault_counts"]["DRAIN_INCOMPLETE"].get<std::uint64_t>() == 1u);
+  BOOST_TEST(body["io_fault_counts"]["SLOT_LEAKED"].get<std::uint64_t>() == 2u);
+  BOOST_TEST(body["io_fault_counts"]["HANDLE_UNREADABLE"].get<std::uint64_t>() == 70u);
+  BOOST_TEST(body["io_faults"].size() == kExportedIoFaults);
+  // Same field shapes as status (one function renders both).
+  BOOST_TEST(body["io_faults"] == io_fault_fields(seal.io_faults)["io_faults"]);
+
+  // A clean seal: success, no fault.
+  MarketSeal clean;
+  clean.verdict.success = true;
+  clean.verdict.reason = "CAPTURE_COMPLETENESS_UNESTABLISHED";
+  const auto healthy = receiver_seal_json(clean);
+  BOOST_TEST(healthy["success"].get<bool>());
+  BOOST_TEST(healthy["io_fault_count"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(healthy["releases_deferred"].get<std::uint64_t>() == 0u);
+  BOOST_TEST(healthy["io_faults"] == nlohmann::json::array());
 }

@@ -48,6 +48,7 @@ proposals here and require the reviews listed below. **No approval has occurred.
 | Publisher V2 recovery mode; the `recovery_mode` and `recovery_schema_sha256` native binding fields | Simulator owner | Proposed |
 | ATJR file version 2, file kind 3, record tags 11–13, payload identities 7–9, the `receiver_events` sidecar, `atlas-md-receiver/1` | API and data owners | Proposed |
 | Receiver capability evidence leaving the `IMPLEMENTED` state | Acceptance evidence from a recorded acceptance run | Not performed |
+| Scenario tag `atlas-scenario/2` and its schema `contracts/scenario-v2.schema.json` (v3 vocabulary only); the `FENCE_DROP {endpoint, count}` and `LATE_GROUP {endpoint}` scenario faults; the v3 `ScenarioBinding.format_version` enum `atlas-scenario/1`/`atlas-scenario/2` | Shared-contract owner, Simulator owner, API and data owners | Proposed. No approval has occurred |
 
 Until the first two clear, the committed source binds native recovery mode V1, so
 full-channel ALRC installation stays blocked and the receiver reports

@@ -1,0 +1,6 @@
+{
+  "scenario": "fence-uncovered",
+  "bundle": "scenarios/engine-demo/bundles/fence-uncovered",
+  "planner": "direct",
+  "bundle_root": "ba70992151a08e2dbc4580e5e4e145806b5fdb3b56135ad42e7e56a00cc3409f"
+}

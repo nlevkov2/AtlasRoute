@@ -164,3 +164,143 @@ mismatches, digest_match true), including `fence-uncovered`, whose core stop end
 Binary journals (`core.atjr`, `receiver.atjr`) stay in the run directories and are not
 committed; each row records the journal SHA-256 and final state digest. Supersedes
 `release-74f9f12`, whose ATJR v5 journals are refused by the v6 reader.
+
+## release-43e8a25 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `43e8a25` (C++ identical to
+`cd8842b`; the commits after it change only Python checks and docs). The run used the
+binaries built at `cd8842b`: atlas-engine `3758f213…f2e0`, atlas-marketlab `502fec03…3f59`.
+The round adds:
+
+- receiver §6.4 handling (T9c/T9d/T9e: CATEGORY_AFTER_FINAL; status messages carrying a
+  category-final bit refused);
+- the descriptor-pool read-race fix (T10h/T10k: copies outside the pool lock, bounded
+  contention retry, every residual unreadable payload reported, SLOT_LEAKED);
+- live readiness export (T10f/T10i/T10j: live `trading_ready`, `reached_running`,
+  `failed_gates`, per-owner `withdrawal`/`cause`/`worst_synchronization_state`,
+  post-RUNNING `readiness.gates` lines and the stop flush);
+- core cancel-reject handling (T10e/T10g: CANCEL_REJECTED, lifetime cancel ceiling);
+- two new scenarios, `gap-unrecovered` and `gap-post-running` (T6c/T6d/T6e).
+
+Result: 15/15 scenarios, 755/755 checks. Every scenario's `journal.replay` is VERIFIED
+(ATJR v6, digest_match true), and the journal mutation self-test passes 15/15. New checks in
+every scenario:
+
+- Readiness truthfulness: self-consistent lines, the final live `trading_ready`, the
+  degradation line and the owner's cause/withdrawal/worst, and the stop flush.
+- Receiver integrity: no unreadable payload, unreleased handle or ingress loss; the only
+  I/O faults allowed are CONNECT_FAILED recovery-transport faults on the recovering
+  owner's channel, and only in the two gap scenarios; the receiver seal and the core
+  journal both succeed.
+
+Further confirmed:
+
+- No EVENT_INDICATOR or CATEGORY_AFTER_FINAL discard in any run.
+- `unrecovered_gaps` is empty everywhere except `gap-unrecovered`. That scenario is
+  owner 101's DEFINITION_STARTUP_BOUND gap and the first saved run with a non-empty list.
+- In `gap-post-running`, owner 101 ends with `withdrawal` RECOVERY_EXHAUSTED, `cause`
+  AUXILIARY_TAIL_EVIDENCE and worst FAILED. All three recovery attempts end
+  RECOVERY_CONTRACT_UNAVAILABLE, with no CHUNK_CONFLICT.
+
+A first attempt at `3d7a6c0` failed three of the new checks, none of them an engine fault.
+The run is kept in the lead's `build/int2-acc-1/` and not committed. `first-trade-t0` stops
+57 ms after RUNNING, so its healthy line coalesces into the stop flush through the
+documented 250 ms spacing. The two gap scenarios each end one refused recovery attempt on
+the ALRC transport deadline. `43e8a25` bounds both allowances, and nine injected faults are
+still caught.
+
+Copied from the lead's `build/int2-acc/` (container atlas-int2-build) without the
+mutation-test logs. Binary journals stay in the run directories. Supersedes
+`release-a9d0ab8`.
+
+## release-1d1c032 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `1d1c032`. Its product C++ is
+identical to `4acba6f`, where validation part A ran: the commits after that change only
+comments, Python checks, tests and docs. The rebuilt Release binaries hash the same as
+at `4acba6f`: atlas-engine `290eb36f…7d99`, atlas-marketlab `502fec03…3f59`. The round adds:
+
+- bounded receiver I/O faults with exact counts (T10l: 64 retained rows, exact total and
+  per-IoError `io_fault_counts` in status and `receiver_seal`, book-row `cause`);
+- deferred core releases (T10o: a contended release is queued and retried, never doubled;
+  RELEASE_REFUSED; `releases_deferred`/`releases_pending`);
+- sticky receiver FAILED per strict §8.5 (T9f/T9g: no in-run exit after exhaustion,
+  install refused while FAILED, generated attempt ids for SBE results);
+- core parent reason AWAITING_FILL_GROUP and refusal of history contradicting a native
+  terminal cumulative (T10m/T10n);
+- md-native-live bounds scaled by ATLAS_TEST_TIMEOUT_SCALE (T6f).
+
+Result: 15/15 scenarios, 802/802 checks. Every scenario's `journal.replay` is VERIFIED
+(ATJR v6, digest layout 4) and the journal mutation self-test passes 15/15. The new checks:
+
+- In both the last status and the stop seal, `io_fault_count == sum(io_fault_counts) ==`
+  the row count, and every count is zero except CONNECT_FAILED on the recovering owner's
+  channel in the two gap scenarios.
+- Status and projection book rows carry their owner's `withdrawal` and `cause`.
+- No receiver recovery result is OK, and gap-scenario attempt results are matched by
+  `(attempt_id, request_id)`.
+
+Further confirmed:
+
+- Every receiver seal succeeds. `releases_deferred` and `releases_pending` are 0
+  everywhere, so the live deferral path was not exercised; T10o rests on its unit tests
+  and mutation run.
+- The only I/O fault in any run is one CONNECT_FAILED "ALRC read missed the transport
+  deadline" on channel 101, in `gap-unrecovered` and `gap-post-running`. There is no
+  SOCKET_FAILED, RELEASE_REFUSED or SLOT_LEAKED.
+- No AWAITING_FILL_GROUP, CANCEL_REJECTED, NATIVE_TERMINAL_HISTORY_CONFLICT,
+  LATE_GROUP_AFTER_NATIVE_TERMINAL or TERMINAL_HISTORY_EXCEEDED appears in any run.
+- The projection (accounts, orders, fees, cash) matches `release-43e8a25` exactly in all
+  15 scenarios, apart from timestamps and ids. The one difference is `core_seq` in
+  `two-segment` and `vwap-nes`: the number of core inputs before stop, which has always
+  varied between runs (two-segment 88–192 across checkpoints).
+
+Copied from the lead's `build/int3-acc/` (container atlas-int2-build) without the
+mutation-test logs. Binary journals stay in the run directories. Supersedes
+`release-43e8a25`.
+
+## release-f73fce9 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `f73fce9` (round 4), with the
+same validation at that revision: Debug and Release full ctest 83/83, ASan+UBSan targeted
+58/58, format, check_contracts (build and catalog-contract-v2 corpus), make_bundles
+--check and `test_demo_bundles.py --probe` (all 14 bundles admitted by the real core
+loader). Binaries: atlas-engine `f0fdbc08…fa0d`, atlas-marketlab `7c98f420…698c`. The round
+adds:
+
+- the proposed scenario tag `atlas-scenario/2` (v3 vocabulary only; Proposed in
+  `docs/contracts/ownership.md`) admitting the marketlab faults FENCE_DROP and LATE_GROUP
+  (T11b), and three tag-three fail-closed bundles (T11c/T11d/T11e). No released contract
+  byte, released evidence or older bundle changed;
+- the ledger quarantine reason as `execution.quarantined` detail and decision code
+  EXECUTION_QUARANTINED (T10q), the `account:fenced` readiness gate and decision-code
+  precedence (T10r), and `gateway.event` `control`/`outcome` export fields (T11f).
+
+Result: 18/18 scenarios, 1002 checks, 0 failed. Every `journal.replay` is VERIFIED (ATJR
+v6, digest layout 4) and the journal mutation self-test passes 18/18. The fault scenarios:
+
+- `fence-missing`: the BUY 1 child fills with no PublicationFence; `wave.blocked`
+  FENCE_MISSING, holds kept, parent never terminal, stop FAILED SHUTDOWN_DRAIN_TIMEOUT;
+  economics equal first-trade; no account fence.
+- `late-group`: the late group (cumulative 2 of original 1) is refused by the real ledger:
+  decision COMMITTED EXECUTION_QUARANTINED, `execution.quarantined` EXECUTION_HISTORY_GAP,
+  `account.fenced` FINANCE_ACCOUNT_FENCE, finance revision unchanged, economics equal
+  first-trade, `failed_gates` `["account:fenced"]`, follow-up submit 503 ACCOUNT_FENCED.
+- `late-group-within`: child original 5 fills 2 under a client-frame hold, parent
+  CANCELLED_WITH_RESIDUAL; the late group (2 → 4 ≤ 5) is posted by the ledger, then
+  decision FAULT LATE_GROUP_AFTER_TERMINAL, `wave.late_execution` AFTER_RECONCILED,
+  `account.fenced` TERMINAL_HISTORY_EXCEEDED, position +4 / fees 4.00 / cash 999,996.00,
+  `failed_gates` `["session:0:frozen", "account:fenced"]`, follow-up submit refused.
+  Timing precondition margin (authorize → cancel commit) is printed in `checks.json`.
+
+Further confirmed: for the 15 scenarios shared with `release-1d1c032`, the projection's
+orders, parents, fills, reservations, wallets, finance revision and account fences are
+identical apart from ids and timestamps (`core_seq`, the number of core inputs before
+stop, varies as before). EXECUTION_QUARANTINED, LATE_GROUP_AFTER_TERMINAL,
+TERMINAL_HISTORY_EXCEEDED, FENCE_MISSING and `account:fenced` appear only in their fault
+scenarios; no AWAITING_FILL_GROUP, CANCEL_REJECTED or *_NATIVE_TERMINAL code appears.
+
+Copied from the lead's `build/int4d-acc/` (container atlas-int4-build) without the
+mutation-test logs; the three fault scenarios also keep `marketlab.truth.jsonl` (the
+simulator's dispatch record of the fault). Binary journals stay in the run directories.
+Supersedes `release-1d1c032`.

@@ -25,8 +25,56 @@ c::WaveReconciliation reconciliation_of(const CoreState &state, const ParentRow 
   auto found = state.waves.find(*parent.open_wave);
   return found == state.waves.end() ? c::WaveReconciliation::reconciled : found->second->state;
 }
+// What a parent's cancel_rejected blocker means for its reason text (T10m-1, T10n-2).
+enum class CancelRejectReason : std::uint8_t {
+  stuck = 1,              // CANCEL_REJECTED: a rejected child may still be live at the venue
+  in_flight = 2,          // fall through: another live child may still be working
+  awaiting_fill_group = 3 // AWAITING_FILL_GROUP: only venue-terminal children remain
+};
+// Classify the parent's live children for its reason text. A child is venue-proven
+// terminal when native_terminal is set without an integrity fault: it stays non-terminal
+// only because an economic group of its reported cumulative is still missing, so a
+// rejected cancel ("order already terminal", marketlab's normal race) has nothing left to
+// cancel. Precedence, most actionable first:
+//   1. any rejected child that is NOT venue-proven terminal is a genuinely stuck cancel
+//      (stuck), whatever its siblings do;
+//   2. otherwise, any other live child that is not venue-proven terminal (working, with
+//      or without an outstanding REQUESTED/PENDING cancel, or not yet sent) means work is
+//      still in flight, so the parent shows what it would show without the race child
+//      (its control reason such as CANCEL, else BLOCKED) rather than a waiting reason;
+//   3. otherwise every live child is venue-proven terminal and at least one has the
+//      rejected cancel: the parent only awaits fill groups (awaiting_fill_group).
+// A blocker with no rejected live child found is reported as stuck (fail visible).
+CancelRejectReason classify_cancel_rejections(const CoreState &state, const ParentRow &parent) {
+  bool proven_rejected = false, in_flight = false;
+  for (const auto &id : parent.children) {
+    auto found = state.children.find(id);
+    if (found == state.children.end())
+      continue;
+    const auto &child = *found->second;
+    if (child.lifecycle == c::ChildLifecycle::terminal)
+      continue;
+    // An integrity fault keeps the child UNKNOWN whatever the venue said: never proven.
+    const bool venue_terminal = child.native_terminal && !child.integrity_fault;
+    const bool rejected = child.cancellation == c::Cancellation::rejected;
+    if (rejected && !venue_terminal)
+      return CancelRejectReason::stuck;
+    if (rejected)
+      proven_rejected = true;
+    else if (!venue_terminal)
+      in_flight = true;
+  }
+  if (!proven_rejected)
+    return CancelRejectReason::stuck;
+  return in_flight ? CancelRejectReason::in_flight : CancelRejectReason::awaiting_fill_group;
+}
 // Stable reason text for the parent's lifecycle and blockers; a BLOCKED open wave
-// names its reason (WAVE_BLOCKED:<reason>) ahead of control reasons.
+// names its reason (WAVE_BLOCKED:<reason>), then a live child whose cancel the venue
+// rejected (CANCEL_REJECTED), ahead of control reasons such as PAUSE/CANCEL. When every
+// rejected child is already venue-proven terminal the reason is AWAITING_FILL_GROUP if
+// nothing else is in flight, else the reason the parent would show without them (see
+// classify_cancel_rejections). Only the text differs: the cancel_rejected blocker, and so
+// primary_condition (recorded in digested API outcomes), is unchanged.
 std::string reason_of(const CoreState &state, const ParentRow &parent) {
   if (parent.lifecycle == c::ParentLifecycle::terminal)
     return parent.terminal_reason;
@@ -34,6 +82,16 @@ std::string reason_of(const CoreState &state, const ParentRow &parent) {
     if (auto found = state.waves.find(*parent.open_wave);
         found != state.waves.end() && found->second->state == c::WaveReconciliation::blocked)
       return "WAVE_BLOCKED:" + found->second->blocked_reason;
+  if (parent.blockers.contains(Blocker::cancel_rejected)) {
+    switch (classify_cancel_rejections(state, parent)) {
+    case CancelRejectReason::stuck:
+      return "CANCEL_REJECTED";
+    case CancelRejectReason::awaiting_fill_group:
+      return "AWAITING_FILL_GROUP";
+    case CancelRejectReason::in_flight:
+      break; // the remaining rules below, as without the venue-terminal child
+    }
+  }
   if (!parent.control_reason.empty())
     return parent.control_reason;
   return parent.blockers.empty() ? "READY" : "BLOCKED";
@@ -41,7 +99,7 @@ std::string reason_of(const CoreState &state, const ParentRow &parent) {
 } // namespace
 
 // Child row: historical vs economic native quantities, finance-derived progress/fees,
-// still-fillable bound, pending requests and wave reconciliation.
+// still-fillable bound, pending requests (none once TERMINAL) and wave reconciliation.
 c::ChildProjectionV2 project_child(const CoreState &state, const ParentRow &parent,
                                    const ChildRow &child) {
   c::ChildProjectionV2 row;
@@ -65,8 +123,13 @@ c::ChildProjectionV2 project_child(const CoreState &state, const ParentRow &pare
     row.terminal_reason = "TERMINAL";
   row.cancellation = child.cancellation;
   row.certainty = child.certainty;
-  if (child.cancel_request && (child.cancellation == c::Cancellation::requested ||
-                               child.cancellation == c::Cancellation::pending))
+  // A TERMINAL child has nothing pending: a cancel left REQUESTED/PENDING when its
+  // complete fill raced the cancel (the venue's reject is the CANCEL_REJECT_AFTER_TERMINAL
+  // no-op, which leaves the cancellation as it was) is no longer outstanding. Projection
+  // only: ChildRow.cancellation keeps its value (T10n-4).
+  if (child.cancel_request && child.lifecycle != c::ChildLifecycle::terminal &&
+      (child.cancellation == c::Cancellation::requested ||
+       child.cancellation == c::Cancellation::pending))
     row.pending_requests.push_back(*child.cancel_request);
   if (child.status_request && child.lifecycle != c::ChildLifecycle::terminal)
     row.pending_requests.push_back(*child.status_request);

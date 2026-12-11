@@ -482,6 +482,15 @@ void Exchange::scripted(std::uint32_t index, SimTime now) {
                   {"fault", s.fault.name},
                   {"script_index", index}}
                  .dump());
+    // These change gateway output, so they act here, where a replay repeats them.
+    if (s.fault.kind == Fault::Kind::FenceDrop)
+      return gateway(s.fault.endpoint).drop_fences(s.fault.count);
+    if (s.fault.kind == Fault::Kind::LateGroup) {
+      Frames out = gateway(s.fault.endpoint).late_group(now);
+      if (on_reports)
+        on_reports(s.fault.endpoint, std::move(out));
+      return;
+    }
     if (on_fault)
       on_fault(s.fault);
     return;

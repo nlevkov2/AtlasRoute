@@ -108,6 +108,38 @@ if(BUILD_TESTING)
   atlas_target(md-native-state-tests)
   add_test(NAME md-native-state COMMAND md-native-state-tests)
 
+  # Startup buffering, RptSeq continuity across trade and book rows, and every reachable
+  # discard reason's fail-closed unrecovered gap (review T7b coverage). Same reducer fake
+  # core as md-native-state, shared through `state_harness.hpp`.
+  add_executable(md-native-gaps-tests "${PROJECT_SOURCE_DIR}/tests/market_data/native_gaps.cpp")
+  target_link_libraries(md-native-gaps-tests PRIVATE atlas::market_data)
+  target_include_directories(md-native-gaps-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  target_include_directories(md-native-gaps-tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/market_data")
+  target_compile_definitions(md-native-gaps-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(md-native-gaps-tests)
+  add_test(NAME md-native-gaps COMMAND md-native-gaps-tests)
+
+  # The real publisher's bytes for one multi-packet, multi-message event, committed by the
+  # reducer (review T7m). The only receiver test that links the simulator library, which
+  # it uses purely as a byte source; the receiver libraries themselves never link it.
+  # The root adds marketlab before market_data unconditionally, so a missing target is a
+  # broken configuration: refuse it rather than let this test silently disappear.
+  if(NOT TARGET marketlab_core)
+    message(FATAL_ERROR
+      "MISSING_DEPENDENCY: md-native-publisher-bytes needs marketlab_core; add_subdirectory(marketlab) must precede market_data")
+  endif()
+  add_executable(md-native-publisher-bytes-tests
+    "${PROJECT_SOURCE_DIR}/tests/market_data/native_publisher_bytes.cpp")
+  target_link_libraries(md-native-publisher-bytes-tests PRIVATE atlas::market_data marketlab_core)
+  target_include_directories(md-native-publisher-bytes-tests
+    SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  target_include_directories(md-native-publisher-bytes-tests
+    PRIVATE "${PROJECT_SOURCE_DIR}/tests/market_data")
+  target_compile_definitions(md-native-publisher-bytes-tests
+    PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(md-native-publisher-bytes-tests)
+  add_test(NAME md-native-publisher-bytes COMMAND md-native-publisher-bytes-tests)
+
   # R3 recovery acceptance tests (MR-11, MR-13, MR-23 and the loop parts of MR-22).
   add_executable(md-native-recovery-tests
     "${PROJECT_SOURCE_DIR}/tests/market_data/native_recovery.cpp")
@@ -167,6 +199,17 @@ if(BUILD_TESTING)
   add_test(NAME md-native-io COMMAND md-native-io-tests)
   set_tests_properties(md-native-io PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
 
+  # Pool-lock contention between the reactor and the core (task T10h): deterministic
+  # pool and retry-policy tests plus loopback stress runs of 60 KB recovery frames and
+  # UDP bursts. Serial for the same reason as md-native-io.
+  add_executable(md-native-pool-tests
+    "${PROJECT_SOURCE_DIR}/tests/market_data/native_pool_contention.cpp")
+  target_link_libraries(md-native-pool-tests PRIVATE atlas::market_data_io)
+  target_include_directories(md-native-pool-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost")
+  atlas_target(md-native-pool-tests)
+  add_test(NAME md-native-pool COMMAND md-native-pool-tests)
+  set_tests_properties(md-native-pool PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
+
   # P0 contract-correction tests (MR-12 and the serialized parts of MR-25). They link
   # the shared wire library only: the B1 correction is a contract and producer change,
   # not a receiver reducer change.
@@ -203,7 +246,15 @@ if(BUILD_TESTING)
   # The test runs two production binaries concurrently, so it is declared as two
   # processors. Without that, ctest oversubscribes the host and the longest neighbouring
   # simulator tests time out on load rather than on a defect.
-  set_tests_properties(md-native-live PROPERTIES TIMEOUT 600 RUN_SERIAL TRUE PROCESSORS 2
+  # TIMEOUT is only the hang backstop: every step inside the script has its own bound
+  # (scaled by ATLAS_TEST_TIMEOUT_SCALE) and fails with a message naming the step. The
+  # script starts the receiver eleven times and each start first hashes the receiver's
+  # own executable; under Rosetta the sanitizer build spends 21 s per start on that on a
+  # quiet host and 45-94 s on a busy one, and the whole script took 629-669 s there at
+  # host load ~10-16 (task T6f), past the former 600 s. CTest cannot scale a TIMEOUT
+  # property at run time, so this one covers the emulated sanitizer case with margin for a
+  # busier host; the script caps its scale (MAX_TIMEOUT_SCALE, 5) to stay inside it.
+  set_tests_properties(md-native-live PROPERTIES TIMEOUT 2400 RUN_SERIAL TRUE PROCESSORS 2
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
   # The independent Python oracle checks the same vectors without calling C++ code.

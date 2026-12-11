@@ -1,0 +1,219 @@
+{
+  "package": "atlas-contracts/1.0.0",
+  "reserved_zero": true,
+  "enums": {
+    "ParentLifecycle": {
+      "ACTIVE": 1,
+      "PAUSE_REQUESTED": 2,
+      "PAUSED": 3,
+      "CANCEL_REQUESTED": 4,
+      "TERMINAL": 5
+    },
+    "OperationalCondition": {
+      "READY": 1,
+      "WAITING_FOR_DATA": 2,
+      "WAITING_FOR_RECONCILIATION": 3,
+      "BLOCKED_UNKNOWN_CHILD": 4,
+      "BLOCKED_RISK": 5,
+      "DEADLINE_REACHED": 6
+    },
+    "TerminalOutcome": {
+      "FILLED": 1,
+      "CANCELLED_WITH_RESIDUAL": 2,
+      "FAILED_WITH_RESIDUAL": 3
+    },
+    "GrantState": {
+      "AVAILABLE": 1,
+      "IN_PLANNING": 2,
+      "COMMITTED": 3,
+      "RETURNED": 4
+    },
+    "JobState": {
+      "QUEUED": 1,
+      "RUNNING": 2,
+      "SUPERSEDED": 3,
+      "COMPLETED": 4
+    },
+    "ChildLifecycle": {
+      "AUTHORIZED": 1,
+      "QUEUED": 2,
+      "SUBMITTED": 3,
+      "WORKING": 4,
+      "TERMINAL": 5
+    },
+    "Cancellation": {
+      "NONE": 1,
+      "REQUESTED": 2,
+      "PENDING": 3,
+      "CONFIRMED": 4,
+      "REJECTED": 5
+    },
+    "ExecutionCertainty": {
+      "NOT_SENT": 1,
+      "KNOWN": 2,
+      "UNKNOWN": 3
+    },
+    "WaveReconciliation": {
+      "OPEN": 1,
+      "PRIVATE_RESOLVED_PUBLIC_PENDING": 2,
+      "RECONCILED": 3,
+      "BLOCKED": 4
+    },
+    "TransportOutcomeKind": {
+      "REJECTED_BEFORE_SEND": 1,
+      "ZERO_BYTES_SENT": 2,
+      "PARTIAL_POSSIBLY_SENT": 3,
+      "FRAME_SUBMITTED": 4,
+      "TRANSPORT_FAILED_UNKNOWN": 5
+    },
+    "Mandate": {
+      "CLOSE_INSTRUMENT": 1,
+      "TARGET_EXPOSURE": 2,
+      "EXECUTE_LISTED_STRATEGY": 3
+    },
+    "ScheduleAlgorithm": {
+      "IMMEDIATE": 1,
+      "TWAP": 2,
+      "STATIC_VWAP": 3,
+      "ADAPTIVE_VWAP": 4
+    },
+    "CompletionPolicy": {
+      "CANCEL_REMAINDER_AT_END": 1,
+      "FAIL_WITH_RESIDUAL": 2
+    },
+    "CoreOperation": {
+      "SUBMIT_PARENT": 1,
+      "PAUSE_PARENT": 2,
+      "RESUME_PARENT": 3,
+      "CANCEL_PARENT": 4,
+      "AMEND_PAUSED_PARENT": 5,
+      "CREATE_DEFINITION": 6,
+      "REQUEST_RFQ": 7,
+      "READ_PROJECTION": 8,
+      "READ_SNAPSHOT": 9
+    },
+    "RunLifecycle": {
+      "CONFIGURED": 1,
+      "SYNCHRONIZING": 2,
+      "READY": 3,
+      "RUNNING": 4,
+      "STOPPING": 5,
+      "DRAINING": 6,
+      "SEALED": 7,
+      "FAILED": 8
+    },
+    "TraceEdgeKind": {
+      "CAUSES": 1,
+      "USES_VIEW": 2,
+      "AUTHORIZES": 3,
+      "DELIVERS": 4,
+      "POSTS": 5,
+      "OBSERVES": 6,
+      "CORRECTION": 7,
+      "PUBLICATION": 8
+    },
+    "ObservationPath": {
+      "A": 1,
+      "B": 2,
+      "WS": 3,
+      "REST": 4,
+      "HISTORICAL": 5
+    },
+    "BookOperation": {
+      "INSERT_RANK": 1,
+      "CHANGE_RANK": 2,
+      "DELETE_RANK": 3,
+      "DELETE_FROM_RANK": 4,
+      "CLEAR_SIDE": 5,
+      "UPSERT_PRICE": 6,
+      "DELETE_PRICE": 7
+    },
+    "VolumeRole": {
+      "CANONICAL_NATIVE": 1,
+      "LEG_REPRESENTATION": 2,
+      "NON_BENCHMARK": 3
+    },
+    "DuplicateClassification": {
+      "DIFFERENT_KEY": 1,
+      "EQUIVALENT": 2,
+      "INTEGRITY_FAILURE": 3
+    },
+    "Coverage": {
+      "COMPLETE": 1,
+      "PARTIAL": 2,
+      "UNAVAILABLE": 3
+    },
+    "SearchStatus": {
+      "OPTIMAL_IN_STATED_UNIVERSE": 1,
+      "INFEASIBLE_IN_STATED_UNIVERSE": 2,
+      "FEASIBLE_BUDGET_LIMIT": 3,
+      "NO_FEASIBLE_FOUND_WITHIN_BUDGET": 4,
+      "STALE_INPUT": 5,
+      "INVALID_INPUT": 6
+    },
+    "OpportunityKind": {
+      "DIRECT": 1,
+      "DISSEMINATED_IMPLIED": 2,
+      "LOCAL_DERIVED": 3
+    },
+    "Actionability": {
+      "NATIVE_VERIFIED": 1,
+      "LAB_NATIVE": 2,
+      "ANALYTICAL_ONLY": 3
+    },
+    "BookDomain": {
+      "EXPLICIT_BOOK": 1,
+      "DISSEMINATED_IMPLIED": 2,
+      "LOCAL_DERIVED": 3
+    },
+    "Validity": {
+      "VALID": 1,
+      "STALE": 2,
+      "INVALID": 3
+    },
+    "SynchronizationState": {
+      "UNSYNCHRONIZED": 1,
+      "LIVE": 2,
+      "GAP_DETECTED": 3,
+      "SNAPSHOT_PENDING": 4,
+      "APPLYING_SUCCESSORS": 5,
+      "FAILED": 6
+    },
+    "ClockDomain": {
+      "LOCAL_MONOTONIC": 1,
+      "UTC_REALTIME": 2,
+      "EXCHANGE_REPORTED": 3,
+      "VIRTUAL_LOGICAL": 4
+    },
+    "MeasurementKind": {
+      "OBSERVED_LOCAL": 1,
+      "OBSERVED_CROSS_CLOCK": 2,
+      "EXCHANGE_REPORTED": 3,
+      "INFERRED": 4,
+      "VIRTUAL_SIMULATED": 5
+    },
+    "MeasurementSource": {
+      "ENGINE": 1,
+      "MARKETLAB": 2,
+      "COLLECTOR": 3,
+      "PROVIDER": 4
+    },
+    "Completeness": {
+      "COMPLETE": 1,
+      "INCOMPLETE": 2,
+      "UNKNOWN": 3
+    },
+    "CorrelationQuality": {
+      "EXACT": 1,
+      "AGGREGATED": 2,
+      "INFERRED": 3,
+      "AMBIGUOUS": 4,
+      "UNMATCHED": 5
+    },
+    "AccountScope": {
+      "FUTURES": 1,
+      "BROKER": 2
+    }
+  },
+  "imported_task1a": "Task 1A enum meanings unchanged; explicit wire mappings in lab-v1.json"
+}

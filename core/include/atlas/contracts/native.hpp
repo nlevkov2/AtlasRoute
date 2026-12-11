@@ -73,6 +73,9 @@ struct V2RunConfiguration {
   std::string correction_policy, correction_fee_policy, futures_cash_policy;
   std::uint32_t source_clock_id{};
   ContentHash effective_configuration_hash;
+  // Bound scenario format N of atlas-scenario/N: 1, or 2 under a tag-three owning
+  // contract only. Selects the trusted scenario schema artifact and parser definition.
+  unsigned scenario_format = 1;
   ScenarioLimits limits;
   // Source audit/capability facts populated only by exact-artifact admission.
   std::size_t admitted_recovery_bytes = 1048576;

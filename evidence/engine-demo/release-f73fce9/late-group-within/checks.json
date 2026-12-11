@@ -1,0 +1,379 @@
+{
+  "scenario": "late-group-within",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/late-group-within",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "lw-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "lw-2 refused ACCOUNT_FENCED (got ok=False ACCOUNT_FENCED)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: parent exists",
+      "ok": true
+    },
+    {
+      "check": "lw-1: outcome CANCELLED_WITH_RESIDUAL (got CANCELLED_WITH_RESIDUAL)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: confirmed 4 (got 4)",
+      "ok": true
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: children filled 4 (got 4 in 1 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child BUY on endpoint 1",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.report', 'child.terminal', 'wave.late_fence', 'wave.late_execution', 'child.fill'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10, 9])",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000000300000000000000': 4} (got {'01000000000000000300000000000000': 4}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 4 USD (coefficient 400000000; got 400000000)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 999996 USD (coefficient 99999600000000; got 99999600000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 20000 USD (coefficient 2000000000000; got 2000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 280000 USD (coefficient 28000000000000; got 28000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "lw-1: one child, original 5, ended IOC_REMAINDER_CANCELLED (got 5 IOC_REMAINDER_CANCELLED)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: exactly one wave.late_execution AFTER_RECONCILED for its child and parent (got [('AFTER_RECONCILED', '02110000000000000100000000000000')])",
+      "ok": true
+    },
+    {
+      "check": "lw-1: exactly one account.fenced TERMINAL_HISTORY_EXCEEDED in the same input as the late execution; projection account fenced with reasons ['TERMINAL_HISTORY_EXCEEDED'] (got [('TERMINAL_HISTORY_EXCEEDED', '13000000000000001c00000000000000')])",
+      "ok": true
+    },
+    {
+      "check": "lw-1: the late group's decision is FAULT LATE_GROUP_AFTER_TERMINAL and advances the finance revision (6 -> 7, FAULT LATE_GROUP_AFTER_TERMINAL; FAULT codes ['LATE_GROUP_AFTER_TERMINAL'])",
+      "ok": true
+    },
+    {
+      "check": "lw-1: child.fill 2 then 2, the second in the late group's input (got [(57, '2'), (88, '2')])",
+      "ok": true
+    },
+    {
+      "check": "lw-1: no execution.quarantined, parent.outcome_corrected, FINANCE_ACCOUNT_FENCE or EXTERNAL_OVERFILL (fence reasons ['TERMINAL_HISTORY_EXCEEDED'])",
+      "ok": true
+    },
+    {
+      "check": "lw-1: child.terminal, wave.reconciled, one wave.late_fence DUPLICATE per status request sent for the child (>= 1; 1 sent, late fences [(70, 'DUPLICATE')]) and parent.terminal CANCELLED precede the late execution ({'child.terminal': [61], 'wave.reconciled': [65]}, terminal [(84, 'CANCELLED')])",
+      "ok": true
+    },
+    {
+      "check": "TIMING PRECONDITION: child.authorized precedes the channel-101 market.commit of the cancel (offers' sending times before authorize [1796169601666261125]; authorize -> cancel commit +1.259 s; venue trade after the cancel +0.256 s scenario time; send -> child.terminal +1.523 s; status requests 1)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: one ExecutionFragment frame on endpoint 1 after the parent ended (1 found)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: two fills recorded (2); final parent TERMINAL (lifecycle TERMINAL)",
+      "ok": true
+    },
+    {
+      "check": "lw-1: readiness after the late group fails exactly ['session:0:frozen', 'account:fenced'] while RUNNING, and the final status too (lines [['session:0:frozen', 'account:fenced']], final ['session:0:frozen', 'account:fenced'], trading_ready False)",
+      "ok": true
+    },
+    {
+      "check": "lw-2: refused 503 ACCOUNT_FENCED, decision REFUSED (got 503 ACCOUNT_FENCED REFUSED)",
+      "ok": true
+    },
+    {
+      "check": "lw-2: the one ACCOUNT_FENCED decision follows account.fenced (decision seqs [91], fence seq 87)",
+      "ok": true
+    },
+    {
+      "check": "lw-2: no parent and no child order created (parents ['lw-1'], orders 1)",
+      "ok": true
+    },
+    {
+      "check": "simulator truth log: gateway faults dispatched exactly as scheduled in the bound scenario (scheduled [('FORWARDING_HOLD', 0), ('FORWARDING_HOLD', 4), ('LATE_GROUP', 5)], dispatched [('FORWARDING_HOLD', 0), ('FORWARDING_HOLD', 4), ('LATE_GROUP', 5)], want names ['FORWARDING_HOLD', 'FORWARDING_HOLD', 'LATE_GROUP'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: all 5 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)",
+      "ok": true
+    },
+    {
+      "check": "readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])",
+      "ok": true
+    },
+    {
+      "check": "readiness: final status trading_ready False (want False), reached_running True (want True)",
+      "ok": true
+    },
+    {
+      "check": "readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['session:0:frozen', 'account:fenced', 'lifecycle'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available",
+      "ok": true
+    },
+    {
+      "check": "readiness: status book rows (0) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json book rows (0) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)",
+      "ok": true
+    },
+    {
+      "check": "receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop left the core SEALED (got SEALED)",
+      "ok": true
+    },
+    {
+      "check": "journal: engine/core.atjr present",
+      "ok": true
+    },
+    {
+      "check": "journal: every record verifies to the end of file (defect None)",
+      "ok": true
+    },
+    {
+      "check": "journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)",
+      "ok": true
+    },
+    {
+      "check": "journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "journal: header host/boot == engine.json host_id/boot_id",
+      "ok": true
+    },
+    {
+      "check": "journal: 86 logical records pair input/decision at strictly increasing admissions; each decision names its input",
+      "ok": true
+    },
+    {
+      "check": "journal: logical record count 86 == engine summary core_journal.records 86 (ok True)",
+      "ok": true
+    },
+    {
+      "check": "journal: all 29 exported core.decision lines equal the journaled decision of their admission (differing [])",
+      "ok": true
+    },
+    {
+      "check": "replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 43, mismatches 0, digest_match True)",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 86
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 106,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "io_fault_count": 0,
+      "io_fault_counts": {
+        "BIND_FAILED": 0,
+        "CONNECT_FAILED": 0,
+        "COUNTER_EXHAUSTED": 0,
+        "DRAIN_INCOMPLETE": 0,
+        "FRAME_LENGTH": 0,
+        "HANDLE_UNREADABLE": 0,
+        "INGRESS_FULL": 0,
+        "RELEASE_REFUSED": 0,
+        "SLOT_LEAKED": 0,
+        "SOCKET_FAILED": 0,
+        "UNBOUND_FLOW": 0
+      },
+      "io_faults": [],
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "releases_deferred": 0,
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "journal": {
+    "replay": {
+      "binding": {
+        "boot": "0e000000000000000200000000000000",
+        "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+        "config_hash": "b922fbc9f08c5b4ffcdd61006c4e8d3b14457b112e9b6e38565ec244d14c966d",
+        "host": "0e000000000000000100000000000000",
+        "public_channels": [
+          101,
+          102
+        ],
+        "routes": 57,
+        "run": "5a000000000000000300000000000000"
+      },
+      "detail": "",
+      "digest_match": true,
+      "final_state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3",
+      "journal": {
+        "bytes": 16271,
+        "entries": 43,
+        "file_kind": 4,
+        "file_version": 6,
+        "last_verified_sequence": 85,
+        "path": "/workspace/build/int4d-runs/late-group-within/engine/core.atjr",
+        "reader_kind": 4,
+        "reader_version": 6,
+        "reason": "",
+        "recorded_decisions": 43,
+        "sha256": "3f272ba99f53c6f8ecc665072959ea282ac4a3d7100b84299d3b3390f75577cb",
+        "status": "COMPLETE"
+      },
+      "last_recorded_decision": {
+        "admission": 85,
+        "code": "OK",
+        "commit": 86,
+        "finance_revision": 7,
+        "kind": "COMMITTED",
+        "state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3"
+      },
+      "recorded_effects": 8,
+      "replay": {
+        "applied": 43,
+        "deterministic": true,
+        "mismatch_count": 0,
+        "mismatches": []
+      },
+      "schema": "atlas-engine-replay/1",
+      "verdict": "VERIFIED",
+      "verified": true,
+      "would_send": {
+        "activations": 1,
+        "controls": 3,
+        "fences": 0
+      },
+      "exit": 0
+    },
+    "bytes": 16271,
+    "sha256": "3f272ba99f53c6f8ecc665072959ea282ac4a3d7100b84299d3b3390f75577cb",
+    "logical_records": 86,
+    "defect": null,
+    "final_admission": 85,
+    "final_commit": 86,
+    "final_state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3",
+    "final_finance_revision": 7,
+    "final_decision": "COMMITTED",
+    "final_code": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [],
+    "ticker_inputs": [],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

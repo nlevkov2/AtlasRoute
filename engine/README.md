@@ -199,9 +199,92 @@ plant refresh and before any gateway event or planner result of that turn is app
 The host moves the core to READY then RUNNING only when, simultaneously: every receiver
 owner publishes an available (VALID/LIVE) generation; every ticker plant has published;
 every configured gateway session is READY in the core (reconciled, no gap, not frozen)
-and READY_NEW in the gateway; and no durable writer has failed. Submissions before that
-are refused by the core (`RUN_NOT_RUNNING`). The gates are exported as `readiness.gates`
-lines whenever they change.
+and READY_NEW in the gateway; the core's account is not fenced; and no durable writer has
+failed. Submissions before that
+are refused by the core (`RUN_NOT_RUNNING`). The final owner rows are also saved as
+`markets` in `projection.json`.
+
+After RUNNING the core stays RUNNING whatever the gates show: other owners and segments
+keep trading, a lost owner's candidates are withdrawn by the bridge and the publisher,
+and nothing is revoked or stopped by the readiness report. The report tells the truth,
+though. The gates snapshot (`status.gates`, the `wait-ready` reply and `readiness.gates`
+lines) carries:
+
+| Field | Meaning |
+|---|---|
+| `reached_running` | latched: the host moved the core to RUNNING through every gate at some point; never cleared |
+| `trading_ready` | live: `reached_running` and `failed_gates` is empty, i.e. the core lifecycle is still `RUNNING` (not stopping, draining, sealed or failed) and every startup gate above holds now. After RUNNING it goes false when a required owner withdraws or fails, a session freezes, gaps, leaves READY in the core or READY_NEW in the gateway, the account is fenced, a writer fails, or the core leaves RUNNING; it is true again once the gate recovers (the account fence latches for the rest of the run: this delivery has no account recovery path, account-snapshot recovery being excluded scope, so it stays false to the end). `wait-ready` waits on this value |
+| `failed_required_owners` | owner ids whose market gate does not hold (`available` false), in owner order. Every configured receiver owner is required, the same rule as startup readiness; `[]` when every owner holds |
+| `failed_gates` | every gate failing now, in this order: `owner:<id>`, `plant:<index>` (unpublished; only before the first publication, since a plant's publication revision never returns to 0), `session:<slot>:missing` (no core row), `session:<slot>:not_ready`, `session:<slot>:frozen`, `session:<slot>:gap`, `session:<slot>:gateway` (not READY_NEW), `account:fenced` (the core's latched account fence: `admit_parent` refuses every submission 503 `ACCOUNT_FENCED`; reasons in `projection.account_fence_reasons`), `writer:journal` (core journal), `writer:events` (export), `lifecycle` (core not RUNNING, including before RUNNING). `trading_ready` is false exactly when RUNNING was never reached or this list is non-empty, so a false value always names its reason |
+
+Session rows carry the core's `frozen` and `gap` flags beside `core_ready`, so a
+broken session gate is visible in the row too.
+
+`trading_ready: true` does not mean every instrument is tradable. The gates are
+owner-, session-, account- and writer-wide: an instrument quarantined after a receiver gap
+(`status.quarantined`), a source held by an unreconciled wave (plant holds) or a row
+withdrawn by the plant is not in them, and those are refused per candidate.
+
+`readiness.gates` lines are emitted when the gate signature changes, before and after
+RUNNING; the gates are checked every 20 ms. Before RUNNING the signature is the whole
+snapshot, with each plant's publication revision reduced to "has published" (unchanged
+rule). After RUNNING it also ignores the fields that move with steady market and order
+flow: owner `cut`, the `applied_ns` of `withdrawal` and `cause`, plant `direct_rows`,
+and session `applied`/`acked`. A line therefore records a state change, never a packet.
+State changes are availability, synchronization, gap list, withdrawal or cause reason and
+state, worst state, session state including `frozen`/`gap`, writers, lifecycle, readiness
+and failed gates. A same-reason withdrawal re-record while an owner is already down (for
+example repeated `AUX_FRESHNESS` while FAILED) only moves `applied_ns`, so it emits
+nothing. A different-reason re-record emits one line. After RUNNING lines are also
+spaced at least 250 ms apart. A change inside that window is deferred to the next check
+after the window, not dropped, so a flapping owner yields a few lines per second at most.
+A change that reverts within the window is not reported as a readiness line, but its
+withdrawal stays in its `market.commit` line. At stop, once the core drain ends, the
+current gates are exported once more if they differ from the last line, ignoring the
+spacing, so a change deferred when the run ends is not lost. That line shows the
+lifecycle the drain reached (`DRAINING`, or `STOPPING`/`FAILED` when it did not
+complete), `trading_ready: false` and `lifecycle` in `failed_gates`. Lines during the
+drain show `STOPPING` the same way.
+
+Each `markets` row (one per receiver owner) is
+`{owner, available, validity, synchronization, synchronization_state, cut,
+unrecovered_gaps, withdrawal, cause, worst_synchronization_state}`. `validity` and
+`synchronization` keep their integer encoding (0 with no published generation).
+`synchronization_state` is the stable name of the owner's published synchronization:
+`UNSYNCHRONIZED`, `LIVE`, `GAP_DETECTED`, `SNAPSHOT_PENDING`, `APPLYING_SUCCESSORS` or
+`FAILED` (`NONE` with no generation). `withdrawal` and `cause` say why the owner is
+unavailable even when `unrecovered_gaps` is `[]`. For example, after a post-RUNNING
+incremental loss whose recovery ended `RECOVERY_EXHAUSTED` and whose repair deadline then
+re-recorded `UNREPAIRED_GAP`:
+
+```json
+{"owner": 101, "available": false, "validity": 3, "synchronization": 3,
+ "synchronization_state": "GAP_DETECTED", "cut": {"channel": 101, "epoch": 1,
+ "packet": 812, "message": 0, "event": 2240}, "unrecovered_gaps": [],
+ "withdrawal": {"reason": "UNREPAIRED_GAP", "applied_ns": 91334567890,
+                "clock": "LOCAL_MONOTONIC", "synchronization_state": "GAP_DETECTED"},
+ "cause": {"reason": "GAP_DETECTED", "applied_ns": 90234567890,
+           "clock": "LOCAL_MONOTONIC", "synchronization_state": "GAP_DETECTED"},
+ "worst_synchronization_state": "FAILED"}
+```
+
+The host keeps one record per owner and no history:
+
+- `withdrawal` is the owner's most recent receiver withdrawal: the `AvailabilityChange`
+  reason, the `applied_ns` of that receiver application on the engine steady clock
+  (also the `t_ns` of its `market.commit` line), and the synchronization state it left.
+- `cause` has the same shape and is the first withdrawal since the owner was last
+  available: the root cause. Later re-records never replace it, for example
+  `AUX_FRESHNESS` or `UNREPAIRED_GAP` recorded while the owner is FAILED. (The receiver
+  no longer regresses FAILED to GAP_DETECTED since T9f; the rule is defensive.)
+- `worst_synchronization_state` is the most severe state any of those withdrawals left.
+  The ranking, least to most severe, is LIVE, APPLYING_SUCCESSORS, SNAPSHOT_PENDING,
+  GAP_DETECTED, UNSYNCHRONIZED, FAILED.
+
+All three clear to `null` together when the owner becomes available again; the earlier
+withdrawals remain in their `market.commit` lines. They are `null` for a healthy owner,
+and for an owner that has never been available and was never withdrawn. Observability
+only: none of them takes part in any readiness decision.
 
 ## Run directory artifacts
 
@@ -210,8 +293,8 @@ lines whenever they change.
 | `events.jsonl` | engine export (schema below) |
 | `core.atjr` | core journal, ATJR v6 kind 4 (`atlas-core-journal/1`; state digest layout tag 4; v3/v4/v5 files are refused), byte-identical to `MemoryJournal` |
 | `receiver.atjr` | receiver journal, ATJR v2 (replayable with `atlas-md-receiver --replay` given the same binding) |
-| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level) |
-| `run.json` | stop summary: drain, gateway shutdown, receiver seal, core seal, journal/export status |
+| `projection.json` | final projection: parents, orders, fills, wallets (positions, fees, cash, margin), reservations, candidates, books (a book under an unrecovered receiver gap carries `unrecovered_gap` = its reason and is listed even with no level; every book row carries its `synchronization_state` and its owner's `withdrawal` and `cause`, as on the owner's readiness row and null while the owner has no record, since a withdrawn owner keeps its last depth diagnostically), and `markets` = the final readiness owner rows (see Readiness), taken before the receiver's stop barrier |
+| `run.json` | stop summary: drain, gateway shutdown, receiver seal (`receiver_seal`: `success`, `reason`, `packets`, `releases_deferred`, plus the whole run's `io_fault_count`, `io_fault_counts` and first 16 `io_faults`, the shape `status` uses), core seal, journal/export status; the `run.stop` export line carries the same summary except `export`, which is recorded after that line is written |
 
 `run_demo.py` adds `engine.json`, `publisher/` (bound companion), `status.json`,
 `checks.json`, engine stdout/stderr and the simulator's stdout/stderr, journal and result.
@@ -244,10 +327,10 @@ are integer coefficients at the instrument's catalog scale; money is
 | `planner.decision` | job id, lease generation, planner status, chosen selection (`ordinal`, `bundles`), exact predicted progress (rational string in the parent basis) and friction (Money: integer `coefficient` at the currency's scale, `currency`), every retained alternative in objective order (`rank`, selection, exact progress, exact friction), one note per job action (`ordinal`, `code` = `SEARCHED` or the exclusion reason, `upper_bundles`) and the inputs the planner deliberately deferred to finance. Emitted by the DenominationPlanner only, before the job's `job.result`; the projection keeps the last 64 as `planner_decisions` |
 | `job.dispatched` / `job.result` / `job.superseded` | job id, parent, grant id and amount, action count, `action_rows` (per job ordinal: target, side, kind, recipe, composition depth, `composed` chain, limit, quantum, maximum bundles, exact progress, predicted friction Money) so `planner.decision` ordinals resolve, lease generation; result status, selected bundles |
 | `parent.references` | parent, `source` = `CATALOG_ADMISSION_REFERENCE`, the frozen Pref table (`instrument`, exact `quote`); once per parent at its first projection |
-| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core accepted the event's input as, decided from the core decision for that input and never from the events it happened to cause: a report frame the core committed, or matched as a duplicate of history it already applied (a repeated report, fence or execution, `LATE_FENCE_DUPLICATE`), exports the child its payload names when the core knows that child on the frame's session (an execution fragment exports the child of the economic group it completes, nothing while the group is incomplete); a transport outcome exports the child of its activation. Refused, quarantined (`UNKNOWN_CHILD`, `GROUP_OWNER_MISMATCH`, `REPORT_IDENTITY_CONFLICT`, any session freeze), buffered (`BUFFERED`) and no-op (`FENCE_UNKNOWN_CHILD`, `SESSION_FROZEN`, non-material) inputs export an empty `child`, even when a freeze withdraws another undelivered child (`child.withdrawn`); the fence frame that closes a wave exports the fenced child; events with no core input (gateway duplicates, deadlines) export none. `decisions` = the core decision of each input (`kind`, `code`), `gateway_child` = the raw gateway payload child id, reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
+| `gateway.connect` / `gateway.event` | session slot and endpoint, io owner sequence, event kind (numeric `ClientEventKind`), session state, original/previous report sequence, report type, replay flag, request id, `child` = the child the core accepted the event's input as, decided from the core decision for that input and never from the events it happened to cause: a report frame the core committed, or matched as a duplicate of history it already applied (a repeated report, fence or execution, `LATE_FENCE_DUPLICATE`), exports the child its payload names when the core knows that child on the frame's session (an execution fragment exports the child of the economic group it completes, nothing while the group is incomplete); a transport outcome exports the child of its activation. Refused, quarantined (`UNKNOWN_CHILD`, `GROUP_OWNER_MISMATCH`, `REPORT_IDENTITY_CONFLICT`, any session freeze), buffered (`BUFFERED`) and no-op (`FENCE_UNKNOWN_CHILD`, `SESSION_FROZEN`, non-material) inputs export an empty `child`, even when a freeze withdraws another undelivered child (`child.withdrawn`); the fence frame that closes a wave exports the fenced child; events with no core input (gateway duplicates, deadlines) export none. `decisions` = the core decision of each input (`kind`, `code`), `gateway_child` = the raw gateway payload child id, `control` = the control a `control_outcome` (5) concerns (order_gateway `ControlKind`: cancel 1, status 2, replay 3, account snapshot 4; 0 for other events), `outcome` = the transport outcome kind of a frame write (`TransportOutcomeKind`: 1 rejected before send, 2 zero bytes, 3 partial possibly sent, 4 frame submitted, 5 failed unknown; 0 when the event carries none, e.g. a control rejected before any write), reason. The line is written after the core applied the frame but keeps the observation time, so its `t_ns` precedes the core events it caused |
 | `ticker.holds` | plant owners, hold overlay revision, hold count, plant reason |
 | `candidate.quarantine` | owner, receiver withdrawal reason, instruments withheld until a recovery of that owner installs (no row whose target, consumed resource or source book is one of them is offered) |
-| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability and `unrecovered_gaps` as on `market.commit`, plants with owners, selection, matcher depth and publication, sessions, writers); whether RUNNING was reached |
+| `readiness.gates` / `readiness.running` | every gate's state (receiver owners with availability, `synchronization_state`, `unrecovered_gaps` as on `market.commit`, `withdrawal`, `cause` and `worst_synchronization_state` (see Readiness), plants with owners, selection, matcher depth and publication, sessions with `frozen`/`gap`, writers, lifecycle, live `trading_ready`, latched `reached_running`, `failed_required_owners`, `failed_gates`), emitted on change before and after RUNNING and once more at stop (see Readiness); whether RUNNING was reached |
 | `command.submit` | instruction, side, named instrument (empty for a basis target), basis, allowed instruments, exact quantity, algorithm, outcome code, detail (parent id, substitution profile of a basis target) |
 | `run.stop` | the stop summary also written to `run.json` |
 
@@ -260,7 +343,31 @@ child.fill` -> `market.commit` whose cut covers the wave's publication fence ->
 `status` additionally reports, for diagnosis only: the receiver's books, every basic
 ticker instrument's plant copy (presence, definition version, state, validity,
 synchronization, level counts by side, current direct-row gate) next to the receiver's
-own published row, and the quarantined instruments.
+own published row, and the quarantined instruments. Its `receiver` block counts
+`datagrams`, `unowned` (datagrams no owner applied), `unreadable` (ingress datagrams or
+recovery frames whose payload could not be read back from the descriptor pool after the
+bounded contention retry; each is reported, never silently dropped: a datagram as an
+INGRESS_HANDLE_UNREADABLE ingress loss, a recovery frame as a HANDLE_UNREADABLE fault),
+`unreadable_recovery` (the recovery-lane part of `unreadable`), `unreleased` (core pool
+releases the pool refused outright, each also a `RELEASE_REFUSED` fault),
+`releases_deferred` (core releases that outlasted the bounded contention retry and were
+deferred: the receiver I/O layer retries them every core turn and once more after its
+reactor thread is joined, before the seal decides; one still unreleased then is a
+`SLOT_LEAKED` fault and an outstanding handle), `releases_pending` (deferred releases not
+completed yet), `recovery_frames` (recovery frames applied to an owner), `commits`,
+`invalidations`, `recovery_requests`, `ingress_faults`, `bound_sockets`,
+`io_fault_count` (the exact total of receiver I/O faults recorded so far),
+`io_fault_counts` (the exact count per error name: every receiver `IoError` except `NONE`
+is always present, e.g. `HANDLE_UNREADABLE`, `INGRESS_FULL`, `SLOT_LEAKED`,
+`DRAIN_INCOMPLETE`, `RELEASE_REFUSED`, and the values sum to `io_fault_count`) and
+`io_faults` (the first 16 faults in recording order as `{error, detail, channel|null,
+loss_generation}`). The receiver I/O layer keeps only the first 64 fault rows verbatim
+(`kRetainedIoFaults`) but counts every fault exactly, in total and per error, and a
+status poll copies only the 16 rows it shows; count faults from
+`io_fault_count`/`io_fault_counts`, never from the length of `io_faults`. `run.json`'s
+`receiver_seal` carries the same three fault fields plus `releases_deferred` for the whole
+run, taken after the receiver sealed (so a seal `DRAIN_INCOMPLETE` or a leaked deferred
+release is counted too).
 
 ## Receiver-gap quarantine (fail closed)
 

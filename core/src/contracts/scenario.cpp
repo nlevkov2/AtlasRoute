@@ -81,8 +81,10 @@ Result<bool, ValidationError> validate_scenario_events(const Scenario &scenario,
               } else if constexpr (std::is_same_v<T, EndpointFault>) {
                 require(selected(support.endpoints, action.endpoint), "UNKNOWN_REFERENCE",
                         path + "/endpoint");
+                // Count faults (FENCE_DROP counts fences) share the report-count bound.
                 const bool count = action.kind == EndpointFault::Kind::report_drop ||
-                                   action.kind == EndpointFault::Kind::report_duplicate;
+                                   action.kind == EndpointFault::Kind::report_duplicate ||
+                                   action.kind == EndpointFault::Kind::fence_drop;
                 require(action.value <= (count ? 1000000ULL : 3600000000000ULL), "BOUND_EXCEEDED",
                         path + "/fault");
               } else if constexpr (std::is_same_v<T, StallFault>) {

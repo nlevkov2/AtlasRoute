@@ -30,6 +30,8 @@ struct Fault {
     ForwardingHold,  // hold its incoming frames for `delay` before they apply
     StaleHoldings,   // freeze (or resume) the fund's public record
     Stall,           // block the whole simulator for `duration`
+    FenceDrop,       // never fence the endpoint's next `count` terminal children
+    LateGroup,       // repeat its latest execution after the terminal report
   };
   Kind kind = Kind::Feed;
   std::uint32_t endpoint = 0; // or the channel of a Feed fault

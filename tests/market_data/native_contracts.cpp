@@ -244,6 +244,12 @@ BOOST_AUTO_TEST_CASE(generated_artifact_identities) {
               std::string::npos);
   BOOST_CHECK(read_artifact("contracts/shared-v2.schema.json").find("LAB_ALRC_NATIVE_CUT_V2") ==
               std::string::npos);
+  // Scenario format two and its faults exist only in the v3 vocabulary.
+  BOOST_CHECK(shared_v3.find("\"ScenarioV2\"") != std::string::npos);
+  BOOST_CHECK(shared_v3.find("\"FENCE_DROP\"") != std::string::npos);
+  for (const auto *released :
+       {"contracts/shared-v2.schema.json", "contracts/scenario-v1.schema.json"})
+    BOOST_CHECK(read_artifact(released).find("FENCE_DROP") == std::string::npos);
 }
 
 namespace {
@@ -485,6 +491,12 @@ BOOST_AUTO_TEST_CASE(released_schemas_unchanged) {
   BOOST_CHECK_EQUAL(hash_hex(sha256(shared_v2)),
                     "2ead9f5815702b296797dfe9e38bd2d12fab62927c94914987c2f4361e97215c");
   BOOST_CHECK(foundations_v2.find("\"atlas-contracts/2.0.0\"") != std::string::npos);
+  // The released atlas-scenario/1 schema stays byte identical: the proposed
+  // atlas-scenario/2 vocabulary lives only in the v3 schemas and scenario-v2.
+  const auto scenario_v1 = read_artifact("contracts/scenario-v1.schema.json");
+  BOOST_CHECK_EQUAL(scenario_v1.size(), 152624u);
+  BOOST_CHECK_EQUAL(hash_hex(sha256(scenario_v1)),
+                    "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3");
   // The legacy snapshot validator is unchanged and still rejects the committed sample,
   // which keeps B1 reproducible rather than silently repaired.
   BOOST_CHECK(!w::validate_market_snapshot(bytes_of(read_artifact(kCommittedRecovery)), w::Id{},

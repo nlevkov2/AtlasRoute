@@ -1077,14 +1077,63 @@ long cancels_sent(const Harness &h, const ChildId &child) {
     return c.kind == ControlKind::cancel && c.child == std::optional<ChildId>{child};
   });
 }
+// Number of status controls the gateway double received for `child`.
+long statuses_sent(const Harness &h, const ChildId &child) {
+  return std::count_if(h.gateway.controls.begin(), h.gateway.controls.end(), [&](const auto &c) {
+    return c.kind == ControlKind::status && c.child == std::optional<ChildId>{child};
+  });
+}
+// Deliver the venue's reject of `child`'s current cancel request and check that the
+// reject emitted a status ControlIntent carrying the child's new status request id.
+void reject_current_cancel(Harness &h, const ChildId &child) {
+  BOOST_REQUIRE(h.child(child).cancel_request.has_value());
+  const auto statuses = statuses_sent(h, child);
+  wire::Reject reject;
+  reject.request_id = h.child(child).cancel_request->bytes();
+  reject.child_id = child.bytes();
+  reject.reason = 9;
+  h.report(reject);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::rejected));
+  BOOST_REQUIRE(statuses_sent(h, child) == statuses + 1);
+  const auto &last = h.gateway.controls.back();
+  BOOST_TEST(static_cast<int>(last.kind) == static_cast<int>(ControlKind::status));
+  BOOST_TEST((last.child == std::optional<ChildId>{child}));
+  BOOST_REQUIRE(h.child(child).status_request.has_value());
+  BOOST_TEST((last.request == *h.child(child).status_request));
+}
+// Advance the harness one wave lifetime and fire every due timer.
+void next_lifetime(Harness &h) {
+  h.now += h.policy.wave_lifetime_ns;
+  fire_due(h);
+}
+// A started harness with one working child whose lifetime cancels were all rejected
+// up to kLifetimeCancelCeiling (no further lifetime cancel will be issued).
+std::pair<ParentId, ChildId> reach_cancel_ceiling(Harness &h) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  for (std::size_t issued = 1; issued <= kLifetimeCancelCeiling; ++issued) {
+    next_lifetime(h);
+    BOOST_REQUIRE(cancels_sent(h, child) == static_cast<long>(issued));
+    reject_current_cancel(h, child);
+  }
+  next_lifetime(h);
+  BOOST_REQUIRE(cancels_sent(h, child) == static_cast<long>(kLifetimeCancelCeiling));
+  return {id, child};
+}
 } // namespace
 
-// T10d item 2: the wave-lifetime timer re-arms every lifetime while a child is
-// unresolved. A child whose cancel the venue REJECTED is not cancelled again on each
-// re-arm: no new cancel request id, no growth of retired_requests and no new cancel
-// control, however many lifetimes pass. The wave stays open with its holds and locks
-// (fail closed), and the child's later terminal report still reconciles it.
-BOOST_AUTO_TEST_CASE(lifetime_rearm_does_not_recancel_rejected_cancel) {
+// T10e item 1 (supersedes T10d item 2): the wave-lifetime timer re-requests a cancel the
+// venue REJECTED (core-oms §5.2 REJECTED -> REQUESTED), bounded by
+// kLifetimeCancelCeiling cancel requests per child. Each reject emits a status
+// ControlIntent. Once the ceiling is reached, further lifetimes issue no cancel, no new
+// request id and no retired-request growth; the wave stays open with its holds and
+// locks (fail closed), the parent shows CANCEL_REJECTED, and the child's later terminal
+// report still reconciles the wave.
+BOOST_AUTO_TEST_CASE(lifetime_recancel_of_rejected_cancel_is_bounded) {
   Harness h;
   h.start();
   h.market({h.candidate()});
@@ -1092,36 +1141,50 @@ BOOST_AUTO_TEST_CASE(lifetime_rearm_does_not_recancel_rejected_cancel) {
   auto child = h.authorize(id, 4);
   auto wave = *h.parent(id).open_wave;
   h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
-  h.now += h.policy.wave_lifetime_ns;
-  fire_due(h);
+  next_lifetime(h);
   BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
                 static_cast<int>(c::Cancellation::requested));
-  BOOST_REQUIRE(h.child(child).cancel_request.has_value());
-  const auto cancel = *h.child(child).cancel_request;
   BOOST_REQUIRE(cancels_sent(h, child) == 1);
-  wire::Reject reject;
-  reject.request_id = cancel.bytes();
-  reject.child_id = child.bytes();
-  reject.reason = 9;
-  h.report(reject);
-  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
-                static_cast<int>(c::Cancellation::rejected));
-  const auto retired = h.child(child).retired_requests.size();
   const auto locks = h.state().component_locks.size();
+  const auto holds = h.state().waves.at(wave)->holds.size();
   BOOST_REQUIRE(locks > 0u);
-  for (int lifetime = 0; lifetime < 4; ++lifetime) {
-    h.now += h.policy.wave_lifetime_ns;
-    fire_due(h);
+  reject_current_cancel(h, child);
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(id)).reason == "CANCEL_REJECTED");
+  // Each later lifetime re-requests the rejected cancel until the ceiling.
+  for (std::size_t issued = 2; issued <= kLifetimeCancelCeiling; ++issued) {
+    next_lifetime(h);
+    BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                  static_cast<int>(c::Cancellation::requested));
+    BOOST_REQUIRE(cancels_sent(h, child) == static_cast<long>(issued));
+    BOOST_TEST(h.child(child).retired_requests.size() == issued - 1);
+    BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+    reject_current_cancel(h, child);
   }
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "CANCEL_RETRY_CEILING") == 1);
+  const auto cancel = *h.child(child).cancel_request;
+  const auto retired = h.child(child).retired_requests.size();
+  BOOST_TEST(retired == kLifetimeCancelCeiling - 1);
+  for (int lifetime = 0; lifetime < 4; ++lifetime)
+    next_lifetime(h);
   BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
              static_cast<int>(c::Cancellation::rejected));
   BOOST_TEST((h.child(child).cancel_request == std::optional<CommandId>{cancel}));
   BOOST_TEST(h.child(child).retired_requests.size() == retired);
-  BOOST_TEST(cancels_sent(h, child) == 1);
+  BOOST_TEST(cancels_sent(h, child) == static_cast<long>(kLifetimeCancelCeiling));
   BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
              static_cast<int>(c::WaveReconciliation::open));
   BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
   BOOST_TEST(h.state().timers.find({TimerKind::wave_lifetime, wave.bytes()}).has_value());
+  // No status reply arrived: the escalation reached BLOCKED_UNKNOWN_CHILD while the
+  // parent keeps naming the rejected cancel.
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::unknown_child));
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  auto row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(row.reason == "CANCEL_REJECTED");
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(c::OperationalCondition::blocked_unknown_child));
   // The venue's terminal report (no fill) resolves the child and reconciles the wave.
   h.report(h.order_report(child, 4, 0, 3, 5));
   BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
@@ -1129,6 +1192,609 @@ BOOST_AUTO_TEST_CASE(lifetime_rearm_does_not_recancel_rejected_cancel) {
   BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
              static_cast<int>(c::WaveReconciliation::reconciled));
   BOOST_TEST(h.state().component_locks.empty());
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(!h.state().timers.find({TimerKind::child_status, child.bytes()}).has_value());
+}
+
+// T10e item 1: a cancel REJECTED after an explicit parent cancel (not the lifetime
+// timer) is re-requested by the next lifetime expiry, so a transient reject does not
+// leave a live DAY child uncancelled. The re-request retires the explicit request.
+BOOST_AUTO_TEST_CASE(lifetime_recancels_child_after_explicit_cancel_rejected) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  h.control(c::CoreOperation::cancel_parent, id);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  BOOST_REQUIRE(cancels_sent(h, child) == 1);
+  const auto explicit_request = *h.child(child).cancel_request;
+  reject_current_cancel(h, child);
+  auto row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(row.reason == "CANCEL_REJECTED"); // ahead of the CANCEL control reason
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(c::OperationalCondition::waiting_for_reconciliation));
+  // The venue still reports the child working with its cancel rejected.
+  h.report(h.order_report(child, 4, 0, 1, 5));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::rejected));
+  h.now = h.child(child).authorized_ns + h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(cancels_sent(h, child) == 2);
+  BOOST_REQUIRE(h.child(child).retired_requests.size() == 1u);
+  BOOST_TEST((h.child(child).retired_requests.front() == explicit_request));
+  BOOST_TEST(!(*h.child(child).cancel_request == explicit_request));
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+  // The venue confirms this time: terminal, cancelled, wave reconciled.
+  h.report(h.order_report(child, 4, 0, 3, 4));
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// T10e item 2: status attempts are exhausted (BLOCKED_UNKNOWN_CHILD), a late report
+// clears them, and then a cancel is rejected. The report re-arms the child-status
+// escalation and the reject arms it for its own status query, so a lost reply is not
+// silent: the status attempts run again and reach BLOCKED_UNKNOWN_CHILD, and the parent
+// names CANCEL_REJECTED throughout. Holds and locks stay in place.
+BOOST_AUTO_TEST_CASE(cancel_reject_after_status_reset_rearms_status_escalation) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  const TimerKey status_key{TimerKind::child_status, child.bytes()};
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  // Silence: every status attempt goes unanswered (stays inside one wave lifetime).
+  for (std::uint32_t i = 0; i <= h.policy.status_attempts; ++i) {
+    h.now += h.policy.status_interval_ns;
+    fire_due(h);
+  }
+  BOOST_REQUIRE(h.child(child).status_attempts == h.policy.status_attempts);
+  BOOST_REQUIRE(h.parent(id).blockers.contains(Blocker::unknown_child));
+  BOOST_REQUIRE(!h.state().timers.find(status_key).has_value());
+  // A late report clears the exhaustion and restarts the escalation chain.
+  h.report(h.order_report(child, 4, 0, 1));
+  BOOST_TEST(h.child(child).status_attempts == 0u);
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::unknown_child));
+  BOOST_TEST(h.state().timers.find(status_key).has_value());
+  // Lifetime expiry cancels; the venue rejects; its status query is never answered.
+  h.now = h.child(child).authorized_ns + h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_REQUIRE(cancels_sent(h, child) == 1);
+  reject_current_cancel(h, child);
+  const auto armed = h.state().timers.find(status_key);
+  BOOST_REQUIRE(armed.has_value());
+  BOOST_TEST(armed->deadline_ns == h.now + h.policy.status_interval_ns);
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(id)).reason == "CANCEL_REJECTED");
+  const auto statuses = statuses_sent(h, child);
+  const auto remaining = h.policy.status_attempts - h.child(child).status_attempts;
+  BOOST_REQUIRE(remaining > 0u);
+  for (std::uint32_t i = 0; i <= remaining; ++i) {
+    h.now += h.policy.status_interval_ns;
+    fire_due(h);
+  }
+  BOOST_TEST(statuses_sent(h, child) == statuses + static_cast<long>(remaining));
+  BOOST_TEST(h.child(child).status_attempts == h.policy.status_attempts);
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::unknown_child));
+  auto row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(c::OperationalCondition::blocked_unknown_child));
+  BOOST_TEST(row.reason == "CANCEL_REJECTED");
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+  BOOST_TEST(!h.state().component_locks.empty());
+}
+
+// T10g item 1: a DAY child the venue reports natively terminal with its cancel
+// CONFIRMED, while a fill group is missing, stays non-terminal and keeps its wave open.
+// The lifetime timer must not re-cancel it: before T10g it requested a new cancel every
+// lifetime, the venue rejected it as already terminal and the next status reply
+// re-confirmed it, for as long as the group stayed missing. Here neither the CONFIRMED
+// nor the intermediate REJECTED state (a racing "already terminal" reject) triggers a
+// lifetime cancel; locks and holds stay until the missing group completes the child.
+BOOST_AUTO_TEST_CASE(lifetime_never_recancels_native_terminal_confirmed_child) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  next_lifetime(h);
+  BOOST_REQUIRE(cancels_sent(h, child) == 1);
+  // Terminal, cumulative 2, cancel confirmed; the 2-lot group has not arrived.
+  h.report(h.order_report(child, 4, 2, 3, 4));
+  BOOST_REQUIRE(h.child(child).native_terminal);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::confirmed));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) !=
+                static_cast<int>(c::ChildLifecycle::terminal));
+  const auto locks = h.state().component_locks.size();
+  const auto holds = h.state().waves.at(wave)->holds.size();
+  BOOST_REQUIRE(locks > 0u);
+  next_lifetime(h);
+  BOOST_TEST(cancels_sent(h, child) == 1);
+  // The venue rejects the outstanding cancel as already terminal; a lifetime passes
+  // before the next status reply re-confirms it.
+  reject_current_cancel(h, child);
+  next_lifetime(h);
+  BOOST_TEST(cancels_sent(h, child) == 1);
+  h.report(h.order_report(child, 4, 2, 3, 4));
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::confirmed));
+  for (int lifetime = 0; lifetime < 4; ++lifetime)
+    next_lifetime(h);
+  BOOST_TEST(cancels_sent(h, child) == 1);
+  BOOST_TEST(h.child(child).retired_requests.empty());
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+  BOOST_TEST(h.state().timers.find({TimerKind::wave_lifetime, wave.bytes()}).has_value());
+  BOOST_TEST(h.child(child).unresolved > 0);
+  // The missing group completes the terminal history.
+  h.report(h.fill(child, 1, 2, 2, 0));
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(cancels_sent(h, child) == 1);
+}
+
+// T10g item 5: the lifetime ceiling does not limit an explicit operator cancel.
+BOOST_AUTO_TEST_CASE(explicit_cancel_after_ceiling_still_cancels) {
+  Harness h;
+  auto [id, child] = reach_cancel_ceiling(h);
+  h.control(c::CoreOperation::cancel_parent, id);
+  BOOST_TEST(cancels_sent(h, child) == static_cast<long>(kLifetimeCancelCeiling) + 1);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(h.child(child).retired_requests.size() == kLifetimeCancelCeiling);
+}
+
+// T10g item 5: the lifetime ceiling does not limit the stop/shutdown cancel of every
+// unresolved order.
+BOOST_AUTO_TEST_CASE(shutdown_after_ceiling_still_cancels) {
+  Harness h;
+  auto [id, child] = reach_cancel_ceiling(h);
+  h.apply(AdminInput{AdminKind::shutdown, {}, 0, "operator"}, Producer::admin);
+  BOOST_TEST(cancels_sent(h, child) == static_cast<long>(kLifetimeCancelCeiling) + 1);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) !=
+             static_cast<int>(c::ParentLifecycle::terminal));
+}
+
+// T10g item 5: a Reject of the cancel of a child already proven terminal (complete
+// fill raced the cancel) is a CANCEL_REJECT_AFTER_TERMINAL no-op: cancellation, status
+// request, controls, events and timers are unchanged.
+BOOST_AUTO_TEST_CASE(cancel_reject_for_terminal_child_is_noop) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  h.control(c::CoreOperation::cancel_parent, id);
+  BOOST_REQUIRE(h.child(child).cancel_request.has_value());
+  h.report(h.fill(child, 1, 4, 4, 0));
+  h.report(h.order_report(child, 4, 4, 3));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  const auto cancellation = h.child(child).cancellation;
+  const auto status_request = h.child(child).status_request;
+  const auto controls = h.gateway.controls.size();
+  const auto events = h.state().events.size();
+  wire::Reject reject;
+  reject.request_id = h.child(child).cancel_request->bytes();
+  reject.child_id = child.bytes();
+  reject.reason = 9;
+  BOOST_TEST(h.report(reject).code == "CANCEL_REJECT_AFTER_TERMINAL");
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) == static_cast<int>(cancellation));
+  BOOST_TEST((h.child(child).status_request == status_request));
+  BOOST_TEST(h.gateway.controls.size() == controls);
+  BOOST_TEST(h.state().events.size() == events);
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == 0);
+  BOOST_TEST(!h.state().timers.find({TimerKind::child_status, child.bytes()}).has_value());
+}
+
+// T10g item 4: a cancel rejection carried by an OrderReport (cancel state REJECTED, no
+// Reject frame) behaves like a Reject frame: one `child.cancel_rejected` event, the
+// child-status escalation armed one interval out and the parent shows CANCEL_REJECTED.
+// The report is itself the status, so no extra status query is sent. A repeated
+// REJECTED report is not a new rejection (no second event).
+BOOST_AUTO_TEST_CASE(order_report_cancel_rejection_matches_reject_frame) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  next_lifetime(h);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  const auto statuses = statuses_sent(h, child);
+  h.report(h.order_report(child, 4, 0, 1, 5)); // working, cancel rejected
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::rejected));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == 1);
+  BOOST_TEST(statuses_sent(h, child) == statuses);
+  const auto armed = h.state().timers.find({TimerKind::child_status, child.bytes()});
+  BOOST_REQUIRE(armed.has_value());
+  BOOST_TEST(armed->deadline_ns == h.now + h.policy.status_interval_ns);
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(id)).reason == "CANCEL_REJECTED");
+  h.report(h.order_report(child, 4, 0, 1, 5));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == 1);
+  // The next lifetime re-requests (below the ceiling), as after a Reject frame.
+  next_lifetime(h);
+  BOOST_TEST(cancels_sent(h, child) == 2);
+}
+
+// T10m item 1 (marketlab's normal "already terminal" race): the parent cancels, the
+// venue has already terminated the order (terminal report, cumulative 2) and rejects the
+// cancel, while the 2-lot economic group has not arrived. The child is venue-proven
+// terminal and only awaits its fill group, so the parent reason is AWAITING_FILL_GROUP,
+// not CANCEL_REJECTED. The blocker set and so the primary condition are unchanged
+// (BLOCKED_UNKNOWN_CHILD: the child stays UNKNOWN until its history is complete), the
+// reject still sends its status query (the child is not TERMINAL) and holds stay. The
+// missing group then completes the child and the reason leaves both texts.
+BOOST_AUTO_TEST_CASE(terminal_race_cancel_reject_shows_awaiting_fill_group) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  h.control(c::CoreOperation::cancel_parent, id);
+  BOOST_REQUIRE(cancels_sent(h, child) == 1);
+  h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+  BOOST_REQUIRE(h.child(child).native_terminal);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) !=
+                static_cast<int>(c::ChildLifecycle::terminal));
+  const auto locks = h.state().component_locks.size();
+  const auto holds = h.state().waves.at(wave)->holds.size();
+  BOOST_REQUIRE(locks > 0u);
+  reject_current_cancel(h, child); // also checks its status query was sent
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(h.parent(id).blockers.contains(Blocker::unknown_child));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == 1);
+  auto row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(row.reason == "AWAITING_FILL_GROUP");
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(c::OperationalCondition::blocked_unknown_child));
+  BOOST_TEST(static_cast<int>(row.condition) == static_cast<int>(primary_condition(h.parent(id))));
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+  // The missing group arrives: terminal history complete, no rejected live child left.
+  h.report(h.fill(child, 1, 2, 2, 2));
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(row.reason != "AWAITING_FILL_GROUP");
+  BOOST_TEST(row.reason != "CANCEL_REJECTED");
+}
+
+// T10m item 1: a rejected cancel of a child the venue may still be working is genuinely
+// stuck and keeps CANCEL_REJECTED, also when a sibling's rejection is only the terminal
+// race. Before that reject the sibling race alone does not show AWAITING_FILL_GROUP
+// while the other child is still working (T10n-2: the CANCEL control reason). Once the
+// stuck child is resolved and only the venue-proven terminal sibling (awaiting its
+// group) has a rejected cancel, the reason becomes AWAITING_FILL_GROUP; the condition
+// follows the unchanged blocker set throughout.
+BOOST_AUTO_TEST_CASE(stuck_cancel_reject_keeps_cancel_rejected_reason) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  const auto stuck = t.children[0], raced = t.children[1];
+  h.report(h.order_report(stuck, 2, 0, 1));
+  h.report(h.order_report(raced, 2, 0, 1));
+  h.report(h.order_report(t.children[2], 2, 0, 3)); // terminal, nothing filled
+  h.control(c::CoreOperation::cancel_parent, t.parent);
+  BOOST_REQUIRE(cancels_sent(h, stuck) == 1);
+  BOOST_REQUIRE(cancels_sent(h, raced) == 1);
+  h.report(h.order_report(raced, 2, 1, 3)); // terminal at the venue, group missing
+  reject_current_cancel(h, raced);
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(t.parent)).reason == "CANCEL");
+  reject_current_cancel(h, stuck); // still working at the venue
+  auto row = project_parent(h.state(), h.policy, h.parent(t.parent));
+  BOOST_TEST(row.reason == "CANCEL_REJECTED");
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(primary_condition(h.parent(t.parent))));
+  // The stuck child ends at the venue with nothing filled: only the race remains.
+  h.report(h.order_report(stuck, 2, 0, 3, 5));
+  BOOST_REQUIRE(static_cast<int>(h.child(stuck).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST(h.parent(t.parent).blockers.contains(Blocker::cancel_rejected));
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(t.parent)).reason ==
+             "AWAITING_FILL_GROUP");
+}
+
+// T10m item 2: an OrderReport's REJECTED cancel state is tied to a cancel request as far
+// as its fields allow. A report naming one of the child's RETIRED cancel requests
+// (originating_request) describes that superseded cancel: the current outstanding cancel
+// stays REQUESTED, no `child.cancel_rejected` is emitted, no escalation timer is armed by
+// it and the report's event carries CANCEL_REJECT_SUPERSEDED, while the report's other
+// native facts (here a first fill of 1: native cumulative, leaves, working lifecycle)
+// still apply (T10n-1c). A report naming the current cancel request rejects it as before.
+BOOST_AUTO_TEST_CASE(report_cancel_reject_naming_retired_cancel_is_superseded) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  const TimerKey status_key{TimerKind::child_status, child.bytes()};
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  next_lifetime(h);
+  const auto first = *h.child(child).cancel_request;
+  reject_current_cancel(h, child);
+  next_lifetime(h);
+  BOOST_REQUIRE(cancels_sent(h, child) == 2);
+  const auto current = *h.child(child).cancel_request;
+  BOOST_REQUIRE(h.child(child).retired_requests.size() == 1u);
+  BOOST_REQUIRE((h.child(child).retired_requests.front() == first));
+  const auto rejected_events = events_of(h, "child.cancel_rejected", "");
+  const auto armed = h.state().timers.find(status_key);
+  BOOST_REQUIRE(h.child(child).native_cumulative.value_or(0) == 0);
+  h.now += 1000; // a distinct receipt time, to see last_private_ns move
+  auto late = h.order_report(child, 4, 1, 1, 5); // working, filled 1, cancel rejected
+  late.originating_request = first.bytes();
+  h.report(late);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(h.child(child).native_cumulative.value_or(0) == 1);
+  BOOST_TEST(h.child(child).leaves == 3);
+  BOOST_TEST(h.child(child).last_private_ns == h.now);
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::working));
+  BOOST_TEST(!h.child(child).native_terminal);
+  BOOST_TEST((h.child(child).cancel_request == std::optional<CommandId>{current}));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == rejected_events);
+  BOOST_TEST(events_of(h, "child.report", "CANCEL_REJECT_SUPERSEDED") == 1);
+  const auto after = h.state().timers.find(status_key);
+  BOOST_TEST(after.has_value() == armed.has_value());
+  if (after && armed)
+    BOOST_TEST(after->deadline_ns == armed->deadline_ns);
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  // The current cancel's own rejection, tied by its request id, applies.
+  auto tied = h.order_report(child, 4, 1, 1, 5);
+  tied.originating_request = current.bytes();
+  h.report(tied);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::rejected));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == rejected_events + 1);
+  BOOST_TEST(events_of(h, "child.report", "CANCEL_REJECT_SUPERSEDED") == 1);
+  const auto rearmed = h.state().timers.find(status_key);
+  BOOST_REQUIRE(rearmed.has_value());
+  BOOST_TEST(rearmed->deadline_ns == h.now + h.policy.status_interval_ns);
+  BOOST_TEST(project_parent(h.state(), h.policy, h.parent(id)).reason == "CANCEL_REJECTED");
+}
+
+// T10m item 2, pinned limitation: a REJECTED cancel state on a report that names no
+// cancel request (here the answer to the status query the first reject issued, which
+// the venue may have processed before the current cancel) cannot be tied to a cancel
+// from its fields; it is applied to the current outstanding cancel, the conservative
+// reading (escalation armed, lifetime retry within the ceiling, holds kept). The same
+// holds for a report without originating_request. See INTEGRATION.md T10m-2.
+BOOST_AUTO_TEST_CASE(untied_report_cancel_reject_applies_to_current_cancel) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1)); // working, nothing filled
+  next_lifetime(h);
+  reject_current_cancel(h, child);
+  const auto status = *h.child(child).status_request;
+  next_lifetime(h);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  const auto locks = h.state().component_locks.size();
+  auto answer = h.order_report(child, 4, 0, 1, 5);
+  answer.originating_request = status.bytes();
+  h.report(answer);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::rejected));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == 2);
+  BOOST_TEST(events_of(h, "child.report", "CANCEL_REJECT_SUPERSEDED") == 0);
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::open));
+}
+
+// T10m item 3: a late cancel reject for a child already TERMINAL (its complete fill
+// raced the cancel) sends no status query even though its wave still lacks the child's
+// publication fence: TERMINAL already proves no fill is missing, and the missing fence
+// is owned by the wave-lifetime backstop, which BLOCKs the wave as FENCE_MISSING with
+// holds and locks kept. The late fence plus a covering cut still reconciles it.
+BOOST_AUTO_TEST_CASE(late_cancel_reject_of_terminal_child_queries_nothing) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  auto wave = *h.parent(id).open_wave;
+  h.report(h.order_report(child, 4, 0, 1));
+  h.control(c::CoreOperation::cancel_parent, id);
+  h.report(h.fill(child, 1, 4, 4, 0)); // complete fill, no fence
+  h.report(h.order_report(child, 4, 4, 3));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_REQUIRE(static_cast<int>(h.state().waves.at(wave)->state) ==
+                static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+  const auto statuses = statuses_sent(h, child);
+  const auto locks = h.state().component_locks.size();
+  const auto holds = h.state().waves.at(wave)->holds.size();
+  BOOST_REQUIRE(locks > 0u);
+  wire::Reject reject;
+  reject.request_id = h.child(child).cancel_request->bytes();
+  reject.child_id = child.bytes();
+  reject.reason = 9;
+  BOOST_TEST(h.report(reject).code == "CANCEL_REJECT_AFTER_TERMINAL");
+  BOOST_TEST(statuses_sent(h, child) == statuses);
+  BOOST_TEST(!h.state().timers.find({TimerKind::child_status, child.bytes()}).has_value());
+  h.now = h.child(child).authorized_ns + h.policy.wave_lifetime_ns;
+  fire_due(h);
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::blocked));
+  BOOST_TEST(h.state().waves.at(wave)->blocked_reason == "FENCE_MISSING");
+  BOOST_TEST(statuses_sent(h, child) == statuses);
+  BOOST_TEST(cancels_sent(h, child) == 1);
+  BOOST_TEST(h.state().component_locks.size() == locks);
+  BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+  h.report(fence_frame(child, 10, 1));
+  h.market({h.candidate()}, {cut_through(10)});
+  BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+             static_cast<int>(c::WaveReconciliation::reconciled));
+  BOOST_TEST(h.state().component_locks.empty());
+}
+
+// T10n item 1a: a venue-terminal child whose cancel was rejected shows AWAITING_FILL_GROUP
+// only while its facts are trustworthy. A later report contradicting its identity
+// (original quantity 5 instead of 4) sets integrity_fault and freezes the session; the
+// child is then UNKNOWN whatever the venue said, so the parent shows CANCEL_REJECTED.
+BOOST_AUTO_TEST_CASE(integrity_faulted_venue_terminal_child_keeps_cancel_rejected) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  h.control(c::CoreOperation::cancel_parent, id);
+  h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+  reject_current_cancel(h, child);
+  BOOST_REQUIRE(project_parent(h.state(), h.policy, h.parent(id)).reason == "AWAITING_FILL_GROUP");
+  BOOST_TEST(h.report(h.order_report(child, 5, 2, 3)).code == "REPORT_IDENTITY_CONFLICT");
+  BOOST_REQUIRE(h.child(child).integrity_fault);
+  BOOST_REQUIRE(h.child(child).native_terminal);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::rejected));
+  auto row = project_parent(h.state(), h.policy, h.parent(id));
+  BOOST_TEST(row.reason == "CANCEL_REJECTED");
+  BOOST_TEST(static_cast<int>(row.condition) == static_cast<int>(primary_condition(h.parent(id))));
+}
+
+// T10n item 1b: a superseded report-carried rejection (naming the retired first cancel)
+// does not overwrite a CONFIRMED current cancel: the venue confirmed the second cancel
+// (terminal, cumulative 2, its group still missing), then a late report about the first
+// cancel says REJECTED. The cancellation stays CONFIRMED, no `child.cancel_rejected` is
+// emitted, the lifetime timer still never re-cancels and the group completes the child.
+BOOST_AUTO_TEST_CASE(superseded_report_reject_keeps_confirmed_cancel) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  next_lifetime(h);
+  const auto first = *h.child(child).cancel_request;
+  reject_current_cancel(h, child);
+  next_lifetime(h);
+  BOOST_REQUIRE(cancels_sent(h, child) == 2);
+  h.report(h.order_report(child, 4, 2, 3, 4)); // terminal, cancel confirmed, group missing
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::confirmed));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) !=
+                static_cast<int>(c::ChildLifecycle::terminal));
+  const auto rejected_events = events_of(h, "child.cancel_rejected", "");
+  auto late = h.order_report(child, 4, 2, 3, 5);
+  late.originating_request = first.bytes();
+  h.report(late);
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::confirmed));
+  BOOST_TEST(events_of(h, "child.cancel_rejected", "") == rejected_events);
+  BOOST_TEST(events_of(h, "child.report", "CANCEL_REJECT_SUPERSEDED") == 1);
+  BOOST_TEST(!h.parent(id).blockers.contains(Blocker::cancel_rejected));
+  next_lifetime(h);
+  BOOST_TEST(cancels_sent(h, child) == 2);
+  h.report(h.fill(child, 1, 2, 2, 2));
+  BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+             static_cast<int>(c::ChildLifecycle::terminal));
+}
+
+// T10n item 2: reason precedence. A venue-terminal child with a rejected cancel (the
+// race) does not make the parent show AWAITING_FILL_GROUP while a sibling is still
+// working with its cancel REQUESTED: work is still in flight, so the parent shows what it
+// would show without the race child, the CANCEL control reason. Once that sibling's
+// cancel is confirmed terminal, only the fill group is awaited. The blocker set (and so
+// the condition) is the same in both states.
+BOOST_AUTO_TEST_CASE(awaiting_fill_group_waits_for_in_flight_siblings) {
+  ThreeChildWave t;
+  auto &h = t.h;
+  const auto working = t.children[0], raced = t.children[1];
+  h.report(h.order_report(working, 2, 0, 1));
+  h.report(h.order_report(raced, 2, 0, 1));
+  h.report(h.order_report(t.children[2], 2, 0, 3)); // terminal, nothing filled
+  h.control(c::CoreOperation::cancel_parent, t.parent);
+  h.report(h.order_report(raced, 2, 1, 3)); // terminal at the venue, group missing
+  reject_current_cancel(h, raced);
+  BOOST_REQUIRE(static_cast<int>(h.child(working).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  BOOST_REQUIRE(h.parent(t.parent).blockers.contains(Blocker::cancel_rejected));
+  auto row = project_parent(h.state(), h.policy, h.parent(t.parent));
+  BOOST_TEST(row.reason == "CANCEL");
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(primary_condition(h.parent(t.parent))));
+  const auto blockers = h.parent(t.parent).blockers;
+  h.report(h.order_report(working, 2, 0, 3, 4)); // cancel confirmed, nothing filled
+  BOOST_REQUIRE(static_cast<int>(h.child(working).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_TEST((h.parent(t.parent).blockers == blockers));
+  row = project_parent(h.state(), h.policy, h.parent(t.parent));
+  BOOST_TEST(row.reason == "AWAITING_FILL_GROUP");
+  BOOST_TEST(static_cast<int>(row.condition) ==
+             static_cast<int>(primary_condition(h.parent(t.parent))));
+}
+
+// T10n item 4: a TERMINAL child lists no pending request. Its complete fill raced the
+// parent cancel, so ChildRow.cancellation stays REQUESTED (the venue's late reject is the
+// CANCEL_REJECT_AFTER_TERMINAL no-op); the child projection no longer lists that cancel
+// in pending_requests, before or after the reject. A live child with an outstanding
+// cancel still lists it.
+BOOST_AUTO_TEST_CASE(terminal_child_lists_no_pending_cancel) {
+  Harness h;
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  h.control(c::CoreOperation::cancel_parent, id);
+  const auto cancel = *h.child(child).cancel_request;
+  const auto listed = [&](const CommandId &request) {
+    const auto row = project_child(h.state(), h.parent(id), h.child(child));
+    return std::find(row.pending_requests.begin(), row.pending_requests.end(), request) !=
+           row.pending_requests.end();
+  };
+  BOOST_TEST(listed(cancel));
+  h.report(h.fill(child, 1, 4, 4, 0));
+  h.report(h.order_report(child, 4, 4, 3));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) ==
+                static_cast<int>(c::ChildLifecycle::terminal));
+  BOOST_REQUIRE(static_cast<int>(h.child(child).cancellation) ==
+                static_cast<int>(c::Cancellation::requested));
+  BOOST_TEST(!listed(cancel));
+  wire::Reject reject;
+  reject.request_id = cancel.bytes();
+  reject.child_id = child.bytes();
+  reject.reason = 9;
+  BOOST_REQUIRE(h.report(reject).code == "CANCEL_REJECT_AFTER_TERMINAL");
+  BOOST_TEST(static_cast<int>(h.child(child).cancellation) ==
+             static_cast<int>(c::Cancellation::requested));
+  const auto row = project_child(h.state(), h.parent(id), h.child(child));
+  BOOST_TEST(row.pending_requests.empty());
+  BOOST_TEST(static_cast<bool>(c::validate(row)));
 }
 
 // T10d item 3: a covering public cut is committed while the wave cannot reconcile (a
@@ -1172,4 +1838,219 @@ BOOST_AUTO_TEST_CASE(lifetime_expiry_reconciles_wave_with_covering_cut) {
   BOOST_TEST(h.state().component_locks.empty());
   BOOST_TEST(!h.parent(id).open_wave.has_value());
   BOOST_TEST(!h.parent(id).blockers.contains(Blocker::reconciliation));
+}
+
+namespace {
+// A started harness with one 4-lot child the venue reported natively terminal with
+// cumulative 2 while its 2-lot group is missing (non-TERMINAL, commitment held).
+std::pair<ParentId, ChildId> native_terminal_missing_group(Harness &h) {
+  h.start();
+  h.market({h.candidate()});
+  auto id = h.submit(h.spec(5));
+  auto child = h.authorize(id, 4);
+  h.report(h.order_report(child, 4, 0, 1));
+  h.report(h.order_report(child, 4, 2, 3)); // terminal at the venue, group missing
+  BOOST_REQUIRE(h.child(child).native_terminal);
+  BOOST_REQUIRE(static_cast<int>(h.child(child).lifecycle) !=
+                static_cast<int>(c::ChildLifecycle::terminal));
+  return {id, child};
+}
+} // namespace
+
+// T10n item 5 (review T7t finding 5a): after the venue reported a child natively terminal
+// with cumulative 2 (its group still missing), a report stating cumulative 3, or a later
+// terminal report stating 1, contradicts that terminal fact (core-oms §5.1 conflicting
+// counter). It is not applied: NATIVE_TERMINAL_HISTORY_CONFLICT freezes the session, the
+// child gets integrity_fault, its native cumulative stays 2 and its commitment, holds and
+// locks stay. A restating terminal report and an older working report (cumulative 1, not
+// terminal) remain compatible.
+BOOST_AUTO_TEST_CASE(report_contradicting_native_terminal_cumulative_quarantines) {
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto holds = h.state().waves.at(wave)->holds.size();
+    BOOST_TEST(h.report(h.order_report(child, 4, 2, 3)).code != "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.report(h.order_report(child, 4, 1, 1)).code != "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_REQUIRE(!h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.report(h.order_report(child, 4, 3, 1)).code == "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(h.child(child).native_cumulative.value_or(0) == 2);
+    BOOST_TEST(h.child(child).unresolved == 4);
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) !=
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST(h.state().waves.at(wave)->holds.size() == holds);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    BOOST_TEST(h.report(h.order_report(child, 4, 1, 3)).code == "NATIVE_TERMINAL_HISTORY_CONFLICT");
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(h.child(child).native_cumulative.value_or(0) == 2);
+  }
+}
+
+// T10n item 5: a group raising a natively terminal child's history above its reported
+// final cumulative (3 > 2) is posted (a valid financial fact is never dropped), then
+// fails closed as T10c-5 does for a TERMINAL child: parent deficit, account fence
+// TERMINAL_HISTORY_EXCEEDED, session quarantine LATE_GROUP_AFTER_NATIVE_TERMINAL, event
+// `wave.late_execution` AFTER_NATIVE_TERMINAL, and integrity_fault keeps the child UNKNOWN
+// with its commitment and locks instead of completing terminal proof and releasing. A
+// group within the reported cumulative completes the child as before.
+BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_fails_closed) {
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto locks = h.state().component_locks.size();
+    BOOST_REQUIRE(locks > 0u);
+    BOOST_TEST(h.report(h.fill(child, 1, 3, 3, 1)).code == "LATE_GROUP_AFTER_NATIVE_TERMINAL");
+    BOOST_TEST(h.child(child).historical == 3);
+    BOOST_TEST(h.parent(id).deficit);
+    BOOST_TEST(h.state().account_fenced);
+    BOOST_TEST(h.state().account_fence_reasons.contains("TERMINAL_HISTORY_EXCEEDED"));
+    BOOST_TEST(h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_NATIVE_TERMINAL") == 1);
+    BOOST_TEST(h.child(child).integrity_fault);
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) !=
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(h.child(child).unresolved == 1);
+    BOOST_TEST(h.state().component_locks.size() == locks);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    h.report(h.fill(child, 1, 2, 2, 2));
+    BOOST_TEST(static_cast<int>(h.child(child).lifecycle) ==
+               static_cast<int>(c::ChildLifecycle::terminal));
+    BOOST_TEST(!h.state().sessions.at(h.session)->frozen);
+    BOOST_TEST(!h.state().account_fenced);
+    BOOST_TEST(events_of(h, "wave.late_execution", "AFTER_NATIVE_TERMINAL") == 0);
+  }
+}
+
+// Review T7t-2 on T10n item 5: what the fail-closed late group above leaves credited and
+// where its wave stands. The late group carries a publication fence and a covering
+// public cut follows, so a credited fence or an advancing wave would show. The group is
+// posted (parent confirmed 3) but credits nothing: its fence is not recorded (no covered
+// history, no required cut), no terminal native state reaches finance (the 4-lot
+// commitment stays, U = Q - H = 1) and the wave stays OPEN, so its source holds still
+// count, with its component locks through the covering cut and a full wave lifetime, the
+// parent keeping that wave. The wave state, locks and `open_wave` are what detect a wave
+// that wrongly advances; the "no new grant or activation" checks are fail-closed claims
+// that the account fence, frozen session and risk blocker also guarantee on their own.
+// (`WaveRow::holds` is fixed at wave creation; holds stop counting only through the wave
+// state, so the state checks are the hold checks.) The control group within the reported
+// cumulative records the same fence, releases the commitment and reconciles its wave on
+// the same cut, after which the parent receives its next grant.
+BOOST_AUTO_TEST_CASE(group_beyond_native_terminal_cumulative_credits_nothing) {
+  // Committed events of `kind`, whatever their detail.
+  const auto events_kind = [](const Harness &h, const std::string &kind) {
+    const auto &events = h.state().events;
+    return std::count_if(events.begin(), events.end(),
+                         [&](const auto &e) { return e.kind == kind; });
+  };
+  // Terminal native-state releases prepared for `child` (the only ApplyNativeState use).
+  const auto releases = [](const Harness &h, const ChildId &child) {
+    return std::count_if(h.finance.seen.begin(), h.finance.seen.end(), [&](const auto &op) {
+      const auto *native = std::get_if<ApplyNativeState>(&op);
+      return native && native->child == child;
+    });
+  };
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto holds = h.state().waves.at(wave)->holds.size();
+    const auto grants = h.parent(id).grants.size();
+    const auto activations = h.gateway.activations.size();
+    BOOST_REQUIRE(locks > 0u);
+    BOOST_REQUIRE(holds > 0u);
+    BOOST_REQUIRE(!h.child(child).fenced_through.has_value());
+    BOOST_REQUIRE(h.state().waves.at(wave)->required_fence.empty());
+    auto late = h.report(h.fill(child, 1, 3, 3, 1, fence_at(10, 1)));
+    BOOST_TEST(static_cast<int>(late.kind) == static_cast<int>(DecisionKind::fault));
+    BOOST_TEST(late.code == "LATE_GROUP_AFTER_NATIVE_TERMINAL");
+    BOOST_TEST(h.parent(id).confirmed == q(3)); // posted, never dropped
+    // Gap 1: nothing is credited. The fence would have covered history 3.
+    BOOST_TEST(!h.child(child).fenced_through.has_value());
+    BOOST_TEST(h.state().waves.at(wave)->required_fence.empty());
+    BOOST_TEST(!h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 0);
+    const auto &fake = static_cast<const FakeFinanceState &>(*h.state().finance);
+    BOOST_TEST(!fake.children.at(child).released);
+    BOOST_TEST(h.child(child).unresolved == 1);
+    BOOST_TEST(static_cast<int>(h.child(child).certainty) ==
+               static_cast<int>(c::ExecutionCertainty::unknown));
+    BOOST_TEST(!h.child(child).terminal_reason.has_value());
+    // Gap 2: the wave does not advance and the parent cannot complete or re-grant.
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().waves.at(wave)->any_execution);
+    BOOST_TEST((h.parent(id).open_wave == std::optional<WaveId>{wave}));
+    BOOST_TEST((h.parent(id).blockers ==
+                std::set<Blocker>{Blocker::unknown_child, Blocker::reconciliation, Blocker::risk}));
+    BOOST_TEST(static_cast<int>(h.parent(id).lifecycle) ==
+               static_cast<int>(c::ParentLifecycle::active));
+    BOOST_TEST(!h.parent(id).outcome.has_value());
+    // A cut covering the uncredited fence changes nothing: no fence is required of it.
+    h.market({h.candidate()}, {cut_through(10)});
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST(h.parent(id).grants.size() == grants);
+    BOOST_TEST(h.gateway.activations.size() == activations);
+    // Elapsed time never releases: at lifetime expiry the unresolved wave is re-armed,
+    // neither reconciled nor BLOCKED.
+    h.now += h.policy.wave_lifetime_ns;
+    fire_due(h);
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::open));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    BOOST_TEST((h.parent(id).open_wave == std::optional<WaveId>{wave}));
+    BOOST_TEST(h.parent(id).grants.size() == grants);
+    BOOST_TEST(h.gateway.activations.size() == activations);
+    BOOST_TEST(!h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 0);
+    BOOST_TEST(events_kind(h, "child.terminal") == 0);
+    BOOST_TEST(events_kind(h, "wave.private_resolved") == 0);
+    BOOST_TEST(events_kind(h, "wave.reconciled") == 0);
+    BOOST_TEST(events_kind(h, "wave.blocked") == 0);
+  }
+  {
+    Harness h;
+    auto [id, child] = native_terminal_missing_group(h);
+    const auto wave = h.child(child).wave;
+    const auto locks = h.state().component_locks.size();
+    const auto grants = h.parent(id).grants.size();
+    auto done = h.report(h.fill(child, 1, 2, 2, 2, fence_at(10, 1)));
+    BOOST_TEST(static_cast<int>(done.kind) == static_cast<int>(DecisionKind::committed));
+    BOOST_TEST(h.parent(id).confirmed == q(2));
+    BOOST_TEST((h.child(child).fenced_through == std::optional<std::int64_t>{2}));
+    BOOST_TEST(h.state().waves.at(wave)->required_fence.size() == 1u);
+    BOOST_TEST(h.child(child).financial_released);
+    BOOST_TEST(releases(h, child) == 1);
+    const auto &fake = static_cast<const FakeFinanceState &>(*h.state().finance);
+    BOOST_TEST(fake.children.at(child).released);
+    BOOST_TEST(h.child(child).unresolved == 0);
+    BOOST_TEST(static_cast<int>(h.child(child).certainty) ==
+               static_cast<int>(c::ExecutionCertainty::known));
+    BOOST_TEST(!h.parent(id).deficit);
+    // Privately resolved; public depletion still pending, so locks stay until the cut.
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::private_resolved_public_pending));
+    BOOST_TEST(h.state().component_locks.size() == locks);
+    h.market({h.candidate()}, {cut_through(10)});
+    BOOST_TEST(static_cast<int>(h.state().waves.at(wave)->state) ==
+               static_cast<int>(c::WaveReconciliation::reconciled));
+    BOOST_TEST(h.state().component_locks.empty());
+    BOOST_TEST(!h.parent(id).open_wave.has_value());
+    BOOST_TEST(events_kind(h, "wave.reconciled") == 1);
+    // Residual 3 of 5 remains, so the reconciled parent receives its next grant.
+    BOOST_TEST(h.parent(id).grants.size() == grants + 1);
+  }
 }

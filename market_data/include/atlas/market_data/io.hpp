@@ -28,6 +28,11 @@
 //     receive ordinal are preserved, and the other sockets keep being serviced. The
 //     core sees the latch even when no fault descriptor fits.
 //   * Counter exhaustion requests a stop; nothing wraps.
+//   * Fault evidence is bounded: the first kRetainedIoFaults rows are kept verbatim and
+//     every fault is counted exactly, in total and per IoError (`fault_summary`).
+//   * A core release that outlasts the contention bounds is deferred and retried (every
+//     core turn, then after the reactor is joined), never dropped, so momentary
+//     contention cannot leak a slot or turn into DRAIN_INCOMPLETE (task T10o).
 //   * The ALRC exchange (connect, write, reads) is asynchronous on the reactor's own
 //     context under one fixed transport deadline per attempt, so a stalled recovery
 //     peer never delays UDP reception, and an expired attempt is closed and reported
@@ -46,11 +51,13 @@
 //     completeness, which a clean drain leaves UNKNOWN: an application socket cannot
 //     observe kernel or network loss. Only a known drop or backlog makes it INCOMPLETE.
 #pragma once
+#include <array>
 #include <atlas/contracts/common.hpp>
 #include <atlas/contracts/market.hpp>
 #include <atlas/core/config.hpp>
 #include <atlas/market_data/native_decoder.hpp>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -77,7 +84,20 @@ enum class IoError : std::uint16_t {
   // The drain deadline expired with inputs or pool handles still outstanding.
   drain_incomplete = 7,
   // A flow was not bound, or a callback arrived with a stale socket generation.
-  unbound_flow = 8
+  unbound_flow = 8,
+  // The core popped a descriptor but could not read its pool handle (contention outlasted
+  // the retry bounds, or the handle was refused), so its bytes were lost to the core.
+  handle_unreadable = 9,
+  // A slot one side still held could not be returned to its pool: the reactor's own slot
+  // (never published, or refused by a full lane) after the bounded contention retry, or
+  // a core release still deferred after the seal's final retry with the reactor joined.
+  // It stays counted as an outstanding handle, so the seal reports DRAIN_INCOMPLETE.
+  slot_leaked = 10,
+  // The pool refused a core release outright (a handle that is not the core's: wrong
+  // pool, slot, owner or generation, e.g. one already released) or the same handle was
+  // released again while its first release was still deferred. Nothing is released;
+  // no slot is lost by it.
+  release_refused = 11
 };
 // Return the stable spelling used in journals, evidence and tests.
 const char *io_error_name(IoError error) noexcept;
@@ -88,6 +108,36 @@ struct IoFault {
   std::string detail;
   std::optional<ChannelId> channel;
   std::uint64_t loss_generation = 0;
+};
+
+// Most fault rows the reactor keeps verbatim, in recording order. A recurring fault (one
+// HANDLE_UNREADABLE or INGRESS_FULL per lost observation) would otherwise grow the list
+// for the whole run. Rows after this bound are not retained, but every fault is still
+// counted exactly, in total and per IoError (IoFaultSummary), so none goes uncounted.
+inline constexpr std::size_t kRetainedIoFaults = 64;
+// Number of IoError values, NONE through RELEASE_REFUSED: the size of the per-error counts.
+// A new IoError must be added after RELEASE_REFUSED and this bound moved to it.
+inline constexpr std::size_t kIoErrorCount = static_cast<std::size_t>(IoError::release_refused) + 1;
+
+// Exact I/O fault accounting plus a bounded prefix of the rows.
+//
+// `total` and `counts` cover every fault recorded since the reactor was created
+// (including the seal's DRAIN_INCOMPLETE); the sum of `counts` equals `total`. `first`
+// holds the earliest rows verbatim, in recording order, at most the requested limit and
+// never more than kRetainedIoFaults, so `first.size() < total` means later rows exist
+// that were not retained or not copied. Count faults through `count`, never through the
+// length of `first`.
+struct IoFaultSummary {
+  std::uint64_t total = 0;
+  // Indexed by the IoError's numeric value.
+  std::array<std::uint64_t, kIoErrorCount> counts{};
+  std::vector<IoFault> first;
+
+  // Return the exact number of recorded faults with `error`.
+  std::uint64_t count(IoError error) const noexcept {
+    const auto index = static_cast<std::size_t>(error);
+    return index < counts.size() ? counts[index] : 0;
+  }
 };
 
 // One selected delivery flow: a registered stream and its two destination endpoints.
@@ -169,6 +219,19 @@ inline constexpr std::uint8_t kTransportReasonNone = 0, kTransportReasonConnectF
                               // down; any partial frame it held is carried as the span.
     kTransportReasonShutdown = 8;
 
+// Reduce a popped recovery-lane descriptor whose payload could not be read to what can
+// still be delivered honestly, after the caller has reported it (`report_unreadable`)
+// and released its handle.
+//
+// A complete ALRC frame (no transport event) is nothing without its bytes: returns
+// false and the caller drops it; its attempt fails closed on its own. A transport
+// outcome (SEND_COMPLETE, SEND_FAILED, READ_FAILED, CLOSED) is still an observed fact,
+// so its span and payload reference are cleared (has_span 0, length 0, empty handle and
+// stream range), exactly as the reactor reports an outcome whose bytes did not fit the
+// pool, and true is returned: the caller delivers it without a range rather than
+// leaving the attempt to fail only at its deadline.
+bool strip_unreadable_payload(RecoveryFrameDescriptor &descriptor) noexcept;
+
 // The monotone ingress-loss latch the core observes even when no descriptor fits.
 struct IngressLatch {
   // Zero means no loss has been latched in this run.
@@ -241,6 +304,11 @@ public:
     // addresses. It exercises the same decoder and reducers; it does not reinterpret a
     // unicast manifest or claim live multicast support.
     bool test_multicast = false;
+    // Test-only fault injection, zero in every admitted run: this many core release
+    // operations (one `release` call's bounded retry, or one deferred retry of one
+    // handle) report contention without touching the pool, so the deferral path can be
+    // exercised deterministically.
+    std::uint32_t test_contended_releases = 0;
   };
 
   // One explicit multicast test flow, used only when `test_multicast` is set.
@@ -281,21 +349,68 @@ public:
 
   // Wait for the core to drain, then report the seal.
   //
-  // Expiry of the drain deadline yields a failed and incomplete result naming the
-  // outstanding inputs and pool handles; it never fabricates completion.
+  // After the reactor thread is joined, deferred core releases are retried once more
+  // (contention is no longer possible); any still unreleased is recorded as SLOT_LEAKED
+  // and stays outstanding. Expiry of the drain deadline yields a failed and incomplete
+  // result naming the outstanding inputs and pool handles; it never fabricates
+  // completion.
   SealResult seal();
 
   // Dequeue one physical observation, or return false when the lane is empty.
   //
   // Only the core owner may call this. The descriptor's pool handle is owned by the
-  // caller until `release` is called on it.
+  // caller until `release` is called on it. Each call first retries any deferred core
+  // releases once (see `release`), so every core turn retries them.
   bool try_pop(IngressDescriptor &descriptor);
   // Copy a descriptor's retained bytes into caller-owned storage.
+  //
+  // Contention with the reactor is retried within fixed bounds (a minimum attempt count
+  // and a wall-time budget), so a valid owned handle does not fail merely because the
+  // reactor held the pool lock. A wrong pool, slot, owner, generation or size is refused
+  // on the first attempt. On false the caller must call `report_unreadable`.
   bool read(const contracts::PoolHandle &handle, std::vector<std::uint8_t> &out);
-  // Release one pool slot after every retained reference to it is safe.
+  // Release one pool slot after every retained reference to it is safe. Core thread only.
+  //
+  // Contention is retried within the same bounds as `read`. A release still contended
+  // after them is deferred, not dropped: the reactor keeps the handle in a bounded queue
+  // (at most one entry per core-owned slot) and retries it at the start of every
+  // `try_pop`, then once more in `seal` after the reactor thread is joined, when no
+  // contention is possible, before the seal decides DRAIN_INCOMPLETE. A deferred handle
+  // stays owned by the core and counted outstanding until its release succeeds; one that
+  // still cannot be released at the seal is recorded as SLOT_LEAKED. Returns true when
+  // the slot was released or deferred: either way the caller must not use or release the
+  // handle again. Returns false, records RELEASE_REFUSED and releases nothing when the
+  // pool refuses the handle at once (wrong pool, slot, owner or generation, e.g. already
+  // released) or the same handle is already deferred. Under contention the pool reports
+  // contention before it validates, so such a refusal may instead surface at the deferred
+  // retry (still RELEASE_REFUSED) after this returned true.
   bool release(const contracts::PoolHandle &handle);
+  // Core release deferral counters (see `release`): `deferred` counts every release
+  // that had to be deferred since the reactor was created, `pending` the handles still
+  // waiting for their deferred release now.
+  struct ReleaseStats {
+    std::uint64_t deferred = 0, pending = 0;
+  };
+  ReleaseStats release_stats() const;
+  // Report a popped market observation whose handle could not be read.
+  //
+  // The observation is lost to the core exactly as if the reactor had dropped it, so it
+  // is latched as an ingress loss on the descriptor's own stream and epoch (reason
+  // INGRESS_HANDLE_UNREADABLE, fault HANDLE_UNREADABLE, its own receive ordinal), counted
+  // as dropped, and seen by the core at its next latch check as an IngressFault rather
+  // than as a silent sequence gap. Core thread only; the handle is still released by
+  // the caller.
+  void report_unreadable(const IngressDescriptor &descriptor);
+  // Report a popped recovery-lane descriptor whose handle could not be read.
+  //
+  // Recorded as a HANDLE_UNREADABLE fault naming the channel, stream range and
+  // incarnation, and counted as dropped so the seal cannot claim a clean capture. The
+  // attempt it belonged to fails closed on its own (a missing chunk is a CHUNK_CONFLICT,
+  // a missing outcome its deadline). Core thread only.
+  void report_unreadable(const RecoveryFrameDescriptor &descriptor);
 
   // Dequeue one received ALRC application frame, or return false when none is ready.
+  // Like the market `try_pop`, it first retries any deferred core releases once.
   bool try_pop(RecoveryFrameDescriptor &descriptor);
 
   // Ask the reactor to connect, send one ALRC request and read replies.
@@ -313,8 +428,11 @@ public:
   // Return whether a stop has been requested by the core or latched by the reactor
   // (counter exhaustion), for the core's per-turn check.
   bool stopping() const noexcept;
-  // Return the faults recorded so far, for evidence. Reading does not clear them.
-  std::vector<IoFault> faults() const;
+  // Return the exact fault total and per-error counts recorded so far, with the first
+  // `limit` retained rows (at most kRetainedIoFaults), for evidence. Only those rows are
+  // copied under the bookkeeping lock, so a status poll costs O(limit) however many
+  // faults a long run accumulates. Reading does not clear anything.
+  IoFaultSummary fault_summary(std::size_t limit = kRetainedIoFaults) const;
   // Return the sockets actually bound, for admission evidence.
   std::size_t bound_sockets() const noexcept;
 

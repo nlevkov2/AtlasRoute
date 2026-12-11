@@ -82,7 +82,9 @@ Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
       {"PARTIAL_WRITE", {K::PartialWrite, {"endpoint"}}},
       {"FORWARDING_HOLD", {K::ForwardingHold, {"endpoint", "delay_ns"}}},
       {"STALE_HOLDINGS", {K::StaleHoldings, {"stale"}}},
-      {"STALL", {K::Stall, {"duration_ns"}}}};
+      {"STALL", {K::Stall, {"duration_ns"}}},
+      {"FENCE_DROP", {K::FenceDrop, {"endpoint", "count"}}},
+      {"LATE_GROUP", {K::LateGroup, {"endpoint"}}}};
   Fault f;
   f.name = text(e, "fault", where);
   const auto form = kForms.find(f.name);
@@ -512,7 +514,10 @@ Scenario load_shared_scenario(const std::filesystem::path &file,
                   {c::EndpointFault::Kind::partial_write,
                    {Fault::Kind::PartialWrite, "PARTIAL_WRITE"}},
                   {c::EndpointFault::Kind::forwarding_hold,
-                   {Fault::Kind::ForwardingHold, "FORWARDING_HOLD"}}};
+                   {Fault::Kind::ForwardingHold, "FORWARDING_HOLD"}},
+                  // atlas-scenario/2 (v3) faults, applied by Exchange::scripted.
+                  {c::EndpointFault::Kind::fence_drop, {Fault::Kind::FenceDrop, "FENCE_DROP"}},
+                  {c::EndpointFault::Kind::late_group, {Fault::Kind::LateGroup, "LATE_GROUP"}}};
               const auto selected = names.at(action.kind);
               fault.kind = selected.first;
               fault.name = selected.second;
@@ -520,9 +525,12 @@ Scenario load_shared_scenario(const std::filesystem::path &file,
               if (action.kind == c::EndpointFault::Kind::outage)
                 fault.duration = static_cast<SimTime>(action.value);
               else if (action.kind == c::EndpointFault::Kind::report_duplicate ||
-                       action.kind == c::EndpointFault::Kind::report_drop)
+                       action.kind == c::EndpointFault::Kind::report_drop ||
+                       action.kind == c::EndpointFault::Kind::fence_drop)
                 fault.count = static_cast<std::uint32_t>(action.value);
-              else
+              else if (action.kind == c::EndpointFault::Kind::late_group) {
+                // LATE_GROUP has no field: its value is unused (always 0).
+              } else
                 fault.delay = static_cast<SimTime>(action.value);
             }
           }

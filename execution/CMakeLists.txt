@@ -72,4 +72,11 @@ if(BUILD_TESTING)
   atlas_core_suite(core-cow-sources-bounds cow_sources_bounds.cpp)
   atlas_core_suite(core-receiver-bridge receiver_bridge.cpp)
   target_link_libraries(core-receiver-bridge-tests PRIVATE atlas::core_receiver_bridge)
+  # The OMS finance-quarantine branch against the production ledger adapter (FakeFinance
+  # never quarantines). Real financial authority, so not labelled "isolated".
+  if(TARGET atlas::ledger_financial_port)
+    atlas_core_suite(core-ledger-quarantine core_ledger_quarantine.cpp)
+    target_link_libraries(core-ledger-quarantine-tests PRIVATE atlas::ledger_financial_port)
+    set_tests_properties(core-ledger-quarantine PROPERTIES LABELS "core")
+  endif()
 endif()

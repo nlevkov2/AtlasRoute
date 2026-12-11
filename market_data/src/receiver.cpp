@@ -479,12 +479,18 @@ std::uint64_t ReceiverReducer::processing_generation() const noexcept {
 // These are the §7.3/§9.2 conditions under which a committed generation may be
 // VALID/LIVE: verified definitions, an exact anchor, no pending recovery, no unresolved
 // hole or malformed observation on any of the owner's streams, current auxiliary
-// freshness, and no integrity failure or stop.
+// freshness, no integrity failure or stop, and an owner that is not FAILED.
 bool ReceiverReducer::availability_gates_pass() const noexcept {
   // A discarded material event is lost data until a covering recovery installs; it is
   // checked separately from `needs_recovery_` so the loss alone keeps the owner closed.
   if (stopped_ || integrity_failed_ || needs_recovery_ || !next_event_ordinal_ ||
       !definitions_ready() || !unrecovered_gaps_.empty())
+    return false;
+  // FAILED is closed on its own terms (§7.3, §8.5: only an explicit restart leaves it),
+  // not merely because a recovery is still pending: a FAILED owner whose hole is later
+  // repaired, or whose events keep committing, must not be republished as available.
+  // `install` checks `post_install_gates_pass` instead and is never entered FAILED.
+  if (synchronization_ == contracts::SynchronizationState::failed)
     return false;
   for (const auto &[channel, target] : by_channel_) {
     (void)channel;
@@ -955,11 +961,26 @@ void ReceiverReducer::drain_startup_buffer(const contracts::ClockStamp &stamp,
   }
 }
 
+// Keep a FAILED owner's published state INVALID/FAILED; see the header.
+void ReceiverReducer::hold_failed(contracts::Validity &validity,
+                                  contracts::SynchronizationState &synchronization) const noexcept {
+  // §7.3 reaches FAILED only through retry exhaustion or an integrity conflict, and §8.5
+  // then requires an explicit restart (or review/barrier) of the synchronization episode.
+  // Evidence that would ordinarily mean GAP_DETECTED or SNAPSHOT_PENDING describes a
+  // state the owner has already gone beyond, so it cannot step the state machine back.
+  if (synchronization_ != contracts::SynchronizationState::failed)
+    return;
+  validity = contracts::Validity::invalid;
+  synchronization = contracts::SynchronizationState::failed;
+}
+
 // Publish one availability withdrawal to the store without touching staging.
 void ReceiverReducer::publish_withdrawal(contracts::Validity validity,
                                          contracts::SynchronizationState synchronization,
                                          std::string reason, const contracts::ClockStamp &stamp,
                                          ReducerOutput &output) {
+  // FAILED needs no hold here: every caller withdraws a VALID/LIVE owner (a FAILED one
+  // is INVALID) or is STOP, which publishes FAILED itself.
   ++availability_generation_;
   AvailabilityChange change;
   change.generation = availability_generation_;
@@ -987,11 +1008,15 @@ void ReceiverReducer::publish_withdrawal(contracts::Validity validity,
 }
 
 // Discard all staging and publish one scoped invalidation.
+//
+// A FAILED owner stays FAILED: the change is still published, with its own reason, so
+// the new evidence is recorded, but as INVALID/FAILED (see `hold_failed`).
 void ReceiverReducer::invalidate(const std::vector<InstrumentId> &scope,
                                  contracts::Validity validity,
                                  contracts::SynchronizationState synchronization,
                                  std::string reason, const contracts::ClockStamp &stamp,
                                  ReducerOutput &output) {
+  hold_failed(validity, synchronization);
   if (installing_) {
     // Inside a recovery installation nothing may be published: the first failure is
     // recorded and the transaction is rolled back by `install`, which then publishes
@@ -1150,6 +1175,11 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   // Integrity conflicts fail closed; no candidate may paper over disputed provenance.
   if (integrity_failed_)
     return refuse(ReceiverError::integrity_conflict, "/install/integrity");
+  // An exhausted episode is FAILED until an explicit operator/core restart (§8.5); no
+  // candidate, however valid, restores it inside the run. (The owner runtime does not
+  // offer one; this keeps the reducer closed for any other caller.)
+  if (synchronization_ == contracts::SynchronizationState::failed)
+    return refuse(ReceiverError::recovery_coverage, "/install/failed");
   // The candidate's *frozen* loss generation, not the current one, is what is checked:
   // a newer ingress fault after the attempt froze its generation aborts installation.
   if (candidate.loss_generation != loss_generation_)
@@ -1205,6 +1235,11 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   const auto raise = [&target](std::uint32_t value) { target = std::max(target, value); };
   if (incremental->cursors.processing_next && *incremental->cursors.processing_next > 1)
     raise(*incremental->cursors.processing_next - 1);
+  // An exhausted cursor has admitted the domain's last packet, u32 max, and has no
+  // `processing_next` to say so. Without this a lower cut would leave W below packets
+  // already admitted, and installation would reopen the exhausted domain behind them.
+  if (incremental->cursors.processing_exhausted)
+    raise(UINT32_MAX);
   if (!incremental->reorder.empty())
     raise(incremental->reorder.rbegin()->first);
   if (!successors_.empty())
@@ -1215,12 +1250,10 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
     raise(*known_position_);
   if (incremental->cursors.highest_header_observed)
     raise(*incremental->cursors.highest_header_observed);
-  // Every discarded material event must be covered by the cut or re-applied by the
-  // replay through W; a candidate that reaches neither cannot clear the gap. (W already
-  // includes every processed packet, so this states the invariant explicitly.)
-  for (const auto &gap : unrecovered_gaps_)
-    if (gap.packet > target)
-      return refuse(ReceiverError::recovery_coverage, "/install/discarded_material");
+  // Every discarded material event is covered by the cut or re-applied by the replay
+  // through W without a separate check: an unrecovered gap's packet is one this stream
+  // already selected (applied or held for startup definitions), so it is at most
+  // processing_next - 1, or u32 max on an exhausted cursor, and W reaches both.
 
   // Locate the retained bytes for one packet: a selected successor, a buffered future
   // packet or, for an interior cut packet already processed before the failure, the
@@ -1237,11 +1270,13 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
     // A missing interior-cut packet cannot be skipped: its uncovered suffix must be
     // applied, so installation waits for a later candidate instead.
     return refuse(ReceiverError::recovery_coverage, "/install/cut_packet_absent");
-  if (q == UINT32_MAX && !interior && target > q)
-    return refuse(ReceiverError::counter_exhausted, "/install/packet_sequence");
   // A complete received successor path strictly after the cut through W is required.
-  // A later hole must be filled or covered by a newer snapshot.
-  const std::uint32_t resume = interior ? q : q + 1;
+  // A later hole must be filled or covered by a newer snapshot. `resume` is 64-bit: a
+  // full cut at the domain's last packet (q = u32 max, not interior) resumes past the
+  // domain, so no successor exists or is needed and the cursor stays exhausted (§6.3)
+  // instead of wrapping to packet 0. W is itself a u32, so it can never lie beyond such
+  // a cut; there is nothing to refuse there.
+  const std::uint64_t resume = interior ? std::uint64_t{q} : std::uint64_t{q} + 1;
   for (std::uint64_t sequence = resume; sequence <= target; ++sequence)
     if (!bytes_of(static_cast<std::uint32_t>(sequence)))
       return refuse(ReceiverError::recovery_coverage, "/install/successor_hole");
@@ -1329,8 +1364,12 @@ ReceiverReducer::install(const BaselineCandidate &candidate, const contracts::Cl
   needs_recovery_ = false;
   ++incremental->cursors.processing_generation;
   incremental->cursors.cut_packet_suffix_next.reset();
-  incremental->cursors.processing_exhausted = false;
-  incremental->cursors.processing_next = resume;
+  // Past u32 max the domain has no next packet: the exhausted state, never a wrap.
+  incremental->cursors.processing_exhausted = resume > UINT32_MAX;
+  if (incremental->cursors.processing_exhausted)
+    incremental->cursors.processing_next.reset();
+  else
+    incremental->cursors.processing_next = static_cast<std::uint32_t>(resume);
   installing_ = true;
   install_failure_.reset();
   ReducerOutput replay;
@@ -1496,7 +1535,11 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
     // bit have semantics this receiver does not implement.
     // The rejected event is discarded with unknown instrument scope, so the whole channel
     // holds an unrecovered gap.
-    if ((indicator & ~kAllowedIncrementalMask) != 0) {
+    // A status message permits only its end bit (§6.4): a category-final bit there names
+    // no category the status belongs to, so it is refused the same way.
+    const bool status_message = std::holds_alternative<NativeSecurityStatus>(message.body);
+    if ((indicator & ~kAllowedIncrementalMask) != 0 ||
+        (status_message && (indicator & ~kEventEndBit) != 0)) {
       discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
                        "EVENT_INDICATOR", input, output);
       return;
@@ -1613,6 +1656,16 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
       for (const auto &row : book->entries) {
         const auto domain = entry_domain(row.entry_type);
         const auto action = entry_action(row.update_action);
+        // §6.4: a quote category may not continue after its own final marker inside one
+        // event. The markers are recorded after each message's rows, so rows sharing the
+        // marker's message are allowed and only a later message's rows are refused.
+        if (domain &&
+            (domain->first == contracts::BookDomain::explicit_book ? staging_.final_explicit
+                                                                   : staging_.final_implied)) {
+          discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
+                           "CATEGORY_AFTER_FINAL", input, output);
+          return;
+        }
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);
         // Each discard below drops a material row: `discard_material` invalidates its
@@ -1684,15 +1737,15 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         auto &final_report = staging_.final_reports[spec->id.bytes()];
         final_report = std::max<std::uint64_t>(final_report, row.report_sequence);
       }
-      // Category-final markers: a category may not continue after its own final
-      // marker inside one event.
-      if ((indicator & kFinalExplicitBit) != 0)
-        staging_.final_explicit = true;
-      if ((indicator & kFinalImpliedBit) != 0)
-        staging_.final_implied = true;
     }
 
     if (const auto *trade = std::get_if<NativeTradeSummary>(&message.body)) {
+      // §6.4: trade rows may not continue after the event's final-trade marker.
+      if (staging_.final_trade && !trade->entries.empty()) {
+        discard_material(std::nullopt, ReceiverError::event_indicator, "/MatchEventIndicator",
+                         "CATEGORY_AFTER_FINAL", input, output);
+        return;
+      }
       for (const auto &row : trade->entries) {
         const auto *spec =
             resolver_->resolve(streams_.incremental, InstrumentNamespace::lab, row.security_id);
@@ -1737,9 +1790,18 @@ void ReceiverReducer::process_incremental(const NativeDatagram &datagram,
         auto &final_report = staging_.final_reports[spec->id.bytes()];
         final_report = std::max<std::uint64_t>(final_report, row.report_sequence);
       }
-      if ((indicator & kFinalTradeBit) != 0)
-        staging_.final_trade = true;
     }
+
+    // Category-final markers, recorded after this message's rows from whichever book or
+    // trade message carries them: §6.4 names the marker, not the template, so a trade
+    // message's bit 2 ends the explicit category exactly as a book message's would. Later
+    // rows of a finished category are refused above as CATEGORY_AFTER_FINAL.
+    if ((indicator & kFinalTradeBit) != 0)
+      staging_.final_trade = true;
+    if ((indicator & kFinalExplicitBit) != 0)
+      staging_.final_explicit = true;
+    if ((indicator & kFinalImpliedBit) != 0)
+      staging_.final_implied = true;
 
     // Only bit 7 closes a matching event. The category-final bits are boundaries and
     // none of them permits publication.
@@ -2351,6 +2413,12 @@ void ReceiverReducer::rebase_auxiliary(Stream &target, const contracts::ClockSta
 // Fail the owner's recovery episode closed; see the header.
 void ReceiverReducer::fail_recovery(std::string reason, const contracts::ClockStamp &stamp,
                                     ReducerOutput &output) {
+  // From here `invalidate` holds INVALID/FAILED for every later piece of evidence, the
+  // availability gates refuse the FAILED owner and `install` refuses it too, so nothing
+  // in the run leaves this state (see the header). `needs_recovery_` is deliberately not
+  // forced here: it means "awaiting an installation", which can no longer come, and
+  // setting it on an owner that was not recovering would make the next incremental
+  // packet signal a STARTUP_SNAPSHOT recovery request that nothing will act on.
   invalidate({}, contracts::Validity::invalid, contracts::SynchronizationState::failed,
              std::move(reason), stamp, output);
 }
