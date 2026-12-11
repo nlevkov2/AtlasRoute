@@ -251,8 +251,8 @@ int main(int argc, char **argv) {
       };
     }
     // Mode-V2 shadow of the rates owner. Its owner context comes only from admitted
-    // artifacts: the run manifest hash is this test's own input (the simulator is not
-    // given those bytes, which is why Exchange refuses mode V2).
+    // artifacts: this v2 bundle carries no SOURCE_RUN_MANIFEST, so the run manifest hash
+    // is this test's own input (scenario_v3_test covers the bundle-carried path).
     const auto &rates_binding = shared.configuration.v2->native.back();
     const auto rates_key = rates_binding.incremental.value();
     const auto manifest_epoch = [&](atlas::ChannelId channel) {

@@ -166,11 +166,63 @@ void shared_faults_reach_scripted() {
   require(faults == std::vector<std::pair<std::string, int>>{{"FENCE_DROP", 1}, {"LATE_GROUP", 2}},
           "truth records both scripted faults");
 }
+// Mode V2 with the bundle-carried SOURCE_RUN_MANIFEST: the simulator now admits the bundle,
+// and its V2 recovery aggregate stamps the hash of the exact run-manifest bytes, with the cut
+// packet's message count as checked against the packet sent.
+void v2_recovery_stamps_carried_manifest() {
+  f::Options options;
+  options.recovery_v2 = true;
+  options.source_run_manifest = true;
+  f::Bundle bundle;
+  f::build(bundle, ATLAS_SOURCE_DIR, f::Json::array({f::m03_offer()}), options);
+  const auto loaded = atlas::load_shared_bundle(bundle.bundle());
+  require(bool(loaded), "v3 V2 bundle with SOURCE_RUN_MANIFEST refused");
+  const auto &shared = *loaded.value();
+  const auto scenario = load_shared_scenario(bundle.scenario(), shared, true);
+  const auto compiled = publisher_capabilities();
+  Exchange exchange(shared, bundle.bundle(), scenario.generator.seed, false, scenario, true,
+                    &compiled);
+  exchange.open(0);
+  exchange.scripted(0, 1); // the resting M03 offer: a native event, so a cut exists
+
+  const auto &native = shared.configuration.v2->native;
+  const auto binding = std::find_if(native.begin(), native.end(),
+                                    [](const auto &b) { return b.source.value() == 1; });
+  require(binding != native.end(), "no native owner for endpoint 1");
+  auto &endpoint = exchange.endpoints().at(1);
+  require(endpoint.native != nullptr, "endpoint 1 has no native publisher");
+  const auto request = wire::encode(
+      wire::RecoveryFrame{shared.configuration.run.bytes(), binding->incremental.value(),
+                          endpoint.native->cut().channel_epoch, id(777), wire::SnapshotRequest{}});
+  require(bool(request), "recovery request encoding");
+  std::string json;
+  bool complete = false;
+  for (const auto &reply : endpoint.native->recover(request.value(), *endpoint.publisher)) {
+    const auto frame = wire::decode_recovery(reply);
+    require(bool(frame), "undecodable recovery reply");
+    require(!std::holds_alternative<wire::RecoveryReject>(frame.frame->payload),
+            "mode V2 recovery rejected");
+    if (const auto *chunk = std::get_if<wire::SnapshotChunk>(&frame.frame->payload))
+      json.append(reinterpret_cast<const char *>(chunk->content.value.data()),
+                  chunk->content.value.size());
+    complete |= std::holds_alternative<wire::SnapshotComplete>(frame.frame->payload);
+  }
+  require(complete, "no SnapshotComplete");
+  const auto aggregate = f::Json::parse(json);
+  require(aggregate.at("schema_version") == "atlas-native-market-snapshot/2", "not a V2 aggregate");
+  require(aggregate.at("run_manifest_sha256") ==
+              atlas::hash_hex(atlas::sha256(f::read_bytes(bundle.manifest()))),
+          "run_manifest_sha256 is not the carried manifest's hash");
+  require(aggregate.at("cut_packet_message_count") ==
+              aggregate.at("cut").at("message_ordinal").get<int>() + 1,
+          "cut packet message count");
+}
 } // namespace
 
 int main() {
   try {
     shared_faults_reach_scripted();
+    v2_recovery_stamps_carried_manifest();
   } catch (const std::exception &e) {
     std::fprintf(stderr, "%s\n", e.what());
     return 1;
