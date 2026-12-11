@@ -11,9 +11,11 @@
 //     * optional under mode V1, required (RECOVERY_CONTRACT_UNAVAILABLE) under mode V2;
 //     * meaningful only under tag three (a tag-two bundle naming it is refused);
 //     * the carried manifest must itself be a tag-three manifest that admits on its own,
-//       and its own refusal is reported unchanged;
-//     * it must describe the same run as the bundle: native owners and recovery mode, and
-//       every artifact it references must be one the bundle admitted;
+//       and its own refusal keeps its code, with the path prefixed /SOURCE_RUN_MANIFEST;
+//     * it must describe exactly the run the bundle configures (manifest minus `kind` and
+//       `artifacts` equals CONFIGURATION minus `kind`), and every artifact it references
+//       must be one the bundle admitted (CONFIGURATION: the bundle's own or the
+//       foundation's);
 //     * a run manifest can never reference a run manifest (no hash cycle);
 //     * the receiver companion must bind the same manifest bytes the bundle carries.
 //
@@ -54,11 +56,17 @@ template <class R> std::string why(const R &result) {
                 : result.error().code + " " + result.error().path + " " + result.error().detail;
 }
 
-// Require `result` to fail with exactly `code` at `path`.
-template <class R> void refused(const R &result, const std::string &code, const std::string &path) {
+// Require `result` to fail with exactly `code` at `path`, and, when `detail` is given,
+// with a detail containing it (several checks share one code and path, so the detail is
+// what proves which check refused).
+template <class R>
+void refused(const R &result, const std::string &code, const std::string &path,
+             const std::string &detail = {}) {
   BOOST_REQUIRE_MESSAGE(!result, "expected " + code + " at " + path + ", but it loaded");
   BOOST_CHECK_EQUAL(result.error().code, code);
   BOOST_CHECK_EQUAL(result.error().path, path);
+  BOOST_CHECK_MESSAGE(result.error().detail.find(detail) != std::string::npos,
+                      "detail '" + result.error().detail + "' lacks '" + detail + "'");
 }
 
 // A minimal valid scenario: the publisher's resting M03 offer only.
@@ -158,7 +166,8 @@ BOOST_AUTO_TEST_CASE(tag_two_refuses_role) {
   o.scenario_schema = "scenario-v1";
   f::Bundle bundle;
   f::build(bundle, kSource, offer_only(), o);
-  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere);
+  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere,
+          "exists only under atlas-contracts/3.0.0");
 }
 
 // The carried manifest must be tag three: the committed tag-two publisher manifest is refused.
@@ -168,11 +177,13 @@ BOOST_AUTO_TEST_CASE(manifest_must_be_tag_three) {
   std::filesystem::copy_file(kSource / "scenarios/catalog-contract-v2/publisher/run-manifest.json",
                              bundle.dir / "legacy-run-manifest.json");
   point_manifest_at(bundle, "legacy-run-manifest.json");
-  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere);
+  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere,
+          "must use atlas-contracts/3.0.0");
 }
 
-// The carried manifest's own refusal is reported unchanged: a wrong scenario hash inside
-// it is the manifest loader's HASH_MISMATCH, not a generic binding failure.
+// The carried manifest's own refusal keeps its code: a wrong scenario hash inside it is
+// the manifest loader's HASH_MISMATCH, not a generic binding failure. The path is
+// prefixed so it reads as a path inside the carried manifest.
 BOOST_AUTO_TEST_CASE(manifest_refusal_propagates) {
   f::Bundle bundle;
   f::build(bundle, kSource, offer_only(), options(false, true));
@@ -181,7 +192,8 @@ BOOST_AUTO_TEST_CASE(manifest_refusal_propagates) {
       if (a.at("role") == "SCENARIO")
         a["sha256"] = std::string(64, 'a');
   });
-  refused(load_shared_bundle(bundle.bundle()), "HASH_MISMATCH", "/artifacts/scenarios/t11b.json");
+  refused(load_shared_bundle(bundle.bundle()), "HASH_MISMATCH",
+          "/SOURCE_RUN_MANIFEST/artifacts/scenarios/t11b.json");
 }
 
 // A self-consistent V1 manifest inside a V2 bundle disagrees on the recovery mode.
@@ -203,7 +215,38 @@ BOOST_AUTO_TEST_CASE(manifest_recovery_mode_must_agree) {
   });
   const auto manifest = load_run_manifest(bundle.manifest(), RunConsumer::contract_only);
   BOOST_REQUIRE_MESSAGE(bool(manifest), why(manifest));
-  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere);
+  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere,
+          "does not describe the run");
+}
+
+// A self-consistent manifest that differs from the bundle only in one channel's epoch: the
+// publisher takes epochs from the bundle, so aggregates would name a manifest declaring
+// another epoch. Refused by the exact-agreement rule.
+BOOST_AUTO_TEST_CASE(manifest_channel_epoch_must_agree) {
+  f::Bundle bundle;
+  f::build(bundle, kSource, offer_only(), options(true, true));
+  edit_manifest(bundle, [](Json &manifest) {
+    auto &epoch = manifest["channels"][0]["epoch"];
+    epoch = epoch.get<std::string>() == "1" ? "2" : "1";
+  });
+  const auto manifest = load_run_manifest(bundle.manifest(), RunConsumer::contract_only);
+  BOOST_REQUIRE_MESSAGE(bool(manifest), why(manifest));
+  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere,
+          "does not describe the run");
+}
+
+// The manifest's CONFIGURATION may name the bundle's own owning configuration instead of
+// the imported foundation's: both are admitted files, so the bundle loads either way.
+BOOST_AUTO_TEST_CASE(manifest_configuration_may_be_the_bundle_one) {
+  f::Bundle bundle;
+  f::build(bundle, kSource, offer_only(), options(true, true));
+  edit_manifest(bundle, [&](Json &manifest) {
+    f::rebind(manifest["artifacts"], bundle.dir, "CONFIGURATION", "configuration.json");
+  });
+  const auto manifest = load_run_manifest(bundle.manifest(), RunConsumer::contract_only);
+  BOOST_REQUIRE_MESSAGE(bool(manifest), why(manifest));
+  const auto loaded = load_shared_bundle(bundle.bundle());
+  BOOST_REQUIRE_MESSAGE(bool(loaded), why(loaded));
 }
 
 // A self-consistent manifest that references a scenario the bundle did not admit.
@@ -220,7 +263,8 @@ BOOST_AUTO_TEST_CASE(manifest_artifacts_must_be_admitted) {
   });
   const auto manifest = load_run_manifest(bundle.manifest(), RunConsumer::contract_only);
   BOOST_REQUIRE_MESSAGE(bool(manifest), why(manifest));
-  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere);
+  refused(load_shared_bundle(bundle.bundle()), "SOURCE_MANIFEST_BINDING", kWhere,
+          "references SCENARIO bytes");
 }
 
 // A run manifest cannot reference a run manifest: the closed RunManifest artifact enum
