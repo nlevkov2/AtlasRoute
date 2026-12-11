@@ -988,7 +988,7 @@ RunManifest manifest(const Json &j) {
                c.at("failure_policy")};
   v.secret_references = strings(j.at("secret_references"));
   // Tag three keeps every v2 material field and adds only the native recovery-mode
-  // binding, so the same typed projection serves both owning tags.
+  // binding and scenario format two, so the same typed projection serves both tags.
   const auto configuration_tag = owning_tag(j);
   if (configuration_tag >= 2) {
     auto data = std::make_shared<contracts::V2RunConfiguration>();
@@ -1002,6 +1002,13 @@ RunManifest manifest(const Json &j) {
     data->correction_fee_policy = j.at("correction_fee_policy");
     data->futures_cash_policy = j.at("futures_cash_policy");
     const auto &binding = j.at("scenario_binding");
+    // Scenario format two exists only in the v3 vocabulary. The tag-two schema already
+    // pins format_version to atlas-scenario/1; this keeps the typed projection from
+    // ever carrying format two under an older owning tag even if called unvalidated.
+    data->scenario_format = binding.at("format_version") == "atlas-scenario/2" ? 2U : 1U;
+    if (data->scenario_format == 2 && configuration_tag < 3)
+      fail("SCENARIO_BINDING", "/scenario_binding/format_version",
+           "atlas-scenario/2 requires the tag-three owning contract");
     data->source_clock_id = binding.at("source_clock_id");
     data->effective_configuration_hash =
         numeric(parse_hash(binding.at("effective_configuration_sha256").get<std::string>()),
@@ -1306,20 +1313,32 @@ void validate_recovery_schema_binding(const std::map<std::string, std::string> &
            "channel binds different native recovery schema bytes");
   }
 }
-// Verify v2 native manifest metadata against the retained pinned byte descriptor.
+// Verify v2/v3 native manifest metadata against the retained pinned byte descriptor.
 // Acquisition is necessary for audit promotion; declaration alone grants no binary capability.
+//
+// `tag` is the owning artifact's tag (2 or 3). SHARED_SCHEMA must be the exact compiled
+// schema of that tag, which load_shared_bundle also requires, so a tag-three bundle is
+// admissible at all. SCENARIO_SCHEMA must be the compiled schema of the scenario format
+// the configuration binds (scenario-v1 for atlas-scenario/1, scenario-v2 for /2).
 void validate_native_artifacts(const std::map<std::string, std::string> &bytes,
-                               const RunManifest &run) {
+                               const RunManifest &run, unsigned tag) {
   for (const auto *role :
        {"SHARED_SCHEMA", "NATIVE_LAYOUT", "NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
     if (!bytes.contains(role))
       fail("MISSING_ARTIFACT", std::string("/artifacts/") + role, "v2 immutable artifact required");
-  const std::string trusted =
+  // Each registry is parsed only on the branch that selects it.
+  const std::string trusted = tag == 3 ? std::string(
+#include "shared_v3_schema.inc"
+                                             )
+                                       : std::string(
 #include "shared_v2_schema.inc"
-      ;
+                                         );
   if (bytes.at("SHARED_SCHEMA") != trusted + "\n")
-    fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA", "untrusted v2 schema");
-  if (hash_hex(sha256(bytes.at("SCENARIO_SCHEMA"))) != ATLAS_SCENARIO_SCHEMA_HASH)
+    fail("SCHEMA_IDENTITY", "/artifacts/SHARED_SCHEMA",
+         tag == 3 ? "untrusted v3 schema" : "untrusted v2 schema");
+  const char *scenario_schema =
+      run.v2->scenario_format == 2 ? ATLAS_SCENARIO_V2_SCHEMA_HASH : ATLAS_SCENARIO_SCHEMA_HASH;
+  if (hash_hex(sha256(bytes.at("SCENARIO_SCHEMA"))) != scenario_schema)
     fail("SCHEMA_IDENTITY", "/artifacts/SCENARIO_SCHEMA", "untrusted shared scenario schema");
   const auto &descriptor_bytes = bytes.at("NATIVE_BYTE_LAYOUT");
   if (hash_hex(sha256(descriptor_bytes)) !=
@@ -1686,7 +1705,7 @@ load_shared_bundle(const std::filesystem::path &path) {
     }
     configuration.artifacts = refs;
     if (tag >= 2) {
-      validate_native_artifacts(bytes, configuration);
+      validate_native_artifacts(bytes, configuration, tag);
       for (const auto *role : {"NATIVE_BYTE_LAYOUT", "SCENARIO_SCHEMA", "SCENARIO"})
         if (!bytes.contains(role))
           fail("MISSING_ARTIFACT", std::string("/artifacts/") + role,
@@ -1823,7 +1842,7 @@ load_run_manifest_impl(const std::filesystem::path &path, RunConsumer consumer,
       fail("HASH_MISMATCH", "/software/lock_hash", "wrong build lock");
     configuration.artifacts = refs;
     if (tag >= 2) {
-      validate_native_artifacts(bytes, configuration);
+      validate_native_artifacts(bytes, configuration, tag);
       validate_recovery_schema_binding(bytes, configuration);
     }
     if (tag >= 2 && (consumer == RunConsumer::contract_only || compiled)) {
@@ -2020,7 +2039,9 @@ template <class T> T scenario_scalar(const Json &j, const std::string &path) {
 }
 } // namespace
 // Load a complete scenario before execution; exact bytes and resolved settings are distinct
-// identities.
+// identities. The configuration's scenario binding selects atlas-scenario/1 (v2 `Scenario`)
+// or, under a tag-three owning contract only, atlas-scenario/2 (v3 `ScenarioV2`, which adds
+// the FENCE_DROP and LATE_GROUP simulator faults).
 Result<std::shared_ptr<const Scenario>, ValidationError>
 load_scenario_artifact(const std::filesystem::path &path, const Catalog &catalog,
                        const RunManifest &run, const ScenarioSupport &support) {
@@ -2038,7 +2059,10 @@ load_scenario_artifact(const std::filesystem::path &path, const Catalog &catalog
         read(std::filesystem::canonical(path.parent_path()), path.filename().string());
     if (bytes.size() != ref->length || sha256(bytes) != ref->hash)
       fail("HASH_MISMATCH", "/artifacts/SCENARIO", "CLI input differs from bound exact bytes");
-    auto checked = validate_shared_json("v2:Scenario", bytes);
+    // The configuration's bound format selects the trusted definition; the definition's
+    // own schema_version const then refuses a document carrying the other tag.
+    auto checked =
+        validate_shared_json(v.scenario_format == 2 ? "v3:ScenarioV2" : "v2:Scenario", bytes);
     if (!checked)
       return Result<std::shared_ptr<const Scenario>, ValidationError>::failure(checked.error());
     const auto j = parse(checked.value(), "/scenario");
@@ -2274,7 +2298,10 @@ load_scenario_artifact(const std::filesystem::path &path, const Catalog &catalog
               {"REPORT_DUPLICATE", EndpointFault::Kind::report_duplicate},
               {"REPORT_DROP", EndpointFault::Kind::report_drop},
               {"PARTIAL_WRITE", EndpointFault::Kind::partial_write},
-              {"FORWARDING_HOLD", EndpointFault::Kind::forwarding_hold}};
+              {"FORWARDING_HOLD", EndpointFault::Kind::forwarding_hold},
+              // atlas-scenario/2 only: the v1 schema already refused these names.
+              {"FENCE_DROP", EndpointFault::Kind::fence_drop},
+              {"LATE_GROUP", EndpointFault::Kind::late_group}};
           const auto value = e.contains("duration_ns") ? counter(e.at("duration_ns"))
                              : e.contains("delay_ns")  ? counter(e.at("delay_ns"))
                              : e.contains("count")     ? counter(e.at("count"))
@@ -2300,7 +2327,8 @@ load_scenario_artifact(const std::filesystem::path &path, const Catalog &catalog
               auto limit = v.limits.max_delay_ns;
               if (action.kind == K::outage)
                 limit = v.limits.max_outage_ns;
-              if (action.kind == K::report_duplicate || action.kind == K::report_drop)
+              if (action.kind == K::report_duplicate || action.kind == K::report_drop ||
+                  action.kind == K::fence_drop)
                 limit = v.limits.report_fault_count;
               bounded = action.value <= limit;
             }
