@@ -641,7 +641,27 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   path); F4 'latches until explicit recovery' wording (no recovery path exists); F5 status
   timer anchored at frame_submitted, not authorization; F6 timing anchor implicit; F7 no
   dedicated ReplayBatch precedence case. → T11f (same worker).
-- Lead merges 1b6bb58 into engine/int-stage2 and validates (round 4 part C).
+- Merged 1b6bb58 into engine/int-stage2 as `8beba53` (tree 81bec4a5…). Validation part C at
+  8beba53, clean (build/int4c-*.log; acceptance after host restore of catalog evidence):
+  Debug full 83/83, format rc 0, check_contracts PASS + corpus PASS, make_bundles --check +
+  test_demo_bundles 0 failures, Release full 83/83, ASan targeted 58/58, probe 0 failures,
+  **acceptance 18/18, 1002 checks, dirty_tree false, journal mutation self-test 18/18**.
+  atlas-engine 44688b3b…, atlas-marketlab 7c98f420….
+- T11f DONE `8634c08` (on 1b6bb58): F1 status-request count by exported `control` (2 =
+  status) and `outcome` (4 = frame_submitted) on every gateway.event row (export addition,
+  README documented), no seq filter; F2 quarantined branch sets kind COMMITTED (+ reverse-
+  order test); F4/F5 wording; F6 explicit offers anchor; F7 ReplayBatch buffered-original
+  precedence test; F3 recorded deferred in INTEGRATION.md. Worker at clean 8634c08: Debug
+  83/83, ASan 20/20, format, contracts, probe, acceptance 18/18, C++ + demo mutations 0
+  missed. atlas-engine f0fdbc08….
+- T7ac DONE (engine-review): MERGE. Enum values verified (TransportOutcomeKind 4 =
+  frame_submitted only when the whole frame is written; ControlKind 2 = status); host
+  recheck of all 18 clean runs 0 FAIL; 6 mutations FAIL as expected. Notes: HANDOFFS must
+  name the new export fields for Miguel; deferred: export outcome_revision/final and names
+  for transport outcomes; core treats a complete ReplayBatch's missing numbers as a gap
+  (gateway expands batches first, so no demo effect).
+- Lead merges 8634c08 and runs part D (full validation + acceptance → committed evidence
+  evidence/engine-demo/release-<sha>/), rewrites HANDOFFS, pushes the checkpoint.
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
