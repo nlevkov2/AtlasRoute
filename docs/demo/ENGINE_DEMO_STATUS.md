@@ -517,7 +517,65 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   focused 39/39, ASan focused 39/39 after a test-only use-after-free fix, check_contracts
   build + catalog-contract-v2 corpus PASS, make_bundles --check reproducible,
   test_demo_bundles 0 failures, format clean, 2 mutations caught.
-- T7y RUNNING (engine-review, read-only): independent review of e3d28a8 vs 43afebb.
+- T7y DONE (engine-review, read-only): verdict MERGE, no blockers. Verified released bytes
+  unchanged, generator reproducible byte-for-byte, v3 $defs structurally consistent (only
+  ScenarioBinding.format_version widened; ScenarioEventV2 = v1 14 variants + 2), every
+  tag/format selection path in config.cpp correct (no /2 under tag 2, no cross-format
+  validation), only three EndpointFault::Kind consumers, count bounds safe. Should-fix:
+  (1) worker logs predate the final tree → lead re-runs full validation at the merge SHA
+  with identity recorded; (2) no test ties scenario-v2.schema.json to shared-v3. Nits:
+  FENCE_DROP count *replaces* the remaining budget (comment says "no-op"), three missing
+  symmetric negatives, two test purpose comments + README table row, explicit LATE_GROUP
+  no-op branch. (2)–nits sent to the worker as one separate fix commit. Demo notes:
+  LATE_GROUP before any execution aborts the simulator (author must time it after a fill).
+- Merged e3d28a8 into engine/int-stage2 as `a8a7328` (tree d859dd5d…, HANDOFFS auto-merged
+  with Richard's responses section). Validation part A RUNNING in container atlas-int4-build
+  (build/int4-validate.sh: incremental Debug full ctest, format, check_contracts build +
+  corpus, make_bundles --check + test_demo_bundles, Release full ctest, ASan targeted incl.
+  shared/marketlab/catalog). Acceptance (17 scenarios) deferred to after the T11c merge.
+  RESULT at a8a7328 (tree d859dd5d…, clean; build/int4-*.log): Debug full 82/82, format
+  rc 0, check_contracts build PASS (14 artifacts, 48 negatives) + catalog-contract-v2 corpus
+  PASS (98 instruments, 76 recipes, 15 negatives), make_bundles --check + test_demo_bundles
+  0 failures, Release full 82/82, ASan+UBSan targeted 57/57. atlas-engine bb477517…
+  (changed: config.cpp is linked in), atlas-marketlab 10332239…. Evidence restored.
+- T11c DONE (same worker): `4eec388` (T7y fixes: scenario-v2 ↔ shared-v3 tie test with byte
+  mutation caught, count-"replaces" semantics, 3 negatives → 13 Boost cases, purpose
+  comments, README row, explicit LATE_GROUP no-op) and `62aa0e4` (tag-3 bundles via
+  `promote_tag_three`, recovery mode V1 kept; fence-missing root f99887b1…, late-group
+  root fc8286c9…; 11 old bundles unchanged; run_demo fence_missing/late_group/truth_fault
+  checks; DEFAULT 17; test_demo_bundles `--probe`). Worker results at 62aa0e4 (clean tree):
+  acceptance 17/17, 0 failed checks, journal mutation self-test 17/17; e2e fence-missing
+  59/59, late-group 57/57; 17/17 check mutations caught; check_contracts, make_bundles
+  --check, test_demo_bundles --probe 678 PASS; changed tests Debug/ASan pass. Not rerun by
+  the worker after 4eec388: full Debug/ASan ctest and corpus (lead will at the merge SHA).
+  Observed behaviour:
+  - fence-missing: FILLED child with no PublicationFence → `wave.blocked` FENCE_MISSING,
+    holds kept, parent ACTIVE, account = first-trade economics, core stop FAILED
+    (SHUTDOWN_DRAIN_TIMEOUT: drain requires reconciled waves).
+  - late-group: **differs from the brief.** With the real ledger, the late group
+    (cumulative 2 > original 1) is refused by finance first (`observe_posted`
+    EXECUTION_HISTORY_GAP → rollback) and the core emits `execution.quarantined` +
+    `account.fenced` FINANCE_ACCOUNT_FENCE; decision COMMITTED code OK, finance revision
+    unchanged; the OMS LATE_GROUP_AFTER_* branch (fake-finance T10c/T10p tests) is not
+    reached. Parent stays FILLED, account = first-trade, core SEALED. HANDOFFS item 5 must
+    be corrected after review.
+- T7z DONE (engine-review, read-only): verdict MERGE, no blocker. Confirmed from source:
+  FENCE_MISSING is the source code (oms.cpp:1791-1798), crediting the fill is required
+  (core-oms §5.1), FAILED drain stop matches fence-uncovered. Late-group finance-first
+  quarantine + account fence is designed (core-oms.md:690: an overfill fact is quarantined
+  and account dispatch stopped); the OMS LATE_GROUP_AFTER_* rule stays reachable with the
+  real ledger for late groups within the original quantity. Tag-3 bundles correct (no
+  misplaced hash; shared-v2 pinned as LEGACY_MARKET_SCHEMA for V1 recovery rows). Host
+  rechecks of saved runs pass (59/57/60). Findings: F1 quarantine reason dropped
+  (`execution.quarantined` detail ''), F2 quarantining decision code OK, F3 truth log not
+  kept in acceptance evidence, F4 docs overgeneralize where the OMS rule applies, F5
+  account-fence refusal claimed but untested, F7 "fired" = dispatched, F8 RUNBOOK probe form,
+  F9 some worker evidence from pre-commit trees, F10 probe prints "v2" for tag 3.
+- T11d RUNNING (same worker): F3, F4 (+ new 18th scenario `late-group-within`: late group
+  within original quantity → LATE_GROUP_AFTER_TERMINAL with the real ledger), F5, F7, F8.
+  Then T10q (same worker, core): F1 carry the ledger quarantine code into the
+  `execution.quarantined` detail; F2 distinct decision code for quarantining inputs.
+  HANDOFFS item 5 (late-group codes for Richard/Miguel) is rewritten after T10q lands.
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
