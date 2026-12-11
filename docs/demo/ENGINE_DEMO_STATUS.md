@@ -589,6 +589,37 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   Then T10q (same worker, core): F1 carry the ledger quarantine code into the
   `execution.quarantined` detail; F2 distinct decision code for quarantining inputs.
   HANDOFFS item 5 (late-group codes for Richard/Miguel) is rewritten after T10q lands.
+- T11d DONE `e5bf9ac` (on 62aa0e4): F3 truth log kept, F4 docs, F5 `fenced_refusal_checks`
+  (follow-up submit → 503 ACCOUNT_FENCED, no new parent/order), F7, F8, and scenario 18
+  `late-group-within` (root 0a6eebc4…): child original 5 fills 2 (client-frame hold +
+  cancelled offer), parent cancelled → CANCELLED_WITH_RESIDUAL, LATE_GROUP 2→4 ≤ 5 posted by
+  the real ledger → `wave.late_execution` AFTER_RECONCILED, `account.fenced`
+  TERMINAL_HISTORY_EXCEEDED, decision FAULT LATE_GROUP_AFTER_TERMINAL, position +4, fees 4.
+  Worker: acceptance 18/18 at clean e5bf9ac; 43 dev-run mutations caught. Timing note:
+  ~0.87 s slack in the hold window on this host.
+- T10q DONE `a8c454e` (core): `FinancialDelta.quarantine_code` (first quarantined
+  operation's ledger code, else REPLACEMENT_BEFORE_ASSOCIATION, else empty) →
+  `execution.quarantined` detail (EXECUTION_HISTORY_GAP in late-group); decision code
+  EXECUTION_QUARANTINED (kind stays COMMITTED). New suite core-ledger-quarantine (real
+  LedgerFinancialPort). Worker: Debug full 83/83, ASan targeted 19/19, format, contracts,
+  4 source mutations caught, acceptance 18/18 at clean a8c454e (atlas-engine 2691429f…),
+  45 demo mutations caught. Pre-T10q journals of quarantining inputs replay as a code
+  mismatch under the new binary → late-group evidence must be re-recorded (none committed).
+- T7aa DONE (engine-review): merge-with-fixes, no blocker. Verified: late fill crediting
+  within quantity is spec-required (core-oms 251/424/478), parent/order counts not falsified,
+  T10q code is deterministic/bounded/never empty from the real ledger, decision codes are
+  free-form (no closed enum), ATJR v6 / digest layout 4 unchanged, no committed journal
+  replays old quarantines. Host rechecks 61/61, 63/63. Findings: (1) late-group-within's
+  exactly-one DUPLICATE check flakes when held reports take > 2 s (fails closed); (2) no
+  timing-precondition diagnostic; (3) trading_ready ignores the account fence (pre-existing,
+  host.cpp:1179-1221); (4) a later benign frame can overwrite a quarantine/fault decision
+  code in multi-frame transactions; nits: timing comments, wait-terminal definition, test
+  header wording, empty-code fallback. Deferred scope noted: core-oms 252 'request
+  recovery' (account-snapshot recovery excluded); OMS EXTERNAL_OVERFILL unreachable with
+  the real ledger. HANDOFFS text for Richard/Miguel drafted by T7aa (used after T10r).
+- T11e + T10r RUNNING (same worker): T11e fixes (1),(2), nits, WITHIN_CANCEL_NS ≈ 1.4 s;
+  T10r `account:fenced` readiness gate, decision-code precedence, empty-code fallback.
+  Then lead merges a8c454e..T10r into staging, validates, records 18-scenario evidence.
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
