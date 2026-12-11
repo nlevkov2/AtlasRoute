@@ -23,7 +23,13 @@
 //     depth/background/feed settings, so the normalized effective-configuration hash the
 //     publisher configuration already binds stays correct without recomputation.
 //   * Receiver bindings are not rebound; these bundles are for contract loading and
-//     in-process simulator tests only, not for the demo runner.
+//     in-process simulator tests only, not for the demo runner. (The source run-manifest
+//     tests rebind the copied companion themselves.)
+//   * Options can also switch every native owner to recovery mode V2 (binding the
+//     generated aggregate schema as NATIVE_RECOVERY_SCHEMA in the run manifest and the
+//     bundle) and add the run manifest to the bundle as SOURCE_RUN_MANIFEST, for the
+//     tests of the bundle-carried source run manifest
+//     (`tests/market_data/source_run_manifest.cpp`).
 #pragma once
 #include <atlas/core/config.hpp>
 #include <nlohmann/json.hpp>
@@ -53,6 +59,8 @@ struct Options {
   std::string scenario_schema = "scenario-v2";       // SCENARIO_SCHEMA artifact: -v1 or -v2
   std::string shared_schema;                         // SHARED_SCHEMA override: shared-v2/-v3
   std::map<std::string, Json> limits;                // scenario_binding.limits overrides
+  bool recovery_v2 = false;         // every native owner selects LAB_ALRC_NATIVE_CUT_V2
+  bool source_run_manifest = false; // the bundle carries run-manifest.json (v3 role)
 };
 
 // Read a file's exact bytes.
@@ -91,6 +99,16 @@ inline void rebind(Json &artifacts, const std::filesystem::path &base, const std
     }
   if (hits != 1)
     throw std::runtime_error("expected exactly one " + role + " artifact");
+}
+
+// Switch every native owner of `document` (configuration or run manifest) to recovery
+// mode V2, binding the aggregate schema whose exact SHA-256 hex is `schema_hash`.
+inline void select_recovery_v2(Json &document, const std::string &schema_hash) {
+  for (auto &channel : document.at("channels"))
+    if (channel.contains("native")) {
+      channel["native"]["recovery_mode"] = "LAB_ALRC_NATIVE_CUT_V2";
+      channel["native"]["recovery_schema_sha256"] = schema_hash;
+    }
 }
 
 // The shared bundle root: SHA-256 of the path-sorted {length, path, sha256} index, the
@@ -176,6 +194,15 @@ inline void build(Bundle &out, const std::filesystem::path &source, const Json &
   configuration["scenario_binding"]["format_version"] = options.format_version;
   for (const auto &[key, value] : options.limits)
     configuration["scenario_binding"]["limits"][key] = value;
+  // Mode V2 binds the generated aggregate schema by exact hash in every owning artifact.
+  const std::string recovery_schema = "native-market-snapshot-v2.schema.json";
+  std::string recovery_hash;
+  if (options.recovery_v2) {
+    std::filesystem::copy_file(source / "contracts" / recovery_schema, dir / recovery_schema,
+                               std::filesystem::copy_options::overwrite_existing);
+    recovery_hash = hash_hex(sha256(read_bytes(dir / recovery_schema)));
+    select_recovery_v2(configuration, recovery_hash);
+  }
   write_json(dir / "configuration.json", configuration);
 
   auto manifest = Json::parse(read_bytes(out.manifest()));
@@ -189,6 +216,10 @@ inline void build(Bundle &out, const std::filesystem::path &source, const Json &
   rebind(manifest_artifacts, dir, "SHARED_SCHEMA", shared_file);
   rebind(manifest_artifacts, dir, "SCENARIO_SCHEMA", scenario_file);
   rebind(manifest_artifacts, dir, "SCENARIO", scenario_path);
+  if (options.recovery_v2) {
+    select_recovery_v2(manifest, recovery_hash);
+    manifest_artifacts.push_back(reference(dir, "NATIVE_RECOVERY_SCHEMA", recovery_schema));
+  }
   write_json(out.manifest(), manifest);
 
   auto bundle = Json::parse(read_bytes(out.bundle()));
@@ -198,6 +229,11 @@ inline void build(Bundle &out, const std::filesystem::path &source, const Json &
   rebind(artifacts, dir, "SCENARIO_SCHEMA", scenario_file);
   rebind(artifacts, dir, "SCENARIO", scenario_path);
   rebind(artifacts, dir, "CONFIGURATION", "configuration.json");
+  if (options.recovery_v2)
+    artifacts.push_back(reference(dir, "NATIVE_RECOVERY_SCHEMA", recovery_schema));
+  // Added last, after the manifest's final bytes are written.
+  if (options.source_run_manifest)
+    artifacts.push_back(reference(dir, "SOURCE_RUN_MANIFEST", "run-manifest.json"));
   bundle["root"] = index_root(artifacts);
   write_json(out.bundle(), bundle);
 }
