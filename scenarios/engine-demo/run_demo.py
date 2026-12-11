@@ -778,9 +778,11 @@ def late_group_checks(projection, events, results, checks):
     wave reconciled) before the late group; the group is delivered as one more
     ExecutionFragment on endpoint 1, the real ledger refuses it (posted history above the
     original order) and rolls it back, so the core emits exactly one
-    `execution.quarantined` for the child and one `account.fenced` FINANCE_ACCOUNT_FENCE
-    in the same committed decision, whose finance revision does not move; no late-group
-    OMS code, wave.late_execution or outcome correction appears, and only one fill exists.
+    `execution.quarantined` for the child, whose detail is the ledger's reason
+    EXECUTION_HISTORY_GAP, and one `account.fenced` FINANCE_ACCOUNT_FENCE in the same
+    decision, which commits with code EXECUTION_QUARANTINED and does not move the finance
+    revision; no late-group OMS code, wave.late_execution or outcome correction appears,
+    and only one fill exists.
     The latched fence then refuses a follow-up submission (`fenced_refusal_checks`).
     """
     want = X.LATE_GROUP
@@ -790,9 +792,11 @@ def late_group_checks(projection, events, results, checks):
     child = projection['orders'][0]['child'] if len(projection['orders']) == 1 else None
     core = [e for e in events if e['kind'] == 'core.event']
     quarantined = [e for e in core if e['event'] == want['event']]
-    checks.append((f"{instruction}: exactly one {want['event']}, for its child and parent "
-                   f"(got {[(e.get('parent'), e.get('child')) for e in quarantined]})",
+    checks.append((f"{instruction}: exactly one {want['event']} {want['detail']}, for its "
+                   f"child and parent (got "
+                   f"{[(e.get('detail'), e.get('parent'), e.get('child')) for e in quarantined]})",
                    pid is not None and child is not None and len(quarantined) == 1
+                   and quarantined[0].get('detail') == want['detail']
                    and quarantined[0].get('parent') == pid
                    and quarantined[0].get('child') == child))
     fenced = [e for e in core if e['event'] == 'account.fenced']
@@ -823,18 +827,19 @@ def late_group_checks(projection, events, results, checks):
               and terminal and e['t_ns'] > terminal[0]['t_ns']]
     checks.append((f"{instruction}: one ExecutionFragment frame on endpoint {want['endpoint']} "
                    f'after the parent ended ({len(frames)} found)', len(frames) == 1))
-    # The quarantining decision committed with no financial effect: its finance revision
-    # equals the one before it (the ledger rolled the group back).
+    # The quarantining decision committed under its own code with no financial effect:
+    # its finance revision equals the one before it (the ledger rolled the group back).
     decisions = [e for e in events if e['kind'] == 'core.decision']
     at = [i for i, e in enumerate(decisions)
           if quarantined and e.get('input') == quarantined[0].get('input')]
     before = decisions[at[0] - 1].get('finance_revision') if at and at[0] > 0 else None
     after = decisions[at[0]].get('finance_revision') if at else None
-    checks.append((f'{instruction}: the quarantining decision is COMMITTED and leaves the '
-                   f'finance revision unchanged ({before} -> {after}, decision '
-                   f"{decisions[at[0]].get('decision') if at else None})",
+    row = decisions[at[0]] if at else {}
+    checks.append((f"{instruction}: the quarantining decision is COMMITTED {want['code']} and "
+                   f'leaves the finance revision unchanged ({before} -> {after}, decision '
+                   f"{row.get('decision')} {row.get('code')})",
                    len(at) == 1 and before is not None and before == after
-                   and decisions[at[0]].get('decision') == 'COMMITTED'))
+                   and row.get('decision') == 'COMMITTED' and row.get('code') == want['code']))
     codes = sorted({e.get('code') for e in decisions})
     names = [e['event'] for e in core if e.get('parent') == pid]
     checks.append((f'{instruction}: no OMS late-group code {list(want["absent_codes"])}, '

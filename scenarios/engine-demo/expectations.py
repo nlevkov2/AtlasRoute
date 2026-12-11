@@ -356,13 +356,16 @@ SCENARIOS['fence-missing'] = {
 #     reason are retained, and the projected delta is `quarantined` with `account_fence`.
 #   * So apply_group takes its quarantined branch and returns before the terminal-history
 #     rule: it fences the account (account.fenced FINANCE_ACCOUNT_FENCE) and emits
-#     execution.quarantined for the child; no position, fee, cash, confirmed quantity or
-#     ledger revision changes. The real ledger quarantines only a late group whose
-#     cumulative exceeds the child's original quantity, as here; a late group within the
+#     execution.quarantined for the child with the ledger's reason as its detail
+#     (FinancialDelta.quarantine_code = the first quarantined operation's code,
+#     EXECUTION_HISTORY_GAP); no position, fee, cash, confirmed quantity or ledger revision
+#     changes. The real ledger quarantines only a late group whose cumulative exceeds the
+#     child's original quantity, as here; a late group within the
 #     original quantity is posted by the real ledger and reaches the OMS terminal-history
 #     rule (wave.late_execution, LATE_GROUP_AFTER_TERMINAL), which the late-group-within
 #     bundle below demonstrates. Neither appears here. The decision is a committed
-#     no-effect one (code OK), so the export carries no ledger code.
+#     no-effect one under its own code EXECUTION_QUARANTINED (execution/src/oms.cpp,
+#     apply_group's quarantined branch), never OK.
 #   * The account fence latches (execution/src/oms.cpp fence_account), so a later
 #     submission is refused by admit_parent with 503 ACCOUNT_FENCED before any parent,
 #     grant, order or exposure exists.
@@ -376,6 +379,8 @@ LATE_GROUP = {
     'instruction': 'lg-1',
     'account_fence': 'FINANCE_ACCOUNT_FENCE',
     'event': 'execution.quarantined',
+    'detail': 'EXECUTION_HISTORY_GAP',
+    'code': 'EXECUTION_QUARANTINED',
     'endpoint': 1,
     'faults': ['LATE_GROUP'],
     'absent_codes': ('LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'),

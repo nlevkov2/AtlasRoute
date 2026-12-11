@@ -886,7 +886,11 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     // Finance decides whether a quarantine also fences the account; honor it here too.
     if (delta.account_fence)
       fence_account(txn, "FINANCE_ACCOUNT_FENCE");
-    txn.event("execution.quarantined", existing->parent, id);
+    // The event names finance's reason (e.g. EXECUTION_HISTORY_GAP). The decision still
+    // commits (the fences and finance's retained quarantine are committed state), under
+    // its own code, so a quarantining group is never exported as an ordinary OK decision.
+    txn.event("execution.quarantined", existing->parent, id, delta.quarantine_code);
+    txn.code = "EXECUTION_QUARANTINED";
     return;
   }
   auto &child = txn.child(id);
