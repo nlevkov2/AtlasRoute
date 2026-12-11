@@ -88,6 +88,13 @@ public:
   // historical wire fill counter stays. V2 reverses economic quantity separately;
   // legacy accounts retain their pinned reducer. Throws when no correction is possible.
   Frames correct(SimTime now, std::optional<atlas::Rational> price);
+  // Fault FENCE_DROP: the next `count` children that would be fenced never are, so no
+  // PublicationFence is sent, retained for replay or shown in a status reply.
+  void drop_fences(std::uint32_t count) { drop_fences_ = count; }
+  // Fault LATE_GROUP: repeat the endpoint's latest client execution under a new execution ID,
+  // after its child's terminal report, raising the cumulative quantity. Posted like a real fill
+  // and never fenced. Throws when there is no execution to repeat.
+  Frames late_group(SimTime now);
 
   // Read logical owner time without consulting or changing wall-clock ordering.
   SimTime now() const { return now_; }
@@ -194,6 +201,7 @@ protected:
   };
   std::vector<Unfenced> unfenced_;
   std::optional<atlas::wire::EconomicGroup> last_group_; // latest uncorrected client execution
+  std::uint32_t drop_fences_ = 0;                        // FENCE_DROP fault budget
   StageTrace *trace_ = nullptr;
   // The order or cancel in the frame being handled, and its latest trace stage.
   struct Traced {

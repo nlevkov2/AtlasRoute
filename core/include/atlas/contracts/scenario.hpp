@@ -1,4 +1,4 @@
-// Owned shared scenario representation for atlas-scenario/1. Future scenario inputs
+// Owned shared scenario representation for atlas-scenario/1 and /2. Future scenario inputs
 // are configuration/restricted truth and never authorize engine trading decisions.
 // Events preserve file index for deterministic equal-time ordering. Pure validation
 // checks reference lifetime and compiled envelopes without opening runtime services.
@@ -42,7 +42,12 @@ struct EndpointFault {
     report_duplicate,
     report_drop,
     partial_write,
-    forwarding_hold
+    forwarding_hold,
+    // atlas-scenario/2 only. FENCE_DROP: the next `value` children of the endpoint that
+    // trade and end are never fenced. LATE_GROUP: the endpoint's latest client execution
+    // is repeated after its terminal report (value unused, 0).
+    fence_drop,
+    late_group
   } kind;
   EndpointId endpoint;
   std::uint64_t value{};

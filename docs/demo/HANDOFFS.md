@@ -96,6 +96,33 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
    run-manifest hash of item 4), so a covered-gap counterpart of both scenarios becomes
    possible. A separate post-RUNNING gap fault is no longer required.
 
+### Richard's responses (2026-12-10, branch `marketlab/fail-closed-faults`)
+
+- **Item 1, startup bound:** spec 02 §5 says "At startup buffer incrementals within successor
+  bounds while definitions are unresolved", so the receiver's reading is signed off. The
+  bound holds in every saved run: in `evidence/engine-demo/release-1d1c032/`, only
+  `gap-unrecovered` (on purpose) records `DEFINITION_STARTUP_BOUND`. It is not guaranteed
+  by construction: `LiveExchange::start()` posts the first definition loop after OPEN, so
+  the opening book and t=0 events always come first, and their packet count grows with the
+  background's `initial_levels` × `orders_per_level` × instruments per channel. Keep large
+  opening books off a single channel, or ask for the loop to be emitted before the opening
+  book.
+- **Item 5, faults:** built in marketlab as `FENCE_DROP` (`endpoint`, `count`: the next
+  `count` children that trade and end are never fenced; no type-14 is sent, retained for
+  replay or set in status replies) and `LATE_GROUP` (`endpoint`: repeats the endpoint's
+  latest client execution under a new execution ID after its terminal report, cumulative
+  raised by its quantity, posted to the account, never fenced). Both act in
+  `Exchange::scripted`, so journal replay repeats them (`marketlab/tests/faults_test.cpp`,
+  replay digests equal). They are available only in `marketlab-scenario/1` for now. The
+  engine demo bundles use shared `atlas-scenario/1`, whose fault list is fixed in the
+  scenario-v1/shared-v2 schemas that every bundle pins by hash. Adding them there changes
+  those hashes, so it needs Nate's go-ahead (core `EndpointFault::Kind`,
+  `core/src/config.cpp`, `core/src/contracts/scenario.cpp`, the schemas and
+  `make_bundles.py` reseal).
+- **Item 4, V2 recovery:** not started. Before building, agree with Nate on the run-manifest
+  format, the hash inputs and who admits the manifest. **`ownership.md` pin:** which pin is
+  stale? `docs/contracts/ownership.md` has no revision pin.
+
 ## For Miguel (observability export / capture)
 
 1. **Contract:** `engine/README.md` § "Export schema `atlas-engine-export/1`". One JSON

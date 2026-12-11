@@ -260,6 +260,9 @@ void LiveExchange::apply(const Fault &f) {
   case K::Stall:
     std::this_thread::sleep_for(std::chrono::nanoseconds(f.duration));
     return;
+  case K::FenceDrop: // applied by Exchange::scripted
+  case K::LateGroup:
+    return;
   }
 }
 

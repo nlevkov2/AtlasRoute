@@ -75,6 +75,48 @@ class CatalogV2Shapes(unittest.TestCase):
             self.agrees('ScenarioEvent',invalid,False)
         self.agrees('ScenarioEvent',dict(type='FAULT',fault='UNKNOWN',time_ns='0'),False)
 
+    def agrees_v3(self, kind, value, expected):
+        """Like `agrees`, against the proposed v3 schema and the probe's `v3:` registry."""
+        schema = json.loads((ROOT / 'contracts/shared-v3.schema.json').read_bytes())
+        python_ok = Draft202012Validator(dict(schema, **{'$ref': '#/$defs/' + kind})).is_valid(value)
+        result = subprocess.run([str(self.probe), '--shared-json', 'v3:' + kind],
+                                input=json.dumps(value).encode(), capture_output=True)
+        self.assertEqual(python_ok, expected, (kind, value))
+        self.assertEqual(result.returncode == 0, expected, result.stderr.decode())
+
+    def test_scenario_v2_faults(self):
+        """atlas-scenario/2 (v3 only) adds FENCE_DROP and LATE_GROUP to every v1 event shape."""
+        scenario_v2 = json.loads((ROOT / 'contracts/scenario-v2.schema.json').read_bytes())
+        Draft202012Validator.check_schema(scenario_v2)
+        self.assertEqual(scenario_v2['$ref'], '#/$defs/ScenarioV2')
+        new = [dict(type='FAULT', fault='FENCE_DROP', endpoint='1', count='0', time_ns='0'),
+               dict(type='FAULT', fault='FENCE_DROP', endpoint='2', count='1000000', time_ns='5'),
+               dict(type='FAULT', fault='LATE_GROUP', endpoint='1', time_ns='0')]
+        for event in new:
+            self.agrees_v3('ScenarioEventV2', event, True)
+            # Not part of atlas-scenario/1 in either owning vocabulary.
+            self.agrees('ScenarioEvent', event, False)
+            self.agrees_v3('ScenarioEvent', event, False)
+            self.agrees_v3('ScenarioEventV2', dict(event, unexpected=True), False)
+            missing = copy.deepcopy(event)
+            del missing['endpoint']
+            self.agrees_v3('ScenarioEventV2', missing, False)
+        # Every v1 shape stays valid in format two.
+        self.agrees_v3('ScenarioEventV2', dict(type='FAULT', fault='REPORT_DROP', endpoint='3',
+                                               count='1', time_ns='0'), True)
+        for bad in (dict(new[0], count='01'), dict(new[0], count='-1'), dict(new[0], endpoint='0'),
+                    {k: v for k, v in new[0].items() if k != 'count'}, dict(new[2], count='1')):
+            self.agrees_v3('ScenarioEventV2', bad, False)
+        self.agrees_v3('ScenarioV2', dict(schema_version='atlas-scenario/2', events=new), True)
+        self.agrees_v3('ScenarioV2', dict(schema_version='atlas-scenario/1', events=[]), False)
+        self.agrees_v3('Scenario', dict(schema_version='atlas-scenario/2', events=[]), False)
+        # Only the v3 binding names format two; the released v2 binding does not.
+        self.assertEqual(json.loads((ROOT / 'contracts/shared-v3.schema.json').read_bytes())
+                         ['$defs']['ScenarioBinding']['properties']['format_version'],
+                         {'enum': ['atlas-scenario/1', 'atlas-scenario/2']})
+        self.assertEqual(self.schema['$defs']['ScenarioBinding']['properties']['format_version'],
+                         {'const': 'atlas-scenario/1'})
+
     def test_selection_bounds_and_identity(self):
         """Distinct channels/instruments and nonempty publication selection are mandatory."""
         selection=dict(instrument_ids=['01000000000000000100000000000000'],profile_ids=[1],

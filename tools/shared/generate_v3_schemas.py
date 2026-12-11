@@ -2,11 +2,12 @@
 """Generate the P0 tag-three owning schemas and the native recovery aggregate.
 
 Purpose and responsibilities
-    Produce, from the committed v2 definitions, three trusted artifacts:
+    Produce, from the committed v2 definitions, four trusted artifacts:
 
       contracts/shared-v3.schema.json              owning transport roots at tag 3.0.0
       contracts/schemas/foundations-v3.schema.json the v3 foundation-bundle root
       contracts/native-market-snapshot-v2.schema.json the new recovery aggregate
+      contracts/scenario-v2.schema.json            the atlas-scenario/2 scenario root
 
     plus the embedded copies the binary trusts
     (`core/src/shared_v3_schema.inc`, `core/src/native_snapshot_v2_schema.inc`).
@@ -19,6 +20,15 @@ Role in the architecture
     `instrument_cuts` with explicitly named `native_report_baselines`, in which zero
     means NEVER_UPDATED.
 
+    The v3 vocabulary also defines scenario tag `atlas-scenario/2` (`ScenarioV2`,
+    `ScenarioEventV2`): every atlas-scenario/1 event plus the simulator faults
+    FENCE_DROP {endpoint, count} and LATE_GROUP {endpoint}, which the engine demo needs
+    to exercise `wave.blocked FENCE_MISSING` and late-group quarantine. The imported
+    `Scenario`/`ScenarioEvent` definitions stay byte-identical, so an atlas-scenario/1
+    document means the same thing under v2 and v3, and a tag-two ScenarioBinding still
+    admits only atlas-scenario/1. Only the v3 ScenarioBinding `format_version` widens
+    to the two-value enum.
+
 Ownership and assumptions
     * Shared-contract and simulator owners must approve and reserve the tag, the
       aggregate `$id` and the new artifact role before release. This generator
@@ -27,6 +37,9 @@ Ownership and assumptions
       released copy. v3 is a transport-version bump: imported foundation, catalog,
       profile and economic artifacts keep their existing tags, bytes and IDs and are
       still validated by their original trusted v2 schema.
+    * atlas-scenario/2, its schema `$id` and the two fault variants are equally a
+      proposal (docs/contracts/ownership.md); the simulator owner implemented their
+      semantics in marketlab, but no shared-contract approval has occurred.
     * `PositiveCounter` is not widened. The zero baseline gets its own U32S-shaped
       definition instead, so no existing positive-counter field changes meaning.
 """
@@ -45,11 +58,19 @@ RECOVERY_SCHEMA_ROLE = 'NATIVE_RECOVERY_SCHEMA'
 AGGREGATE_ID = 'https://atlasroute.invalid/contracts/native-market-snapshot-v2.schema.json'
 SHARED_V3_ID = 'https://atlasroute.invalid/contracts/shared-v3.schema.json'
 FOUNDATIONS_V3_ID = 'https://atlasroute.invalid/contracts/schemas/foundations-v3.schema.json'
+SCENARIO_V2_ID = 'https://atlasroute.invalid/contracts/scenario-v2.schema.json'
+# Scenario tag two: the only scenario format a v3 ScenarioBinding adds.
+SCENARIO_TWO = 'atlas-scenario/2'
+# The faults atlas-scenario/2 adds, with their fields besides time_ns/type/fault. Field
+# shapes are copied from existing v1 variants (`endpoint` from DISCONNECT, `count` from
+# REPORT_DROP: numeric text, zero allowed) so no new primitive is introduced.
+SCENARIO_TWO_FAULTS = (('FENCE_DROP', ('endpoint', 'count')), ('LATE_GROUP', ('endpoint',)))
 
 
 def write(path, value):
     """Write deterministic schema bytes, refusing to touch a released v1/v2 artifact."""
-    assert 'v3' in path or 'native-market-snapshot-v2' in path, path
+    assert ('v3' in path or 'native-market-snapshot-v2' in path or
+            path == 'contracts/scenario-v2.schema.json'), path
     (ROOT / path).write_text(json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n')
 
 
@@ -158,8 +179,41 @@ def aggregate_defs(base):
     return defs
 
 
+def fault_variant(events, name):
+    """Return the existing atlas-scenario/1 FAULT variant whose `fault` const is `name`."""
+    found = [e for e in events if e['properties'].get('fault') == {'const': name}]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def scenario_two(defs):
+    """Add the atlas-scenario/2 definitions next to the unchanged imported v1 ones.
+
+    `ScenarioEventV2` is every v1 event variant followed by FENCE_DROP and LATE_GROUP;
+    `ScenarioV2` is the v1 `Scenario` with only its tag and event item type changed.
+    The v3 ScenarioBinding may name either format; the loader binds the scenario schema
+    artifact and the parser to the declared one, so the tag cannot be mixed.
+    """
+    events = copy.deepcopy(defs['ScenarioEvent']['oneOf'])
+    field = {'endpoint': fault_variant(events, 'DISCONNECT')['properties']['endpoint'],
+             'count': fault_variant(events, 'REPORT_DROP')['properties']['count']}
+    common = fault_variant(events, 'DISCONNECT')['properties']
+    for name, keys in SCENARIO_TWO_FAULTS:
+        properties = dict(time_ns=copy.deepcopy(common['time_ns']),
+                          type=copy.deepcopy(common['type']), fault={'const': name})
+        properties.update({k: copy.deepcopy(field[k]) for k in keys})
+        events.append(closed(properties))
+    defs['ScenarioEventV2'] = {'oneOf': events}
+    scenario = copy.deepcopy(defs['Scenario'])
+    scenario['properties']['schema_version'] = {'const': SCENARIO_TWO}
+    scenario['properties']['events']['items'] = ref('ScenarioEventV2')
+    defs['ScenarioV2'] = scenario
+    binding = defs['ScenarioBinding']['properties']
+    binding['format_version'] = {'enum': [binding['format_version']['const'], SCENARIO_TWO]}
+
+
 def generate():
-    """Write all three artifacts plus their embedded copies."""
+    """Write all four artifacts plus their embedded copies."""
     base = json.loads((ROOT / 'contracts/shared-v2.schema.json').read_bytes())
     defs = copy.deepcopy(base['$defs'])
 
@@ -175,6 +229,7 @@ def generate():
     if RECOVERY_SCHEMA_ROLE not in roles:
         roles.append(RECOVERY_SCHEMA_ROLE)
     defs['NativeBinding'] = native_binding_v3(defs['NativeBinding'])
+    scenario_two(defs)
 
     document = dict(base, **{'$id': SHARED_V3_ID, '$defs': defs,
                              'title': 'AtlasRoute shared contracts v3',
@@ -184,10 +239,15 @@ def generate():
                                  'their existing v2 tags, bytes and identities; only the '
                                  'owning run manifest, configuration and shared bundle move '
                                  'to tag three, together with the native recovery mode and '
-                                 'aggregate schema binding.')})
+                                 'aggregate schema binding, and the owning scenario binding '
+                                 'may additionally name scenario format atlas-scenario/2.')})
     write('contracts/shared-v3.schema.json', document)
     foundation = dict(document, **{'$id': FOUNDATIONS_V3_ID, '$ref': '#/$defs/bundle'})
     write('contracts/schemas/foundations-v3.schema.json', foundation)
+    # Standalone atlas-scenario/2 root, the SCENARIO_SCHEMA artifact of a format-two
+    # binding (as scenario-v1 is the shared-v2 document rooted at `Scenario`).
+    write('contracts/scenario-v2.schema.json',
+          dict(document, **{'$id': SCENARIO_V2_ID, '$ref': '#/$defs/ScenarioV2'}))
 
     aggregate = {'$schema': base['$schema'], '$id': AGGREGATE_ID,
                  '$ref': '#/$defs/NativeMarketSnapshot',
@@ -203,8 +263,9 @@ def generate():
 
     (ROOT / 'core/src/shared_v3_schema.inc').write_text(
         '// Trusted v3 owning transport definitions generated by\n'
-        '// tools/shared/generate_v3_schemas.py. Immutable v1/v2 schemas are not\n'
-        '// regenerated here and keep their exact released bytes.\n'
+        '// tools/shared/generate_v3_schemas.py (including the proposed atlas-scenario/2\n'
+        '// definitions). Immutable v1/v2 schemas are not regenerated here and keep\n'
+        '// their exact released bytes.\n'
         'R"atlasv3(' + json.dumps(document, sort_keys=True, separators=(',', ':')) +
         ')atlasv3"\n')
     (ROOT / 'core/src/native_snapshot_v2_schema.inc').write_text(
