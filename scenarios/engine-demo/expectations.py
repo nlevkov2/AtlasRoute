@@ -357,11 +357,15 @@ SCENARIOS['fence-missing'] = {
 #   * So apply_group takes its quarantined branch and returns before the terminal-history
 #     rule: it fences the account (account.fenced FINANCE_ACCOUNT_FENCE) and emits
 #     execution.quarantined for the child; no position, fee, cash, confirmed quantity or
-#     ledger revision changes. The OMS late-group codes LATE_GROUP_AFTER_TERMINAL /
-#     LATE_GROUP_AFTER_NATIVE_TERMINAL and wave.late_execution belong to finance ports
-#     that post such a group (the T10c/T10p OMS tests use a fake finance that does); the
-#     real ledger quarantines first, so neither appears here. The decision is a committed
+#     ledger revision changes. The real ledger quarantines only a late group whose
+#     cumulative exceeds the child's original quantity, as here; a late group within the
+#     original quantity is posted by the real ledger and reaches the OMS terminal-history
+#     rule (wave.late_execution, LATE_GROUP_AFTER_TERMINAL), which the late-group-within
+#     bundle below demonstrates. Neither appears here. The decision is a committed
 #     no-effect one (code OK), so the export carries no ledger code.
+#   * The account fence latches (execution/src/oms.cpp fence_account), so a later
+#     submission is refused by admit_parent with 503 ACCOUNT_FENCED before any parent,
+#     grant, order or exposure exists.
 #   * The parent stays TERMINAL FILLED with confirmed 1 (refresh_parent only corrects a
 #     FILLED outcome on a residual, and nothing changed) and its wave stays reconciled. The
 #     stop can therefore drain and seal: execution/src/core_runtime.cpp enters DRAINING
@@ -375,11 +379,70 @@ LATE_GROUP = {
     'endpoint': 1,
     'faults': ['LATE_GROUP'],
     'absent_codes': ('LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'),
+    'refused': 'submit lg-2 BUY LAB:CL:M03 1 immediate 4',
 }
 SCENARIOS['late-group'] = {
     'parent': {'lg-1': {'outcome': 'FILLED', 'confirmed': 1}},
     'children': [(CL_M03, 'BUY', 1, 1, '70')],
     'account': account([(CL_M03, 1, '70')]),
+}
+
+# Late execution group within the original order (tag-three bundle late-group-within),
+# derived from the bundle and the core, ledger and simulator source (the 60 s deadline
+# floor and the held status request were first noticed in a development run, then traced
+# to the source cited below; no number here is read from engine output):
+#   * The engine sees SELL 2 + SELL 3 @ 70.00 as one 5-lot level and sizes its immediate
+#     child to the parent remainder bounded by the public capacity
+#     (execution/src/planning_coordinator.cpp: original = quantum x bundles), so the child
+#     is BUY 5 IOC @ 70.00 (exchange children of the direct planner are IOC).
+#   * FORWARDING_HOLD delays the child's NewOrder by 1.5 s; the 3-lot offer is cancelled
+#     inside that window, so matching fills 2 against the 2-lot offer and the venue
+#     cancels the IOC remainder 3 (child.terminal IOC_REMAINDER_CANCELLED). The fill's
+#     fence covers the wave, which reconciles. Because the child's first report cannot
+#     arrive within status_after_ns (1 s, execution/include/atlas/execution/
+#     runtime_types.hpp) of its authorization, the core sends exactly one status request;
+#     it is held too, and its reply repeats the already covered fence after the wave
+#     reconciled: one benign wave.late_fence DUPLICATE (decision LATE_FENCE_DUPLICATE).
+#   * An immediate parent's deadline is at least 60 s (engine/src/commands.cpp), so the
+#     scenario cancels it once the child has ended: residual 3 > 0, wave reconciled ->
+#     CANCELLED_WITH_RESIDUAL (refresh_parent, cancel_requested), confirmed 2.
+#   * Gateway::late_group repeats the 2-lot group under a new execution ID: target 2,
+#     cumulative 2 + 2 = 4, leaves 0, cumulative fee 4 USD, no fence.
+#   * The ledger posts it: the history step holds (4 = 2 + 2), target 2 <= original 5,
+#     and the posted history 4 <= original 5 passes observe_posted, so nothing is
+#     quarantined (contrast late-group). Position, fee and cash are credited.
+#   * apply_group then sees a TERMINAL child whose terminal bound is max(native cumulative
+#     2, historical 2) = 2 < 4: wave.late_execution AFTER_RECONCILED (the wave was
+#     reconciled), parent deficit, account.fenced TERMINAL_HISTORY_EXCEEDED, and
+#     freeze_session sets the decision code LATE_GROUP_AFTER_TERMINAL (kind fault,
+#     exported as decision FAULT); child.fill 2 follows. No execution.quarantined and no
+#     FINANCE_ACCOUNT_FENCE (the ledger did not quarantine). historical 4 <= original 5,
+#     so no EXTERNAL_OVERFILL.
+#   * The parent stays TERMINAL CANCELLED_WITH_RESIDUAL with confirmed 4: refresh_parent
+#     corrects only a FILLED outcome, so no parent.outcome_corrected.
+#   * The frozen session fails readiness gate session:0:frozen (engine/src/host.cpp), so
+#     final trading_ready is false. No child is live, so no dispatch fence is requested
+#     and the stop drains and seals (SEALED).
+#   * As in late-group, a later submission is refused 503 ACCOUNT_FENCED.
+LATE_GROUP_WITHIN = {
+    'instruction': 'lw-1',
+    'detail': 'AFTER_RECONCILED',
+    'code': 'LATE_GROUP_AFTER_TERMINAL',
+    'account_fence': 'TERMINAL_HISTORY_EXCEEDED',
+    'original': 5,
+    'first_fill': 2,
+    'late_fill': 2,
+    'child_terminal': 'IOC_REMAINDER_CANCELLED',
+    'parent_reason': 'CANCELLED',
+    'frozen_gate': 'session:0:frozen',
+    'endpoint': 1,
+    'faults': ['FORWARDING_HOLD', 'FORWARDING_HOLD', 'LATE_GROUP'],
+    'refused': 'submit lw-2 BUY LAB:CL:M03 1 immediate 4',
+}
+SCENARIOS['late-group-within'] = {
+    'parent': {'lw-1': {'outcome': 'CANCELLED_WITH_RESIDUAL', 'confirmed': 4}},
+    'children': [(CL_M03, 'BUY', 1, 4, '70')],
+    'account': account([(CL_M03, 4, '70')]),
 }
 
 # Self-consistency of the hand derivations above (run on import; cheap and exact).
@@ -401,3 +464,8 @@ assert SCENARIOS['gap-post-running']['account']['reference_gross'] == Fraction(1
 # Neither tag-three fault changes the one credited fill: both keep first-trade's account.
 assert SCENARIOS['fence-missing']['account'] == SCENARIOS['first-trade']['account']
 assert SCENARIOS['late-group']['account'] == SCENARIOS['first-trade']['account']
+# The late group is credited: 2 + 2 lots, one child's cumulative fee F(4) = 4 USD.
+assert LATE_GROUP_WITHIN['first_fill'] + LATE_GROUP_WITHIN['late_fill'] <= \
+    LATE_GROUP_WITHIN['original']
+assert SCENARIOS['late-group-within']['account']['fees'] == Fraction(4)
+assert SCENARIOS['late-group-within']['account']['cash'] == Fraction(999_996)

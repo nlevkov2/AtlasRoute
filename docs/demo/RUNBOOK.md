@@ -49,14 +49,22 @@ CONFIGURATION references, the bundle root, and the receiver-binding hashes. Ever
 scenario event is at t >= 1.5 s, after the first native definition loop, so the receiver
 builds each book from packet one. The one deliberate exception is the `gap-unrecovered`
 definition-loss fault at t = 0, which must precede the first definition loop.
-The two tag-three bundles (`fence-missing`, `late-group`) also move the owning artifacts
-to `atlas-contracts/3.0.0` and bind `atlas-scenario/2` and the v3 schema copies. They are
-described in section 4.
+The three tag-three bundles (`fence-missing`, `late-group`, `late-group-within`) also
+move the owning artifacts to `atlas-contracts/3.0.0` and bind `atlas-scenario/2` and the
+v3 schema copies. They are described in section 4.
 
 ```sh
 python3.12 scenarios/engine-demo/make_bundles.py            # regenerate (deterministic)
 python3.12 scenarios/engine-demo/make_bundles.py --check    # committed bytes reproducible
 python3.12 tests/acceptance/test_demo_bundles.py            # independent static checks
+```
+
+The static checks report the core loader checks as NOT RUN. To also load every bundle
+with the real core, build the probe and pass it, inside the container:
+
+```sh
+docker exec atlas-demo-$USER sh -c 'ninja -C build/linux-debug atlas-contract-probe && \
+  python3.12 tests/acceptance/test_demo_bundles.py --probe build/linux-debug/atlas-contract-probe'
 ```
 
 | Bundle | Scenario content (all from t = 1.5 s) |
@@ -73,6 +81,7 @@ python3.12 tests/acceptance/test_demo_bundles.py            # independent static
 | `gap-post-running` | M03 SELL 12 @ 70.00 at 1.5 s; FEED fault at 3.0 s: CL incremental channel 101 lost on both paths to the end of the run; M01 SELL 1 @ 80.00 at 3.2 s (lost: the channel's last packet) |
 | `fence-missing` | tag three, `atlas-scenario/2`: FENCE_DROP endpoint 1 count 1 at 1.5 s, then M03 SELL 5 @ 70.00 |
 | `late-group` | tag three, `atlas-scenario/2`: M03 SELL 5 @ 70.00 at 1.5 s; LATE_GROUP endpoint 1 at 11.5 s |
+| `late-group-within` | tag three, `atlas-scenario/2`: FORWARDING_HOLD endpoint 1 delay 1.5 s at 1.5 s; M03 SELL 2 and SELL 3 @ 70.00 at 1.5 s; CANCEL of the 3-lot offer at 2.5 s; FORWARDING_HOLD delay 0 at 4.5 s; LATE_GROUP endpoint 1 at 11.5 s |
 
 ## 4. Run one scenario
 
@@ -111,8 +120,9 @@ process, add `--recheck`:
 | `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
 | `gap-unrecovered` | gap-unrecovered | `wait-ready 20` must FAIL; await the owner-101 gap in the engine's gate; BUY 1 M03 immediate; sleep 5 | receiver gap `[{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}]` exported on `market.commit` (withdrawal on packet 257) and `readiness.gates`, never cleared; owner 102 gap-free; all 38 owner-101 book rows carry `unrecovered_gap`, no level; 3 recovery attempts FAILED `RECOVERY_CONTRACT_UNAVAILABLE`, then `RECOVERY_EXHAUSTED`; never RUNNING; BUY refused `RUN_NOT_RUNNING`; no parent, job, candidate, order, fill, fee or margin; core SEALED |
 | `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; M03 candidates published while live, none after the withdrawal, first market decision after it invalidates M03; no job, child authorization or gateway send/unsent/progress after the withdrawal (one transport outcome in the run) while grants keep being re-created and returned unused; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
-| `fence-missing` | fence-missing | await M03 offer; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; no PublicationFence; one `wave.blocked` FENCE_MISSING; owner 101 still committing; holds kept; no account fence; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`); truth log FENCE_DROP |
-| `late-group` | late-group | await M03 offer; BUY 1 M03 immediate; wait-terminal; sleep 14 | parent FILLED before the late group; one `execution.quarantined` + `account.fenced` FINANCE_ACCOUNT_FENCE, finance revision unchanged; economics of first-trade, one fill; no LATE_GROUP_* code; core SEALED; truth log LATE_GROUP |
+| `fence-missing` | fence-missing | await M03 offer; BUY 1 M03 immediate; sleep 9; wait-terminal fm-1 1 (must not see a terminal parent); `stop 3` | fill economics of first-trade; no PublicationFence; one `wave.blocked` FENCE_MISSING; owner 101 still committing; holds kept; no account fence; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`); truth log FENCE_DROP |
+| `late-group` | late-group | await M03 offer; BUY 1 M03 immediate; wait-terminal; sleep 14; BUY 1 M03 | parent FILLED before the late group; one `execution.quarantined` + `account.fenced` FINANCE_ACCOUNT_FENCE, finance revision unchanged; economics of first-trade, one fill; no LATE_GROUP_* code; follow-up BUY refused 503 `ACCOUNT_FENCED`, no second parent or order; core SEALED; truth log LATE_GROUP |
+| `late-group-within` | late-group-within | await M03 SELL 5; BUY 5 M03 immediate; sleep 5; cancel; wait-terminal; sleep 9; BUY 1 M03 | child original 5 fills 2, IOC_REMAINDER_CANCELLED; one benign `wave.late_fence` DUPLICATE; parent CANCELLED_WITH_RESIDUAL before the late group; late group posted: `wave.late_execution` AFTER_RECONCILED, `account.fenced` TERMINAL_HISTORY_EXCEEDED, decision FAULT LATE_GROUP_AFTER_TERMINAL, finance revision advances, second `child.fill` 2; no `execution.quarantined` or outcome correction; confirmed 4, position +4 M03, fees 4.00, cash 999,996.00, margin 20,000, gross 280,000; readiness fails `session:0:frozen`; follow-up BUY refused 503 `ACCOUNT_FENCED`; core SEALED; truth log FORWARDING_HOLD x2, LATE_GROUP |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -153,7 +163,9 @@ history no fence covers. The core then keeps the source holds, adds no order and
 no account fence. The parent stays ACTIVE with 1 confirmed and never ends, so `stop 3`
 times out to FAILED (`SHUTDOWN_DRAIN_TIMEOUT`). The simulator's truth log
 (`marketlab.truth.jsonl`, written with `--truth` and read only after the run) must show
-the FENCE_DROP fired at script index 0.
+the FENCE_DROP dispatched at script index 0. The simulator writes that row when it
+dispatches the event, before applying the fault, so it proves dispatch only; the engine
+checks above prove the effect. The acceptance pass keeps the truth log as evidence.
 
 ### Late execution group (`late-group`, tag three)
 
@@ -170,9 +182,47 @@ the same committed decision, whose finance revision does not move.
 Position, fees, cash, margin, gross, confirmed quantity and the single fill all stay
 exactly as first-trade. The parent stays TERMINAL FILLED and the run still SEALs.
 The OMS codes LATE_GROUP_AFTER_TERMINAL and LATE_GROUP_AFTER_NATIVE_TERMINAL, and
-`wave.late_execution`, do not appear: they belong to a finance port that would post the
-group, and the real ledger quarantines it before that rule. The truth log must show the
-LATE_GROUP fired at script index 1.
+`wave.late_execution`, do not appear here. The real ledger quarantines only a late group
+whose cumulative exceeds the child's original quantity, as this one does, before the OMS
+terminal-history rule runs. A late group within the original quantity is posted by the
+real ledger and reaches that rule; `late-group-within` below shows it. The account fence
+latches, so a follow-up BUY 1 M03 is refused with 503 `ACCOUNT_FENCED` and creates no
+parent, order or exposure. The truth log must show the LATE_GROUP dispatched at script
+index 1.
+
+### Late execution group within the original order (`late-group-within`, tag three)
+
+The engine sizes an immediate child to the visible capacity, so a child fills partly only
+if the book shrinks while the child is in flight. Two LAB offers, M03 SELL 2 and SELL 3
+@ 70.00, rest from t = 1.5 s; the engine sees SELL 5 and sends a BUY 5 IOC child. From
+t = 1.5 s, `FORWARDING_HOLD` applies every endpoint-1 client frame 1.5 s after the
+simulator observed it (below the gateway's 3 s client-silence limit). The 3-lot offer is
+cancelled at t = 2.5 s, after the engine's submit (recorded runs submit about 0.1-0.4 s
+after the offer) and before the held child reaches matching (about 1.6-1.9 s after the
+offer). The child fills 2 and the venue cancels its IOC remainder 3 (child terminal
+IOC_REMAINDER_CANCELLED). The hold ends at t = 4.5 s.
+
+Two side effects follow from the hold, both derived from source. The child's first report
+cannot arrive within the core's 1 s `status_after_ns`, so the core sends one status
+request; it is held too, and its reply repeats the already covered fence after the wave
+reconciled, which the core classifies as one benign `wave.late_fence` DUPLICATE. And an
+immediate parent's deadline is at least 60 s (`engine/src/commands.cpp`), so the scenario
+cancels the parent after the child ended: CANCELLED_WITH_RESIDUAL with 2 confirmed.
+
+`LATE_GROUP` at t = 11.5 s repeats the 2-lot group as cumulative 4, within the original 5.
+The real ledger posts it (4 = 2 + 2; posted 4 <= original 5), so position, fees and cash
+are credited and the finance revision advances. The core then sees execution beyond a
+TERMINAL child's known history in that same decision: `wave.late_execution`
+AFTER_RECONCILED, a parent deficit, `account.fenced` TERMINAL_HISTORY_EXCEEDED, the
+session frozen with decision code LATE_GROUP_AFTER_TERMINAL (exported decision FAULT),
+then the second `child.fill` 2. There is no `execution.quarantined` and no
+FINANCE_ACCOUNT_FENCE. The parent stays CANCELLED_WITH_RESIDUAL with 4 confirmed: only a
+FILLED outcome is ever corrected. Final economics: position +4 M03, fees 4.00, cash
+999,996.00, margin 20,000, gross 280,000. The frozen session fails readiness gate
+`session:0:frozen` to the end, so the final `trading_ready` is false. A follow-up BUY 1
+M03 is refused 503 `ACCOUNT_FENCED`. No child is live, so the stop drains and the core
+SEALs. The truth log must show FORWARDING_HOLD (script indexes 0 and 4) and LATE_GROUP
+(index 5) dispatched.
 
 ### Unrecovered receiver gap (`gap-unrecovered`)
 
@@ -373,7 +423,7 @@ docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py 
   --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
 ```
 
-With no `--scenario`, the pass runs all 17 scenarios in the table above. The
+With no `--scenario`, the pass runs all 18 scenarios in the table above. The
 twap/vwap rows count as two scenarios each.
 
 After each scenario, the pass also runs the journal verifier's mutation self-test
