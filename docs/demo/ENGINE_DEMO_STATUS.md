@@ -660,8 +660,27 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   name the new export fields for Miguel; deferred: export outcome_revision/final and names
   for transport outcomes; core treats a complete ReplayBatch's missing numbers as a gap
   (gateway expands batches first, so no demo effect).
-- Lead merges 8634c08 and runs part D (full validation + acceptance → committed evidence
-  evidence/engine-demo/release-<sha>/), rewrites HANDOFFS, pushes the checkpoint.
+- Merged 8634c08 into engine/int-stage2 as `f73fce9` (tree 5bd79f73…). Validation part D at
+  f73fce9, clean (build/int4d-*.log; incremental rebuild confirmed oms.cpp, host.cpp and the
+  new test recompiled): Debug full 83/83, format rc 0, check_contracts + corpus PASS,
+  make_bundles --check + test_demo_bundles 0 failures, Release full 83/83, ASan+UBSan
+  targeted 58/58, probe 0 failures; **acceptance 18/18, 1002 checks, dirty_tree false,
+  journal replay VERIFIED + mutation self-test 18/18** (atlas-engine f0fdbc08…, marketlab
+  7c98f420…). Evidence committed as `evidence/engine-demo/release-f73fce9/` (README
+  section); economics of the 15 scenarios shared with release-1d1c032 identical apart
+  from ids/timestamps/core_seq. HANDOFFS rewritten: Richard item 5 delivered, lead replies
+  to his three questions, new item 7 (engine use of the faults, timing, requests a–c);
+  Miguel block for release-f73fce9 (control/outcome fields, EXECUTION_QUARANTINED,
+  quarantine detail, account:fenced gate, per-scenario fault exports, replay note).
+- **Round 4 state:** checkpoint release-f73fce9 pushed to origin engine/demo-baseline (no
+  hosted run; hosted CI PENDING, Actions allowance exhausted). No local task open.
+  External: Richard — sign off the Proposed ownership.md rows (atlas-scenario/2;
+  Publisher V2 recovery mode), review the V2 run-manifest proposal in spec 02, review the
+  marketlab adapter lines, optional requests a–c (HANDOFFS item 7). Miguel — capture from
+  release-f73fce9, GCP. Hosted CI and native TSan when Actions are available. PR #7
+  (aryan/demo-stack → engine/demo-baseline) is open and not the lead's; its hosted run
+  failed (Actions). Deferred (recorded): F3 benign-frame relabel, outcome_revision export,
+  account-snapshot recovery, partial-fill race-free simulator mechanism.
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill

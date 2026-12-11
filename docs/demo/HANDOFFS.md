@@ -30,6 +30,16 @@ Validated locally only: Debug and Release full 80/80, targeted ASan 32/32, and a
 the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 scenarios,
 `evidence/engine-demo/release-a9d0ab8/`).
 
+Newest local checkpoint: `release-f73fce9` (round 4; staging `f73fce9` plus its evidence
+commit, pushed to origin `engine/demo-baseline`). It adds the `atlas-scenario/2` simulator
+faults FENCE_DROP and LATE_GROUP (v3 vocabulary only, Proposed in ownership.md) and three
+fail-closed scenarios (`fence-missing`, `late-group`, `late-group-within`), the ledger
+quarantine reason and EXECUTION_QUARANTINED decision code, the `account:fenced` readiness
+gate and the `gateway.event` `control`/`outcome` fields. Validated locally only: Debug and
+Release full 83/83, ASan targeted, contracts, and acceptance 18/18 (1002 checks) with
+every core journal replay VERIFIED in `evidence/engine-demo/release-f73fce9/` (reviews
+T7y, T7z, T7aa, T7ab, T7ac). Hosted CI pending (Actions allowance exhausted).
+
 ## For Richard (simulator / publisher)
 
 1. **Time-zero events before the first definition loop: no change needed.**
@@ -63,24 +73,17 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
    `docs/contracts/ownership.md` as `658536ff…` (6228 bytes, 2026-11-30), but the 2026-12-08
    receiver work appended the receiver-boundary section, so it is now `8cd856c5…` (8222
    bytes). The engine side re-records those evidence hashes once the rows are settled.
-5. **Request: two marketlab faults for fail-closed engine evidence** (from verification
-   T6b, integrated in the local checkpoint above). The engine's wave-lifetime
-   backstop and late-group quarantine are unit-tested only, because no existing fault can
-   drive them end to end. `FEED` loss already gives a real FENCE_NOT_COVERED run
-   (scenario `fence-uncovered`), but:
-   - **Missing fence:** `REPORT_DROP` drops whole report writes and the gateway recovers
-     them by replay (probes with count 1 and 2 both reconciled normally). Needed: a fault
-     that suppresses the type-14 PublicationFence of the next N executions on an
-     endpoint, including in status replies and replays → expected engine result
-     `wave.blocked` FENCE_MISSING.
-   - **Late execution group:** `CORRECT` changes price, not cumulative quantity. Needed: a
-     fault that sends one extra execution group for a client child after its terminal
-     report → expected `wave.late_execution` + session quarantine. The code depends on
-     timing: LATE_GROUP_AFTER_TERMINAL (event detail AFTER_RECONCILED or AFTER_TERMINAL)
-     once the child is TERMINAL, or LATE_GROUP_AFTER_NATIVE_TERMINAL (AFTER_NATIVE_TERMINAL)
-     when the group lands after the venue's terminal report but before the wave reconciles
-     (`execution/src/oms.cpp` apply_group). Both fail closed: deficit, account fence
-     TERMINAL_HISTORY_EXCEEDED.
+5. **Delivered: FENCE_DROP and LATE_GROUP are now usable by engine demo bundles**
+   (checkpoint `release-f73fce9`). Thank you for building them (`43afebb`). The engine side
+   did the shared-contract part without touching any released bytes: a new scenario tag
+   `atlas-scenario/2` with `contracts/scenario-v2.schema.json`, admitted only under the
+   unreleased v3 owning contract (`atlas-contracts/3.0.0`); scenario-v1, shared-v2, all
+   released evidence and the older bundles are byte-identical. Core loads both faults
+   (`EndpointFault::Kind::fence_drop`/`late_group`; FENCE_DROP `count` ≤ the run's
+   `report_fault_count`), and `marketlab/src/scenario.cpp` got only the two adapter map
+   entries plus an explicit LATE_GROUP no-op branch (please review). Pending your
+   sign-off: the Proposed row "Scenario tag `atlas-scenario/2` …" in
+   `docs/contracts/ownership.md` (shared-contract, simulator, API/data owners).
 6. **Receiver gap recovery is unavailable with the current recovery mode** (from verification
    T6c, branch `engine/verify-t6c`; scenario `gap-unrecovered`). The publisher's recovery
    mode `LAB_ALRC_NATIVE_CUT_V1` is refused by the receiver (`RECOVERY_CONTRACT_UNAVAILABLE`,
@@ -122,6 +125,49 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
 - **Item 4, V2 recovery:** not started. Before building, agree with Nate on the run-manifest
   format, the hash inputs and who admits the manifest. **`ownership.md` pin:** which pin is
   stale? `docs/contracts/ownership.md` has no revision pin.
+
+- **Lead replies (2026-12-10):**
+  - *Who changes the core parser and schema hashes:* done on the engine side (see item 5);
+    `marketlab-scenario/1` keeps your faults as they are.
+  - *V2 run-manifest format and hash inputs:* already proposed in spec 02 (item 4): the
+    SHA-256 of the exact admitted RunManifest bytes under `atlas-contracts/3.0.0`, with
+    `recovery_mode`/`recovery_schema_sha256` and the `NATIVE_RECOVERY_SCHEMA` artifact.
+    The simulator owner admits/emits the manifest; the engine never substitutes the
+    configuration hash. Please review that section and say what you would change.
+  - *Which ownership.md pin is stale:* not a pin inside the file — the evidence files
+    `evidence/task1a-release.json`/`task1b-release.json` pin the hash of
+    `docs/contracts/ownership.md` (`658536ff…`), which no longer matches the file
+    (`8cd856c5…` at `43afebb`; it changes again with every new Proposed row). The engine
+    side re-records those hashes once the rows are settled; nothing for you to edit.
+
+7. **How the engine demo uses FENCE_DROP, LATE_GROUP and FORWARDING_HOLD** (checkpoint
+   `release-f73fce9`; bundles under `scenarios/engine-demo/bundles/`; absolute scenario
+   times, every event at or after OFFSET 1.5 s):
+   - `fence-missing`: FENCE_DROP endpoint 1 count 1 at 1.5 s, before the M03 SELL 5 @ 70.00
+     offer. The engine's BUY 1 child fills and ends, no type-14 ever arrives, and after the
+     5 s wave lifetime the core emits `wave.blocked` FENCE_MISSING and keeps its holds; the
+     parent never ends, so `stop 3` ends FAILED SHUTDOWN_DRAIN_TIMEOUT. Constraint: the
+     FENCE_DROP must be dispatched before the child's first trade.
+   - `late-group`: LATE_GROUP endpoint 1 at 11.5 s (≥ 5 s after the offer; enforced by
+     `tests/acceptance/test_demo_bundles.py`), after the BUY 1 child ended FILLED and its
+     wave reconciled. The repeat states cumulative 2 of original 1; the real ledger refuses
+     it (EXECUTION_HISTORY_GAP): no economic change, the account is fenced.
+   - `late-group-within`: FORWARDING_HOLD endpoint 1 delay 1.5 s at 1.5 s; SELL 2 and
+     SELL 3 @ 70.00 at 1.5 s; CANCEL of the 3-lot at 2.9 s; FORWARDING_HOLD 0 at 4.5 s;
+     LATE_GROUP at 11.5 s → cumulative 4 of original 5, posted by the ledger, after which
+     the core fails closed (terminal-history rule, session frozen, account fenced).
+   - Timing this relies on (measured at this checkpoint): the engine authorizes its BUY 5
+     ~0.13 s after the offers, so the held child always applies after the cancel (margin
+     ~1.2 s); the hold stays below the gateway silence limit (one 1 s heartbeat gap + 1.5 s
+     < 3 s); LATE_GROUP repeats the endpoint's latest client execution, so no other
+     endpoint-1 execution may occur before it. A miss fails the run closed, never a false
+     pass.
+   - Requests (none blocks the demo): (a) a race-free partial-fill mechanism, e.g. a
+     CANCEL triggered by admission of a held NewOrder, or "cap the next fill on endpoint E
+     at N lots"; (b) truth rows recording the effect, not only dispatch (the child whose
+     fence FENCE_DROP suppressed; LATE_GROUP's original/new execution ids and cumulative);
+     (c) define LATE_GROUP with no earlier client execution on the endpoint (today
+     `Gateway::late_group` throws and the simulator run aborts).
 
 ## For Miguel (observability export / capture)
 
@@ -233,14 +279,60 @@ the Actions allowance is exhausted. The previous checkpoint was `a9d0ab8` (13 sc
      FAILED rather than GAP_DETECTED. There is no in-run exit after exhaustion (receiver
      spec §8.5: an explicit restart is required and not implemented), so the owner stays
      FAILED until the run stops.
+   **New in checkpoint `release-f73fce9`** (validated locally; acceptance 18/18,
+   1002 checks; hosted CI pending):
+   - `gateway.event` rows gain `control` (order_gateway ControlKind of a control outcome:
+     1 cancel, 2 status, 3 replay, 4 account snapshot; 0 otherwise) and `outcome`
+     (TransportOutcomeKind of a frame write: 1 rejected before send, 2 zero bytes sent,
+     3 partial/possibly sent, 4 frame submitted, 5 transport failed/unknown; 0 when none).
+     Both are raw integers like `event`/`type`; a provisional and a final outcome of the
+     same request are not yet distinguished (no `outcome_revision` exported).
+   - Decision codes are free-form `core.decision.code` strings; join events to their
+     decision by `input`. A quarantining input now commits with code
+     `EXECUTION_QUARANTINED` (was OK) and kind COMMITTED; a later benign frame in the
+     same input no longer downgrades a FAULT or EXECUTION_QUARANTINED decision.
+   - `execution.quarantined` detail is now the ledger's reason (e.g.
+     `EXECUTION_HISTORY_GAP`; `REPLACEMENT_BEFORE_ASSOCIATION` for a replacement waiting
+     for its association, benign and without an account fence; `FINANCE_QUARANTINE` if a
+     port gives none). It was empty.
+   - Readiness: `failed_gates` gains `account:fenced` (after the session gates); a fenced
+     account makes `trading_ready` false and also blocks startup. The fence latches for
+     the rest of the run (no account recovery path in this delivery). Fence reasons are in
+     `projection.account_fence_reasons`.
+   - Fault scenarios, what the export shows:
+     - `fence-missing`: ordinary fill path (`child.fill`, `child.terminal` FILLED,
+       `wave.private_resolved`), no type-14 `gateway.event`; after the wave lifetime one
+       `wave.blocked` FENCE_MISSING with `ticker.holds` ≥ 1; no `account.fenced`; parent
+       never terminal; at stop `run.stopping` ENGINE_STOP_COMMAND then `run.failed`
+       SHUTDOWN_DRAIN_TIMEOUT.
+     - `late-group` (late cumulative above the original): one input with `core.decision`
+       COMMITTED EXECUTION_QUARANTINED and unchanged finance revision, carrying
+       `account.fenced` FINANCE_ACCOUNT_FENCE and `execution.quarantined` (parent, child,
+       detail EXECUTION_HISTORY_GAP); no economic change, no second fill; session not
+       frozen; `failed_gates` `["account:fenced"]`; a later submit is `core.decision`
+       REFUSED ACCOUNT_FENCED (HTTP 503) and creates no parent.
+     - `late-group-within` (late cumulative within the original): `child.fill` 2,
+       `child.terminal` IOC_REMAINDER_CANCELLED; each held status reply gives
+       DUPLICATE LATE_FENCE_DUPLICATE with `wave.late_fence` DUPLICATE after
+       `wave.reconciled`; parent CANCELLED (CANCELLED_WITH_RESIDUAL); the late input is
+       `core.decision` FAULT LATE_GROUP_AFTER_TERMINAL with finance revision +1,
+       `wave.late_execution` AFTER_RECONCILED (other details: AFTER_TERMINAL,
+       AFTER_NATIVE_TERMINAL), `account.fenced` TERMINAL_HISTORY_EXCEEDED and a second
+       `child.fill` 2; that frame's `gateway.event` child is empty (session freeze); no
+       `execution.quarantined`; `failed_gates` `["session:0:frozen", "account:fenced"]`.
+       The projection's order row keeps `terminal_reason` IOC_REMAINDER_CANCELLED with
+       historical 4; the contradiction is carried by the events, not the row.
+   - Replay: journals recorded before this checkpoint that contain a finance quarantine
+     replay with a decision-code mismatch under the new binary; always replay with the
+     binary that recorded the run (as `run_demo.py` does).
 4. **Known gaps:** `request` is empty on type-10 and type-14 report frames (the gateway
    payload carries no request id for them); a frame first buffered and applied later never
-   gets a gateway.event under its own child; `wave.blocked` is exercised end to end only as
-   FENCE_NOT_COVERED (`fence-uncovered`), FENCE_MISSING and late groups only in unit tests
-   (they need simulator faults); `evidence/engine-demo/release-43e8a25/gap-unrecovered/` is the first saved run with a non-empty
+   gets a gateway.event under its own child; `wave.blocked` FENCE_NOT_COVERED (`fence-uncovered`),
+   FENCE_MISSING (`fence-missing`) and both late-group paths (`late-group`,
+   `late-group-within`) are now exercised end to end; `evidence/engine-demo/release-43e8a25/gap-unrecovered/` is the first saved run with a non-empty
    `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
-5. **Sample runs to capture from:** `evidence/engine-demo/release-43e8a25/<scenario>/`
+5. **Sample runs to capture from:** `evidence/engine-demo/release-f73fce9/<scenario>/`
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.

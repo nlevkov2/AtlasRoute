@@ -1,0 +1,6 @@
+{
+  "scenario": "late-group",
+  "bundle": "scenarios/engine-demo/bundles/late-group",
+  "planner": "direct",
+  "bundle_root": "fc8286c984a7a190fa3d741353afcac19d21246edfb37724a553f53eb8240a08"
+}

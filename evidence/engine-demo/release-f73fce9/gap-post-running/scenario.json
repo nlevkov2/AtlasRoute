@@ -1,0 +1,6 @@
+{
+  "scenario": "gap-post-running",
+  "bundle": "scenarios/engine-demo/bundles/gap-post-running",
+  "planner": "direct",
+  "bundle_root": "07154ad5805145d7841faf8fde76ce4d695db162d0fb5ad3121b06a39d7823ca"
+}

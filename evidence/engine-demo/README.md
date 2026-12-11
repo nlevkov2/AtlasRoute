@@ -258,3 +258,49 @@ Further confirmed:
 Copied from the lead's `build/int3-acc/` (container atlas-int2-build) without the
 mutation-test logs. Binary journals stay in the run directories. Supersedes
 `release-43e8a25`.
+
+## release-f73fce9 (lead, 2026-12-10)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `f73fce9` (round 4), with the
+same validation at that revision: Debug and Release full ctest 83/83, ASan+UBSan targeted
+58/58, format, check_contracts (build and catalog-contract-v2 corpus), make_bundles
+--check and `test_demo_bundles.py --probe` (all 14 bundles admitted by the real core
+loader). Binaries: atlas-engine `f0fdbc08…fa0d`, atlas-marketlab `7c98f420…698c`. The round
+adds:
+
+- the proposed scenario tag `atlas-scenario/2` (v3 vocabulary only; Proposed in
+  `docs/contracts/ownership.md`) admitting the marketlab faults FENCE_DROP and LATE_GROUP
+  (T11b), and three tag-three fail-closed bundles (T11c/T11d/T11e). No released contract
+  byte, released evidence or older bundle changed;
+- the ledger quarantine reason as `execution.quarantined` detail and decision code
+  EXECUTION_QUARANTINED (T10q), the `account:fenced` readiness gate and decision-code
+  precedence (T10r), and `gateway.event` `control`/`outcome` export fields (T11f).
+
+Result: 18/18 scenarios, 1002 checks, 0 failed. Every `journal.replay` is VERIFIED (ATJR
+v6, digest layout 4) and the journal mutation self-test passes 18/18. The fault scenarios:
+
+- `fence-missing`: the BUY 1 child fills with no PublicationFence; `wave.blocked`
+  FENCE_MISSING, holds kept, parent never terminal, stop FAILED SHUTDOWN_DRAIN_TIMEOUT;
+  economics equal first-trade; no account fence.
+- `late-group`: the late group (cumulative 2 of original 1) is refused by the real ledger:
+  decision COMMITTED EXECUTION_QUARANTINED, `execution.quarantined` EXECUTION_HISTORY_GAP,
+  `account.fenced` FINANCE_ACCOUNT_FENCE, finance revision unchanged, economics equal
+  first-trade, `failed_gates` `["account:fenced"]`, follow-up submit 503 ACCOUNT_FENCED.
+- `late-group-within`: child original 5 fills 2 under a client-frame hold, parent
+  CANCELLED_WITH_RESIDUAL; the late group (2 → 4 ≤ 5) is posted by the ledger, then
+  decision FAULT LATE_GROUP_AFTER_TERMINAL, `wave.late_execution` AFTER_RECONCILED,
+  `account.fenced` TERMINAL_HISTORY_EXCEEDED, position +4 / fees 4.00 / cash 999,996.00,
+  `failed_gates` `["session:0:frozen", "account:fenced"]`, follow-up submit refused.
+  Timing precondition margin (authorize → cancel commit) is printed in `checks.json`.
+
+Further confirmed: for the 15 scenarios shared with `release-1d1c032`, the projection's
+orders, parents, fills, reservations, wallets, finance revision and account fences are
+identical apart from ids and timestamps (`core_seq`, the number of core inputs before
+stop, varies as before). EXECUTION_QUARANTINED, LATE_GROUP_AFTER_TERMINAL,
+TERMINAL_HISTORY_EXCEEDED, FENCE_MISSING and `account:fenced` appear only in their fault
+scenarios; no AWAITING_FILL_GROUP, CANCEL_REJECTED or *_NATIVE_TERMINAL code appears.
+
+Copied from the lead's `build/int4d-acc/` (container atlas-int4-build) without the
+mutation-test logs; the three fault scenarios also keep `marketlab.truth.jsonl` (the
+simulator's dispatch record of the fault). Binary journals stay in the run directories.
+Supersedes `release-1d1c032`.
