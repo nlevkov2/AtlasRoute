@@ -629,6 +629,16 @@ admit_receiver(const std::filesystem::path &companion, const ReceiverCapabilitie
             "/config_epoch", "companion configuration epoch differs from the source");
     require(source.value()->root == binding.shared_bundle_root, ReceiverConfigError::hash_mismatch,
             "/shared_bundle_root", "companion root differs from the validated shared index root");
+    // A tag-three source bundle may carry its run manifest (SOURCE_RUN_MANIFEST), whose hash
+    // the publisher stamps into every mode-V2 recovery aggregate. It must be the exact
+    // manifest this companion binds, or every aggregate would name a manifest this
+    // receiver does not admit.
+    for (const auto &artifact : source.value()->artifacts)
+      if (artifact.role == "SOURCE_RUN_MANIFEST")
+        require(artifact.hash == binding.source_run_manifest.hash &&
+                    artifact.length == binding.source_run_manifest.length,
+                ReceiverConfigError::hash_mismatch, "/source_run_manifest",
+                "companion binds a different run manifest than the source bundle carries");
     // Each bound artifact hash must equal the artifact the source bundle admitted. The
     // market configuration hash is the shared bundle's own CONFIGURATION artifact,
     // which differs from the nested foundation reference in the inspected baseline.

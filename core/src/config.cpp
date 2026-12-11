@@ -1313,6 +1313,95 @@ void validate_recovery_schema_binding(const std::map<std::string, std::string> &
            "channel binds different native recovery schema bytes");
   }
 }
+// Bind the source run manifest a shared bundle carries under SOURCE_RUN_MANIFEST.
+//
+// The native publisher must stamp the admitted source run-manifest hash into every mode-V2
+// recovery aggregate, but it is given only the shared bundle. A tag-three bundle therefore
+// carries the exact manifest bytes as an artifact, and the publisher reads their hash like
+// config_hash/catalog_hash. Whenever any channel selects mode V2 the artifact is required
+// (RECOVERY_CONTRACT_UNAVAILABLE otherwise); under mode V1 it is optional. When present it
+// must be a tag-three manifest that admits on its own (CONTRACT_ONLY) and describes the
+// same run as the bundle: identity, epochs and build lock; per-channel native recovery
+// bindings; and every artifact it references must be the bundle's admitted artifact of
+// that role (the imported foundation's CONFIGURATION, since the bundle's own CONFIGURATION
+// is the owning configuration, a different file). Its CONFIG_SCHEMA is skipped: it is the
+// manifest's own owning schema, which its loader pins to the compiled tag-three bytes.
+// The manifest never references the bundle (the RunManifest artifact enum has no such
+// role), so the binding is one-directional and cannot form a hash cycle. The role has no
+// meaning below tag three, so a tag-two bundle naming it is refused, not ignored.
+void validate_source_run_manifest(const std::map<std::string, std::string> &bytes,
+                                  const std::vector<ArtifactReference> &refs,
+                                  const std::filesystem::path &base,
+                                  const RunManifest &configuration,
+                                  const FoundationBundle &foundation, unsigned tag) {
+  const char *const where = "/artifacts/SOURCE_RUN_MANIFEST";
+  const bool any_v2 = configuration.v2 &&
+                      std::any_of(configuration.v2->native.begin(), configuration.v2->native.end(),
+                                  [](const auto &binding) {
+                                    return binding.recovery_mode ==
+                                           contracts::NativeRecoveryMode::lab_alrc_native_cut_v2;
+                                  });
+  if (!bytes.contains("SOURCE_RUN_MANIFEST")) {
+    if (any_v2)
+      fail("RECOVERY_CONTRACT_UNAVAILABLE", where,
+           "native recovery mode V2 requires the admitted source run manifest");
+    return;
+  }
+  if (tag < 3)
+    fail("SOURCE_MANIFEST_BINDING", where,
+         "the source run-manifest role exists only under atlas-contracts/3.0.0");
+  if (owning_tag(parse(bytes.at("SOURCE_RUN_MANIFEST"), where)) != 3)
+    fail("SOURCE_MANIFEST_BINDING", where, "source run manifest must use atlas-contracts/3.0.0");
+  const auto ref = std::find_if(refs.begin(), refs.end(),
+                                [](const auto &a) { return a.role == "SOURCE_RUN_MANIFEST"; });
+  // The manifest's own loader repeats every exact-byte, schema, economics, native and
+  // scenario check; its refusal is reported unchanged so the root cause stays visible.
+  auto loaded = load_run_manifest(base / ref->path, RunConsumer::contract_only);
+  if (!loaded)
+    throw Invalid{loaded.error()};
+  // The manifest loader read the file again; the bytes it admitted must still be the
+  // bytes this bundle hashed, or the bundle would vouch for a manifest it never checked.
+  if (sha256(read(base, ref->path)) != ref->hash)
+    fail("HASH_MISMATCH", where, "source run manifest changed while it was admitted");
+  const auto &manifest = loaded.value();
+  if (manifest.run != configuration.run || manifest.epoch != configuration.epoch ||
+      manifest.config != configuration.config ||
+      manifest.software.lock != configuration.software.lock)
+    fail("SOURCE_MANIFEST_BINDING", where,
+         "source run manifest binds a different run, epoch or build lock");
+  if (!manifest.v2 || !configuration.v2 ||
+      manifest.v2->native.size() != configuration.v2->native.size())
+    fail("SOURCE_MANIFEST_BINDING", where, "source run manifest binds different native owners");
+  for (std::size_t i = 0; i < manifest.v2->native.size(); ++i) {
+    const auto &mine = configuration.v2->native[i];
+    const auto &theirs = manifest.v2->native[i];
+    if (mine.incremental != theirs.incremental || mine.source != theirs.source ||
+        mine.layout_hash != theirs.layout_hash || mine.instruments != theirs.instruments ||
+        mine.recovery_mode != theirs.recovery_mode ||
+        mine.recovery_schema_hash != theirs.recovery_schema_hash)
+      fail("SOURCE_MANIFEST_BINDING", where,
+           "source run manifest binds a different native owner or recovery mode");
+  }
+  // Each manifest artifact must be the exact artifact the bundle admitted under that role.
+  const auto admitted = [&](const std::string &role) -> const ArtifactReference * {
+    if (role != "CONFIGURATION")
+      for (const auto &a : refs)
+        if (a.role == role)
+          return &a;
+    for (const auto &a : foundation.artifacts)
+      if (a.role == role)
+        return &a;
+    return nullptr;
+  };
+  for (const auto &artifact : manifest.artifacts) {
+    if (artifact.role == "CONFIG_SCHEMA")
+      continue;
+    const auto *bundled = admitted(artifact.role);
+    if (bundled == nullptr || bundled->hash != artifact.hash || bundled->length != artifact.length)
+      fail("SOURCE_MANIFEST_BINDING", where,
+           "source run manifest references " + artifact.role + " bytes the bundle did not admit");
+  }
+}
 // Verify v2/v3 native manifest metadata against the retained pinned byte descriptor.
 // Acquisition is necessary for audit promotion; declaration alone grants no binary capability.
 //
@@ -1754,6 +1843,9 @@ load_shared_bundle(const std::filesystem::path &path) {
       // binding must name those bytes. The role exists only in the v3 vocabulary, so a
       // tag-two bundle cannot reference it at all.
       validate_recovery_schema_binding(bytes, configuration);
+      // The publisher reads the admitted run-manifest hash from the bundle's
+      // SOURCE_RUN_MANIFEST artifact, required whenever any channel selects mode V2.
+      validate_source_run_manifest(bytes, refs, base, configuration, *foundation.value(), tag);
       const auto scenario_ref = std::find_if(refs.begin(), refs.end(),
                                              [](const auto &a) { return a.role == "SCENARIO"; });
       contracts::ScenarioSupport support;

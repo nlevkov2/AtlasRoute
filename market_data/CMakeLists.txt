@@ -163,6 +163,18 @@ if(BUILD_TESTING)
   atlas_target(md-receiver-config-tests)
   add_test(NAME md-receiver-config COMMAND md-receiver-config-tests)
 
+  # Source run manifest carried by a tag-three shared bundle (SOURCE_RUN_MANIFEST): the
+  # core loader's V1/V2 rules and the receiver companion's binding to the same bytes.
+  add_executable(md-source-run-manifest-tests
+    "${PROJECT_SOURCE_DIR}/tests/market_data/source_run_manifest.cpp")
+  target_link_libraries(md-source-run-manifest-tests PRIVATE atlas::market_data atlas::config)
+  target_include_directories(md-source-run-manifest-tests SYSTEM PRIVATE
+    "${ATLAS_TOOLCHAIN}/json/include" "${ATLAS_TOOLCHAIN}/boost")
+  target_compile_definitions(md-source-run-manifest-tests
+    PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(md-source-run-manifest-tests)
+  add_test(NAME md-source-run-manifest COMMAND md-source-run-manifest-tests)
+
   # Owner-runtime regression tests for the receiver review findings: full-scope
   # recovery replacement, VALID/LIVE restoration, malformed and truncated input, buffered
   # copy comparison, runtime timers and retries, atomic installation, recovery journal
