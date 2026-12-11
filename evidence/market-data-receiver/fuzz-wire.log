@@ -1,0 +1,31 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-wire /workspace/build/linux-fuzz/corpus/wire -max_total_time=60 -seed=173 -max_len=4096 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (216920 inline 8-bit counters): 216920 [0x5555577fc4b8, 0x555557831410), 
+INFO: Loaded 1 PC tables (216920 PCs): 216920 [0x555557831410,0x555557b80990), 
+INFO:      593 files found in /workspace/build/linux-fuzz/corpus/wire
+INFO: seed corpus: files: 593 min: 1b max: 1458b total: 432489b rss: 73Mb
+#512	pulse  cov: 25555 ft: 48684 corp: 366/218Kb exec/s: 20 rss: 384Mb
+#594	INITED cov: 25811 ft: 49475 corp: 431/308Kb exec/s: 16 rss: 503Mb
+#620	REDUCE cov: 25811 ft: 49475 corp: 431/308Kb lim: 1458 exec/s: 17 rss: 503Mb L: 42/1458 MS: 1 EraseBytes-
+#640	NEW    cov: 25811 ft: 49476 corp: 432/309Kb lim: 1458 exec/s: 16 rss: 503Mb L: 1398/1458 MS: 5 InsertByte-ChangeASCIIInt-InsertByte-ChangeByte-CrossOver-
+#670	NEW    cov: 25811 ft: 49477 corp: 433/309Kb lim: 1458 exec/s: 17 rss: 506Mb L: 53/1458 MS: 5 ShuffleBytes-ChangeByte-ChangeASCIIInt-CopyPart-ChangeBinInt-
+#813	REDUCE cov: 25811 ft: 49477 corp: 433/309Kb lim: 1458 exec/s: 18 rss: 510Mb L: 213/1458 MS: 3 ChangeASCIIInt-ShuffleBytes-EraseBytes-
+#954	NEW    cov: 25811 ft: 49482 corp: 434/311Kb lim: 1458 exec/s: 20 rss: 510Mb L: 1410/1458 MS: 1 CopyPart-
+#1017	REDUCE cov: 25811 ft: 49482 corp: 434/311Kb lim: 1458 exec/s: 21 rss: 510Mb L: 178/1458 MS: 3 ShuffleBytes-CrossOver-EraseBytes-
+#1024	pulse  cov: 25811 ft: 49482 corp: 434/311Kb lim: 1458 exec/s: 21 rss: 510Mb
+#1033	REDUCE cov: 25811 ft: 49482 corp: 434/311Kb lim: 1458 exec/s: 21 rss: 510Mb L: 114/1458 MS: 1 EraseBytes-
+#1100	NEW    cov: 25812 ft: 49483 corp: 435/312Kb lim: 1458 exec/s: 22 rss: 510Mb L: 1404/1458 MS: 2 ChangeBinInt-CMP- DE: "\004\000\000\000\000\000\000\000"-
+#1167	REDUCE cov: 25812 ft: 49483 corp: 435/312Kb lim: 1458 exec/s: 22 rss: 510Mb L: 1402/1458 MS: 2 ShuffleBytes-EraseBytes-
+#1302	NEW    cov: 25813 ft: 49486 corp: 436/313Kb lim: 1458 exec/s: 23 rss: 510Mb L: 1458/1458 MS: 5 PersAutoDict-ChangeBit-CMP-CMP-CrossOver- DE: "\004\000\000\000\000\000\000\000"-"\206\257\000\000\260Q\000\000"-"observation_ref"-
+#1328	REDUCE cov: 25813 ft: 49486 corp: 436/313Kb lim: 1458 exec/s: 24 rss: 510Mb L: 116/1458 MS: 1 EraseBytes-
+#1330	NEW    cov: 25813 ft: 49488 corp: 437/313Kb lim: 1458 exec/s: 24 rss: 510Mb L: 9/1458 MS: 2 ChangeBit-PersAutoDict- DE: "\004\000\000\000\000\000\000\000"-
+#1396	NEW    cov: 25813 ft: 49489 corp: 438/315Kb lim: 1458 exec/s: 24 rss: 510Mb L: 1428/1458 MS: 1 InsertRepeatedBytes-
+#1400	NEW    cov: 25813 ft: 49490 corp: 439/316Kb lim: 1458 exec/s: 24 rss: 510Mb L: 1420/1458 MS: 4 CrossOver-InsertByte-CrossOver-ChangeBinInt-
+#1450	DONE   cov: 25813 ft: 49490 corp: 439/316Kb lim: 1458 exec/s: 23 rss: 510Mb
+###### Recommended dictionary. ######
+"\004\000\000\000\000\000\000\000" # Uses: 24
+"\206\257\000\000\260Q\000\000" # Uses: 2
+"observation_ref" # Uses: 3
+###### End of recommended dictionary. ######
+Done 1450 runs in 61 second(s)

@@ -1,0 +1,61 @@
+PASS engine did NOT reach RUNNING within 20 s (wait-ready ok=False)
+PASS await: receiver owner 101 reports an unrecovered DEFINITION_STARTUP_BOUND gap
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS gap-1 refused RUN_NOT_RUNNING (got ok=False RUN_NOT_RUNNING)
+PASS gap: owner 101 withdrawn with reason DEFINITION_STARTUP_BOUND on packet 257 (successor bound 256 + 1; got packet 257, 1 withdrawal line(s))
+PASS gap: that market.commit exports unrecovered_gaps == [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}] (got [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}])
+PASS gap: no earlier owner 101 market.commit lists a gap (0 found)
+PASS gap: a readiness.gates line exports owner 101 unavailable with unrecovered_gaps == [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}] (4 line(s))
+PASS gap: owner 102 never exports a gap (8 lines)
+PASS gap: never cleared: every later owner 101 market.commit still exports [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}] and none is available (4 lines)
+PASS gap: recovery exhausted after the gap: exactly one RECOVERY_EXHAUSTED withdrawal of owner 101 follows it (['DEFINITION_STARTUP_BOUND', 'AUX_FRESHNESS', 'RECOVERY_EXHAUSTED', 'ENGINE_STOP'])
+PASS gap: owner 101 never committed a book generation (commits [0])
+PASS gap: final status gate of owner 101 still unavailable with [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}] (got [{'available': False, 'cause': {'applied_ns': 1232401212127366, 'clock': 'LOCAL_MONOTONIC', 'reason': 'DEFINITION_STARTUP_BOUND', 'synchronization_state': 'GAP_DETECTED'}, 'cut': {'channel': 0, 'epoch': 0, 'event': 0, 'message': 0, 'packet': 0}, 'owner': 101, 'synchronization': 6, 'synchronization_state': 'FAILED', 'unrecovered_gaps': [{'instrument': None, 'packet': 1, 'reason': 'DEFINITION_STARTUP_BOUND'}], 'validity': 3, 'withdrawal': {'applied_ns': 1232401670832491, 'clock': 'LOCAL_MONOTONIC', 'reason': 'RECOVERY_EXHAUSTED', 'synchronization_state': 'FAILED'}, 'worst_synchronization_state': 'FAILED'}])
+PASS gap: healthy owner(s) (102,) available with no gap in the final status ([{'available': True, 'cause': None, 'cut': {'channel': 102, 'epoch': 1, 'event': 1, 'message': 2, 'packet': 1}, 'owner': 102, 'synchronization': 2, 'synchronization_state': 'LIVE', 'unrecovered_gaps': [], 'validity': 1, 'withdrawal': None, 'worst_synchronization_state': None}])
+PASS gap: the receiver made exactly 3 recovery requests (status counter 3)
+PASS receiver journal: no recovery result for channel 101 installed anything (3 results, none OK)
+PASS gap: receiver journal: 3 RECOVERY_REQUEST records for channel 101, the first for DEFINITION_STARTUP_BOUND (got ['DEFINITION_STARTUP_BOUND', 'RETRY', 'RETRY'])
+PASS gap: receiver journal: every attempt FAILED RECOVERY_CONTRACT_UNAVAILABLE, none installed (got [('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE')])
+PASS gap: the status lists one owner 101 book row per configured instrument (38 rows, 38 configured), each with unrecovered_gap DEFINITION_STARTUP_BOUND and no level
+PASS gap: the final projection lists one owner 101 book row per configured instrument (38 rows, 38 configured), each with unrecovered_gap DEFINITION_STARTUP_BOUND and no level
+PASS gap: the engine never reached RUNNING (0 running lines)
+PASS gap: no parent admitted (0 found)
+PASS gap: no planning job dispatched (0 found)
+PASS gap: no candidate published (0 in decisions, 0 in the projection)
+PASS gap: no child order (0) and no execution (0)
+PASS futures wallet (scope 1) present
+PASS futures positions {} (got {}): no other exposure
+PASS futures fees == 0 USD (coefficient 0; got 0)
+PASS futures cash == 1000000 USD (coefficient 100000000000000; got 100000000000000)
+PASS futures held_margin == 0 USD (coefficient 0; got 0)
+PASS futures reference_gross == 0 USD (coefficient 0; got 0)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS gap: simulator published > 256 CL incremental packets (channel 101 watermark 302)
+PASS gap: simulator published CL definitions that the FEED fault dropped (channel 201 watermark 260)
+PASS readiness: all 6 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: never RUNNING (no readiness.running, no line with reached_running)
+PASS readiness: final status trading_ready False (want False), reached_running False (want False)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['owner:101', 'lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (38) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (38) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 1, counts nonzero {}, recovery-transport channels allowed [101], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 1, counts nonzero {}, recovery-transport channels allowed [101], unexpected rows [])
+PASS receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 32 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 32 == engine summary core_journal.records 32 (ok True)
+PASS journal: all 12 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 16, mismatches 0, digest_match True)

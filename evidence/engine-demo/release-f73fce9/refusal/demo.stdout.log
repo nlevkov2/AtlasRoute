@@ -1,0 +1,51 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000
+PASS await: ticker plant copy of 01000000000000000200000000000000 is HALTED
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS guard-1 accepted by the core (CREATED)
+PASS halt-1 accepted by the core (CREATED)
+PASS submission before readiness refused (RUN_NOT_RUNNING)
+PASS guard-1 admitted (the refusal is the engine's, not the CLI's)
+PASS guard-1 ended terminal after cancel
+PASS guard-1: no planning job dispatched (0 found)
+PASS halt-1 admitted (the refusal is the engine's, not the CLI's)
+PASS halt-1 ended terminal after cancel
+PASS halt-1: no planning job dispatched (0 found)
+PASS guard-1: M03 BUY candidate at limit 7000 published while live (2 rows), above guard 6999
+PASS halt-1: no M02 candidate published while halted ([])
+PASS no child order at all (0 found)
+PASS no execution recorded
+PASS futures wallet (scope 1) present
+PASS futures positions {} (got {}): no other exposure
+PASS futures fees == 0 USD (coefficient 0; got 0)
+PASS futures cash == 1000000 USD (coefficient 100000000000000; got 100000000000000)
+PASS futures held_margin == 0 USD (coefficient 0; got 0)
+PASS futures reference_gross == 0 USD (coefficient 0; got 0)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS readiness: all 4 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])
+PASS readiness: final status trading_ready True (want True), reached_running True (want True)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (2) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (2) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 72 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 72 == engine summary core_journal.records 72 (ok True)
+PASS journal: all 24 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 36, mismatches 0, digest_match True)

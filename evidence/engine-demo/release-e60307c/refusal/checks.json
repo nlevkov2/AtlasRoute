@@ -1,0 +1,254 @@
+{
+  "scenario": "refusal",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/refusal",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: ticker plant copy of 01000000000000000200000000000000 is HALTED",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "guard-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "submission before readiness refused (RUN_NOT_RUNNING)",
+      "ok": true
+    },
+    {
+      "check": "guard-1 admitted (the refusal is the engine's, not the CLI's)",
+      "ok": true
+    },
+    {
+      "check": "guard-1 ended terminal after cancel",
+      "ok": true
+    },
+    {
+      "check": "guard-1: no planning job dispatched (0 found)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 admitted (the refusal is the engine's, not the CLI's)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 ended terminal after cancel",
+      "ok": true
+    },
+    {
+      "check": "halt-1: no planning job dispatched (0 found)",
+      "ok": true
+    },
+    {
+      "check": "guard-1: M03 BUY candidate at limit 7000 published while live (2 rows), above guard 6999",
+      "ok": true
+    },
+    {
+      "check": "halt-1: no M02 candidate published while halted ([])",
+      "ok": true
+    },
+    {
+      "check": "no child order at all (0 found)",
+      "ok": true
+    },
+    {
+      "check": "no execution recorded",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {} (got {}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 1000000 USD (coefficient 100000000000000; got 100000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop sealed the core",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 72
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 84,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 4,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000000200000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      },
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 4,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "validity": 1
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 14,
+        "instrument": "01000000000000000200000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 4,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 4,
+        "validity": 1
+      },
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

@@ -1,0 +1,1 @@
+{"description":"Engine demo first trade: LAB:CL:M03 SELL 5 @ 70.00 rests from t=1.5 s (after the first native definition loop). One immediate BUY 1 must fill 1 @ 70.00.","events":[{"instrument":"01000000000000000300000000000000","price":"70","quantity":"5","ref":"m03-ask","side":"SELL","tif":"DAY","time_ns":"1500000000","type":"PLACE"}],"schema_version":"atlas-scenario/1"}

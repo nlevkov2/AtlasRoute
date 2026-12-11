@@ -38,6 +38,14 @@ OrderBook::OrderBook(InstrumentRules rules, std::uint64_t handle_prefix,
   if (rules_.tick <= 0 || rules_.lot_step <= 0 || rules_.max_order_qty <= 0 ||
       rules_.min_price > rules_.max_price)
     throw std::invalid_argument("OrderBook: invalid instrument rules");
+  for (std::size_t k = 0; k < rules_.bands.size(); ++k) {
+    const TickBand &b = rules_.bands[k];
+    // Both ends on the band's own grid, so rounding inside a band never leaves it.
+    const TickBand *below = k > 0 ? &rules_.bands[k - 1] : nullptr;
+    if (b.step <= 0 || b.lower >= b.upper || b.lower % b.step != 0 ||
+        (below && (b.lower != below->upper || b.lower % below->step != 0)))
+      throw std::invalid_argument("OrderBook: invalid tick bands");
+  }
 }
 
 // Refuse illegal price, lot or display units before a book can change.
@@ -48,7 +56,7 @@ RejectReason OrderBook::validate(const OrderRequest &r) const {
     return RejectReason::QuantityAboveMax;
   if (r.display < 0 || r.display % rules_.lot_step != 0)
     return RejectReason::InvalidQuantity;
-  if (r.price % rules_.tick != 0)
+  if (r.price % rules_.tick_at(r.price) != 0)
     return RejectReason::InvalidPrice; // also exact for negatives
   if (r.price < rules_.min_price || r.price > rules_.max_price)
     return RejectReason::PriceOutsideBand;
@@ -107,16 +115,39 @@ void OrderBook::forget(OrderHandle handle) {
 
 // Retain the unfilled DAY remainder and its displayed/TOP/arrival ownership.
 void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
-                     Qty display, unsigned maker) {
+                     Qty display, unsigned maker, std::uint64_t stamp) {
   const auto current = side == Side::Buy ? best_bid() : best_ask();
   if (!current || (side == Side::Buy ? price > *current : price < *current))
     (side == Side::Buy ? top_bid_ : top_ask_) = handle; // betters the market
   Level &level = side == Side::Buy ? bids_[price] : asks_[price];
   index_.emplace(
-      handle, level.insert(level.end(),
-                           RestingOrder{handle, owner, side, price, qty, next_entry_++,
-                                        display ? std::min(display, qty) : qty, display, maker}));
+      handle, level.insert(level.end(), RestingOrder{handle, owner, side, price, qty, next_entry_++,
+                                                     display ? std::min(display, qty) : qty,
+                                                     display, maker, 0, stamp}));
   dirty_.emplace_back(side, price);
+}
+
+bool OrderBook::renew(OrderHandle handle, std::uint64_t stamp) {
+  const auto o = index_.find(handle);
+  if (o == index_.end() || o->second->stamp != RestingOrder::kRefreshed)
+    return false;
+  o->second->stamp = stamp;
+  return true;
+}
+
+std::uint64_t OrderBook::stamp_through(Side side, Price price, Qty qty) const {
+  std::uint64_t latest = 0;
+  const auto walk = [&](const auto &levels) {
+    const auto level = levels.find(price);
+    if (level == levels.end())
+      return;
+    for (auto o = level->second.begin(); o != level->second.end() && qty > 0; ++o) {
+      latest = std::max(latest, o->stamp);
+      qty -= o->remaining;
+    }
+  };
+  side == Side::Buy ? walk(bids_) : walk(asks_);
+  return latest;
 }
 
 // Freeze displayed participant rights at one price for allocation stages.
@@ -149,7 +180,7 @@ std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
     const auto f = std::find_if(fills.begin(), fills.end(),
                                 [&](const Fill &x) { return x.resting == a.handle; });
     if (f == fills.end()) {
-      fills.push_back(Fill{o.handle, o.owner, o.price, a.qty, o.remaining});
+      fills.push_back(Fill{o.handle, o.owner, o.price, a.qty, o.remaining, o.maker});
     } else {
       f->qty += a.qty;
       f->resting_left = o.remaining;
@@ -173,6 +204,7 @@ std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
       }
       o->displayed = std::min(o->display, o->remaining);
       o->entry = next_entry_++;
+      o->stamp = RestingOrder::kRefreshed;
       for (auto *top : {&top_bid_, &top_ask_})
         if (*top == o->handle)
           top->reset();
@@ -202,6 +234,15 @@ std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty
 }
 
 // Remove a live resting remainder; filled/terminal lost races remain no-ops.
+std::vector<OrderHandle> OrderBook::maker_orders(unsigned maker) const {
+  std::vector<OrderHandle> out;
+  for (const auto &[handle, order] : index_)
+    if (order->maker == maker)
+      out.push_back(handle);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
   const auto found = index_.find(handle);
   if (found == index_.end())
@@ -284,10 +325,12 @@ std::optional<Price> OrderBook::best_ask() const { return best(asks_); }
 
 // Match the validated aggressor against eligible displayed source levels in price order.
 Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip,
-                     bool reserve) const {
+                     bool reserve, std::optional<Price> exclude) const {
   const auto walk = [&](const auto &levels) -> Qty {
     Qty best = 0;
     for (auto l = levels.begin(); l != levels.end() && need > 0; ++l) {
+      if (exclude && l->first == *exclude)
+        continue;
       Qty total = 0;
       for (const auto &o : l->second)
         total += reserve ? o.remaining : o.displayed;

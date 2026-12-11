@@ -1,0 +1,423 @@
+{
+  "scenario": "refusal",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/refusal",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: ticker plant copy of 01000000000000000200000000000000 is HALTED",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "guard-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "submission before readiness refused (RUN_NOT_RUNNING)",
+      "ok": true
+    },
+    {
+      "check": "guard-1 admitted (the refusal is the engine's, not the CLI's)",
+      "ok": true
+    },
+    {
+      "check": "guard-1 ended terminal after cancel",
+      "ok": true
+    },
+    {
+      "check": "guard-1: no planning job dispatched (0 found)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 admitted (the refusal is the engine's, not the CLI's)",
+      "ok": true
+    },
+    {
+      "check": "halt-1 ended terminal after cancel",
+      "ok": true
+    },
+    {
+      "check": "halt-1: no planning job dispatched (0 found)",
+      "ok": true
+    },
+    {
+      "check": "guard-1: M03 BUY candidate at limit 7000 published while live (2 rows), above guard 6999",
+      "ok": true
+    },
+    {
+      "check": "halt-1: no M02 candidate published while halted ([])",
+      "ok": true
+    },
+    {
+      "check": "no child order at all (0 found)",
+      "ok": true
+    },
+    {
+      "check": "no execution recorded",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {} (got {}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 1000000 USD (coefficient 100000000000000; got 100000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 0 USD (coefficient 0; got 0)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "readiness: all 5 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)",
+      "ok": true
+    },
+    {
+      "check": "readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])",
+      "ok": true
+    },
+    {
+      "check": "readiness: final status trading_ready True (want True), reached_running True (want True)",
+      "ok": true
+    },
+    {
+      "check": "readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['lifecycle'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available",
+      "ok": true
+    },
+    {
+      "check": "readiness: status book rows (2) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json book rows (2) carry their owner's withdrawal and cause",
+      "ok": true
+    },
+    {
+      "check": "receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop left the core SEALED (got SEALED)",
+      "ok": true
+    },
+    {
+      "check": "journal: engine/core.atjr present",
+      "ok": true
+    },
+    {
+      "check": "journal: every record verifies to the end of file (defect None)",
+      "ok": true
+    },
+    {
+      "check": "journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)",
+      "ok": true
+    },
+    {
+      "check": "journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "journal: header host/boot == engine.json host_id/boot_id",
+      "ok": true
+    },
+    {
+      "check": "journal: 72 logical records pair input/decision at strictly increasing admissions; each decision names its input",
+      "ok": true
+    },
+    {
+      "check": "journal: logical record count 72 == engine summary core_journal.records 72 (ok True)",
+      "ok": true
+    },
+    {
+      "check": "journal: all 24 exported core.decision lines equal the journaled decision of their admission (differing [])",
+      "ok": true
+    },
+    {
+      "check": "replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 36, mismatches 0, digest_match True)",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 72
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 87,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "io_fault_count": 0,
+      "io_fault_counts": {
+        "BIND_FAILED": 0,
+        "CONNECT_FAILED": 0,
+        "COUNTER_EXHAUSTED": 0,
+        "DRAIN_INCOMPLETE": 0,
+        "FRAME_LENGTH": 0,
+        "HANDLE_UNREADABLE": 0,
+        "INGRESS_FULL": 0,
+        "RELEASE_REFUSED": 0,
+        "SLOT_LEAKED": 0,
+        "SOCKET_FAILED": 0,
+        "UNBOUND_FLOW": 0
+      },
+      "io_faults": [],
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "releases_deferred": 0,
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "journal": {
+    "replay": {
+      "binding": {
+        "boot": "0e000000000000000200000000000000",
+        "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+        "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+        "host": "0e000000000000000100000000000000",
+        "public_channels": [
+          101,
+          102
+        ],
+        "routes": 57,
+        "run": "5a000000000000000300000000000000"
+      },
+      "detail": "",
+      "digest_match": true,
+      "final_state_digest": "36727d4ca7d5781ee53fa6f4c756ee27d6d8574aec56e19b702f9d469f6d331a",
+      "journal": {
+        "bytes": 13589,
+        "entries": 36,
+        "file_kind": 4,
+        "file_version": 6,
+        "last_verified_sequence": 71,
+        "path": "/workspace/build/int3-runs/refusal/engine/core.atjr",
+        "reader_kind": 4,
+        "reader_version": 6,
+        "reason": "",
+        "recorded_decisions": 36,
+        "sha256": "e790e96e1346cabc4dcbde65caa931209b80dc4aa7dd399ab06af4b45417c6e4",
+        "status": "COMPLETE"
+      },
+      "last_recorded_decision": {
+        "admission": 71,
+        "code": "OK",
+        "commit": 72,
+        "finance_revision": 3,
+        "kind": "COMMITTED",
+        "state_digest": "36727d4ca7d5781ee53fa6f4c756ee27d6d8574aec56e19b702f9d469f6d331a"
+      },
+      "recorded_effects": 7,
+      "replay": {
+        "applied": 36,
+        "deterministic": true,
+        "mismatch_count": 0,
+        "mismatches": []
+      },
+      "schema": "atlas-engine-replay/1",
+      "verdict": "VERIFIED",
+      "verified": true,
+      "would_send": {
+        "activations": 0,
+        "controls": 2,
+        "fences": 0
+      },
+      "exit": 0
+    },
+    "bytes": 13589,
+    "sha256": "e790e96e1346cabc4dcbde65caa931209b80dc4aa7dd399ab06af4b45417c6e4",
+    "logical_records": 72,
+    "defect": null,
+    "final_admission": 71,
+    "final_commit": 72,
+    "final_state_digest": "36727d4ca7d5781ee53fa6f4c756ee27d6d8574aec56e19b702f9d469f6d331a",
+    "final_finance_revision": 3,
+    "final_decision": "COMMITTED",
+    "final_code": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cause": null,
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 4,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000000200000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "LIVE",
+        "validity": 1,
+        "withdrawal": null
+      },
+      {
+        "cause": null,
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 4,
+          "message": 0,
+          "packet": 5
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 5
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "LIVE",
+        "validity": 1,
+        "withdrawal": null
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 14,
+        "instrument": "01000000000000000200000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 4,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 4,
+        "validity": 1
+      },
+      {
+        "definition_version": 2,
+        "gate": 0,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 3,
+          "report_baseline": 1,
+          "synchronization": 2,
+          "validity": 1
+        },
+        "synchronization": 2,
+        "trading_state": 3,
+        "validity": 1
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

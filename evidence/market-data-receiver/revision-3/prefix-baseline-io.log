@@ -1,0 +1,12 @@
+=== pending_connect_neither_blocks_udp_nor_outlives_its_deadline rc=124 secs=120
+/workspace/tests/market_data/native_io.cpp(266): error: in "pending_connect_neither_blocks_udp_nor_outlives_its_deadline": a datagram waited behind the pending recovery connect
+/workspace/tests/market_data/native_io.cpp(268): fatal error: in "pending_connect_neither_blocks_udp_nor_outlives_its_deadline": the pending connect was never closed by its deadline
+=== silent_peer_expires_at_deadline_and_retry_succeeds rc=201 secs=4
+/workspace/tests/market_data/native_io.cpp(294): fatal error: in "silent_peer_expires_at_deadline_and_retry_succeeds": a silent peer was never closed by the transport deadline
+=== late_reply_within_deadline_is_read rc=201 secs=3
+/workspace/tests/market_data/native_io.cpp(324): fatal error: in "late_reply_within_deadline_is_read": the late reply was never read
+=== shutdown_during_udp_reception_is_acknowledged rc=0 secs=0
+*** No errors detected
+=== shutdown_during_connection_establishment_is_bounded rc=124 secs=120
+=== shutdown_during_partial_alrc_frame_is_bounded rc=0 secs=1
+*** No errors detected

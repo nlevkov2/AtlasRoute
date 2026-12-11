@@ -98,7 +98,11 @@ BOOST_AUTO_TEST_CASE(thirteen_stream_registry_and_role_readiness) {
                       endpoint(first + 6, s, Protocol::udp_unicast),
                       1000000000,
                       1000000000,
-                      1420});
+                      1420,
+                      // Legacy bindings stay on mode V1 and carry no aggregate schema
+                      // hash, which is what keeps their released behavior unchanged.
+                      c::NativeRecoveryMode::lab_alrc_native_cut_v1,
+                      std::nullopt});
   }
   auto streams = c::resolve_channel_streams(channels, native, hash);
   BOOST_REQUIRE(streams);

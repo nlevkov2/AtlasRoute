@@ -93,9 +93,21 @@ target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_HASH="${schema_hash
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v2.schema.json")
 file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v2.schema.json" schema_v2_hash)
 target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_V2_HASH="${schema_v2_hash}")
+# P0 adds the tag-three foundation root and the native recovery aggregate schema. Both
+# are compiled identities so an edited artifact cannot pass an unchanged binary.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v3.schema.json")
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/schemas/foundations-v3.schema.json" schema_v3_hash)
+target_compile_definitions(atlas_config PRIVATE ATLAS_SCHEMA_V3_HASH="${schema_v3_hash}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/native-market-snapshot-v2.schema.json")
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/native-market-snapshot-v2.schema.json" native_snapshot_v2_hash)
+target_compile_definitions(atlas_config PRIVATE ATLAS_NATIVE_SNAPSHOT_V2_HASH="${native_snapshot_v2_hash}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/scenario-v1.schema.json")
 file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/scenario-v1.schema.json" scenario_schema_hash)
 target_compile_definitions(atlas_config PRIVATE ATLAS_SCENARIO_SCHEMA_HASH="${scenario_schema_hash}")
+# The proposed atlas-scenario/2 root, admitted only under a tag-three owning contract.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/scenario-v2.schema.json")
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/scenario-v2.schema.json" scenario_v2_schema_hash)
+target_compile_definitions(atlas_config PRIVATE ATLAS_SCENARIO_V2_SCHEMA_HASH="${scenario_v2_schema_hash}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/protocol/lab-v1.json" "${PROJECT_SOURCE_DIR}/contracts/shared-v1.schema.json")
 file(SHA256 "${PROJECT_SOURCE_DIR}/protocol/lab-v1.json" lab_hash)
 target_compile_definitions(atlas_config PRIVATE ATLAS_LAB_HASH="${lab_hash}")
@@ -177,7 +189,10 @@ if(BUILD_TESTING)
     atlas_target(header-${name})
   endforeach()
 endif()
-add_library(atlas_trace core/src/contracts/export.cpp)
+# The receiver journal is ATJR file version two, file kind three. It is a sibling of
+# the version-one codec rather than a change to it, so every version-one byte, dataset
+# and validator stays exactly as released.
+add_library(atlas_trace core/src/contracts/export.cpp core/src/contracts/receiver_journal.cpp)
 add_library(atlas::trace ALIAS atlas_trace)
 target_link_libraries(atlas_trace PUBLIC atlas::wire)
 target_include_directories(atlas_trace SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
@@ -205,6 +220,19 @@ endforeach()
 set_tests_properties(shared-engine-consumer PROPERTIES FIXTURES_SETUP engine-command)
 set_tests_properties(shared-simulator-consumer PROPERTIES FIXTURES_REQUIRED engine-command FIXTURES_SETUP simulator-report)
 set_tests_properties(shared-api-consumer PROPERTIES FIXTURES_REQUIRED simulator-report)
+
+# The receiver's published contracts must be readable by a program that is not the
+# receiver. This consumer links the shared contract and wire libraries only; it would
+# fail to compile if either contract needed a receiver header.
+add_executable(atlas-receiver-consumer tests/contracts/receiver_consumer.cpp)
+target_link_libraries(atlas-receiver-consumer PRIVATE atlas::config atlas::trace)
+atlas_target(atlas-receiver-consumer)
+if(BUILD_TESTING)
+  add_test(NAME shared-receiver-consumer COMMAND atlas-receiver-consumer
+    "${PROJECT_SOURCE_DIR}/scenarios/catalog-contract-v2/publisher/receiver-binding.json")
+  set_tests_properties(shared-receiver-consumer PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+endif()
 if(CMAKE_BUILD_TYPE STREQUAL "Fuzz")
   add_executable(fuzz-wire tests/fuzz/wire.cpp)
   target_link_libraries(fuzz-wire PRIVATE atlas::trace)
@@ -217,7 +245,12 @@ if(CMAKE_BUILD_TYPE STREQUAL "Fuzz")
 endif()
 
 # Engine correction ownership remains downstream of shared wire contracts and separate from marketlab.
-add_library(atlas_execution core/src/execution/correction_accounting.cpp core/src/execution/gateway_recovery.cpp)
+# Ledger/risk (docs/specs/ledger-risk.md) extends the same target: one core-owned financial
+# state staged through FinancialPort, reusing correction accounting rather than a new package.
+add_library(atlas_execution core/src/execution/correction_accounting.cpp core/src/execution/gateway_recovery.cpp
+  core/src/execution/financial_policy.cpp core/src/execution/risk.cpp
+  core/src/execution/reservations.cpp core/src/execution/liquidity.cpp
+  core/src/execution/ledger.cpp)
 add_library(atlas::execution ALIAS atlas_execution)
 target_include_directories(atlas_execution SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
 target_link_libraries(atlas_execution PUBLIC atlas::wire)
@@ -228,6 +261,50 @@ if(BUILD_TESTING)
   target_compile_definitions(correction-accounting-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
   atlas_target(correction-accounting-tests)
   add_test(NAME correction-accounting COMMAND correction-accounting-tests)
+  # Ledger/risk transition, reservation, envelope and liquidity tests (no marketlab linkage).
+  add_executable(ledger-risk-tests tests/execution/ledger_risk.cpp)
+  target_link_libraries(ledger-risk-tests PRIVATE atlas::execution atlas::queues)
+  target_compile_definitions(ledger-risk-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(ledger-risk-tests)
+  add_test(NAME ledger-risk COMMAND ledger-risk-tests)
+  # Probe that evaluates oracle-generated cases; the Python oracle never calls production code.
+  add_executable(ledger-risk-probe tests/execution/ledger_risk_probe.cpp)
+  target_link_libraries(ledger-risk-probe PRIVATE atlas::execution)
+  target_include_directories(ledger-risk-probe SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/json/include")
+  target_compile_definitions(ledger-risk-probe PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(ledger-risk-probe)
+  add_test(NAME ledger-risk-reference COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests/reference -p test_ledger_risk.py -v)
+  set_tests_properties(ledger-risk-reference PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    ENVIRONMENT "ATLAS_BUILD=${PROJECT_BINARY_DIR}")
+endif()
+
+# FinancialPortV1 production adapter. The canonical seam header is owned by the core/OMS
+# workstream (execution/include/atlas/execution/financial_port.hpp) and is never copied here.
+# The adapter builds only when that header is available: in-tree after integration, or via an
+# explicit -DATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE=<dir> compatibility configuration. Without
+# it the standalone build above is unchanged.
+set(ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE "" CACHE PATH
+  "Directory containing atlas/execution/financial_port.hpp (core/OMS canonical seam)")
+if(NOT ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE AND
+   EXISTS "${PROJECT_SOURCE_DIR}/execution/include/atlas/execution/financial_port.hpp")
+  set(ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE "${PROJECT_SOURCE_DIR}/execution/include")
+endif()
+if(ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE)
+  if(NOT EXISTS "${ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE}/atlas/execution/financial_port.hpp")
+    message(FATAL_ERROR "ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE has no atlas/execution/financial_port.hpp")
+  endif()
+  add_library(atlas_ledger_financial_port core/src/execution/ledger_financial_port.cpp)
+  add_library(atlas::ledger_financial_port ALIAS atlas_ledger_financial_port)
+  target_include_directories(atlas_ledger_financial_port PUBLIC "${ATLAS_CANONICAL_FINANCIAL_PORT_INCLUDE}")
+  target_link_libraries(atlas_ledger_financial_port PUBLIC atlas::execution)
+  atlas_target(atlas_ledger_financial_port)
+  if(BUILD_TESTING)
+    add_executable(ledger-financial-port-tests tests/execution/ledger_financial_port.cpp)
+    target_link_libraries(ledger-financial-port-tests PRIVATE atlas::ledger_financial_port atlas::queues)
+    target_compile_definitions(ledger-financial-port-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    atlas_target(ledger-financial-port-tests)
+    add_test(NAME ledger-financial-port COMMAND ledger-financial-port-tests)
+  endif()
 endif()
 
 # The independent exchange simulator links only the shared contract and wire libraries.
@@ -239,6 +316,14 @@ if(BUILD_TESTING)
   target_link_libraries(catalog-v2-contract-tests PRIVATE atlas::operational atlas::queues)
   atlas_target(catalog-v2-contract-tests)
   add_test(NAME catalog-v2-contracts COMMAND catalog-v2-contract-tests)
+  # Proposed atlas-scenario/2 under the v3 owning contract, over run-time derived bundles.
+  add_executable(scenario-v2-contract-tests tests/shared/scenario_v2.cpp)
+  target_link_libraries(scenario-v2-contract-tests PRIVATE atlas::config)
+  target_include_directories(scenario-v2-contract-tests SYSTEM PRIVATE
+    "${ATLAS_TOOLCHAIN}/json/include" "${ATLAS_TOOLCHAIN}/boost")
+  target_compile_definitions(scenario-v2-contract-tests PRIVATE ATLAS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  atlas_target(scenario-v2-contract-tests)
+  add_test(NAME shared-scenario-v2 COMMAND scenario-v2-contract-tests)
   add_test(NAME catalog-v2-corpus COMMAND "${Python3_EXECUTABLE}" tools/check_contracts --build "${PROJECT_BINARY_DIR}" --corpus catalog-contract-v2)
   set_tests_properties(catalog-v2-corpus PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
@@ -256,3 +341,31 @@ if(BUILD_TESTING)
   atlas_target(api-adapter-tests)
   add_test(NAME api-adapter COMMAND api-adapter-tests)
 endif()
+# The engine market-data receiver is downstream of the shared contract/wire libraries
+# and strictly independent of marketlab: tests may launch that simulator as a separate
+# process, but no receiver library includes its headers or links its targets.
+add_subdirectory(market_data)
+
+# The engine core runtime/OMS consumes finance and gateway interfaces only; it links no
+# marketlab target and creates no ledger or socket authority.
+add_subdirectory(execution)
+
+# Denomination planner: a pure PlannerPort implementation over core PlanningJobs; it
+# links the core runtime seam and ledger fee arithmetic only, never a socket or ledger owner.
+add_subdirectory(planner)
+
+# The ticker plant consumes receiver publications and shared contracts only; it is
+# downstream of market_data and links no simulator, OMS, risk or gateway target.
+add_subdirectory(implied)
+
+# Order matters: execution/order_gateway builds its real-core boundary suite only when
+# the atlas::core_runtime target already exists, so it follows execution/.
+# Shared engine reactor host (one io_context thread for engine transport services) and
+# the engine-side order gateway client. Both are independent of marketlab: tests drive
+# an in-process scripted LAB peer, never the simulator's libraries.
+add_subdirectory(engine_io)
+add_subdirectory(execution/order_gateway)
+
+# Engine host (atlas-engine): composes receiver, ticker, core, ledger adapter, gateway and
+# planner worker. Last, because it consumes every target above.
+add_subdirectory(engine)

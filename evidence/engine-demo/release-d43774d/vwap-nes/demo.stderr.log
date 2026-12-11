@@ -1,0 +1,40 @@
+[demo     1.6s] starting engine
+[demo     3.5s] starting simulator
+[demo     4.1s] > connect
+[demo     4.1s] < {"command": "connect", "ok": true}
+[demo     4.1s] > wait-ready 90
+[demo     4.3s] < {"command": "wait-ready", "ok": true}
+[demo     4.3s] > status
+[demo     4.3s] < {"command": "status"}
+[demo     4.3s] > sleep 0.25
+[demo     4.6s] < {"command": "sleep", "ok": true}
+[demo     4.6s] > status
+[demo     4.6s] < {"command": "status"}
+[demo     4.6s] > sleep 0.25
+[demo     4.8s] < {"command": "sleep", "ok": true}
+[demo     4.8s] > status
+[demo     4.8s] < {"command": "status"}
+[demo     4.8s] > sleep 0.25
+[demo     5.1s] < {"command": "sleep", "ok": true}
+[demo     5.1s] > status
+[demo     5.1s] < {"command": "status"}
+[demo     5.1s] > sleep 0.25
+[demo     5.3s] < {"command": "sleep", "ok": true}
+[demo     5.3s] > status
+[demo     5.3s] < {"command": "status"}
+[demo     5.3s] > sleep 0.25
+[demo     5.6s] < {"command": "sleep", "ok": true}
+[demo     5.6s] > status
+[demo     5.6s] < {"command": "status"}
+[demo     5.6s] > sleep 0.25
+[demo     5.8s] < {"command": "sleep", "ok": true}
+[demo     5.8s] > status
+[demo     5.8s] < {"command": "status"}
+[demo     5.8s] > submit vwap-27 BUY LAB:NES:DEC26 27 vwap 8
+[demo     5.9s] < {"code": "VOLUME_PROFILE", "command": "submit", "detail": {"decision": "REFUSED", "http_status": 422, "instrument": "01000000000000001d00000000000000"}, "ok": false}
+[demo     5.9s] > wait-terminal vwap-27 40
+[demo    45.9s] < {"command": "wait-terminal", "instruction": "vwap-27", "ok": false, "outcome": ""}
+[demo    45.9s] > status
+[demo    45.9s] < {"command": "status"}
+[demo    45.9s] > stop 10
+[demo    46.5s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 34}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 44, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdown

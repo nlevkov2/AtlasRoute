@@ -1,0 +1,47 @@
+=== oversized_first_successor_is_dropped_with_coverage_evidence rc=0
+=== variable_successor_sizes_evict_until_both_budgets_admit rc=0
+/workspace/tests/market_data/native_review.cpp(284): fatal error: in "variable_successor_sizes_evict_until_both_budgets_admit": a candidate below the evicted packet 21 was accepted
+=== successor_count_budget_records_the_dropped_position rc=0
+*** No errors detected
+=== snapshot_loop_beyond_cursor_exposes_lost_incremental_tail rc=0
+/workspace/tests/market_data/native_review.cpp(337): error: in "snapshot_loop_beyond_cursor_exposes_lost_incremental_tail": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(338): error: in "snapshot_loop_beyond_cursor_exposes_lost_incremental_tail": check harness.published(kM01).validity == c::Validity::stale has failed
+/workspace/tests/market_data/native_review.cpp(339): error: in "snapshot_loop_beyond_cursor_exposes_lost_incremental_tail": check harness.published(kM01).synchronization == c::SynchronizationState::gap_detected has failed
+/workspace/tests/market_data/native_review.cpp(354): fatal error: in "snapshot_loop_beyond_cursor_exposes_lost_incremental_tail": critical check firings.size() == 1u has failed [0 != 1]
+=== snapshot_tail_evidence_repaired_by_late_packet rc=0
+/workspace/tests/market_data/native_review.cpp(372): fatal error: in "snapshot_tail_evidence_repaired_by_late_packet": critical check !owner_available(harness.runtime->store()) has failed
+=== recovery_respects_expired_auxiliary_freshness rc=0
+/workspace/tests/market_data/native_review.cpp(413): error: in "recovery_respects_expired_auxiliary_freshness": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(415): error: in "recovery_respects_expired_auxiliary_freshness": check harness.published(instrument).validity == c::Validity::stale has failed
+/workspace/tests/market_data/native_review.cpp(417): error: in "recovery_respects_expired_auxiliary_freshness": check harness.published(instrument).synchronization == c::SynchronizationState::snapshot_pending has failed
+/workspace/tests/market_data/native_review.cpp(415): error: in "recovery_respects_expired_auxiliary_freshness": check harness.published(instrument).validity == c::Validity::stale has failed
+/workspace/tests/market_data/native_review.cpp(417): error: in "recovery_respects_expired_auxiliary_freshness": check harness.published(instrument).synchronization == c::SynchronizationState::snapshot_pending has failed
+/workspace/tests/market_data/native_review.cpp(415): error: in "recovery_respects_expired_auxiliary_freshness": check harness.published(instrument).validity == c::Validity::stale has failed
+=== recovery_with_one_expired_auxiliary_stream rc=0
+/workspace/tests/market_data/native_review.cpp(453): error: in "recovery_with_one_expired_auxiliary_stream": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(454): error: in "recovery_with_one_expired_auxiliary_stream": check harness.published(kM02).validity == c::Validity::stale has failed
+=== conflicting_definition_quarantines_published_instrument rc=0
+/workspace/tests/market_data/native_review.cpp(474): error: in "conflicting_definition_quarantines_published_instrument": check has_fault(conflict, "DEFINITION_CONFLICT") has failed
+/workspace/tests/market_data/native_review.cpp(475): error: in "conflicting_definition_quarantines_published_instrument": check is_quarantined(harness.runtime->reducer(), id(kM02)) has failed
+/workspace/tests/market_data/native_review.cpp(476): error: in "conflicting_definition_quarantines_published_instrument": check harness.published(kM02).validity == c::Validity::invalid has failed
+/workspace/tests/market_data/native_review.cpp(479): error: in "conflicting_definition_quarantines_published_instrument": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(484): error: in "conflicting_definition_quarantines_published_instrument": check harness.published(kM02).validity == c::Validity::invalid has failed
+/workspace/tests/market_data/native_review.cpp(485): error: in "conflicting_definition_quarantines_published_instrument": check !owner_available(harness.runtime->store()) has failed
+=== retention_exhaustion_still_withdraws_availability rc=0
+/workspace/tests/market_data/native_review.cpp(505): error: in "retention_exhaustion_still_withdraws_availability": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(506): error: in "retention_exhaustion_still_withdraws_availability": check has_fault(gap, "BOUND_EXCEEDED") has failed
+/workspace/tests/market_data/native_review.cpp(507): error: in "retention_exhaustion_still_withdraws_availability": check gap.attempts.size() == 1u has failed [0 != 1]
+/workspace/tests/market_data/native_review.cpp(519): error: in "retention_exhaustion_still_withdraws_availability": check !owner_available(harness.runtime->store()) has failed
+/workspace/tests/market_data/native_review.cpp(523): error: in "retention_exhaustion_still_withdraws_availability": check !owner_available(harness.runtime->store()) has failed
+=== stream_scoped_ingress_loss_affects_only_its_owner rc=0
+/workspace/tests/market_data/native_review.cpp(542): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check on_energy.reducer.invalidations.empty() has failed
+/workspace/tests/market_data/native_review.cpp(543): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check on_energy.attempts.empty() has failed
+/workspace/tests/market_data/native_review.cpp(544): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check energy.runtime->reducer().loss_generation() == 0u has failed [1 != 0]
+/workspace/tests/market_data/native_review.cpp(545): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check !energy.runtime->reducer().needs_recovery() has failed
+/workspace/tests/market_data/native_review.cpp(546): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check energy.runtime->store().current() == energy_generation has failed
+/workspace/tests/market_data/native_review.cpp(547): error: in "stream_scoped_ingress_loss_affects_only_its_owner": check owner_available(energy.runtime->store()) has failed
+=== ordinary_cut_is_not_snapshot_coverage rc=0
+/workspace/tests/market_data/native_review.cpp(601): error: in "ordinary_cut_is_not_snapshot_coverage": check has_selection(late, SelectionClass::late_unverifiable) has failed
+/workspace/tests/market_data/native_review.cpp(602): error: in "ordinary_cut_is_not_snapshot_coverage": check !late.reducer.invalidations.empty() has failed
+/workspace/tests/market_data/native_review.cpp(603): error: in "ordinary_cut_is_not_snapshot_coverage": check late.attempts.size() == 1u has failed [0 != 1]
+/workspace/tests/market_data/native_review.cpp(604): error: in "ordinary_cut_is_not_snapshot_coverage": check !owner_available(harness.runtime->store()) has failed

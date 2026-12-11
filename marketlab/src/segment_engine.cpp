@@ -53,8 +53,17 @@ void add_print(std::vector<PendingPrint> &prints, std::size_t slot, Side aggress
   prints.push_back({slot, TradePrint{aggressor, price, qty, orders}});
 }
 
-// Round an implied quote conservatively using mathematical floor/ceil for signed prices.
-Price round_outward(std::int64_t sum, std::int64_t denominator, Price tick, Side aggressor) {
+// Round an implied quote conservatively using mathematical floor/ceil for signed prices. With
+// tick bands the exact quote's own band decides the grid; a buy may land on the band's upper
+// bound, which the next band's grid also holds.
+Price round_outward(std::int64_t sum, std::int64_t denominator, const InstrumentRules &rules,
+                    Side aggressor) {
+  Price tick = rules.tick;
+  for (const TickBand &b : rules.bands) {
+    tick = b.step;
+    if (sum < exact(atlas::checked_mul(b.upper, denominator)))
+      break;
+  }
   const std::int64_t step = exact(atlas::checked_mul(denominator, tick));
   return exact(aggressor == Side::Buy ? atlas::ceil_div(sum, step) : atlas::floor_div(sum, step)) *
          tick;
@@ -72,7 +81,8 @@ Shape shape(const Recipe &r) {
 } // namespace
 
 SegmentEngine::SegmentEngine(std::vector<EngineInstrument> instruments, unsigned depth,
-                             bool reverse_ties) {
+                             bool reverse_ties)
+    : reverse_ties_(reverse_ties) {
   if (instruments.size() >= (1u << 16) - 1 || depth > 2)
     throw std::invalid_argument("SegmentEngine: too many instruments or unsupported depth");
   std::unordered_set<std::uint32_t> ids;
@@ -145,6 +155,7 @@ void SegmentEngine::compile_depth_one() {
     if (spec.implied_in) { // quote = sum(weight * average leg price) / divisor
       Recipe in;
       in.sources = legs;
+      in.gate = spec.gated ? s : Recipe::kNoGate;
       in.denominator = spec.divisor * common * spec.unit;
       slots_[s].recipes.push_back(std::move(in));
     }
@@ -159,6 +170,7 @@ void SegmentEngine::compile_depth_one() {
     for (std::size_t n = 0; n < legs.size(); ++n) {
       Recipe out;
       const int side = legs[n].sign;
+      out.gate = spec.gated ? s : Recipe::kNoGate;
       out.quantum = legs[n].quantity;
       out.denominator = legs[n].quantity * slots_[legs[n].slot].spec.unit;
       out.sources.push_back({s, side, 1, side * value * spec.unit});
@@ -188,6 +200,8 @@ void SegmentEngine::compile_depth_two() {
     }
     std::set<Shape> seen(known.begin(), known.end());
     for (const auto &r : base[t]) {
+      if (r.gate != Recipe::kNoGate)
+        continue;                                           // no recursive implied option inputs
       std::vector<std::size_t> choice(r.sources.size(), 0); // 0 = direct, else 1 + recipe index
       for (;;) {
         std::size_t digit = 0;
@@ -232,6 +246,10 @@ void SegmentEngine::compile_depth_two() {
             continue;
           }
           const Recipe &sub = base[src.slot][choice[j] - 1];
+          if (sub.gate != Recipe::kNoGate) {
+            legal = false;
+            break;
+          }
           const Qty bundles = scale * src.quantity / sub.quantum;
           for (const auto &leaf : sub.sources) {
             const Rational share =
@@ -364,6 +382,22 @@ void SegmentEngine::set_state(std::uint32_t instrument, TradingState state) {
       if (leg.instrument == instrument)
         uncross(s);
 }
+bool SegmentEngine::gated(std::uint32_t instrument) const {
+  return slots_[slot_of(instrument)].spec.gated;
+}
+bool SegmentEngine::active(std::uint32_t instrument) const {
+  return slots_[slot_of(instrument)].active;
+}
+void SegmentEngine::set_active(std::uint32_t instrument, bool active) {
+  const std::size_t t = slot_of(instrument);
+  if (!slots_[t].spec.gated)
+    throw std::invalid_argument("SegmentEngine: instrument has no activation");
+  if (std::exchange(slots_[t].active, active) || !active)
+    return;
+  uncross(t);
+  for (const Leg &leg : slots_[t].spec.legs)
+    uncross(slot_of(leg.instrument));
+}
 // Return the selected instrument IDs in deterministic owner order.
 std::vector<std::uint32_t> SegmentEngine::instruments() const {
   std::vector<std::uint32_t> out;
@@ -376,6 +410,12 @@ std::vector<std::uint32_t> SegmentEngine::instruments() const {
 template <class Take>
 bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side aggressor,
                                  Take &&take, Bundle &out) const {
+  if (recipe.gate != Recipe::kNoGate && !slots_[recipe.gate].active)
+    return false;
+  out.quantum = recipe.quantum;
+  out.fx_link.reset();
+  if (recipe.fx)
+    return fx_bundle(target, recipe, aggressor, take, out);
   out.slices.resize(recipe.sources.size());
   out.repeat = std::numeric_limits<Qty>::max();
   std::int64_t sum = 0;
@@ -394,9 +434,127 @@ bool SegmentEngine::price_bundle(const Slot &target, const Recipe &recipe, Side 
       sum = exact(atlas::checked_add(
           sum, exact(atlas::checked_mul(exact(atlas::checked_mul(s.coefficient, price)), qty))));
   }
-  out.price = round_outward(sum, recipe.denominator, target.book.rules().tick, aggressor);
+  out.price = round_outward(sum, recipe.denominator, target.book.rules(), aggressor);
   out.exact = ratio(sum, recipe.denominator);
   return true;
+}
+
+// FX triangle: one whole contract of the contract source, and the third book's matching amount.
+template <class Take>
+bool SegmentEngine::fx_bundle(const Slot &target, const Recipe &recipe, Side aggressor, Take &&take,
+                              Bundle &out) const {
+  using Role = Recipe::Fx::Role;
+  const Recipe::Fx &fx = *recipe.fx;
+  Side resting[2];
+  for (std::size_t j = 0; j < 2; ++j) {
+    const auto &s = recipe.sources[j];
+    if (slots_[s.slot].state != TradingState::open)
+      return false;
+    resting[j] = direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy;
+  }
+  out.slices.assign(2, {});
+  const Qty contracts = take(recipe.sources[0].slot, resting[0], 1, out.slices[0]);
+  if (contracts == 0)
+    return false;
+  const Price first = out.slices[0].front().first; // the future, or the link of a future target
+  const Rational one2 = ratio(exact(atlas::checked_mul(fx.one, fx.one)));
+  // The OTC rate of a future price, and back.
+  const auto otc = [&](const Rational &future) {
+    return fx.inverted ? exact(atlas::divide(one2, future)) : future;
+  };
+  const auto link_slot = recipe.sources[fx.target == Role::spot ? 1 : 0].slot;
+  const Price link_tick = slots_[link_slot].book.rules().tick;
+  // The link price that makes the triangle exact at `rounded`, if it is a whole link tick.
+  const auto improved = [&](const Rational &link) -> std::optional<Price> {
+    if (link.denominator() != 1 || link.numerator() % link_tick != 0)
+      return std::nullopt;
+    return link.numerator();
+  };
+  try {
+    if (fx.target == Role::spot) {
+      const Qty links = take(recipe.sources[1].slot, resting[1], 1, out.slices[1]);
+      if (links == 0)
+        return false;
+      const Rational future = otc(ratio(first));
+      const Rational rate = exact(atlas::subtract(future, ratio(out.slices[1].front().first)));
+      if (!(Rational{} < rate))
+        return false;
+      out.exact = rate;
+      out.price =
+          round_outward(rate.numerator(), rate.denominator(), target.book.rules(), aggressor);
+      if (out.exact != ratio(out.price))
+        if (const auto link = improved(exact(atlas::subtract(future, ratio(out.price))))) {
+          out.fx_link = link;
+          out.exact = ratio(out.price);
+        }
+      out.repeat = std::min(contracts, links);
+      out.quantum = fx_units(fx, 1, out.exact);
+      return out.quantum > 0;
+    }
+    // The spot leg of one contract: whole contracts at the best level, else one contract swept
+    // over several levels, the last one in part.
+    const std::size_t spot = recipe.sources[1].slot;
+    Slices &slices = out.slices[1];
+    const Qty best = take(spot, resting[1], 1, slices);
+    if (best == 0)
+      return false;
+    const Price p = slices.front().first;
+    Rational rate = ratio(p); // the exact OTC rate the contract's spot leg trades at
+    out.repeat = std::min(contracts, fx_contracts(fx, best, rate));
+    if (out.repeat > 0) {
+      slices.front().second = fx_units(fx, 1, rate);
+    } else {
+      out.repeat = 1;
+      const std::int64_t whole = exact(atlas::checked_mul(fx.size, fx.one)); // quote notional
+      const auto worth = [&](std::size_t levels) {
+        std::int64_t sum = 0;
+        for (std::size_t n = 0; n < levels; ++n)
+          sum = exact(atlas::checked_add(
+              sum, exact(atlas::checked_mul(slices[n].first, slices[n].second))));
+        return sum;
+      };
+      for (Qty need = fx.inverted ? best : fx.size;;) {
+        slices.clear();
+        if (take(spot, resting[1], need, slices) == 0)
+          return false;
+        if (!fx.inverted || worth(slices.size()) >= whole)
+          break;
+        need += exact(atlas::ceil_div(whole - worth(slices.size()), slices.back().first));
+      }
+      if (!fx.inverted) { // a base-sized contract: the average rate
+        rate = ratio(worth(slices.size()), fx.size);
+      } else { // a quote-sized contract: full levels, then what the rest buys at the last level
+        const Price last = slices.back().first;
+        const std::int64_t before = worth(slices.size() - 1);
+        slices.back().second = exact(atlas::ceil_div(whole - before, last));
+        Rational units = ratio(whole - before, last);
+        for (std::size_t n = 0; n + 1 < slices.size(); ++n)
+          units = exact(atlas::add(units, ratio(slices[n].second)));
+        rate = exact(atlas::divide(ratio(whole), units));
+      }
+    }
+    if (fx.target == Role::link) {
+      out.exact = exact(atlas::subtract(otc(ratio(first)), rate));
+      out.price = round_outward(out.exact.numerator(), out.exact.denominator(), target.book.rules(),
+                                aggressor);
+      return true;
+    }
+    const Rational future = exact(atlas::add(rate, ratio(first))); // spot + link
+    if (!(Rational{} < future))
+      return false;
+    out.exact = otc(future);
+    out.price = round_outward(out.exact.numerator(), out.exact.denominator(), target.book.rules(),
+                              aggressor);
+    if (out.exact != ratio(out.price) && out.price > 0)
+      if (const auto link = improved(exact(atlas::subtract(otc(ratio(out.price)), rate)))) {
+        out.fx_link = link;
+        out.exact = ratio(out.price);
+      }
+    return true;
+  } catch (const std::overflow_error &) {
+    // shortcut: this rate has no 64-bit exact form; the route waits for other prices.
+    return false;
+  }
 }
 
 // Prove a complete legal source bundle exists before any source depletion.
@@ -405,9 +563,23 @@ bool SegmentEngine::book_bundle(const Slot &target, const Recipe &recipe, Side a
   return price_bundle(
       target, recipe, aggressor,
       [&](std::size_t slot, Side resting, Qty need, Slices &slices) {
-        return slots_[slot].book.sweep(resting, need, slices);
+        return slots_[slot].book.sweep(resting, need, slices, 0, true, slots_[slot].spec.cabinet);
       },
       out);
+}
+
+// Option price/time ranking (spec §9.4): an implied aggregate is as old as its latest
+// constituent, so it ranks ahead of a direct order that arrived after all of them.
+std::uint64_t SegmentEngine::older(const Recipe &recipe, const Bundle &bundle,
+                                   Side aggressor) const {
+  std::uint64_t latest = 0;
+  for (std::size_t j = 0; j < recipe.sources.size(); ++j) {
+    const auto &s = recipe.sources[j];
+    const Side resting = direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy;
+    for (const auto &[price, qty] : bundle.slices[j])
+      latest = std::max(latest, slots_[s.slot].book.stamp_through(resting, price, qty));
+  }
+  return latest;
 }
 
 // Inspect the best available recipe price without consuming source resources.
@@ -422,9 +594,13 @@ std::optional<SegmentEngine::Quote> SegmentEngine::best_quote(std::size_t target
     best = Quote{*own, false, 0};
   Bundle b;
   for (std::size_t r = 0; r < t.recipes.size(); ++r)
-    if (t.recipes[r].quantum <= qty && book_bundle(t, t.recipes[r], aggressor, b) &&
-        (!best || better(b.price, best->price, aggressor))) // direct, then earlier, wins ties
-      best = Quote{b.price, true, r};
+    if ((t.recipes[r].fx || t.recipes[r].quantum <= qty) &&
+        book_bundle(t, t.recipes[r], aggressor, b) && b.quantum <= qty &&
+        (!best || better(b.price, best->price, aggressor) ||
+         (t.spec.gated && !best->implied && b.price == best->price &&
+          older(t.recipes[r], b, aggressor) <
+              t.book.stamp_through(opposite(aggressor), b.price, 1))))
+      best = Quote{b.price, true, r}; // direct, then earlier, wins other ties
   return best;
 }
 
@@ -447,7 +623,7 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
   const auto take = [&](std::size_t slot, Side resting, Qty need, Slices &slices) {
     const auto c = consumed.find({slot, resting});
     return slots_[slot].book.sweep(resting, need, slices, c == consumed.end() ? 0 : c->second,
-                                   false);
+                                   false, slots_[slot].spec.cabinet);
   };
   std::vector<std::pair<Price, Qty>> out;
   Bundle bundle, best;
@@ -462,11 +638,30 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
     if (!route || ((out.empty() || out.back().first != best.price) && out.size() == levels))
       return out;
     const Recipe &recipe = t.recipes[*route];
+    if (out.empty() || out.back().first != best.price)
+      out.emplace_back(best.price, 0);
+    if (recipe.fx) { // whole contracts, the spot leg in base units
+      const bool spot_target = recipe.fx->target == Recipe::Fx::Role::spot;
+      for (std::size_t j = 0; j < 2; ++j) {
+        const auto &s = recipe.sources[j];
+        Qty used = best.repeat;
+        if (j == 1 && !spot_target) {
+          used = 0;
+          if (best.slices[1].size() > 1) // one contract over several spot levels
+            for (const auto &slice : best.slices[1])
+              used += slice.second;
+          else
+            used = fx_units(*recipe.fx, best.repeat, ratio(best.slices[1].front().first));
+        }
+        consumed[{s.slot, direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy}] += used;
+      }
+      out.back().second +=
+          spot_target ? fx_units(*recipe.fx, best.repeat, best.exact) : best.repeat;
+      continue;
+    }
     for (const auto &s : recipe.sources)
       consumed[{s.slot, direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy}] +=
           s.quantity * best.repeat;
-    if (out.empty() || out.back().first != best.price)
-      out.emplace_back(best.price, 0);
     out.back().second += recipe.quantum * best.repeat;
   }
 }
@@ -474,7 +669,35 @@ SegmentEngine::implied_depth(std::uint32_t instrument, Side aggressor,
 struct SegmentEngine::Transaction {
   EngineResult result;
   std::vector<PendingPrint> prints;
+  struct Hit { // one implied execution of a protected maker quote
+    unsigned maker;
+    std::size_t slot;
+    Qty signed_qty; // the maker's position change
+  };
+  std::vector<Hit> hits;
 };
+
+void SegmentEngine::protect(Transaction &tx) {
+  std::vector<unsigned> removed;
+  for (const auto &hit : tx.hits) {
+    Protection &p = protection_[hit.maker];
+    ++p.executions;
+    p.net += hit.signed_qty;
+  }
+  for (const auto &hit : tx.hits) {
+    const auto p = protection_.find(hit.maker);
+    const EngineInstrument &spec = slots_[hit.slot].spec;
+    if (p == protection_.end() || (p->second.executions < spec.protection_executions &&
+                                   std::abs(p->second.net) < spec.protection_position))
+      continue;
+    for (Slot &slot : slots_)
+      if (slot.spec.protection_executions != 0)
+        for (const OrderHandle handle : slot.book.maker_orders(hit.maker))
+          slot.book.cancel(handle);
+    protection_.erase(p);
+    tx.result.protected_makers.push_back(hit.maker);
+  }
+}
 
 // Apply direct price-level allocation and append conserved native execution facts.
 Qty SegmentEngine::execute_direct(std::size_t target, Side aggressor,
@@ -492,6 +715,8 @@ Qty SegmentEngine::execute_direct(std::size_t target, Side aggressor,
 // Deplete one previously proven complete bundle and retain exact source economics.
 Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor, Qty lots,
                            Transaction &tx, bool once) {
+  if (slots_[target].recipes[index].fx)
+    return execute_fx(target, index, aggressor, lots, tx);
   const Slot &t = slots_[target];
   const Recipe &recipe = t.recipes[index];
   const int d = direction(aggressor);
@@ -539,6 +764,8 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
           f.price = economic_price;
           taken += f.qty;
           ++source_orders;
+          if (f.maker != 0 && slots_[s.slot].spec.protection_executions != 0)
+            tx.hits.push_back({f.maker, s.slot, resting == Side::Buy ? f.qty : -f.qty});
           tx.result.resting_fills.push_back({slots_[s.slot].spec.id, resting, f});
           add_print(tx.prints, s.slot, opposite(resting), f.price, f.qty, 1);
         }
@@ -581,6 +808,85 @@ Qty SegmentEngine::execute(std::size_t target, std::size_t index, Side aggressor
   return done;
 }
 
+// A base-sized contract is `size` base units. A quote-sized one (inverted pair) buys size / rate.
+Qty SegmentEngine::fx_units(const Recipe::Fx &fx, Qty contracts, const Rational &rate) {
+  const Qty notional = exact(atlas::checked_mul(contracts, fx.size));
+  if (!fx.inverted)
+    return notional;
+  const __int128 n = static_cast<__int128>(notional) * fx.one * rate.denominator();
+  const __int128 units = (n + rate.numerator() - 1) / rate.numerator();
+  if (units > std::numeric_limits<Qty>::max())
+    throw std::overflow_error("FX units out of range");
+  return static_cast<Qty>(units);
+}
+
+Qty SegmentEngine::fx_contracts(const Recipe::Fx &fx, Qty units, const Rational &rate) {
+  if (!fx.inverted)
+    return units / fx.size;
+  // ceil(k * x) <= units exactly when k * x <= units
+  const __int128 per = static_cast<__int128>(fx.size) * fx.one * rate.denominator();
+  return static_cast<Qty>(static_cast<__int128>(units) * rate.numerator() / per);
+}
+
+// Trade whole contracts of the triangle route at the prices book_bundle found.
+Qty SegmentEngine::execute_fx(std::size_t target, std::size_t index, Side aggressor, Qty lots,
+                              Transaction &tx) {
+  const Slot &t = slots_[target];
+  const Recipe &recipe = t.recipes[index];
+  const Recipe::Fx &fx = *recipe.fx;
+  const bool spot_target = fx.target == Recipe::Fx::Role::spot;
+  Bundle bundle;
+  if (!book_bundle(t, recipe, aggressor, bundle))
+    throw std::logic_error("FX route: sources changed mid-transaction");
+  // Contracts round down, base units round up (spec §9.4).
+  const Qty contracts =
+      std::min(bundle.repeat, spot_target ? fx_contracts(fx, lots, bundle.exact) : lots);
+  if (contracts == 0)
+    return 0;
+  std::uint32_t orders = 0;
+  for (std::size_t j = 0; j < 2; ++j) {
+    const auto &s = recipe.sources[j];
+    const bool link = j == (spot_target ? 1u : 0u) && fx.target != Recipe::Fx::Role::link;
+    auto slices = bundle.slices[j];
+    if (j == 1 && !spot_target && slices.size() == 1)
+      slices.front().second = fx_units(fx, contracts, ratio(slices.front().first));
+    else if (j == 0 || spot_target)
+      slices.front().second = contracts; // contracts at the best level
+    const Side resting = direction(aggressor) * s.sign > 0 ? Side::Sell : Side::Buy;
+    for (const auto &[price, want] : slices) {
+      Qty taken = 0;
+      for (Fill f : slots_[s.slot].book.consume(resting, price, want)) {
+        if (link && bundle.fx_link)
+          f.price = *bundle.fx_link;
+        taken += f.qty;
+        ++orders;
+        tx.result.resting_fills.push_back({slots_[s.slot].spec.id, resting, f});
+        add_print(tx.prints, s.slot, opposite(resting), f.price, f.qty, 1);
+      }
+      if (taken != want)
+        throw std::logic_error("FX route: source level not fully allocated");
+    }
+  }
+  const Qty filled = spot_target ? fx_units(fx, contracts, bundle.exact) : contracts;
+  Execution e{bundle.price, filled, true, index, bundle.exact, {}};
+  e.allocation_policy = recipe.allocation_policy;
+  e.fx_contracts = contracts;
+  add_print(tx.prints, target, aggressor, e.price, e.qty, orders);
+  tx.result.executions.push_back(std::move(e));
+  return filled;
+}
+
+void SegmentEngine::cancel_residuals(Transaction &tx) {
+  for (const RestingFill &f : tx.result.resting_fills) {
+    Slot &slot = slots_[slot_of(f.instrument)];
+    if (slot.book.renew(f.fill.resting, arrivals_ + 1)) // a refreshed slice is new liquidity
+      ++arrivals_;
+    if (f.fill.resting_left > 0 && f.fill.resting_left < slot.spec.residual_cancel &&
+        slot.book.cancel(f.fill.resting))
+      tx.result.residual_cancels.push_back(f.fill.resting);
+  }
+}
+
 // Allocate a same-price direct/implied pool without double-consuming shared origins.
 Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price, Qty left,
                                 Transaction &tx) {
@@ -591,7 +897,8 @@ Qty SegmentEngine::execute_pool(std::size_t target, Side aggressor, Price price,
   std::map<std::pair<std::size_t, Side>, Qty> reserved;
   const auto take = [&](std::size_t slot, Side side, Qty need, Slices &slices) {
     const auto r = reserved.find({slot, side});
-    return slots_[slot].book.sweep(side, need, slices, r == reserved.end() ? 0 : r->second);
+    return slots_[slot].book.sweep(side, need, slices, r == reserved.end() ? 0 : r->second, true,
+                                   slots_[slot].spec.cabinet);
   };
   std::vector<std::size_t> routes;
   Bundle bundle;
@@ -654,6 +961,8 @@ void SegmentEngine::uncross(std::size_t target) {
         break;
       }
     }
+  protect(tx);
+  cancel_residuals(tx);
   for (const auto &p : tx.prints)
     slots_[p.slot].book.print_trade(p.print);
 }
@@ -696,13 +1005,16 @@ EngineResult SegmentEngine::submit(std::uint32_t instrument, const OrderRequest 
 
   result.filled = r.qty - left;
   if (left > 0) {
-    if (r.tif == Tif::Ioc) {
+    if (r.tif == Tif::Ioc || left < policy.residual_cancel) {
       result.cancelled = left;
     } else {
-      target.book.rest(result.handle, r.owner, r.side, r.price, left, r.display, r.maker);
+      target.book.rest(result.handle, r.owner, r.side, r.price, left, r.display, r.maker,
+                       ++arrivals_);
       result.rested = left;
     }
   }
+  protect(tx);
+  cancel_residuals(tx);
   for (const auto &p : tx.prints)
     slots_[p.slot].book.print_trade(p.print);
   return std::move(tx.result);
@@ -748,6 +1060,40 @@ void SegmentEngine::install(SegmentEngine &&staged) {
     slots_[n].book = std::move(staged.slots_[n].book);
     slots_[n].state = staged.slots_[n].state;
   }
+  protection_ = std::move(staged.protection_);
+  arrivals_ = staged.arrivals_;
+}
+void SegmentEngine::add_fx_route(std::uint32_t target, std::uint32_t future, std::uint32_t spot,
+                                 std::uint32_t link, const Recipe::Fx &fx,
+                                 std::uint32_t allocation_policy) {
+  using Role = Recipe::Fx::Role;
+  const auto f = slot_of(future), s = slot_of(spot), l = slot_of(link);
+  const auto t = slot_of(target);
+  if (f == s || f == l || s == l ||
+      t != (fx.target == Role::future ? f
+            : fx.target == Role::spot ? s
+                                      : l) ||
+      !slots_[f].spec.legs.empty() || !slots_[s].spec.legs.empty() ||
+      !slots_[l].spec.legs.empty() || !slots_[t].book.allocation().direct_first || fx.one <= 0 ||
+      fx.size <= 0)
+    throw std::invalid_argument("FX route needs three direct-first outright books");
+  // Buying the OTC rate buys a plain future and sells an inverted one.
+  const int otc = fx.inverted ? -1 : 1;
+  Recipe recipe;
+  switch (fx.target) {
+  case Role::future: // buying it buys (or, inverted, sells) spot + link
+    recipe.sources = {{l, otc, 1, 1}, {s, otc, 1, 1}};
+    break;
+  case Role::spot: // future - link
+    recipe.sources = {{f, otc, 1, 1}, {l, -1, 1, 1}};
+    break;
+  case Role::link: // future - spot
+    recipe.sources = {{f, otc, 1, 1}, {s, -1, 1, 1}};
+    break;
+  }
+  recipe.allocation_policy = allocation_policy;
+  recipe.fx = fx;
+  slots_[t].recipes.push_back(std::move(recipe));
 }
 // Jointly reconstruct all three leaf prices from one frozen front and both source calendars.
 void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t first,
@@ -759,7 +1105,12 @@ void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t firs
       spec.legs[2].ratio != 1)
     throw std::invalid_argument("BF_FROM_CALENDARS requires [1,-2,1] leaves");
   Recipe recipe;
-  recipe.sources = {{a, 1, 1, slots_[a].spec.unit}, {b, -1, 1, -slots_[b].spec.unit}};
+  // Sources in slot order, as check_and_order leaves them, so the price terms below keep
+  // pointing at the right calendar.
+  const std::size_t at_a = a < b ? 0 : 1, at_b = 1 - at_a;
+  recipe.sources.resize(2);
+  recipe.sources[at_a] = {a, 1, 1, slots_[a].spec.unit};
+  recipe.sources[at_b] = {b, -1, 1, -slots_[b].spec.unit};
   recipe.denominator = spec.unit;
   recipe.allocation_policy = allocation_policy;
   const auto front = slot_of(spec.legs.front().instrument);
@@ -769,16 +1120,24 @@ void SegmentEngine::add_calendar_recipe(std::uint32_t target, std::uint32_t firs
     part.constant = exact(atlas::multiply(ratio(frozen_front),
                                           ratio(slots_[front].spec.unit, slots_[leaf].spec.unit)));
     if (n >= 1)
-      part.price.push_back({0, ratio(-slots_[a].spec.unit, slots_[leaf].spec.unit)});
+      part.price.push_back({at_a, ratio(-slots_[a].spec.unit, slots_[leaf].spec.unit)});
     if (n >= 2)
-      part.price.push_back({1, ratio(-slots_[b].spec.unit, slots_[leaf].spec.unit)});
+      part.price.push_back({at_b, ratio(-slots_[b].spec.unit, slots_[leaf].spec.unit)});
     recipe.parts.push_back(std::move(part));
   }
+  std::size_t total = 1;
+  for (const auto &slot : slots_)
+    total += slot.recipes.size();
+  if (total > kMaxRecipes)
+    throw EngineCapacityError("SIMULATOR_CAPACITY_EXCEEDED: " + std::to_string(total) +
+                              " native recipes");
   slots_[t].recipes.push_back(std::move(recipe));
   std::vector<std::size_t> outrights;
   for (std::size_t n = 0; n < slots_.size(); ++n)
     if (slots_[n].spec.legs.empty())
       outrights.push_back(n);
   check_and_order(t, outrights);
+  if (reverse_ties_) // check_and_order restored the standard order
+    std::reverse(slots_[t].recipes.begin(), slots_[t].recipes.end());
 }
 } // namespace marketlab

@@ -1,0 +1,6 @@
+{
+  "scenario": "two-segment",
+  "bundle": "scenarios/engine-demo/bundles/two-segment",
+  "planner": "direct",
+  "bundle_root": "3264234b58c7e433f8f07d7d1e418390aca957c53eed76d1e0527a8c93d2d9ba"
+}

@@ -64,6 +64,9 @@ std::uint32_t crc32c(std::span<const std::uint8_t> bytes) noexcept;
 // A codec alone cannot know segment, quantity steps, tick or TIF capabilities.
 Result<bool, Error> validate_order(const NewOrder &order, std::uint32_t endpoint,
                                    const Catalog &catalog);
+// ALRC recovery snapshot bounds (lab-v1 RecoverySnapshotChunk): the whole assembled snapshot,
+// and its chunk count. Senders and receivers share them; frame limits are separate.
+inline constexpr std::size_t kRecoverySnapshotBytes = 33'554'432, kRecoverySnapshotChunks = 1'024;
 // Bounded staging for one execution/definition/snapshot group. Metadata contains
 // canonical cut/epoch/version bytes, so equal IDs cannot mix different cuts.
 class ChunkAssembly {
@@ -101,4 +104,40 @@ Result<std::string, Error> validate_market_snapshot(std::span<const std::uint8_t
 Result<std::string, Error> validate_account_snapshot(std::span<const std::uint8_t> content,
                                                      Id expected_run,
                                                      const RecoveryCut &expected_cut);
+// Immutable source/admission context the native recovery aggregate must agree with.
+//
+// These are the receiver's and the publisher's own admission facts. They are supplied
+// by the connection and admission context, never read out of the aggregate's own JSON
+// and never negotiated on the unchanged ALRC wire.
+struct NativeSnapshotContext {
+  Id run_id{};
+  // Hash of the shared bundle's CONFIGURATION artifact, as the publisher uses it. This
+  // is deliberately not the standalone run-manifest's foundation CONFIGURATION hash:
+  // those two artifacts differ in the inspected baseline.
+  Hash config_hash{};
+  Hash catalog_hash{};
+  Hash run_manifest_sha256{};
+  Hash shared_bundle_root{};
+  Hash native_layout_sha256{};
+};
+// Validate the versioned native recovery aggregate (`atlas-native-market-snapshot/2`).
+//
+// This is the B1 resolution. Beyond the trusted closed schema it enforces the semantics
+// JSON Schema cannot express:
+//   * exactly one baseline, definition and status per instrument of the full recovery
+//     scope, all three arrays naming the same instruments in serialized ID order;
+//   * a zero baseline means NEVER_UPDATED and requires both depth arrays to be empty
+//     for that instrument, while still requiring its definition and status;
+//   * every positive depth row's instrument sequence equals that instrument's positive
+//     baseline, with unique instrument/side/price and at most ten levels per side;
+//   * `cut_packet_message_count` strictly greater than the cut's message ordinal;
+//   * the exact admitted source context above, and the envelope cut.
+// `PositiveCounter` is not widened and incremental report zero remains invalid: the
+// zero baseline uses its own canonical u32 decimal string.
+Result<std::string, Error> validate_native_market_snapshot(std::span<const std::uint8_t> content,
+                                                           const NativeSnapshotContext &context,
+                                                           const ChannelCut &expected_cut);
+// Exact SHA-256 of the native recovery aggregate schema this binary trusts, so an
+// admission path can compare a manifest's bound schema hash without reparsing it.
+std::string native_market_snapshot_schema_sha256();
 } // namespace atlas::wire

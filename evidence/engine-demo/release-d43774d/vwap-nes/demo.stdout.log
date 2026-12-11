@@ -1,0 +1,24 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 60 @ 7000.50 on 01000000000000001d00000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+FAIL vwap-27 accepted by the core (VOLUME_PROFILE)
+FAIL vwap-27: parent exists
+PASS no child order on any other instrument (0 found)
+FAIL 01000000000000001d00000000000000: children filled 27 (got 0 in 0 children)
+FAIL 01000000000000001d00000000000000: every child BUY on endpoint 2
+FAIL 01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [])
+FAIL 01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots
+FAIL schedule releases [2, 6, 10, 9] (got [])
+PASS futures wallet (scope 1) present
+FAIL futures positions {'01000000000000001d00000000000000': 27} (got {}): no other exposure
+FAIL futures fees == 27 USD (coefficient 2700000000; got 0)
+FAIL futures cash == 999973 USD (coefficient 99997300000000; got 100000000000000)
+FAIL futures held_margin == 2700 USD (coefficient 270000000000; got 0)
+FAIL futures reference_gross == 94500 USD (coefficient 9450000000000; got 0)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop sealed the core

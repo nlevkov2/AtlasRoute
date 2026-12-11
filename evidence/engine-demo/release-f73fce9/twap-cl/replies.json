@@ -1,0 +1,76 @@
+{
+  "live_checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 12 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    }
+  ],
+  "replies": {
+    "submit twap-1 BUY LAB:CL:M03 10 twap 8": {
+      "code": "CREATED",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000000300000000000000"
+        ],
+        "basis": 3,
+        "decision": "COMMITTED",
+        "http_status": 201,
+        "instrument": "01000000000000000300000000000000",
+        "parent": "01110000000000000100000000000000"
+      },
+      "ok": true
+    },
+    "wait-terminal twap-1 40": {
+      "command": "wait-terminal",
+      "instruction": "twap-1",
+      "ok": true,
+      "outcome": "FILLED"
+    }
+  },
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 156
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 182,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "io_fault_count": 0,
+      "io_fault_counts": {
+        "BIND_FAILED": 0,
+        "CONNECT_FAILED": 0,
+        "COUNTER_EXHAUSTED": 0,
+        "DRAIN_INCOMPLETE": 0,
+        "FRAME_LENGTH": 0,
+        "HANDLE_UNREADABLE": 0,
+        "INGRESS_FULL": 0,
+        "RELEASE_REFUSED": 0,
+        "SLOT_LEAKED": 0,
+        "SOCKET_FAILED": 0,
+        "UNBOUND_FLOW": 0
+      },
+      "io_faults": [],
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "releases_deferred": 0,
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  }
+}

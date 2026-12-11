@@ -1,0 +1,44 @@
+[demo     1.7s] starting engine
+[demo     5.1s] starting simulator
+[demo     5.7s] > connect
+[demo     5.7s] < {"command": "connect", "ok": true}
+[demo     5.7s] > wait-ready 90
+[demo     5.9s] < {"command": "wait-ready", "ok": true}
+[demo     5.9s] > status
+[demo     5.9s] < {"command": "status"}
+[demo     5.9s] > sleep 0.25
+[demo     6.2s] < {"command": "sleep", "ok": true}
+[demo     6.2s] > status
+[demo     6.2s] < {"command": "status"}
+[demo     6.2s] > sleep 0.25
+[demo     6.4s] < {"command": "sleep", "ok": true}
+[demo     6.4s] > status
+[demo     6.4s] < {"command": "status"}
+[demo     6.4s] > sleep 0.25
+[demo     6.7s] < {"command": "sleep", "ok": true}
+[demo     6.7s] > status
+[demo     6.7s] < {"command": "status"}
+[demo     6.7s] > sleep 0.25
+[demo     6.9s] < {"command": "sleep", "ok": true}
+[demo     6.9s] > status
+[demo     6.9s] < {"command": "status"}
+[demo     6.9s] > sleep 0.25
+[demo     7.2s] < {"command": "sleep", "ok": true}
+[demo     7.2s] > status
+[demo     7.2s] < {"command": "status"}
+[demo     7.2s] > sleep 0.25
+[demo     7.5s] < {"command": "sleep", "ok": true}
+[demo     7.5s] > status
+[demo     7.5s] < {"command": "status"}
+[demo     7.5s] > status
+[demo     7.5s] < {"command": "status"}
+[demo     7.5s] > status
+[demo     7.5s] < {"command": "status"}
+[demo     7.5s] > submit nano-127 BUY LAB:SP500:NANO 127 immediate 4
+[demo     7.5s] < {"code": "UNKNOWN_INSTRUMENT", "command": "submit", "detail": null, "ok": false}
+[demo     7.5s] > wait-terminal nano-127 30
+[demo    37.5s] < {"command": "wait-terminal", "instruction": "nano-127", "ok": false, "outcome": ""}
+[demo    37.5s] > status
+[demo    37.5s] < {"command": "status"}
+[demo    37.5s] > stop 10
+[demo    38.2s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 36}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 45, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"packets": 3, "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED", "success": true}, "seal": "OK", "shutdown

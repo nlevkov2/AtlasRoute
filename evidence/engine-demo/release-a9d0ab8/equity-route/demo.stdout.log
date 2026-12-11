@@ -1,0 +1,20 @@
+PASS engine reached RUNNING through its readiness gates
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS eq-1 accepted by the core (CREATED)
+PASS both gateway sessions READY_NEW and core-ready
+PASS no equity order without an equity candidate
+PASS ES parent ended terminal after cancel
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 42 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 42 == engine summary core_journal.records 42 (ok True)
+PASS journal: all 15 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 21, mismatches 0, digest_match True)

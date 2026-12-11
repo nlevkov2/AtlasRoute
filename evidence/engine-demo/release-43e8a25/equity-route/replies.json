@@ -1,0 +1,65 @@
+{
+  "live_checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    }
+  ],
+  "replies": {
+    "submit eq-1 BUY LAB:ES:DEC26 1 immediate 2": {
+      "code": "CREATED",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000001b00000000000000"
+        ],
+        "basis": 27,
+        "decision": "COMMITTED",
+        "http_status": 201,
+        "instrument": "01000000000000001b00000000000000",
+        "parent": "01110000000000000100000000000000"
+      },
+      "ok": true
+    },
+    "sleep 3": {
+      "command": "sleep",
+      "ok": true
+    },
+    "cancel eq-1": {
+      "code": "CANCEL_REQUESTED",
+      "command": "cancel",
+      "ok": true
+    },
+    "wait-terminal eq-1 20": {
+      "command": "wait-terminal",
+      "instruction": "eq-1",
+      "ok": true,
+      "outcome": "CANCELLED_WITH_RESIDUAL"
+    }
+  },
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 42
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 60,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  }
+}

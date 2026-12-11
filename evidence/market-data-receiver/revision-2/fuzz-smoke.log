@@ -1,0 +1,5 @@
+PASS decimal fixed-seed smoke
+PASS config fixed-seed smoke
+PASS wire fixed-seed smoke
+PASS native fixed-seed smoke
+PASS recovery-aggregate fixed-seed smoke

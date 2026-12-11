@@ -1,17 +1,66 @@
 # Native Linux x86-64 is the authoritative foundation CI environment. Provisioning
 # is explicit; every subsequent configure/build/test/fuzz command is network disabled.
+#
+# Layout: one matrix job per preset, each on its own fresh hosted runner, so the suites
+# run in parallel and share no mutable state. Every job provisions the pinned caches and
+# image itself (see docs/contracts/catalog-ci-baseline.md for why the image is not
+# shared), runs exactly the commands the single sequential job ran for its preset, and
+# keeps its own ownership repair, log retention, collection and artifact upload.
+# fail-fast is off so one failing suite neither cancels nor hides the others; any
+# failing job still fails the workflow run.
+#
+# Measured on ubuntu-24.04 hosted runners for the 72-test engine tree (run 48231528278,
+# December 2026; durations are configure+build / test):
+#   provisioning 6.6 min (earlier runs 7 to 21 min), leaving 7.9 GB free;
+#   linux-debug 15.7 / 5.8 min plus format-check and check_contracts, tree ~3.5 GB;
+#   linux-release 26.9 / 1.5 min, tree ~3.0 GB;
+#   linux-asan-ubsan 19.9 / 18.2 min, tree ~7.0 GB (843 MB left on the runner);
+#   linux-tsan 16.6 min build, then cancelled at 34/72 tests by the old 120-minute job
+#   limit after 8.5 min of testing; linux-fuzz did not run (3.7 GB, 8 min at 31 tests).
+# Timeouts are 25 minutes of provisioning budget plus about twice the measured suite
+# time, or a bounded estimate where the suite has not completed on this tree.
 name: Task 1A foundations
+# Hosted minutes are budgeted (private repository, free plan): pushes run only for the
+# stable integration branches, pull requests run for every update, and a newer commit on
+# the same ref cancels the superseded run. Feature branches are validated locally and in
+# their pull request; workflow_dispatch remains available for an explicit hosted check.
 on:
   push:
+    branches: [main, engine/integration]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: foundations-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   foundations:
+    name: foundations (${{ matrix.preset }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-debug
+            timeout: 75
+          - preset: linux-release
+            timeout: 90
+          - preset: linux-asan-ubsan
+            timeout: 120
+          # Not measured to completion on this tree; 120 minutes leaves ~78 minutes for
+          # tests after the measured build, and ctest bounds each test at 900 seconds.
+          - preset: linux-tsan
+            timeout: 120
+            # Clang's TSan must be able to disable ASLR for its shadow-memory reservation.
+            seccomp_unconfined: true
+          # Not yet run on this tree; sized like debug plus the 3 x 61-second smoke.
+          - preset: linux-fuzz
+            timeout: 90
     env:
       # The Dockerfile uses read-only RUN bind mounts, not archive COPY layers.
       DOCKER_BUILDKIT: '1'
+      PRESET: ${{ matrix.preset }}
+      SECCOMP_UNCONFINED: ${{ matrix.seccomp_unconfined || false }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Initial disk capacity
@@ -26,35 +75,67 @@ jobs:
           # Accounting is diagnostic; a daemon snapshot-query error must not skip tests.
           docker history --human=false atlasroute-task1a:ci || echo 'Image history unavailable; see build/export log.'
           sh tools/ci-disk-usage.sh after-image-build
-      - name: Offline debug, release and sanitizer suites
+          # .cache/ must stay: CMake configure re-verifies the pinned archives through
+          # `tools/bootstrap --verify-only` (CMakeLists.txt), so removing it fails every
+          # preset with MISSING_DEPENDENCY (run 48252125949). For disk headroom (the ASan
+          # tree alone left 843 MB free) remove preinstalled SDKs this build never uses;
+          # the hosted runner is discarded after the job.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup || echo 'Preinstalled SDK cleanup incomplete.'
+          sh tools/ci-disk-usage.sh after-sdk-release
+      - name: Offline ${{ matrix.preset }} suite
+        # `sh -e` stops at the first failing command, so the tree is only removed once its
+        # checks passed; a failing suite leaves it for the collection step. The commands per
+        # preset are unchanged from the sequential job.
         run: |
-          docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
-            for preset in linux-debug linux-release linux-asan-ubsan; do
-              cmake --preset "$preset"
-              cmake --build --preset "$preset"
-              ctest --preset "$preset" --timeout 900
-              sh tools/ci-disk-usage.sh "after-$preset"
-            done
-            cmake --build build/linux-debug --target format-check
-            python3.12 tools/check_contracts --build build/linux-debug
+          set --
+          if [ "$SECCOMP_UNCONFINED" = true ]; then
+            set -- --security-opt seccomp=unconfined
+          fi
+          docker run --rm --platform linux/amd64 --network=none "$@" -e PRESET -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
+            cmake --preset "$PRESET"
+            cmake --build --preset "$PRESET"
+            if [ "$PRESET" = linux-fuzz ]; then
+              python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
+            else
+              ctest --preset "$PRESET" --timeout 900
+            fi
+            if [ "$PRESET" = linux-debug ]; then
+              cmake --build build/linux-debug --target format-check
+              python3.12 tools/check_contracts --build build/linux-debug
+            fi
+            sh tools/ci-disk-usage.sh "after-$PRESET"
+            sh tools/ci-retain-logs.sh "$PRESET"
+            rm -rf "build/$PRESET"
           '
-      - name: Separate offline TSan suite
-        # Clang's TSan must be able to disable ASLR for its shadow-memory reservation.
+      - name: Return container outputs to the runner user (including failures)
+        # The suite container runs as root, so ci-logs/, build/ and rewritten evidence/
+        # files are root-owned and the host collector could not create ci-logs/linux-fuzz
+        # (run 48219176717). Only ownership changes, never contents or earlier step results,
+        # so a failed suite still fails the job. The image is the only container source;
+        # if it is unavailable no suite container ran and there is nothing to return.
+        if: always()
         run: |
-          docker run --rm --platform linux/amd64 --network=none --security-opt seccomp=unconfined -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
-            cmake --preset linux-tsan
-            cmake --build --preset linux-tsan
-            ctest --preset linux-tsan --timeout 900
-            sh tools/ci-disk-usage.sh after-linux-tsan
-          '
-      - name: Offline fixed-seed parser fuzz smoke
-        run: |
-          docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci sh -eu -c '
-            cmake --preset linux-fuzz
-            cmake --build --preset linux-fuzz
-            python3.12 tools/fuzz_smoke.py --build build/linux-fuzz
-            sh tools/ci-disk-usage.sh after-linux-fuzz
-          '
+          if docker image inspect atlasroute-task1a:ci >/dev/null 2>&1; then
+            docker run --rm --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:ci \
+              chown -R "$(id -u):$(id -g)" /workspace
+          else
+            echo 'atlasroute-task1a:ci is unavailable, so no suite container ran.'
+          fi
+      - name: Collect remaining validation logs (including failures)
+        # Retains a tree that is still present (failing or cancelled suite) and every
+        # evidence/ file the suite rewrote; fails only if ci-logs/ is unwritable, after
+        # collecting what it can.
+        if: always()
+        run: sh tools/ci-collect-logs.sh
+      - name: Upload validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # One artifact per preset job; names must be unique within a run.
+          name: foundations-logs-${{ matrix.preset }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Final disk diagnostics (including failures)
         if: always()
         run: sh tools/ci-disk-usage.sh final

@@ -182,6 +182,53 @@ void duplicated_reports_are_recognizable() {
   assert(body<wire::PublicationFence>(got[6]).child_id == id(1));
 }
 
+// FENCE_DROP: the next child is never fenced, live, in replay or in a status reply; the one
+// after it is fenced as usual.
+void dropped_fences_stay_missing() {
+  Run r(fault("200000000", R"("fault":"FENCE_DROP","endpoint":"2","count":"1")"));
+  Socket es(r.live, 2);
+  login(es);
+  std::this_thread::sleep_for(400ms);
+  body<wire::OrderReport>(es.ask(order(1, "LAB:MES:DEC26", Side::Buy, 700'000, 1)));
+  group(es.recv());
+  const auto terminal = es.recv();
+  assert(body<wire::OrderReport>(terminal).state.filled == 1);
+  const std::uint64_t first = decode(terminal).wire_sequence - 2;
+  body<wire::OrderReport>(es.ask(order(2, "LAB:MES:DEC26", Side::Buy, 700'000, 1)));
+  es.recv();
+  es.recv();
+  const auto fence = es.recv();
+  assert(body<wire::PublicationFence>(fence).child_id == id(2)); // the next one is not dropped
+  es.write(es.frame(wire::OrderStatus{id(5), id(1)}));
+  assert(!body<wire::OrderReport>(es.recv()).publication_fence);
+  es.write(es.frame(wire::ReplayReports{id(6), first, decode(fence).wire_sequence, 10}));
+  const auto batch = body<wire::ReplayBatch>(es.recv());
+  assert(batch.complete && batch.records.value.size() >= 7);
+  int fences = 0;
+  for (const auto &record : batch.records.value)
+    fences += record.type == 14;
+  assert(fences == 1); // child 2's only
+}
+
+// LATE_GROUP: after the terminal report, one more execution for the same child, cumulative
+// raised by its quantity, under a new execution ID and without a fence.
+void late_group_follows_the_terminal_report() {
+  Run r(fault("1000000000", R"("fault":"LATE_GROUP","endpoint":"2")"));
+  Socket es(r.live, 2);
+  login(es);
+  std::this_thread::sleep_for(300ms);
+  body<wire::OrderReport>(es.ask(order(1, "LAB:MES:DEC26", Side::Buy, 700'000, 1)));
+  const auto first = group(es.recv());
+  assert(body<wire::OrderReport>(es.recv()).state.filled == 1); // terminal: IOC
+  body<wire::PublicationFence>(es.recv());
+  const auto late = group(es.recv());
+  assert(late.child_id == id(1) && late.execution_id != first.execution_id);
+  assert(late.cumulative_target_quantity == first.cumulative_target_quantity + 1 &&
+         late.target_leaves == 0 && late.postings.value.size() == first.postings.value.size() &&
+         late.postings.value[0].position_change == first.postings.value[0].position_change);
+  assert(late.cumulative_fees.value[0].amount >= first.cumulative_fees.value[0].amount);
+}
+
 void held_frames_keep_their_order() {
   asio::io_context io;
   SimTime clock = 0;
@@ -300,6 +347,10 @@ void bad_faults() {
     return false;
   };
   assert(!refused(R"("fault":"DISCONNECT","endpoint":"5")"));
+  assert(!refused(R"("fault":"FENCE_DROP","endpoint":"2","count":"3")") &&
+         !refused(R"("fault":"LATE_GROUP","endpoint":"2")"));
+  assert(refused(R"("fault":"FENCE_DROP","endpoint":"2")") &&
+         refused(R"("fault":"LATE_GROUP","endpoint":"2","count":"1")"));
   assert(refused(R"("fault":"EXPLODE")") && refused(R"("fault":"DISCONNECT")") &&
          refused(R"("fault":"DISCONNECT","endpoint":"4")") &&
          refused(R"("fault":"DISCONNECT","endpoint":"2","count":"1")") &&
@@ -318,6 +369,8 @@ int main() {
   delayed_reports_and_forwarding_hold();
   hold_is_a_pipeline();
   duplicated_reports_are_recognizable();
+  dropped_fences_stay_missing();
+  late_group_follows_the_terminal_report();
   feed_loss_and_truth();
   sealing();
   std::puts("faults_test: all passed");

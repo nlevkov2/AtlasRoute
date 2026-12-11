@@ -1,0 +1,143 @@
+{
+  "schema_version": "atlas-md-receiver-vectors/1",
+  "description": "Independently authored report-continuity and book-reducer vectors. Report numbers are a per-instrument revision domain shared by the explicit and disseminated-implied books; statuses and auxiliary delivery allocate none. Pre and post book arrays were written by hand from the rank rules, not produced by the reducer under test.",
+  "report_sets": [
+    {"id": "RS-01", "note": "category packing may deliver 3,1,2; a stable per-instrument sort inside the completed event restores 1,2,3", "baseline": 0, "delivered": [3, 1, 2], "accepted": true, "normalized": [1, 2, 3]},
+    {"id": "RS-02", "note": "a hole fails the event with no commit", "baseline": 0, "delivered": [1, 3], "accepted": false, "reason": "REPORT_HOLE"},
+    {"id": "RS-03", "note": "a repeated number fails the event even though the set looks contiguous", "baseline": 0, "delivered": [1, 2, 2], "accepted": false, "reason": "REPORT_REPEAT"},
+    {"id": "RS-04", "note": "a cross-event regression is a failure, not a duplicate", "baseline": 20, "delivered": [20, 21], "accepted": false, "reason": "REPORT_REGRESSION"},
+    {"id": "RS-05", "note": "a never-updated instrument has baseline zero and its first valid report is 1", "baseline": 0, "delivered": [1], "accepted": true, "normalized": [1]},
+    {"id": "RS-06", "note": "a status-only event leaves the baseline unchanged and allocates no report", "baseline": 7, "delivered": [], "accepted": true, "normalized": [], "baseline_after": 7}
+  ],
+  "book_operations": [
+    {
+      "id": "BK-01",
+      "note": "insert at rank 2 shifts deeper levels down on a fully known buy side",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "5"}, {"price": "6998", "quantity": "3"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 0, "rank": 2, "price": "6999", "quantity": "4"},
+      "post": {"levels": [{"price": "7000", "quantity": "5"}, {"price": "6999", "quantity": "4"}, {"price": "6998", "quantity": "3"}], "tail": "KNOWN_EMPTY"}
+    },
+    {
+      "id": "BK-02",
+      "note": "insert into a full side drops the deepest retained level and leaves the tail unknown",
+      "side": "SELL",
+      "depth_limit": 3,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}, {"price": "7001", "quantity": "1"}, {"price": "7002", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 0, "rank": 1, "price": "6999", "quantity": "2"},
+      "post": {"levels": [{"price": "6999", "quantity": "2"}, {"price": "7000", "quantity": "1"}, {"price": "7001", "quantity": "1"}], "tail": "UNKNOWN"}
+    },
+    {
+      "id": "BK-03",
+      "note": "change at an existing rank requires a present price to equal that level's price",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "5"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 1, "rank": 1, "price": "7000", "quantity": "9"},
+      "post": {"levels": [{"price": "7000", "quantity": "9"}], "tail": "KNOWN_EMPTY"}
+    },
+    {
+      "id": "BK-04",
+      "note": "a price move is delete plus insert, never a change at the same rank",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "5"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 1, "rank": 1, "price": "6999", "quantity": "5"},
+      "rejected": true,
+      "reason": "PRICE_MOVE_AT_RANK"
+    },
+    {
+      "id": "BK-05",
+      "note": "delete shifts deeper known ranks up; a previously depth-capped side exposes an unknown tail",
+      "side": "SELL",
+      "depth_limit": 3,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}, {"price": "7001", "quantity": "1"}, {"price": "7002", "quantity": "1"}], "tail": "UNKNOWN"},
+      "operation": {"action": 2, "rank": 1},
+      "post": {"levels": [{"price": "7001", "quantity": "1"}, {"price": "7002", "quantity": "1"}], "tail": "UNKNOWN"}
+    },
+    {
+      "id": "BK-06",
+      "note": "a fully known shallow side keeps its known-empty suffix after a delete",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}, {"price": "6999", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 2, "rank": 2},
+      "post": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"}
+    },
+    {
+      "id": "BK-07",
+      "note": "zero size is never an implicit delete on insert or change",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 1, "rank": 1, "price": "7000", "quantity": "0"},
+      "rejected": true,
+      "reason": "NONPOSITIVE_SIZE"
+    },
+    {
+      "id": "BK-08",
+      "note": "an insert position that would create an unexplained hole is refused",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 0, "rank": 3, "price": "6998", "quantity": "1"},
+      "rejected": true,
+      "reason": "RANK_HOLE"
+    },
+    {
+      "id": "BK-09",
+      "note": "an insert that breaks the strict price order of the side is refused",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 0, "rank": 2, "price": "7001", "quantity": "1"},
+      "rejected": true,
+      "reason": "SIDE_ORDER"
+    },
+    {
+      "id": "BK-10",
+      "note": "a delete at a nonexistent rank is refused rather than ignored",
+      "side": "SELL",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operation": {"action": 2, "rank": 2},
+      "rejected": true,
+      "reason": "RANK_ABSENT"
+    },
+    {
+      "id": "BK-11",
+      "note": "a repeated same-rank change is legal and keeps one level",
+      "side": "BUY",
+      "depth_limit": 10,
+      "pre": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "operations": [{"action": 1, "rank": 1, "price": "7000", "quantity": "2"}, {"action": 1, "rank": 1, "price": "7000", "quantity": "3"}],
+      "post": {"levels": [{"price": "7000", "quantity": "3"}], "tail": "KNOWN_EMPTY"}
+    },
+    {
+      "id": "BK-12",
+      "note": "crossed opposite sides stay observable and flagged; no level is deleted or moved to repair them",
+      "buy": {"levels": [{"price": "7001", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "sell": {"levels": [{"price": "7000", "quantity": "1"}], "tail": "KNOWN_EMPTY"},
+      "crossed": true,
+      "actionable": false
+    }
+  ],
+  "status_mappings": [
+    {"source": 4, "normalized": "CLOSED", "order_permission": false, "implication_permission": false},
+    {"source": 21, "normalized": "PREOPEN", "order_permission": false, "implication_permission": false},
+    {"source": 17, "normalized": "OPEN", "order_permission": true, "implication_permission": true, "note": "Permissions additionally require definitions, feed validity and catalog capability policies."},
+    {"source": 2, "normalized": "HALTED", "order_permission": false, "implication_permission": false},
+    {"source": 18, "normalized": "EXPIRED", "order_permission": false, "implication_permission": false, "note": "This 18 to EXPIRED mapping is the current LAB publisher convention, not a universal reading of the CME value."},
+    {"source": 20, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": null, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 103, "normalized": "RETAIN_PRIOR", "order_permission": null, "implication_permission": null, "note": "NoChange retains the prior trading state rather than normalizing to a new one."},
+    {"source": 15, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false, "note": "Documented but outside the publisher's modeled states; normalized conservatively with a reason."},
+    {"source": 24, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 25, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 26, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 201, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 202, "normalized": "UNKNOWN", "order_permission": false, "implication_permission": false},
+    {"source": 99, "normalized": "MATERIAL_ERROR", "order_permission": null, "implication_permission": null, "note": "An undocumented enum value is a material error, not a conservative normalization."}
+  ]
+}

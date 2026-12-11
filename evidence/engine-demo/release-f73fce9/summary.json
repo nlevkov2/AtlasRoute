@@ -1,0 +1,1569 @@
+{
+  "schema": "atlas-engine-demo-acceptance/1",
+  "revision": "f73fce9e2dbed3b89511134f1ce5f182a0033540",
+  "dirty_tree": false,
+  "build": "build/linux-release",
+  "binaries": {
+    "atlas-engine": "f0fdbc089c82595df01e4c4cee2933518549e2391cc86e4b7b8e628ad471fa0d",
+    "atlas-marketlab": "7c98f420c1e4e7e5380df1d9793849db5cd9eb5db48373eb00f71c8ebe7c698c"
+  },
+  "scenarios": [
+    {
+      "scenario": "first-trade",
+      "exit": 0,
+      "seconds": 5.4,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 48,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "511fbe8fdc2f86b14b7593078d80c3a8691cec319c16e5c566e6cdeac9cfe0a8",
+          "journal": {
+            "bytes": 13091,
+            "entries": 35,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 69,
+            "path": "/workspace/build/int4d-runs/first-trade/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 35,
+            "sha256": "619351b6d3734ac69194396bc38f3a155486e8f425d2d7a4aa5101a1cc94d147",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 69,
+            "code": "OK",
+            "commit": 70,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "511fbe8fdc2f86b14b7593078d80c3a8691cec319c16e5c566e6cdeac9cfe0a8"
+          },
+          "recorded_effects": 6,
+          "replay": {
+            "applied": 35,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 13091,
+        "sha256": "619351b6d3734ac69194396bc38f3a155486e8f425d2d7a4aa5101a1cc94d147",
+        "logical_records": 70,
+        "defect": null,
+        "final_admission": 69,
+        "final_commit": 70,
+        "final_state_digest": "511fbe8fdc2f86b14b7593078d80c3a8691cec319c16e5c566e6cdeac9cfe0a8",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/first-trade"
+      },
+      "run_dir": "build/int4d-runs/first-trade",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/first-trade --scenario first-trade"
+    },
+    {
+      "scenario": "first-trade-t0",
+      "exit": 0,
+      "seconds": 3.8,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 48,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "2b467ad98fcdab21acbc7e5c12d49e348c4d12585d0d2627a001cee18271ee14",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "dc9c9888181e207679703737473823848d49a916831b8c2d80b01920ad09bb8f",
+          "journal": {
+            "bytes": 11191,
+            "entries": 29,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 57,
+            "path": "/workspace/build/int4d-runs/first-trade-t0/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 29,
+            "sha256": "6e8df64eb27c3176204a609c29f795bdc5693c1c68316288efcd6f26aa864a76",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 57,
+            "code": "OK",
+            "commit": 58,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "dc9c9888181e207679703737473823848d49a916831b8c2d80b01920ad09bb8f"
+          },
+          "recorded_effects": 5,
+          "replay": {
+            "applied": 29,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 11191,
+        "sha256": "6e8df64eb27c3176204a609c29f795bdc5693c1c68316288efcd6f26aa864a76",
+        "logical_records": 58,
+        "defect": null,
+        "final_admission": 57,
+        "final_commit": 58,
+        "final_state_digest": "dc9c9888181e207679703737473823848d49a916831b8c2d80b01920ad09bb8f",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/first-trade-t0"
+      },
+      "run_dir": "build/int4d-runs/first-trade-t0",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/first-trade-t0 --scenario first-trade-t0"
+    },
+    {
+      "scenario": "refusal",
+      "exit": 0,
+      "seconds": 11.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 51,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "5ad5d8029770bc89d61d8cf0aad12645da395d2faf07a643acad0581bcb83470",
+          "journal": {
+            "bytes": 13589,
+            "entries": 36,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 71,
+            "path": "/workspace/build/int4d-runs/refusal/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 36,
+            "sha256": "01542f28e598fc646985d4440d7de8d9e128afd5c2a5159a56b7a586bef9d69d",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 71,
+            "code": "OK",
+            "commit": 72,
+            "finance_revision": 3,
+            "kind": "COMMITTED",
+            "state_digest": "5ad5d8029770bc89d61d8cf0aad12645da395d2faf07a643acad0581bcb83470"
+          },
+          "recorded_effects": 7,
+          "replay": {
+            "applied": 36,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 0,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 13589,
+        "sha256": "01542f28e598fc646985d4440d7de8d9e128afd5c2a5159a56b7a586bef9d69d",
+        "logical_records": 72,
+        "defect": null,
+        "final_admission": 71,
+        "final_commit": 72,
+        "final_state_digest": "5ad5d8029770bc89d61d8cf0aad12645da395d2faf07a643acad0581bcb83470",
+        "final_finance_revision": 3,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/refusal"
+      },
+      "run_dir": "build/int4d-runs/refusal",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/refusal --scenario refusal"
+    },
+    {
+      "scenario": "equity-route",
+      "exit": 0,
+      "seconds": 6.8,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 32,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "2b467ad98fcdab21acbc7e5c12d49e348c4d12585d0d2627a001cee18271ee14",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "80970a20743aec3c64c7a52661f04dd959bc58942cda8a49e38bfd92e1307b61",
+          "journal": {
+            "bytes": 7113,
+            "entries": 21,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 41,
+            "path": "/workspace/build/int4d-runs/equity-route/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 21,
+            "sha256": "21855a3d6c95361ef2958acbc2a90de7f43eb697a84524442c5d0ee5d05b636e",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 41,
+            "code": "OK",
+            "commit": 42,
+            "finance_revision": 2,
+            "kind": "COMMITTED",
+            "state_digest": "80970a20743aec3c64c7a52661f04dd959bc58942cda8a49e38bfd92e1307b61"
+          },
+          "recorded_effects": 4,
+          "replay": {
+            "applied": 21,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 0,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 7113,
+        "sha256": "21855a3d6c95361ef2958acbc2a90de7f43eb697a84524442c5d0ee5d05b636e",
+        "logical_records": 42,
+        "defect": null,
+        "final_admission": 41,
+        "final_commit": 42,
+        "final_state_digest": "80970a20743aec3c64c7a52661f04dd959bc58942cda8a49e38bfd92e1307b61",
+        "final_finance_revision": 2,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/equity-route"
+      },
+      "run_dir": "build/int4d-runs/equity-route",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/equity-route --scenario equity-route"
+    },
+    {
+      "scenario": "two-segment",
+      "exit": 0,
+      "seconds": 5.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 59,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "9a399606278ff7eadd0d1898f0b51d4bb7170937247d7f6114d85de845587ea3",
+          "journal": {
+            "bytes": 21128,
+            "entries": 55,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 109,
+            "path": "/workspace/build/int4d-runs/two-segment/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 55,
+            "sha256": "519799c8ac46acf1c0471d8e04ab739694e8afeec0f2f4cc4d7d87bc788d6d9c",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 109,
+            "code": "OK",
+            "commit": 110,
+            "finance_revision": 11,
+            "kind": "COMMITTED",
+            "state_digest": "9a399606278ff7eadd0d1898f0b51d4bb7170937247d7f6114d85de845587ea3"
+          },
+          "recorded_effects": 10,
+          "replay": {
+            "applied": 55,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 2,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 21128,
+        "sha256": "519799c8ac46acf1c0471d8e04ab739694e8afeec0f2f4cc4d7d87bc788d6d9c",
+        "logical_records": 110,
+        "defect": null,
+        "final_admission": 109,
+        "final_commit": 110,
+        "final_state_digest": "9a399606278ff7eadd0d1898f0b51d4bb7170937247d7f6114d85de845587ea3",
+        "final_finance_revision": 11,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/two-segment"
+      },
+      "run_dir": "build/int4d-runs/two-segment",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/two-segment --scenario two-segment"
+    },
+    {
+      "scenario": "denomination",
+      "exit": 0,
+      "seconds": 5.4,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 66,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "aac85451d7ea27a0f1609570365ca6191a1df346c050a9a3a41c44690dca1926",
+          "journal": {
+            "bytes": 21704,
+            "entries": 52,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 103,
+            "path": "/workspace/build/int4d-runs/denomination/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 52,
+            "sha256": "c83ac4c2bcce3cb332f987b16c35f4a2623edbe29287ec1d87a124f79a31fe8d",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 103,
+            "code": "OK",
+            "commit": 104,
+            "finance_revision": 12,
+            "kind": "COMMITTED",
+            "state_digest": "aac85451d7ea27a0f1609570365ca6191a1df346c050a9a3a41c44690dca1926"
+          },
+          "recorded_effects": 9,
+          "replay": {
+            "applied": 52,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 3,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 21704,
+        "sha256": "c83ac4c2bcce3cb332f987b16c35f4a2623edbe29287ec1d87a124f79a31fe8d",
+        "logical_records": 104,
+        "defect": null,
+        "final_admission": 103,
+        "final_commit": 104,
+        "final_state_digest": "aac85451d7ea27a0f1609570365ca6191a1df346c050a9a3a41c44690dca1926",
+        "final_finance_revision": 12,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/denomination"
+      },
+      "run_dir": "build/int4d-runs/denomination",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/denomination --scenario denomination"
+    },
+    {
+      "scenario": "twap-cl",
+      "exit": 0,
+      "seconds": 11.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 55,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "1e429f22aa5a08698e4de703eb47c61142e1122aa1197eb305dc2eb23894e87a",
+          "journal": {
+            "bytes": 33638,
+            "entries": 78,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 155,
+            "path": "/workspace/build/int4d-runs/twap-cl/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 78,
+            "sha256": "7f8a392065df7740460ad0937997b6cf77af01f892bb1bac90d0f42c9ef81585",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 155,
+            "code": "OK",
+            "commit": 156,
+            "finance_revision": 18,
+            "kind": "COMMITTED",
+            "state_digest": "1e429f22aa5a08698e4de703eb47c61142e1122aa1197eb305dc2eb23894e87a"
+          },
+          "recorded_effects": 12,
+          "replay": {
+            "applied": 78,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 4,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 33638,
+        "sha256": "7f8a392065df7740460ad0937997b6cf77af01f892bb1bac90d0f42c9ef81585",
+        "logical_records": 156,
+        "defect": null,
+        "final_admission": 155,
+        "final_commit": 156,
+        "final_state_digest": "1e429f22aa5a08698e4de703eb47c61142e1122aa1197eb305dc2eb23894e87a",
+        "final_finance_revision": 18,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/twap-cl"
+      },
+      "run_dir": "build/int4d-runs/twap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/twap-cl --scenario twap-cl"
+    },
+    {
+      "scenario": "vwap-cl",
+      "exit": 0,
+      "seconds": 11.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 55,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "31a8be3834a867b0089b03876dbac6e8338154ae0bb4d892b4aae86900d1f8bd",
+          "journal": {
+            "bytes": 33657,
+            "entries": 78,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 155,
+            "path": "/workspace/build/int4d-runs/vwap-cl/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 78,
+            "sha256": "82d71122e397dacdeaf15c2c28f0f32d46a197a94791563b91432015495b05ce",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 155,
+            "code": "OK",
+            "commit": 156,
+            "finance_revision": 18,
+            "kind": "COMMITTED",
+            "state_digest": "31a8be3834a867b0089b03876dbac6e8338154ae0bb4d892b4aae86900d1f8bd"
+          },
+          "recorded_effects": 12,
+          "replay": {
+            "applied": 78,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 4,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 33657,
+        "sha256": "82d71122e397dacdeaf15c2c28f0f32d46a197a94791563b91432015495b05ce",
+        "logical_records": 156,
+        "defect": null,
+        "final_admission": 155,
+        "final_commit": 156,
+        "final_state_digest": "31a8be3834a867b0089b03876dbac6e8338154ae0bb4d892b4aae86900d1f8bd",
+        "final_finance_revision": 18,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/vwap-cl"
+      },
+      "run_dir": "build/int4d-runs/vwap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/vwap-cl --scenario vwap-cl"
+    },
+    {
+      "scenario": "twap-nes",
+      "exit": 0,
+      "seconds": 11.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 55,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "1d96b18a8727234d97b20f24adcaf7720e51e0c83180cbf97853e0c668a23702",
+          "journal": {
+            "bytes": 32624,
+            "entries": 77,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 153,
+            "path": "/workspace/build/int4d-runs/twap-nes/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 77,
+            "sha256": "fc0c842ccfd7b60e28828a9ec9c50556379ee3c96f91ef717e0dd67a4566425d",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 153,
+            "code": "OK",
+            "commit": 154,
+            "finance_revision": 18,
+            "kind": "COMMITTED",
+            "state_digest": "1d96b18a8727234d97b20f24adcaf7720e51e0c83180cbf97853e0c668a23702"
+          },
+          "recorded_effects": 12,
+          "replay": {
+            "applied": 77,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 4,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 32624,
+        "sha256": "fc0c842ccfd7b60e28828a9ec9c50556379ee3c96f91ef717e0dd67a4566425d",
+        "logical_records": 154,
+        "defect": null,
+        "final_admission": 153,
+        "final_commit": 154,
+        "final_state_digest": "1d96b18a8727234d97b20f24adcaf7720e51e0c83180cbf97853e0c668a23702",
+        "final_finance_revision": 18,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/twap-nes"
+      },
+      "run_dir": "build/int4d-runs/twap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/twap-nes --scenario twap-nes"
+    },
+    {
+      "scenario": "vwap-nes",
+      "exit": 0,
+      "seconds": 11.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 55,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "1af76a43bea60a1968496b0c8aa7c489e7d99226d0adcbc89d03b042a8f588e6",
+          "journal": {
+            "bytes": 30995,
+            "entries": 72,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 143,
+            "path": "/workspace/build/int4d-runs/vwap-nes/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 72,
+            "sha256": "5d31575696c2ab0cb923978078f35a16a97eae43c8f7c8c897ea15ec218b1112",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 143,
+            "code": "OK",
+            "commit": 144,
+            "finance_revision": 18,
+            "kind": "COMMITTED",
+            "state_digest": "1af76a43bea60a1968496b0c8aa7c489e7d99226d0adcbc89d03b042a8f588e6"
+          },
+          "recorded_effects": 11,
+          "replay": {
+            "applied": 72,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 4,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 30995,
+        "sha256": "5d31575696c2ab0cb923978078f35a16a97eae43c8f7c8c897ea15ec218b1112",
+        "logical_records": 144,
+        "defect": null,
+        "final_admission": 143,
+        "final_commit": 144,
+        "final_state_digest": "1af76a43bea60a1968496b0c8aa7c489e7d99226d0adcbc89d03b042a8f588e6",
+        "final_finance_revision": 18,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/vwap-nes"
+      },
+      "run_dir": "build/int4d-runs/vwap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/vwap-nes --scenario vwap-nes"
+    },
+    {
+      "scenario": "deep-depth2",
+      "exit": 0,
+      "seconds": 5.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 48,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "4eb64199124b66040932fa2bd2202ea7fceb1be9753d1835b2eb2dd2c7f7a496",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "1ed3097260a8c0a1a51f340be7334eb0935f91cb16ea4202b3b12fb11f2f0734",
+          "journal": {
+            "bytes": 14623,
+            "entries": 37,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 73,
+            "path": "/workspace/build/int4d-runs/deep-depth2/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 37,
+            "sha256": "a96b36e2fc18ebdcff72acd68df1415e2abff3b21e41d8e5b206e52c914f4176",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 73,
+            "code": "OK",
+            "commit": 74,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "1ed3097260a8c0a1a51f340be7334eb0935f91cb16ea4202b3b12fb11f2f0734"
+          },
+          "recorded_effects": 5,
+          "replay": {
+            "applied": 37,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 14623,
+        "sha256": "a96b36e2fc18ebdcff72acd68df1415e2abff3b21e41d8e5b206e52c914f4176",
+        "logical_records": 74,
+        "defect": null,
+        "final_admission": 73,
+        "final_commit": 74,
+        "final_state_digest": "1ed3097260a8c0a1a51f340be7334eb0935f91cb16ea4202b3b12fb11f2f0734",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/deep-depth2"
+      },
+      "run_dir": "build/int4d-runs/deep-depth2",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/deep-depth2 --scenario deep-depth2"
+    },
+    {
+      "scenario": "deep-depth1",
+      "exit": 0,
+      "seconds": 35.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 47,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "b1b291b59a7e8ddd5220049a3b63cf426f6e12b7812e66cad8cde54f8e689c6b",
+          "journal": {
+            "bytes": 22531,
+            "entries": 68,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 135,
+            "path": "/workspace/build/int4d-runs/deep-depth1/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 68,
+            "sha256": "14f7e3238c7b58eca157dd8ac34dc36ed7e17eaad787911ee463826324a7605e",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 135,
+            "code": "OK",
+            "commit": 136,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "b1b291b59a7e8ddd5220049a3b63cf426f6e12b7812e66cad8cde54f8e689c6b"
+          },
+          "recorded_effects": 5,
+          "replay": {
+            "applied": 68,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 22531,
+        "sha256": "14f7e3238c7b58eca157dd8ac34dc36ed7e17eaad787911ee463826324a7605e",
+        "logical_records": 136,
+        "defect": null,
+        "final_admission": 135,
+        "final_commit": 136,
+        "final_state_digest": "b1b291b59a7e8ddd5220049a3b63cf426f6e12b7812e66cad8cde54f8e689c6b",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/deep-depth1"
+      },
+      "run_dir": "build/int4d-runs/deep-depth1",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/deep-depth1 --scenario deep-depth1"
+    },
+    {
+      "scenario": "fence-uncovered",
+      "exit": 0,
+      "seconds": 19.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 60,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "05fe5dc7fec64502428ed99249a663923b7dc61139ccc575d77b7a58f1f403f5",
+          "journal": {
+            "bytes": 14284,
+            "entries": 37,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 73,
+            "path": "/workspace/build/int4d-runs/fence-uncovered/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 37,
+            "sha256": "077a5ca21f9ddb679a13dac8e784f0577c62643e08f5e3a93d846b45b78fae1a",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 73,
+            "code": "OK",
+            "commit": 74,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "05fe5dc7fec64502428ed99249a663923b7dc61139ccc575d77b7a58f1f403f5"
+          },
+          "recorded_effects": 6,
+          "replay": {
+            "applied": 37,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 14284,
+        "sha256": "077a5ca21f9ddb679a13dac8e784f0577c62643e08f5e3a93d846b45b78fae1a",
+        "logical_records": 74,
+        "defect": null,
+        "final_admission": 73,
+        "final_commit": 74,
+        "final_state_digest": "05fe5dc7fec64502428ed99249a663923b7dc61139ccc575d77b7a58f1f403f5",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/fence-uncovered"
+      },
+      "run_dir": "build/int4d-runs/fence-uncovered",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/fence-uncovered --scenario fence-uncovered"
+    },
+    {
+      "scenario": "gap-unrecovered",
+      "exit": 0,
+      "seconds": 28.8,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 61,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "1a6674f7199c6796a91491dead7246c9a540bb4e6dc4c7d4f11f53259733848e",
+          "journal": {
+            "bytes": 7340,
+            "entries": 16,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 31,
+            "path": "/workspace/build/int4d-runs/gap-unrecovered/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 16,
+            "sha256": "791e83d2f09ee902da792a3eababfa55e89f2053c6f63d7315e6e7943384e88b",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 31,
+            "code": "OK",
+            "commit": 32,
+            "finance_revision": 1,
+            "kind": "COMMITTED",
+            "state_digest": "1a6674f7199c6796a91491dead7246c9a540bb4e6dc4c7d4f11f53259733848e"
+          },
+          "recorded_effects": 3,
+          "replay": {
+            "applied": 16,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 0,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 7340,
+        "sha256": "791e83d2f09ee902da792a3eababfa55e89f2053c6f63d7315e6e7943384e88b",
+        "logical_records": 32,
+        "defect": null,
+        "final_admission": 31,
+        "final_commit": 32,
+        "final_state_digest": "1a6674f7199c6796a91491dead7246c9a540bb4e6dc4c7d4f11f53259733848e",
+        "final_finance_revision": 1,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/gap-unrecovered"
+      },
+      "run_dir": "build/int4d-runs/gap-unrecovered",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/gap-unrecovered --scenario gap-unrecovered"
+    },
+    {
+      "scenario": "gap-post-running",
+      "exit": 0,
+      "seconds": 23.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 77,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "6208addb23c452d367a26022b7fab7ce7f1b35d14bbdbbc8af1c5d5d65f67d94",
+          "journal": {
+            "bytes": 20297,
+            "entries": 50,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 99,
+            "path": "/workspace/build/int4d-runs/gap-post-running/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 50,
+            "sha256": "a367cabe4e4adf0e239ee5211c37a3dff4fbada687ba7bf9c1d54ef902ba46ff",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 99,
+            "code": "OK",
+            "commit": 100,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "6208addb23c452d367a26022b7fab7ce7f1b35d14bbdbbc8af1c5d5d65f67d94"
+          },
+          "recorded_effects": 5,
+          "replay": {
+            "applied": 50,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 20297,
+        "sha256": "a367cabe4e4adf0e239ee5211c37a3dff4fbada687ba7bf9c1d54ef902ba46ff",
+        "logical_records": 100,
+        "defect": null,
+        "final_admission": 99,
+        "final_commit": 100,
+        "final_state_digest": "6208addb23c452d367a26022b7fab7ce7f1b35d14bbdbbc8af1c5d5d65f67d94",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/gap-post-running"
+      },
+      "run_dir": "build/int4d-runs/gap-post-running",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/gap-post-running --scenario gap-post-running"
+    },
+    {
+      "scenario": "fence-missing",
+      "exit": 0,
+      "seconds": 18.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 59,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "b922fbc9f08c5b4ffcdd61006c4e8d3b14457b112e9b6e38565ec244d14c966d",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "e71c2f1c068de7bffba7b46e1c680f8de06f4041a088432de5f797b45e6eeba6",
+          "journal": {
+            "bytes": 12932,
+            "entries": 35,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 69,
+            "path": "/workspace/build/int4d-runs/fence-missing/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 35,
+            "sha256": "ab973cd283b9940b53304b5a61ab8366202f44fe11c3b1367bfc99bc4cf69d65",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 69,
+            "code": "OK",
+            "commit": 70,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "e71c2f1c068de7bffba7b46e1c680f8de06f4041a088432de5f797b45e6eeba6"
+          },
+          "recorded_effects": 6,
+          "replay": {
+            "applied": 35,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 12932,
+        "sha256": "ab973cd283b9940b53304b5a61ab8366202f44fe11c3b1367bfc99bc4cf69d65",
+        "logical_records": 70,
+        "defect": null,
+        "final_admission": 69,
+        "final_commit": 70,
+        "final_state_digest": "e71c2f1c068de7bffba7b46e1c680f8de06f4041a088432de5f797b45e6eeba6",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/fence-missing"
+      },
+      "run_dir": "build/int4d-runs/fence-missing",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/fence-missing --scenario fence-missing"
+    },
+    {
+      "scenario": "late-group",
+      "exit": 0,
+      "seconds": 19.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 62,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "b922fbc9f08c5b4ffcdd61006c4e8d3b14457b112e9b6e38565ec244d14c966d",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "f1c8557c76c6bf0ff96c9c6154bdad7ac45c86ad2fb63a8aaac767a2bad0fa29",
+          "journal": {
+            "bytes": 14718,
+            "entries": 38,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 75,
+            "path": "/workspace/build/int4d-runs/late-group/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 38,
+            "sha256": "30aeacfa3a9e9449a4cb9a1108a67b313208d8b651d3d6fa086129a55ca8f9f7",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 75,
+            "code": "OK",
+            "commit": 76,
+            "finance_revision": 6,
+            "kind": "COMMITTED",
+            "state_digest": "f1c8557c76c6bf0ff96c9c6154bdad7ac45c86ad2fb63a8aaac767a2bad0fa29"
+          },
+          "recorded_effects": 7,
+          "replay": {
+            "applied": 38,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 2,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 14718,
+        "sha256": "30aeacfa3a9e9449a4cb9a1108a67b313208d8b651d3d6fa086129a55ca8f9f7",
+        "logical_records": 76,
+        "defect": null,
+        "final_admission": 75,
+        "final_commit": 76,
+        "final_state_digest": "f1c8557c76c6bf0ff96c9c6154bdad7ac45c86ad2fb63a8aaac767a2bad0fa29",
+        "final_finance_revision": 6,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/late-group"
+      },
+      "run_dir": "build/int4d-runs/late-group",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/late-group --scenario late-group"
+    },
+    {
+      "scenario": "late-group-within",
+      "exit": 0,
+      "seconds": 19.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 64,
+      "journal": {
+        "replay": {
+          "binding": {
+            "boot": "0e000000000000000200000000000000",
+            "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+            "config_hash": "b922fbc9f08c5b4ffcdd61006c4e8d3b14457b112e9b6e38565ec244d14c966d",
+            "host": "0e000000000000000100000000000000",
+            "public_channels": [
+              101,
+              102
+            ],
+            "routes": 57,
+            "run": "5a000000000000000300000000000000"
+          },
+          "detail": "",
+          "digest_match": true,
+          "final_state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3",
+          "journal": {
+            "bytes": 16271,
+            "entries": 43,
+            "file_kind": 4,
+            "file_version": 6,
+            "last_verified_sequence": 85,
+            "path": "/workspace/build/int4d-runs/late-group-within/engine/core.atjr",
+            "reader_kind": 4,
+            "reader_version": 6,
+            "reason": "",
+            "recorded_decisions": 43,
+            "sha256": "3f272ba99f53c6f8ecc665072959ea282ac4a3d7100b84299d3b3390f75577cb",
+            "status": "COMPLETE"
+          },
+          "last_recorded_decision": {
+            "admission": 85,
+            "code": "OK",
+            "commit": 86,
+            "finance_revision": 7,
+            "kind": "COMMITTED",
+            "state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3"
+          },
+          "recorded_effects": 8,
+          "replay": {
+            "applied": 43,
+            "deterministic": true,
+            "mismatch_count": 0,
+            "mismatches": []
+          },
+          "schema": "atlas-engine-replay/1",
+          "verdict": "VERIFIED",
+          "verified": true,
+          "would_send": {
+            "activations": 1,
+            "controls": 3,
+            "fences": 0
+          },
+          "exit": 0
+        },
+        "bytes": 16271,
+        "sha256": "3f272ba99f53c6f8ecc665072959ea282ac4a3d7100b84299d3b3390f75577cb",
+        "logical_records": 86,
+        "defect": null,
+        "final_admission": 85,
+        "final_commit": 86,
+        "final_state_digest": "79dc176ff05a01d3cee42c38907c42a08e2652d5029541437b1df65fc4a509a3",
+        "final_finance_revision": 7,
+        "final_decision": "COMMITTED",
+        "final_code": "OK"
+      },
+      "journal_mutation_test": {
+        "exit": 0,
+        "passed": true,
+        "pass_count": 8,
+        "failed": [],
+        "command": "python3.12 tests/acceptance/test_journal_check.py build/int4d-runs/late-group-within"
+      },
+      "run_dir": "build/int4d-runs/late-group-within",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/int4d-runs/late-group-within --scenario late-group-within"
+    }
+  ],
+  "passed": [
+    "first-trade",
+    "first-trade-t0",
+    "refusal",
+    "equity-route",
+    "two-segment",
+    "denomination",
+    "twap-cl",
+    "vwap-cl",
+    "twap-nes",
+    "vwap-nes",
+    "deep-depth2",
+    "deep-depth1",
+    "fence-uncovered",
+    "gap-unrecovered",
+    "gap-post-running",
+    "fence-missing",
+    "late-group",
+    "late-group-within"
+  ],
+  "failed": [],
+  "journal_mutation_self_test": {
+    "runs": 18,
+    "passed": [
+      "first-trade",
+      "first-trade-t0",
+      "refusal",
+      "equity-route",
+      "two-segment",
+      "denomination",
+      "twap-cl",
+      "vwap-cl",
+      "twap-nes",
+      "vwap-nes",
+      "deep-depth2",
+      "deep-depth1",
+      "fence-uncovered",
+      "gap-unrecovered",
+      "gap-post-running",
+      "fence-missing",
+      "late-group",
+      "late-group-within"
+    ],
+    "failed": []
+  }
+}

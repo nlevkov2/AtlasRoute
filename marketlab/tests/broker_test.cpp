@@ -225,7 +225,7 @@ void session_end() {
 }
 
 nlohmann::json snapshot(Desk &d) {
-  wire::ChunkAssembly assembly(32, 1'048'576);
+  wire::ChunkAssembly assembly(wire::kRecoverySnapshotChunks, wire::kRecoverySnapshotBytes);
   wire::RecoveryCut cut;
   for (const auto &f : d.send(wire::AccountSnapshotRequest{id(6), {}})) {
     const auto c = body<wire::RecoverySnapshotChunk>(f);

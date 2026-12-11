@@ -1,0 +1,253 @@
+{
+  "books": [
+    {
+      "cause": null,
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 3,
+        "message": 1,
+        "packet": 4
+      },
+      "instrument": "01000000000000000300000000000000",
+      "owner": 101,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 7000,
+              "quantity": 4
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "synchronization_state": "LIVE",
+      "validity": 1,
+      "withdrawal": null
+    }
+  ],
+  "markets": [
+    {
+      "available": true,
+      "cause": null,
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 3,
+        "message": 1,
+        "packet": 4
+      },
+      "owner": 101,
+      "synchronization": 2,
+      "synchronization_state": "LIVE",
+      "unrecovered_gaps": [],
+      "validity": 1,
+      "withdrawal": null,
+      "worst_synchronization_state": null
+    },
+    {
+      "available": true,
+      "cause": null,
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 1,
+        "message": 2,
+        "packet": 1
+      },
+      "owner": 102,
+      "synchronization": 2,
+      "synchronization_state": "LIVE",
+      "unrecovered_gaps": [],
+      "validity": 1,
+      "withdrawal": null,
+      "worst_synchronization_state": null
+    }
+  ],
+  "projection": {
+    "account_fence_reasons": [
+      "FINANCE_ACCOUNT_FENCE"
+    ],
+    "account_fenced": true,
+    "candidates": [],
+    "core_lifecycle": "DRAINING",
+    "core_seq": 56,
+    "fills": [
+      {
+        "execution": "02000000000000000200000000000001",
+        "scope": 1
+      }
+    ],
+    "finance_revision": 6,
+    "orders": [
+      {
+        "child": "02110000000000000100000000000000",
+        "economic": 1,
+        "endpoint": 1,
+        "fees": {
+          "coefficient": 100000000,
+          "currency": 1
+        },
+        "historical": 1,
+        "instrument": "01000000000000000300000000000000",
+        "leaves": 0,
+        "lifecycle": "TERMINAL",
+        "limit": 7000,
+        "original": 1,
+        "parent": "01110000000000000100000000000000",
+        "request": "07110000000000000300000000000000",
+        "side": "BUY",
+        "terminal_reason": "FILLED",
+        "unresolved": 0,
+        "wave": "05110000000000000100000000000000"
+      }
+    ],
+    "parent_references": [
+      {
+        "parent": "01110000000000000100000000000000",
+        "references": [
+          {
+            "instrument": "01000000000000000100000000000000",
+            "quote": "70"
+          },
+          {
+            "instrument": "01000000000000000200000000000000",
+            "quote": "70"
+          },
+          {
+            "instrument": "01000000000000000300000000000000",
+            "quote": "70"
+          },
+          {
+            "instrument": "01000000000000000400000000000000",
+            "quote": "70"
+          },
+          {
+            "instrument": "01000000000000001b00000000000000",
+            "quote": "7000"
+          },
+          {
+            "instrument": "01000000000000001c00000000000000",
+            "quote": "7000"
+          },
+          {
+            "instrument": "01000000000000001d00000000000000",
+            "quote": "7000"
+          },
+          {
+            "instrument": "01000000000000003000000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000003100000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000003200000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000003300000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000003400000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000003500000000000000",
+            "quote": "2"
+          },
+          {
+            "instrument": "01000000000000005500000000000000",
+            "quote": "0"
+          }
+        ],
+        "source": "CATALOG_ADMISSION_REFERENCE"
+      }
+    ],
+    "parents": [
+      {
+        "basis": 3,
+        "children": 1,
+        "confirmed": "1",
+        "historical": "1",
+        "instruction": "lg-1",
+        "lifecycle": "TERMINAL",
+        "outcome": "FILLED",
+        "parent": "01110000000000000100000000000000",
+        "side": "BUY",
+        "target": "1",
+        "terminal_reason": "FILLED"
+      }
+    ],
+    "planner_decisions": [],
+    "reservations": [
+      {
+        "children": 1,
+        "parent": "01110000000000000100000000000000",
+        "reservation": "06110000000000000100000000000000",
+        "status": 2,
+        "wave": "05110000000000000100000000000000"
+      }
+    ],
+    "wallets": [
+      {
+        "cash": {
+          "coefficient": 99999900000000,
+          "currency": 1
+        },
+        "executions": 1,
+        "fees": {
+          "coefficient": 100000000,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 500000000000,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {
+          "01000000000000000300000000000000": 1
+        },
+        "reference_gross": {
+          "coefficient": 7000000000000,
+          "currency": 1
+        },
+        "revision": 2,
+        "scope": 1
+      },
+      {
+        "cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "executions": 0,
+        "fees": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {},
+        "reference_gross": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "revision": 1,
+        "scope": 2
+      }
+    ]
+  }
+}

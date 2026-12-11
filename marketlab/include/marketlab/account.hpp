@@ -136,8 +136,10 @@ public:
   // Stress rows bound |coefficient * net factor exposure| in USD. Factor exposure is in native
   // contracts, so a coefficient is USD per contract. The account's rows and those of the order's
   // instrument and legs apply.
+  // `premium`: cash the order pays at its limit when it fills completely (options), reserved
+  // from the cash check.
   const char *financial_refusal(const atlas::InstrumentSpec &spec, std::int64_t signed_lots,
-                                std::int64_t order_fee) const;
+                                std::int64_t order_fee, std::int64_t premium = 0) const;
 
 private:
   std::shared_ptr<const atlas::Catalog> catalog_;

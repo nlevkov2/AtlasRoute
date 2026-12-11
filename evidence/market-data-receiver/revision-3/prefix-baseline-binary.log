@@ -1,0 +1,7 @@
+--- R10 pre-fix: journal on /dev/full
+exit=0
+{'seal_success': True, 'trace_completeness': 'COMPLETE', 'journal_records': 7}
+--- R11 pre-fix: altered binary admits the fixture identity
+3fa752019306fef3
+e4969883a659180d
+altered --admit exit=0

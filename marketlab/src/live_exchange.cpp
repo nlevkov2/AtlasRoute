@@ -260,6 +260,9 @@ void LiveExchange::apply(const Fault &f) {
   case K::Stall:
     std::this_thread::sleep_for(std::chrono::nanoseconds(f.duration));
     return;
+  case K::FenceDrop: // applied by Exchange::scripted
+  case K::LateGroup:
+    return;
   }
 }
 
@@ -319,11 +322,13 @@ void LiveExchange::seal(SimTime drain, std::function<void()> done) {
   });
 }
 
-// Wait within the seal deadline for outstanding report delivery before closing owners.
+// Wait within the seal deadline for outstanding report delivery and delayed market-data sends
+// before closing owners.
 void LiveExchange::drained(SimTime until) {
   undelivered_ = std::any_of(servers_.begin(), servers_.end(),
                              [](const auto &s) { return !s.second->idle(); });
-  if (!undelivered_ || clock_() >= until) {
+  const bool sending = feed_budget_->pending_packets != 0; // e.g. a FEED fault's delay
+  if ((!undelivered_ && !sending) || clock_() >= until) {
     asio::post(io_, [this] { close(); }); // after the sealing event itself was journaled
     return;
   }
@@ -423,6 +428,9 @@ std::string LiveExchange::result(const std::vector<RunArtifact> &artifacts,
     document["stream_packet_watermarks"] = Json::array();
     for (const auto selected : shared_.configuration.v2->publication_channels) {
       std::uint64_t sequence = 0, epoch = 1;
+      for (const auto &c : shared_.configuration.channels) // native streams too, not only LAB
+        if (c.id == selected)
+          epoch = c.epoch.value();
       bool found = false;
       for (const auto &[id, endpoint] : exchange_.endpoints()) {
         (void)id;

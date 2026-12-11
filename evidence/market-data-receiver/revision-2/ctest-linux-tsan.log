@@ -1,0 +1,666 @@
+Test project /workspace/build/linux-tsan
+      Start  1: consumer-engine
+ 1/41 Test  #1: consumer-engine ..................***Failed    0.03 sec
+
+      Start  2: consumer-simulator
+ 2/41 Test  #2: consumer-simulator ...............***Failed    0.02 sec
+
+      Start  3: consumer-api_data
+ 3/41 Test  #3: consumer-api_data ................***Failed    0.02 sec
+
+      Start  4: foundations
+ 4/41 Test  #4: foundations ......................***Failed    0.02 sec
+
+      Start  5: python-reference
+ 5/41 Test  #5: python-reference .................***Failed    8.73 sec
+test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range. ... ERROR
+test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow. ... ERROR
+test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties. ... ERROR
+test_variable_ticks (test_arithmetic.Arithmetic.test_variable_ticks)
+Enumerate all legal grid points independently, then choose directional extrema. ... ERROR
+test_all_actions_and_faults (test_catalog_v2.CatalogV2Shapes.test_all_actions_and_faults)
+Pin exact variant fields, including all ten faults and empty scenarios. ... FAIL
+test_explicit_migration_and_policy_ambiguity (test_catalog_v2.CatalogV2Shapes.test_explicit_migration_and_policy_ambiguity)
+Preserve literal script order/bytes, derive a new run and refuse ambiguous T policies. ... FAIL
+test_schema_documents (test_catalog_v2.CatalogV2Shapes.test_schema_documents)
+All newly delivered schemas must themselves be valid draft-2020-12 schemas. ... ok
+test_selection_bounds_and_identity (test_catalog_v2.CatalogV2Shapes.test_selection_bounds_and_identity)
+Distinct channels/instruments and nonempty publication selection are mandatory. ... FAIL
+test_stream_watermarks_are_distinct_from_actionable_cuts (test_catalog_v2.CatalogV2Shapes.test_stream_watermarks_are_distinct_from_actionable_cuts)
+V2 results require canonical delivery high-waters including zero-output streams. ... FAIL
+test_v2_recovery_policy_and_futures_cash (test_catalog_v2.CatalogV2Shapes.test_v2_recovery_policy_and_futures_cash)
+Require explicit accounting policies and reject futures principal settlements. ... FAIL
+test_annotations_only_strings (test_configuration_boundaries.ConfigurationBoundaries.test_annotations_only_strings)
+Annotations cannot conceal nested executable behavior behind an allowed field name. ... FAIL
+test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding)
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly. ... 
+  test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding) (code='INVALID_UNICODE')
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly. ... FAIL
+  test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding) (code='INVALID_JSON')
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly. ... FAIL
+test_oversized_file (test_configuration_boundaries.ConfigurationBoundaries.test_oversized_file)
+An oversized artifact fails its byte budget before parsing or hash publication. ... FAIL
+test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths)
+Absolute and traversing artifact paths fail before opening any external file. ... 
+  test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths) (path='../catalog.json')
+Absolute and traversing artifact paths fail before opening any external file. ... FAIL
+  test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths) (path='/etc/passwd')
+Absolute and traversing artifact paths fail before opening any external file. ... FAIL
+test_schema_scalar_semantics (test_configuration_boundaries.ConfigurationBoundaries.test_schema_scalar_semantics)
+Agree on bounded integral counts and Unicode character lengths, without float finance. ... FAIL
+test_symlink_escape (test_configuration_boundaries.ConfigurationBoundaries.test_symlink_escape)
+A relative name cannot escape the bundle through a symlink. ... FAIL
+test_catalog_economics (test_economics.Economics.test_catalog_economics)
+Check literal economics, original leg order, fund holdings and independent classes. ... ok
+test_worked_values (test_economics.Economics.test_worked_values)
+Recompute expected master examples independently of generated expected arrays. ... ok
+test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes. ... ERROR
+test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity. ... ERROR
+test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector. ... ERROR
+test_type_rejections (test_identity_hashes.Identities.test_type_rejections)
+Reject Money/Price, shares/contracts, epochs/sequences and private/order-price substitutions. ... ok
+test_auxiliary_rebase (test_market_data_receiver.CursorRules.test_auxiliary_rebase)
+Abandoning a partial loop rebases to the lowest buffered sequence above the hole. ... ok
+test_baseline_replacement_is_total (test_market_data_receiver.CursorRules.test_baseline_replacement_is_total)
+Installation replaces the whole owner scope's baselines, with no merge. ... ok
+test_interior_cut_cursor (test_market_data_receiver.CursorRules.test_interior_cut_cursor)
+Cut (10,1,7) with k=3 keeps packet 10 and applies only ordinal 2. ... ok
+test_midstream_definition_start (test_market_data_receiver.CursorRules.test_midstream_definition_start)
+First definition packet 400 seeds processing at 400 with unknown prefix. ... ok
+test_snapshot_installation_cursor (test_market_data_receiver.CursorRules.test_snapshot_installation_cursor)
+Cut (12,1,9) with k=2 covers packet 12 and resumes at 13. ... ok
+test_every_declared_field_fits_its_block (test_market_data_receiver.Descriptor.test_every_declared_field_fits_its_block)
+No declared field extends beyond the block length that contains it. ... ok
+test_generated_constants_match_descriptor (test_market_data_receiver.Descriptor.test_generated_constants_match_descriptor)
+The compiled constants were generated from exactly these descriptor bytes. ... ok
+test_identity_and_scope (test_market_data_receiver.Descriptor.test_identity_and_scope)
+The descriptor's identity, hash and template scope are the pinned ones. ... ok
+test_price_fields_use_the_native_exponent (test_market_data_receiver.Descriptor.test_price_fields_use_the_native_exponent)
+Every price-scaled field keeps exponent -9; lot/delta fields keep -4. ... ok
+test_root_and_group_forms (test_market_data_receiver.Descriptor.test_root_and_group_forms)
+Root block lengths and group dimension forms equal the reviewed tables. ... ok
+test_allowed_indicator_mask (test_market_data_receiver.EventRules.test_allowed_indicator_mask)
+Only bits 0, 2, 4 and 7 are admitted on an incremental message. ... ok
+test_baseline_zero_is_not_an_applied_sequence (test_market_data_receiver.EventRules.test_baseline_zero_is_not_an_applied_sequence)
+Report zero is a never-updated baseline, never a valid incremental report. ... ok
+test_report_continuity (test_market_data_receiver.EventRules.test_report_continuity)
+A completed event's reports per instrument are exactly r+1..r+n. ... ok
+test_expected_factors_per_scale (test_market_data_receiver.ExactFinance.test_expected_factors_per_scale)
+The publisher's DisplayFactor is 10^(9-scale) for every supported scale. ... ok
+test_field_specific_nulls (test_market_data_receiver.ExactFinance.test_field_specific_nulls)
+Null sentinels belong to fields, not to bit patterns. ... ok
+test_quantity_rules (test_market_data_receiver.ExactFinance.test_quantity_rules)
+Native quantities are whole contract counts with their own domain rules. ... ok
+test_refusals (test_market_data_receiver.ExactFinance.test_refusals)
+Remainders, bad factors and unrepresentable results refuse rather than round. ... ok
+test_specification_examples (test_market_data_receiver.ExactFinance.test_specification_examples)
+The four reviewed literal conversions produce their stated coefficients. ... ok
+test_tick_and_multiplier_meanings (test_market_data_receiver.ExactFinance.test_tick_and_multiplier_meanings)
+Tick, multiplier and tick amount keep their own whole-unit decimal meanings. ... ok
+test_index_is_closed_and_hashes_match (test_market_data_receiver.FixtureIndex.test_index_is_closed_and_hashes_match)
+Every indexed fixture exists with its recorded length and SHA-256. ... ok
+test_cut_packet_message_count_bound (test_market_data_receiver.PacketPacking.test_cut_packet_message_count_bound)
+A recovery cut packet holds 1..44 messages and its ordinal is below the count. ... ok
+test_full_book_packet_is_exactly_the_envelope (test_market_data_receiver.PacketPacking.test_full_book_packet_is_exactly_the_envelope)
+A 43-row template 46 packet is 1,420 bytes; 44 rows cannot fit. ... ok
+test_message_count_bound (test_market_data_receiver.PacketPacking.test_message_count_bound)
+At most 44 smallest supported incremental messages share one datagram. ... ok
+test_receive_sentinel_detects_excess (test_market_data_receiver.PacketPacking.test_receive_sentinel_detects_excess)
+The receive buffer is one byte past the envelope so excess is observable. ... ok
+test_all_tags_independent_bytes (test_shared_contracts.SharedContracts.test_all_tags_independent_bytes)
+Require independent decode and exact production re-encode for every wire tag. ... ERROR
+test_bundle_bindings_compatibility_and_failure (test_shared_contracts.SharedContracts.test_bundle_bindings_compatibility_and_failure)
+Verify exact hashes twice, immutable nested 1A identity and corruption rejection. ... FAIL
+test_closed_schema_examples_and_cpp (test_shared_contracts.SharedContracts.test_closed_schema_examples_and_cpp)
+Validate all positive examples and independent unknown-field negatives in both languages. ... FAIL
+test_evidence_dag_ranges_clocks_and_exporter (test_shared_contracts.SharedContracts.test_evidence_dag_ranges_clocks_and_exporter)
+Independently check DAG fan-in/out, half-open byte links, nulls and corrupt tails. ... FAIL
+test_fragment_concat_and_corruption (test_shared_contracts.SharedContracts.test_fragment_concat_and_corruption)
+Check every split of representative frames and representative material failures. ... ERROR
+test_jsonl_fixture_export_and_endpoint_examples (test_shared_contracts.SharedContracts.test_jsonl_fixture_export_and_endpoint_examples)
+Require all six exact JSONL datasets and validate endpoint embedded examples. ... ERROR
+test_openapi_reference_and_endpoint_completeness (test_shared_contracts.SharedContracts.test_openapi_reference_and_endpoint_completeness)
+Resolve every OpenAPI/schema reference locally and check all master endpoints. ... ok
+test_artifact_verification_rejects_corruption (test_toolchain_packaging.ToolchainPackagingTests.test_artifact_verification_rejects_corruption)
+Both same-size tampering and truncation must fail before installation. ... ok
+test_empty_offline_cache_fails (test_toolchain_packaging.ToolchainPackagingTests.test_empty_offline_cache_fails)
+Verify-only provisioning must reject a missing cache without downloads. ... ok
+test_install_manifest_matches_lock_and_context (test_toolchain_packaging.ToolchainPackagingTests.test_install_manifest_matches_lock_and_context)
+Every admitted archive has a locked hash; audit sources stay excluded. ... ok
+test_os_install_manifest_matches_lock (test_toolchain_packaging.ToolchainPackagingTests.test_os_install_manifest_matches_lock)
+The complete pinned OS package closure still has exact image checksums. ... ok
+test_superseded_os_package_falls_back_to_launchpad (test_toolchain_packaging.ToolchainPackagingTests.test_superseded_os_package_falls_back_to_launchpad)
+A locked URL that is gone is fetched by file name from Launchpad, or provisioning fails. ... ok
+
+======================================================================
+ERROR: test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 103, in test_decimal_grammar_precision_rescale
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 56, in test_fraction_arithmetic
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 68, in test_signed_rounding
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_variable_ticks (test_arithmetic.Arithmetic.test_variable_ticks)
+Enumerate all legal grid points independently, then choose directional extrema.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_arithmetic.py", line 85, in test_variable_ticks
+    self.run_vectors(vectors)
+  File "/workspace/tests/reference/test_arithmetic.py", line 32, in run_vectors
+    result = subprocess.run([str(BUILD / 'numeric-probe')], input='\n'.join(v[0] for v in vectors)+'\n', text=True, capture_output=True, check=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/numeric-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 42, in test_bundle_root
+    output = json.loads(subprocess.check_output([str(BUILD/'atlas-contract-probe'), str(base/'bundle.json')]))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '/workspace/scenarios/foundations/bundle.json']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 51, in test_semantic_identity
+    self.assertNotEqual(self.probe('--sha256', a), self.probe('--sha256', b))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_identity_hashes.py", line 23, in probe
+    return subprocess.check_output([str(BUILD/'atlas-contract-probe'), mode], input=text).decode().strip()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '--sha256']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_identity_hashes.py", line 28, in test_sha256_block_boundaries
+    self.assertEqual(self.probe('--sha256', data), hashlib.sha256(data).hexdigest())
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_identity_hashes.py", line 23, in probe
+    return subprocess.check_output([str(BUILD/'atlas-contract-probe'), mode], input=text).decode().strip()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 466, in check_output
+    return run(*popenargs, stdout=PIPE, timeout=timeout, check=True,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/atlas-contract-probe', '--sha256']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_all_tags_independent_bytes (test_shared_contracts.SharedContracts.test_all_tags_independent_bytes)
+Require independent decode and exact production re-encode for every wire tag.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 129, in test_all_tags_independent_bytes
+    for (family,raw),out in zip(requests,self.batch(requests),strict=True):
+                                         ^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_shared_contracts.py", line 119, in batch
+    result=subprocess.run([str(BUILD/'shared-wire-probe')],input=lines,text=True,capture_output=True,check=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/shared-wire-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_fragment_concat_and_corruption (test_shared_contracts.SharedContracts.test_fragment_concat_and_corruption)
+Check every split of representative frames and representative material failures.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 146, in test_fragment_concat_and_corruption
+    for out,want in zip(self.batch(requests),expected,strict=True):self.assertEqual(out[0],want)
+                        ^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tests/reference/test_shared_contracts.py", line 119, in batch
+    result=subprocess.run([str(BUILD/'shared-wire-probe')],input=lines,text=True,capture_output=True,check=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/shared-wire-probe']' returned non-zero exit status 66.
+
+======================================================================
+ERROR: test_jsonl_fixture_export_and_endpoint_examples (test_shared_contracts.SharedContracts.test_jsonl_fixture_export_and_endpoint_examples)
+Require all six exact JSONL datasets and validate endpoint embedded examples.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 258, in test_jsonl_fixture_export_and_endpoint_examples
+    subprocess.run([os.sys.executable,str(ROOT/'tools/shared/export_fixture_bundle.py'),'--bundle',str(BASE/'bundle.json'),'--build',str(BUILD),'--output',str(out)],check=True,capture_output=True)
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/opt/atlas/python/bin/python3.12', '/workspace/tools/shared/export_fixture_bundle.py', '--bundle', '/workspace/scenarios/shared/bundle.json', '--build', '/workspace/build/linux-tsan', '--output', '/tmp/tmpbex4q90g']' returned non-zero exit status 1.
+
+======================================================================
+FAIL: test_all_actions_and_faults (test_catalog_v2.CatalogV2Shapes.test_all_actions_and_faults)
+Pin exact variant fields, including all ten faults and empty scenarios.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 65, in test_all_actions_and_faults
+    self.agrees('Scenario',dict(schema_version='atlas-scenario/1',events=[]),True)
+  File "/workspace/tests/reference/test_catalog_v2.py", line 40, in agrees
+    self.assertEqual(result.returncode == 0, expected, result.stderr.decode())
+AssertionError: False != True : 
+
+======================================================================
+FAIL: test_explicit_migration_and_policy_ambiguity (test_catalog_v2.CatalogV2Shapes.test_explicit_migration_and_policy_ambiguity)
+Preserve literal script order/bytes, derive a new run and refuse ambiguous T policies.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 160, in test_explicit_migration_and_policy_ambiguity
+    self.assertEqual(checked.returncode,0,checked.stderr)
+AssertionError: 66 != 0 : 
+
+======================================================================
+FAIL: test_selection_bounds_and_identity (test_catalog_v2.CatalogV2Shapes.test_selection_bounds_and_identity)
+Distinct channels/instruments and nonempty publication selection are mandatory.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 82, in test_selection_bounds_and_identity
+    self.agrees('Selection',selection,True)
+  File "/workspace/tests/reference/test_catalog_v2.py", line 40, in agrees
+    self.assertEqual(result.returncode == 0, expected, result.stderr.decode())
+AssertionError: False != True : 
+
+======================================================================
+FAIL: test_stream_watermarks_are_distinct_from_actionable_cuts (test_catalog_v2.CatalogV2Shapes.test_stream_watermarks_are_distinct_from_actionable_cuts)
+V2 results require canonical delivery high-waters including zero-output streams.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 126, in test_stream_watermarks_are_distinct_from_actionable_cuts
+    self.agrees('RunResult',result,True)
+  File "/workspace/tests/reference/test_catalog_v2.py", line 40, in agrees
+    self.assertEqual(result.returncode == 0, expected, result.stderr.decode())
+AssertionError: False != True : 
+
+======================================================================
+FAIL: test_v2_recovery_policy_and_futures_cash (test_catalog_v2.CatalogV2Shapes.test_v2_recovery_policy_and_futures_cash)
+Require explicit accounting policies and reject futures principal settlements.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 95, in test_v2_recovery_policy_and_futures_cash
+    self.agrees('AccountRecovery',recovery,True)
+  File "/workspace/tests/reference/test_catalog_v2.py", line 40, in agrees
+    self.assertEqual(result.returncode == 0, expected, result.stderr.decode())
+AssertionError: False != True : 
+
+======================================================================
+FAIL: test_annotations_only_strings (test_configuration_boundaries.ConfigurationBoundaries.test_annotations_only_strings)
+Annotations cannot conceal nested executable behavior behind an allowed field name.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 110, in test_annotations_only_strings
+    self.refused(folder,'SCHEMA_TYPE','/instruments/0/annotations/executable')
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding) (code='INVALID_UNICODE')
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 100, in test_encoding
+    self.refused(folder,code,'/bundle')
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding) (code='INVALID_JSON')
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 100, in test_encoding
+    self.refused(folder,code,'/bundle')
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_oversized_file (test_configuration_boundaries.ConfigurationBoundaries.test_oversized_file)
+An oversized artifact fails its byte budget before parsing or hash publication.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 92, in test_oversized_file
+    self.refused(folder,'FILE_SIZE_LIMIT','/artifacts/catalog.json')
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths) (path='../catalog.json')
+Absolute and traversing artifact paths fail before opening any external file.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 78, in test_paths
+    self.refused(folder,'PATH_ESCAPE','/artifacts/'+path)
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths) (path='/etc/passwd')
+Absolute and traversing artifact paths fail before opening any external file.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 78, in test_paths
+    self.refused(folder,'PATH_ESCAPE','/artifacts/'+path)
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_schema_scalar_semantics (test_configuration_boundaries.ConfigurationBoundaries.test_schema_scalar_semantics)
+Agree on bounded integral counts and Unicode character lengths, without float finance.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 68, in test_schema_scalar_semantics
+    self.assertEqual(result.returncode,0,result.stderr)
+AssertionError: 66 != 0 : 
+
+======================================================================
+FAIL: test_symlink_escape (test_configuration_boundaries.ConfigurationBoundaries.test_symlink_escape)
+A relative name cannot escape the bundle through a symlink.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 86, in test_symlink_escape
+    self.refused(folder,'PATH_ESCAPE','/artifacts/catalog.json')
+  File "/workspace/tests/reference/test_configuration_boundaries.py", line 50, in refused
+    self.assertEqual(result.returncode,1,result.stderr)
+AssertionError: 66 != 1 : 
+
+======================================================================
+FAIL: test_bundle_bindings_compatibility_and_failure (test_shared_contracts.SharedContracts.test_bundle_bindings_compatibility_and_failure)
+Verify exact hashes twice, immutable nested 1A identity and corruption rejection.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 203, in test_bundle_bindings_compatibility_and_failure
+    probe=BUILD/'atlas-contract-probe';result=subprocess.run([str(probe),'--shared',str(BASE/'bundle.json')],capture_output=True);self.assertEqual(result.returncode,0,result.stderr)
+                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 66 != 0 : b''
+
+======================================================================
+FAIL: test_closed_schema_examples_and_cpp (test_shared_contracts.SharedContracts.test_closed_schema_examples_and_cpp)
+Validate all positive examples and independent unknown-field negatives in both languages.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 161, in test_closed_schema_examples_and_cpp
+    self.assertEqual(result.returncode,0,result.stderr)
+AssertionError: 66 != 0 : b''
+
+======================================================================
+FAIL: test_evidence_dag_ranges_clocks_and_exporter (test_shared_contracts.SharedContracts.test_evidence_dag_ranges_clocks_and_exporter)
+Independently check DAG fan-in/out, half-open byte links, nulls and corrupt tails.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_shared_contracts.py", line 232, in test_evidence_dag_ranges_clocks_and_exporter
+    result=subprocess.run([str(BUILD/'atlas-trace-export'),str(source),str(folder/'good')],capture_output=True);self.assertEqual(result.returncode,0,result.stderr)
+                                                                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 66 != 0 : b''
+
+----------------------------------------------------------------------
+Ran 58 tests in 8.402s
+
+FAILED (failures=16, errors=10)
+
+      Start  6: contract-fixtures
+ 6/41 Test  #6: contract-fixtures ................***Failed    0.70 sec
+Traceback (most recent call last):
+  File "/workspace/tools/check_contracts", line 191, in <module>
+    main()
+  File "/workspace/tools/check_contracts", line 182, in main
+    check_positive(probe)
+  File "/workspace/tools/check_contracts", line 65, in check_positive
+    raise AssertionError(result.stderr)
+AssertionError
+
+      Start  7: shared-contracts
+ 7/41 Test  #7: shared-contracts .................***Failed    0.02 sec
+
+      Start  8: shared-engine-consumer
+ 8/41 Test  #8: shared-engine-consumer ...........***Failed    0.02 sec
+
+      Start  9: shared-simulator-consumer
+Failed test dependencies: shared-engine-consumer
+ 9/41 Test  #9: shared-simulator-consumer ........***Not Run   0.00 sec
+      Start 10: shared-api-consumer
+Failed test dependencies: shared-simulator-consumer
+10/41 Test #10: shared-api-consumer ..............***Not Run   0.00 sec
+      Start 11: shared-receiver-consumer
+11/41 Test #11: shared-receiver-consumer .........***Failed    0.02 sec
+
+      Start 12: correction-accounting
+12/41 Test #12: correction-accounting ............***Failed    0.02 sec
+
+      Start 13: catalog-v2-contracts
+13/41 Test #13: catalog-v2-contracts .............***Failed    0.02 sec
+
+      Start 14: catalog-v2-corpus
+14/41 Test #14: catalog-v2-corpus ................***Failed    0.71 sec
+Traceback (most recent call last):
+  File "/workspace/tools/check_contracts", line 191, in <module>
+    main()
+  File "/workspace/tools/check_contracts", line 177, in main
+    check(args.build)
+  File "/workspace/tools/shared/check_catalog_v2.py", line 58, in check
+    assert loaded.returncode==0,loaded.stderr
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError
+
+      Start 15: marketlab-event_kernel
+15/41 Test #15: marketlab-event_kernel ...........***Failed    0.02 sec
+
+      Start 16: marketlab-order_book
+16/41 Test #16: marketlab-order_book .............***Failed    0.02 sec
+
+      Start 17: marketlab-gateway
+17/41 Test #17: marketlab-gateway ................***Failed    0.02 sec
+
+      Start 18: marketlab-tcp_server
+18/41 Test #18: marketlab-tcp_server .............***Failed    0.02 sec
+
+      Start 19: marketlab-background_generator
+19/41 Test #19: marketlab-background_generator ...***Failed    0.02 sec
+
+      Start 20: marketlab-market_data
+20/41 Test #20: marketlab-market_data ............***Failed    0.02 sec
+
+      Start 21: marketlab-segment_engine
+21/41 Test #21: marketlab-segment_engine .........***Failed    0.02 sec
+
+      Start 22: marketlab-allocation
+22/41 Test #22: marketlab-allocation .............***Failed    0.03 sec
+
+      Start 23: marketlab-exchange
+23/41 Test #23: marketlab-exchange ...............***Failed    0.02 sec
+
+      Start 24: marketlab-broker
+24/41 Test #24: marketlab-broker .................***Failed    0.02 sec
+
+      Start 25: marketlab-faults
+25/41 Test #25: marketlab-faults .................***Failed    0.02 sec
+
+      Start 26: marketlab-public_feeds
+26/41 Test #26: marketlab-public_feeds ...........***Failed    0.02 sec
+
+      Start 27: marketlab-virtual_run
+27/41 Test #27: marketlab-virtual_run ............***Failed    0.03 sec
+
+      Start 28: marketlab-catalog_v2
+28/41 Test #28: marketlab-catalog_v2 .............***Failed    0.02 sec
+
+      Start 29: marketlab-native-v2-capture
+29/41 Test #29: marketlab-native-v2-capture ......***Failed    0.24 sec
+Traceback (most recent call last):
+  File "/workspace/tools/test_native_v2.py", line 163, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "/workspace/tools/test_native_v2.py", line 106, in main
+    subprocess.run([sys.argv[1],str(capture)],check=True)
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/marketlab/native_v2_test', '/tmp/atlas-native-v2-0f_euhv1/observations.jsonl']' returned non-zero exit status 66.
+
+      Start 30: marketlab-native-live
+30/41 Test #30: marketlab-native-live ............***Failed    0.17 sec
+Traceback (most recent call last):
+  File "/workspace/tools/test_native_live.py", line 104, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "/workspace/tools/test_native_live.py", line 28, in main
+    subprocess.run([sys.argv[1],str(destination)],check=True)
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/marketlab/native_live_test', '/workspace/evidence/catalog-contract-v2/native-live-observations.jsonl']' returned non-zero exit status 66.
+
+      Start 31: marketlab-cme-sbe
+31/41 Test #31: marketlab-cme-sbe ................***Failed    0.16 sec
+Traceback (most recent call last):
+  File "/workspace/tools/test_cme_sbe.py", line 132, in <module>
+    main()
+  File "/workspace/tools/test_cme_sbe.py", line 33, in main
+    run = subprocess.run([sys.argv[1]], stdout=subprocess.PIPE, check=True)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/marketlab/cme_dump']' returned non-zero exit status 66.
+
+      Start 32: marketlab-mdp3-inspect
+32/41 Test #32: marketlab-mdp3-inspect ...........   Passed    0.14 sec
+      Start 33: md-native-decode
+33/41 Test #33: md-native-decode .................***Failed    0.02 sec
+
+      Start 34: md-native-state
+34/41 Test #34: md-native-state ..................***Failed    0.02 sec
+
+      Start 35: md-native-recovery
+35/41 Test #35: md-native-recovery ...............***Failed    0.02 sec
+
+      Start 36: md-receiver-config
+36/41 Test #36: md-receiver-config ...............***Failed    0.02 sec
+
+      Start 37: md-native-runtime
+37/41 Test #37: md-native-runtime ................***Failed    0.02 sec
+
+      Start 38: md-native-contracts
+38/41 Test #38: md-native-contracts ..............***Failed    0.02 sec
+
+      Start 39: md-native-trace
+39/41 Test #39: md-native-trace ..................***Failed    0.02 sec
+
+      Start 40: md-native-live
+40/41 Test #40: md-native-live ...................***Failed    0.16 sec
+Traceback (most recent call last):
+  File "/workspace/tools/test_receiver_live.py", line 324, in <module>
+    main()
+  File "/workspace/tools/test_receiver_live.py", line 94, in main
+    publisher = start_publisher(marketlab, journal, result)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/workspace/tools/test_receiver_live.py", line 75, in start_publisher
+    raise AssertionError('publisher did not become ready: ' + process.stderr.read())
+AssertionError: publisher did not become ready: 
+
+      Start 41: md-native-reference
+41/41 Test #41: md-native-reference ..............   Passed    0.15 sec
+
+5% tests passed, 39 tests failed out of 41
+
+Total Test time (real) =  11.89 sec
+
+The following tests FAILED:
+	  1 - consumer-engine (Failed)
+	  2 - consumer-simulator (Failed)
+	  3 - consumer-api_data (Failed)
+	  4 - foundations (Failed)
+	  5 - python-reference (Failed)
+	  6 - contract-fixtures (Failed)
+	  7 - shared-contracts (Failed)
+	  8 - shared-engine-consumer (Failed)
+	  9 - shared-simulator-consumer (Not Run)
+	 10 - shared-api-consumer (Not Run)
+	 11 - shared-receiver-consumer (Failed)
+	 12 - correction-accounting (Failed)
+	 13 - catalog-v2-contracts (Failed)
+	 14 - catalog-v2-corpus (Failed)
+	 15 - marketlab-event_kernel (Failed)
+	 16 - marketlab-order_book (Failed)
+	 17 - marketlab-gateway (Failed)
+	 18 - marketlab-tcp_server (Failed)
+	 19 - marketlab-background_generator (Failed)
+	 20 - marketlab-market_data (Failed)
+	 21 - marketlab-segment_engine (Failed)
+	 22 - marketlab-allocation (Failed)
+	 23 - marketlab-exchange (Failed)
+	 24 - marketlab-broker (Failed)
+	 25 - marketlab-faults (Failed)
+	 26 - marketlab-public_feeds (Failed)
+	 27 - marketlab-virtual_run (Failed)
+	 28 - marketlab-catalog_v2 (Failed)
+	 29 - marketlab-native-v2-capture (Failed)
+	 30 - marketlab-native-live (Failed)
+	 31 - marketlab-cme-sbe (Failed)
+	 33 - md-native-decode (Failed)
+	 34 - md-native-state (Failed)
+	 35 - md-native-recovery (Failed)
+	 36 - md-receiver-config (Failed)
+	 37 - md-native-runtime (Failed)
+	 38 - md-native-contracts (Failed)
+	 39 - md-native-trace (Failed)
+	 40 - md-native-live (Failed)
+Errors while running CTest

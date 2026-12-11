@@ -84,10 +84,13 @@ struct Harness {
     SegmentServer server(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0),
                          segment->gateway, [] { return SimTime(0); });
     server.start();
-    std::jthread owner([&](std::stop_token stop) {
-      std::stop_callback cancel(stop, [&] { io.stop(); });
-      io.run();
-    });
+    std::jthread owner([&] { io.run(); });
+    // Destroyed before owner, so an early exit stops io before the join (Apple libc++ lacks
+    // std::stop_callback).
+    const struct StopIo {
+      boost::asio::io_context &io;
+      ~StopIo() { io.stop(); }
+    } stop_io{io};
     asio::io_context client_io;
     tcp::socket socket(client_io);
     socket.connect({asio::ip::make_address("127.0.0.1"), server.port()});
@@ -212,6 +215,48 @@ BOOST_AUTO_TEST_CASE(direct_ab_refusal_and_pk_zero_mean_change) {
   BOOST_CHECK(precision->detail.value.find("ALLOCATION_PRECISION") != std::string::npos);
   BOOST_CHECK_EQUAL(fx.segment->engine.book(95).depth_at(Side::Sell, 1), 2);
   BOOST_CHECK_EQUAL(fx.account->revision(), fx_before);
+}
+
+// SA direct keeps its EXISTING_TAG_RULE in v2: every leg at the strategy price, none solved.
+BOOST_AUTO_TEST_CASE(sa_direct_legs_all_at_the_strategy_price) {
+  Harness h(1);
+  h.rest(55, Side::Sell, 7001, 2);
+  const auto result = groups(h.take(55, Side::Buy, 7001, 1));
+  BOOST_REQUIRE_EQUAL(result.size(), 1);
+  BOOST_REQUIRE_EQUAL(result[0].postings.value.size(), 3);
+  for (const auto &posting : result[0].postings.value)
+    BOOST_CHECK(posting.allocated_price == r(7001, 100));
+}
+
+// A reversed tie-order run reverses the calendar-built BF recipes too, and the calendar terms keep
+// naming the front (+1) and back (-1) calendar whatever their slot order.
+BOOST_AUTO_TEST_CASE(reversed_ties_cover_calendar_recipes) {
+  Harness standard(1);
+  NativeOptions native = standard.native;
+  native.reverse_ties = true;
+  const Segment reversed(gateway_config(*standard.shared, 1), standard.shared->foundation->catalog,
+                         standard.account, native);
+  const auto key = [](const Recipe &recipe) {
+    std::vector<std::size_t> out{recipe.allocation_policy, recipe.parts.size()};
+    for (const auto &source : recipe.sources)
+      out.push_back(source.slot);
+    return out;
+  };
+  for (const std::uint32_t bf : {51U}) { // the endpoint-1 calendar-built BF
+    const auto &forward = standard.segment->engine.recipes(bf);
+    const auto &backward = reversed.engine.recipes(bf);
+    BOOST_REQUIRE_EQUAL(forward.size(), backward.size());
+    BOOST_REQUIRE_GT(forward.size(), 1U);
+    for (std::size_t n = 0; n < forward.size(); ++n)
+      BOOST_CHECK(key(forward[n]) == key(backward[forward.size() - 1 - n]));
+    for (const auto &recipe : forward)
+      for (const auto &part : recipe.parts) {
+        if (part.price.size() >= 1)
+          BOOST_CHECK_EQUAL(recipe.sources.at(part.price[0].source).sign, 1);
+        if (part.price.size() == 2)
+          BOOST_CHECK_EQUAL(recipe.sources.at(part.price[1].source).sign, -1);
+      }
+  }
 }
 
 // FIN-05: two directly resting calendars produce one joint allocation and three strategy prints.

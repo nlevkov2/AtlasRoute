@@ -30,6 +30,8 @@ struct Fault {
     ForwardingHold,  // hold its incoming frames for `delay` before they apply
     StaleHoldings,   // freeze (or resume) the fund's public record
     Stall,           // block the whole simulator for `duration`
+    FenceDrop,       // never fence the endpoint's next `count` terminal children
+    LateGroup,       // repeat its latest execution after the terminal report
   };
   Kind kind = Kind::Feed;
   std::uint32_t endpoint = 0; // or the channel of a Feed fault
@@ -49,13 +51,13 @@ struct PublicFeedProfile {
 
 // One scripted exchange event, at a time relative to the market open.
 struct ScenarioEvent {
-  enum class Kind : std::uint8_t { Place, Cancel, State, Fault, Correct };
+  enum class Kind : std::uint8_t { Place, Cancel, State, Fault, Correct, Rfq };
   SimTime time = 0;
   Kind kind = Kind::Place;
   std::optional<atlas::Rational> price; // Correct: new quote in whole units; unset busts the trade
   std::string ref;                      // Place, Cancel: the script's name for the order
-  std::uint32_t endpoint = 0;           // Place, State
-  std::uint32_t instrument = 0;         // Place, State: book-local ID
+  std::uint32_t endpoint = 0;           // Place, State, Rfq
+  std::uint32_t instrument = 0;         // Place, State, Rfq: book-local ID
   OrderRequest order{};                 // Place
   atlas::TradingState state{};          // State
   marketlab::Fault fault{};             // Fault

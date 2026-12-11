@@ -1,0 +1,6 @@
+{
+  "scenario": "denomination",
+  "bundle": "scenarios/engine-demo/bundles/denomination",
+  "planner": "denomination",
+  "bundle_root": "9ce57f8a309777fe1577ad234a8d42ee4ef1021592a416d6de7b0598290371de"
+}

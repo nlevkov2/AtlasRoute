@@ -1,0 +1,219 @@
+Test project /workspace/build/linux-debug
+      Start  1: consumer-engine
+ 1/41 Test  #1: consumer-engine ..................***Timeout 900.10 sec
+CONTRACT_ONLY engine 7505f14fdd9d48a0bb02fdb57186cd02923515dceedaf27a368d733f40e10cfe exact=-37000/1
+
+      Start  1: consumer-engine
+    Test  #1: consumer-engine ..................   Passed    0.37 sec
+      Start  2: consumer-simulator
+ 2/41 Test  #2: consumer-simulator ...............   Passed    0.34 sec
+      Start  3: consumer-api_data
+ 3/41 Test  #3: consumer-api_data ................   Passed    0.38 sec
+      Start  4: foundations
+ 4/41 Test  #4: foundations ......................   Passed    0.48 sec
+      Start  5: python-reference
+ 5/41 Test  #5: python-reference .................***Timeout 900.08 sec
+test_decimal_grammar_precision_rescale (test_arithmetic.Arithmetic.test_decimal_grammar_precision_rescale)
+Reject unsupported spelling/precision and preserve the full signed coefficient range. ... ORACLE_VECTORS:210
+ok
+test_fraction_arithmetic (test_arithmetic.Arithmetic.test_fraction_arithmetic)
+Check boundaries, randomized reduction/cross-cancellation, comparison and overflow. ... ORACLE_VECTORS:3513
+ok
+test_signed_rounding (test_arithmetic.Arithmetic.test_signed_rounding)
+Decimal floor/ceiling/ties-even independently cover negative prices and ties. ... ORACLE_VECTORS:252
+ok
+test_variable_ticks (test_arithmetic.Arithmetic.test_variable_ticks)
+Enumerate all legal grid points independently, then choose directional extrema. ... ORACLE_VECTORS:218
+ok
+test_all_actions_and_faults (test_catalog_v2.CatalogV2Shapes.test_all_actions_and_faults)
+Pin exact variant fields, including all ten faults and empty scenarios. ... ok
+test_explicit_migration_and_policy_ambiguity (test_catalog_v2.CatalogV2Shapes.test_explicit_migration_and_policy_ambiguity)
+Preserve literal script order/bytes, derive a new run and refuse ambiguous T policies. ... ok
+test_schema_documents (test_catalog_v2.CatalogV2Shapes.test_schema_documents)
+All newly delivered schemas must themselves be valid draft-2020-12 schemas. ... ok
+test_selection_bounds_and_identity (test_catalog_v2.CatalogV2Shapes.test_selection_bounds_and_identity)
+Distinct channels/instruments and nonempty publication selection are mandatory. ... ok
+test_stream_watermarks_are_distinct_from_actionable_cuts (test_catalog_v2.CatalogV2Shapes.test_stream_watermarks_are_distinct_from_actionable_cuts)
+V2 results require canonical delivery high-waters including zero-output streams. ... ok
+test_v2_recovery_policy_and_futures_cash (test_catalog_v2.CatalogV2Shapes.test_v2_recovery_policy_and_futures_cash)
+Require explicit accounting policies and reject futures principal settlements. ... ok
+test_annotations_only_strings (test_configuration_boundaries.ConfigurationBoundaries.test_annotations_only_strings)
+Annotations cannot conceal nested executable behavior behind an allowed field name. ... ok
+test_encoding (test_configuration_boundaries.ConfigurationBoundaries.test_encoding)
+Reject a BOM and malformed UTF-8 in the root descriptor explicitly. ... ok
+test_oversized_file (test_configuration_boundaries.ConfigurationBoundaries.test_oversized_file)
+An oversized artifact fails its byte budget before parsing or hash publication. ... ok
+test_paths (test_configuration_boundaries.ConfigurationBoundaries.test_paths)
+Absolute and traversing artifact paths fail before opening any external file. ... ok
+test_schema_scalar_semantics (test_configuration_boundaries.ConfigurationBoundaries.test_schema_scalar_semantics)
+Agree on bounded integral counts and Unicode character lengths, without float finance. ... ok
+test_symlink_escape (test_configuration_boundaries.ConfigurationBoundaries.test_symlink_escape)
+A relative name cannot escape the bundle through a symlink. ... ok
+test_catalog_economics (test_economics.Economics.test_catalog_economics)
+Check literal economics, original leg order, fund holdings and independent classes. ... ok
+test_worked_values (test_economics.Economics.test_worked_values)
+Recompute expected master examples independently of generated expected arrays. ... ok
+test_bundle_root (test_identity_hashes.Identities.test_bundle_root)
+Rebuild the deterministic path/length/hash index from exact immutable bytes. ... ok
+test_semantic_identity (test_identity_hashes.Identities.test_semantic_identity)
+Formatting changes file identity; normalized financial text retains semantic identity. ... ok
+test_sha256_block_boundaries (test_identity_hashes.Identities.test_sha256_block_boundaries)
+Check padding boundaries, non-ASCII bytes and a million-byte standard vector. ... ok
+test_type_rejections (test_identity_hashes.Identities.test_type_rejections)
+Reject Money/Price, shares/contracts, epochs/sequences and private/order-price substitutions. ... ok
+test_auxiliary_rebase (test_market_data_receiver.CursorRules.test_auxiliary_rebase)
+Abandoning a partial loop rebases to the lowest buffered sequence above the hole. ... ok
+test_baseline_replacement_is_total (test_market_data_receiver.CursorRules.test_baseline_replacement_is_total)
+Installation replaces the whole owner scope's baselines, with no merge. ... ok
+test_interior_cut_cursor (test_market_data_receiver.CursorRules.test_interior_cut_cursor)
+Cut (10,1,7) with k=3 keeps packet 10 and applies only ordinal 2. ... ok
+test_midstream_definition_start (test_market_data_receiver.CursorRules.test_midstream_definition_start)
+First definition packet 400 seeds processing at 400 with unknown prefix. ... ok
+test_snapshot_installation_cursor (test_market_data_receiver.CursorRules.test_snapshot_installation_cursor)
+Cut (12,1,9) with k=2 covers packet 12 and resumes at 13. ... ok
+test_every_declared_field_fits_its_block (test_market_data_receiver.Descriptor.test_every_declared_field_fits_its_block)
+No declared field extends beyond the block length that contains it. ... ok
+test_generated_constants_match_descriptor (test_market_data_receiver.Descriptor.test_generated_constants_match_descriptor)
+The compiled constants were generated from exactly these descriptor bytes. ... ok
+test_identity_and_scope (test_market_data_receiver.Descriptor.test_identity_and_scope)
+The descriptor's identity, hash and template scope are the pinned ones. ... ok
+test_price_fields_use_the_native_exponent (test_market_data_receiver.Descriptor.test_price_fields_use_the_native_exponent)
+Every price-scaled field keeps exponent -9; lot/delta fields keep -4. ... ok
+test_root_and_group_forms (test_market_data_receiver.Descriptor.test_root_and_group_forms)
+Root block lengths and group dimension forms equal the reviewed tables. ... ok
+test_allowed_indicator_mask (test_market_data_receiver.EventRules.test_allowed_indicator_mask)
+Only bits 0, 2, 4 and 7 are admitted on an incremental message. ... ok
+test_baseline_zero_is_not_an_applied_sequence (test_market_data_receiver.EventRules.test_baseline_zero_is_not_an_applied_sequence)
+Report zero is a never-updated baseline, never a valid incremental report. ... ok
+test_report_continuity (test_market_data_receiver.EventRules.test_report_continuity)
+A completed event's reports per instrument are exactly r+1..r+n. ... ok
+test_expected_factors_per_scale (test_market_data_receiver.ExactFinance.test_expected_factors_per_scale)
+The publisher's DisplayFactor is 10^(9-scale) for every supported scale. ... ok
+test_field_specific_nulls (test_market_data_receiver.ExactFinance.test_field_specific_nulls)
+Null sentinels belong to fields, not to bit patterns. ... ok
+test_quantity_rules (test_market_data_receiver.ExactFinance.test_quantity_rules)
+Native quantities are whole contract counts with their own domain rules. ... ok
+test_refusals (test_market_data_receiver.ExactFinance.test_refusals)
+Remainders, bad factors and unrepresentable results refuse rather than round. ... ok
+test_specification_examples (test_market_data_receiver.ExactFinance.test_specification_examples)
+The four reviewed literal conversions produce their stated coefficients. ... ok
+test_tick_and_multiplier_meanings (test_market_data_receiver.ExactFinance.test_tick_and_multiplier_meanings)
+Tick, multiplier and tick amount keep their own whole-unit decimal meanings. ... ok
+test_index_is_closed_and_hashes_match (test_market_data_receiver.FixtureIndex.test_index_is_closed_and_hashes_match)
+Every indexed fixture exists with its recorded length and SHA-256. ... ok
+test_cut_packet_message_count_bound (test_market_data_receiver.PacketPacking.test_cut_packet_message_count_bound)
+A recovery cut packet holds 1..44 messages and its ordinal is below the count. ... ok
+test_full_book_packet_is_exactly_the_envelope (test_market_data_receiver.PacketPacking.test_full_book_packet_is_exactly_the_envelope)
+A 43-row template 46 packet is 1,420 bytes; 44 rows cannot fit. ... ok
+test_message_count_bound (test_market_data_receiver.PacketPacking.test_message_count_bound)
+At most 44 smallest supported incremental messages share one datagram. ... ok
+test_receive_sentinel_detects_excess (test_market_data_receiver.PacketPacking.test_receive_sentinel_detects_excess)
+The receive buffer is one byte past the envelope so excess is observable. ... ok
+test_all_tags_independent_bytes (test_shared_contracts.SharedContracts.test_all_tags_independent_bytes)
+Require independent decode and exact production re-encode for every wire tag. ... ok
+test_bundle_bindings_compatibility_and_failure (test_shared_contracts.SharedContracts.test_bundle_bindings_compatibility_and_failure)
+Verify exact hashes twice, immutable nested 1A identity and corruption rejection. ... ok
+test_closed_schema_examples_and_cpp (test_shared_contracts.SharedContracts.test_closed_schema_examples_and_cpp)
+Validate all positive examples and independent unknown-field negatives in both languages. ... ok
+test_evidence_dag_ranges_clocks_and_exporter (test_shared_contracts.SharedContracts.test_evidence_dag_ranges_clocks_and_exporter)
+Independently check DAG fan-in/out, half-open byte links, nulls and corrupt tails. ... ok
+test_fragment_concat_and_corruption (test_shared_contracts.SharedContracts.test_fragment_concat_and_corruption)
+Check every split of representative frames and representative material failures. ... ok
+test_jsonl_fixture_export_and_endpoint_examples (test_shared_contracts.SharedContracts.test_jsonl_fixture_export_and_endpoint_examples)
+Require all six exact JSONL datasets and validate endpoint embedded examples. ... ok
+test_openapi_reference_and_endpoint_completeness (test_shared_contracts.SharedContracts.test_openapi_reference_and_endpoint_completeness)
+Resolve every OpenAPI/schema reference locally and check all master endpoints. ... ok
+test_artifact_verification_rejects_corruption (test_toolchain_packaging.ToolchainPackagingTests.test_artifact_verification_rejects_corruption)
+Both same-size tampering and truncation must fail before installation. ... ok
+test_empty_offline_cache_fails (test_toolchain_packaging.ToolchainPackagingTests.test_empty_offline_cache_fails)
+Verify-only provisioning must reject a missing cache without downloads. ... ok
+test_install_manifest_matches_lock_and_context (test_toolchain_packaging.ToolchainPackagingTests.test_install_manifest_matches_lock_and_context)
+Every admitted archive has a locked hash; audit sources stay excluded. ... ok
+test_os_install_manifest_matches_lock (test_toolchain_packaging.ToolchainPackagingTests.test_os_install_manifest_matches_lock)
+The complete pinned OS package closure still has exact image checksums. ... ok
+test_superseded_os_package_falls_back_to_launchpad (test_toolchain_packaging.ToolchainPackagingTests.test_superseded_os_package_falls_back_to_launchpad)
+A locked URL that is gone is fetched by file name from Launchpad, or provisioning fails. ... ok
+
+----------------------------------------------------------------------
+Ran 58 tests in 20.837s
+
+OK
+
+      Start  5: python-reference
+    Test  #5: python-reference .................   Passed   20.22 sec
+      Start  6: contract-fixtures
+ 6/41 Test  #6: contract-fixtures ................   Passed   23.44 sec
+      Start  7: shared-contracts
+ 7/41 Test  #7: shared-contracts .................   Passed    1.55 sec
+      Start  8: shared-engine-consumer
+ 8/41 Test  #8: shared-engine-consumer ...........   Passed    0.51 sec
+      Start  9: shared-simulator-consumer
+ 9/41 Test  #9: shared-simulator-consumer ........   Passed    0.51 sec
+      Start 10: shared-api-consumer
+10/41 Test #10: shared-api-consumer ..............   Passed    0.55 sec
+      Start 11: shared-receiver-consumer
+11/41 Test #11: shared-receiver-consumer .........   Passed    0.04 sec
+      Start 12: correction-accounting
+12/41 Test #12: correction-accounting ............   Passed    0.89 sec
+      Start 13: catalog-v2-contracts
+13/41 Test #13: catalog-v2-contracts .............   Passed    0.15 sec
+      Start 14: catalog-v2-corpus
+14/41 Test #14: catalog-v2-corpus ................   Passed   17.01 sec
+      Start 15: marketlab-event_kernel
+15/41 Test #15: marketlab-event_kernel ...........   Passed    0.02 sec
+      Start 16: marketlab-order_book
+16/41 Test #16: marketlab-order_book .............   Passed    0.11 sec
+      Start 17: marketlab-gateway
+17/41 Test #17: marketlab-gateway ................   Passed    1.31 sec
+      Start 18: marketlab-tcp_server
+18/41 Test #18: marketlab-tcp_server .............   Passed    1.25 sec
+      Start 19: marketlab-background_generator
+19/41 Test #19: marketlab-background_generator ...   Passed    1.44 sec
+      Start 20: marketlab-market_data
+20/41 Test #20: marketlab-market_data ............   Passed    4.20 sec
+      Start 21: marketlab-segment_engine
+21/41 Test #21: marketlab-segment_engine .........   Passed    2.85 sec
+      Start 22: marketlab-allocation
+22/41 Test #22: marketlab-allocation .............   Passed    2.25 sec
+      Start 23: marketlab-exchange
+23/41 Test #23: marketlab-exchange ...............   Passed    7.23 sec
+      Start 24: marketlab-broker
+24/41 Test #24: marketlab-broker .................   Passed    2.99 sec
+      Start 25: marketlab-faults
+25/41 Test #25: marketlab-faults .................   Passed   11.43 sec
+      Start 26: marketlab-public_feeds
+26/41 Test #26: marketlab-public_feeds ...........   Passed   14.00 sec
+      Start 27: marketlab-virtual_run
+27/41 Test #27: marketlab-virtual_run ............   Passed   14.95 sec
+      Start 28: marketlab-catalog_v2
+28/41 Test #28: marketlab-catalog_v2 .............   Passed   19.58 sec
+      Start 29: marketlab-native-v2-capture
+29/41 Test #29: marketlab-native-v2-capture ......   Passed    1.54 sec
+      Start 30: marketlab-native-live
+30/41 Test #30: marketlab-native-live ............   Passed    6.16 sec
+      Start 31: marketlab-cme-sbe
+31/41 Test #31: marketlab-cme-sbe ................   Passed    1.65 sec
+      Start 32: marketlab-mdp3-inspect
+32/41 Test #32: marketlab-mdp3-inspect ...........   Passed    0.15 sec
+      Start 33: md-native-decode
+33/41 Test #33: md-native-decode .................   Passed    0.83 sec
+      Start 34: md-native-state
+34/41 Test #34: md-native-state ..................   Passed    0.85 sec
+      Start 35: md-native-recovery
+35/41 Test #35: md-native-recovery ...............   Passed    0.91 sec
+      Start 36: md-receiver-config
+36/41 Test #36: md-receiver-config ...............   Passed   15.65 sec
+      Start 37: md-native-runtime
+37/41 Test #37: md-native-runtime ................   Passed    1.46 sec
+      Start 38: md-native-contracts
+38/41 Test #38: md-native-contracts ..............   Passed    1.87 sec
+      Start 39: md-native-trace
+39/41 Test #39: md-native-trace ..................   Passed    0.19 sec
+      Start 40: md-native-live
+40/41 Test #40: md-native-live ...................   Passed   15.42 sec
+      Start 41: md-native-reference
+41/41 Test #41: md-native-reference ..............   Passed    0.16 sec
+
+100% tests passed, 0 tests failed out of 41
+
+Total Test time (real) = 1997.20 sec

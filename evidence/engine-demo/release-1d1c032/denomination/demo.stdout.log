@@ -1,0 +1,65 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 2 @ 7000.25 on 01000000000000001b00000000000000
+PASS await: receiver book shows SELL 5 @ 7000.25 on 01000000000000001c00000000000000
+PASS await: receiver book shows SELL 20 @ 7000.50 on 01000000000000001d00000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS nano-127 accepted by the core (CREATED)
+PASS nano-127: parent exists
+PASS nano-127: outcome FILLED (got FILLED)
+PASS nano-127: confirmed 127 (got 127)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000001b00000000000000: children filled 1 (got 1 in 1 children)
+PASS 01000000000000001b00000000000000: every child BUY on endpoint 2
+PASS 01000000000000001b00000000000000: every child limit 7000.25 (coefficient 700025; got [700025])
+PASS 01000000000000001b00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS 01000000000000001c00000000000000: children filled 2 (got 2 in 1 children)
+PASS 01000000000000001c00000000000000: every child BUY on endpoint 2
+PASS 01000000000000001c00000000000000: every child limit 7000.25 (coefficient 700025; got [700025])
+PASS 01000000000000001c00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10, 9, 14, 9, 10])
+PASS 01000000000000001d00000000000000: children filled 7 (got 7 in 1 children)
+PASS 01000000000000001d00000000000000: every child BUY on endpoint 2
+PASS 01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [700050])
+PASS 01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10, 9, 14, 9, 10, 9, 14, 9, 10])
+PASS planner.decision exported (2 found)
+PASS planner chose {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7} (got {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7})
+PASS planner friction of the choice == 107/4 USD (coefficient 2675000000; got 2675000000)
+PASS planner alternative {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 1, '01000000000000001d00000000000000': 17} friction == 37 USD (coefficient 3700000000; got 3700000000)
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7} (got {'01000000000000001b00000000000000': 1, '01000000000000001c00000000000000': 2, '01000000000000001d00000000000000': 7}): no other exposure
+PASS futures fees == 10 USD (coefficient 1000000000; got 1000000000)
+PASS futures cash == 999990 USD (coefficient 99999000000000; got 99999000000000)
+PASS futures held_margin == 12700 USD (coefficient 1270000000000; got 1270000000000)
+PASS futures reference_gross == 444500 USD (coefficient 44450000000000; got 44450000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS readiness: all 4 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])
+PASS readiness: final status trading_ready True (want True), reached_running True (want True)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (3) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (3) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 104 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 104 == engine summary core_journal.records 104 (ok True)
+PASS journal: all 36 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 52, mismatches 0, digest_match True)

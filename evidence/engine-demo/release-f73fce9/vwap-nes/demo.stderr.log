@@ -1,0 +1,40 @@
+[demo     0.7s] starting engine
+[demo     1.7s] starting simulator
+[demo     1.8s] > connect
+[demo     1.8s] < {"command": "connect", "ok": true}
+[demo     1.8s] > wait-ready 90
+[demo     1.9s] < {"command": "wait-ready", "ok": true}
+[demo     1.9s] > status
+[demo     1.9s] < {"command": "status"}
+[demo     1.9s] > sleep 0.25
+[demo     2.2s] < {"command": "sleep", "ok": true}
+[demo     2.2s] > status
+[demo     2.2s] < {"command": "status"}
+[demo     2.2s] > sleep 0.25
+[demo     2.4s] < {"command": "sleep", "ok": true}
+[demo     2.4s] > status
+[demo     2.4s] < {"command": "status"}
+[demo     2.4s] > sleep 0.25
+[demo     2.7s] < {"command": "sleep", "ok": true}
+[demo     2.7s] > status
+[demo     2.7s] < {"command": "status"}
+[demo     2.7s] > sleep 0.25
+[demo     2.9s] < {"command": "sleep", "ok": true}
+[demo     2.9s] > status
+[demo     2.9s] < {"command": "status"}
+[demo     2.9s] > sleep 0.25
+[demo     3.2s] < {"command": "sleep", "ok": true}
+[demo     3.2s] > status
+[demo     3.2s] < {"command": "status"}
+[demo     3.2s] > sleep 0.25
+[demo     3.5s] < {"command": "sleep", "ok": true}
+[demo     3.5s] > status
+[demo     3.5s] < {"command": "status"}
+[demo     3.5s] > submit vwap-27 BUY LAB:NES:DEC26 27 vwap 8
+[demo     3.5s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000001d00000000000000"], "basis": 29, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000001d00000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     3.5s] > wait-terminal vwap-27 40
+[demo     9.5s] < {"command": "wait-terminal", "instruction": "vwap-27", "ok": true, "outcome": "FILLED"}
+[demo     9.5s] > status
+[demo     9.5s] < {"command": "status"}
+[demo     9.5s] > stop 10
+[demo    10.1s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 144}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 171, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"io_fault_count": 0, "io_fault_counts": {"BIND_FAILED": 0, "CONNECT_FAILED": 0, "COUNTER_EXHAUSTED": 

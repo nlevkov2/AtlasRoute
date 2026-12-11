@@ -82,7 +82,9 @@ Fault fault(const Json &e, const std::string &where, std::uint32_t broker,
       {"PARTIAL_WRITE", {K::PartialWrite, {"endpoint"}}},
       {"FORWARDING_HOLD", {K::ForwardingHold, {"endpoint", "delay_ns"}}},
       {"STALE_HOLDINGS", {K::StaleHoldings, {"stale"}}},
-      {"STALL", {K::Stall, {"duration_ns"}}}};
+      {"STALL", {K::Stall, {"duration_ns"}}},
+      {"FENCE_DROP", {K::FenceDrop, {"endpoint", "count"}}},
+      {"LATE_GROUP", {K::LateGroup, {"endpoint"}}}};
   Fault f;
   f.name = text(e, "fault", where);
   const auto form = kForms.find(f.name);
@@ -182,7 +184,7 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     fail("not valid JSON");
   keys(j, {"schema_version", "events"},
        {"background", "description", "native_depth", "matching", "public_feeds",
-        "implied_tie_order"},
+        "implied_tie_order", "options", "fx"},
        "scenario");
   if (j.at("schema_version") != "marketlab-scenario/1")
     fail("unsupported schema_version");
@@ -201,6 +203,19 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     if (depth > 2)
       fail("native_depth is above 2");
     s.native.depth = static_cast<unsigned>(depth);
+  }
+
+  if (j.contains("fx")) {
+    const std::string fx = text(j, "fx", "scenario");
+    if (fx != "TRUE" && fx != "FALSE")
+      fail("fx is not TRUE or FALSE");
+    s.native.fx = fx == "TRUE";
+  }
+  if (j.contains("options")) {
+    const std::string options = text(j, "options", "scenario");
+    if (options != "TRUE" && options != "FALSE")
+      fail("options is not TRUE or FALSE");
+    s.native.options = options == "TRUE";
   }
 
   if (j.contains("implied_tie_order")) {
@@ -246,7 +261,7 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
       const auto &spec = find_instrument(m.key(), "matching");
       if (spec.kind == atlas::InstrumentKind::fund)
         fail("matching does not apply to a fund");
-      const auto loaded = engine_instruments(catalog, spec.endpoint.value());
+      const auto loaded = engine_instruments(catalog, spec.endpoint.value(), s.native);
       if (std::none_of(loaded.begin(), loaded.end(),
                        [&](const auto &i) { return i.id == local_id(spec.id); }))
         fail("matching names an instrument this build does not match");
@@ -303,6 +318,8 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
            {"display", "lmm"}, where);
     else if (type == "STATE")
       keys(e, {"time_ns", "type", "instrument", "state"}, {}, where);
+    else if (type == "RFQ")
+      keys(e, {"time_ns", "type", "instrument"}, {}, where);
     else
       fail(where + " has unknown type " + type);
 
@@ -311,12 +328,17 @@ Scenario load_scenario(const std::filesystem::path &file, const atlas::Catalog &
     out.instrument = local_id(spec->id);
     auto [engine, added] = engines.try_emplace(out.endpoint);
     if (added)
-      engine->second = engine_instruments(catalog, out.endpoint);
+      engine->second = engine_instruments(catalog, out.endpoint, s.native);
     const auto loaded = std::find_if(engine->second.begin(), engine->second.end(),
                                      [&](const auto &i) { return i.id == out.instrument; });
     if (loaded == engine->second.end())
       fail(where + " names an instrument this build does not match");
 
+    if (type == "RFQ") {
+      out.kind = ScenarioEvent::Kind::Rfq;
+      s.events.push_back(std::move(out));
+      continue;
+    }
     if (!place) {
       static const std::map<std::string, atlas::TradingState> kStates{
           {"CLOSED", atlas::TradingState::closed},
@@ -492,7 +514,10 @@ Scenario load_shared_scenario(const std::filesystem::path &file,
                   {c::EndpointFault::Kind::partial_write,
                    {Fault::Kind::PartialWrite, "PARTIAL_WRITE"}},
                   {c::EndpointFault::Kind::forwarding_hold,
-                   {Fault::Kind::ForwardingHold, "FORWARDING_HOLD"}}};
+                   {Fault::Kind::ForwardingHold, "FORWARDING_HOLD"}},
+                  // atlas-scenario/2 (v3) faults, applied by Exchange::scripted.
+                  {c::EndpointFault::Kind::fence_drop, {Fault::Kind::FenceDrop, "FENCE_DROP"}},
+                  {c::EndpointFault::Kind::late_group, {Fault::Kind::LateGroup, "LATE_GROUP"}}};
               const auto selected = names.at(action.kind);
               fault.kind = selected.first;
               fault.name = selected.second;
@@ -500,9 +525,12 @@ Scenario load_shared_scenario(const std::filesystem::path &file,
               if (action.kind == c::EndpointFault::Kind::outage)
                 fault.duration = static_cast<SimTime>(action.value);
               else if (action.kind == c::EndpointFault::Kind::report_duplicate ||
-                       action.kind == c::EndpointFault::Kind::report_drop)
+                       action.kind == c::EndpointFault::Kind::report_drop ||
+                       action.kind == c::EndpointFault::Kind::fence_drop)
                 fault.count = static_cast<std::uint32_t>(action.value);
-              else
+              else if (action.kind == c::EndpointFault::Kind::late_group) {
+                // LATE_GROUP has no field: its value is unused (always 0).
+              } else
                 fault.delay = static_cast<SimTime>(action.value);
             }
           }
