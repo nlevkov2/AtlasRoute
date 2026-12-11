@@ -571,6 +571,19 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   kept in acceptance evidence, F4 docs overgeneralize where the OMS rule applies, F5
   account-fence refusal claimed but untested, F7 "fired" = dispatched, F8 RUNBOOK probe form,
   F9 some worker evidence from pre-commit trees, F10 probe prints "v2" for tag 3.
+- Merged 62aa0e4 (with 4eec388) into engine/int-stage2 as `78cb993` (tree f2797b69…).
+  Validation part B at 78cb993, clean (build/int4b-*.log): incremental Debug/ASan/Release
+  builds; changed tests (shared-scenario-v2, marketlab-scenario_v3, python-reference,
+  md-native-contracts, catalog-v2-contracts, contract-fixtures, marketlab-faults,
+  marketlab-exchange) Debug 8/8 and ASan 8/8; format rc 0; check_contracts PASS;
+  make_bundles --check + test_demo_bundles --probe 678 PASS, 0 failures (all 13 bundles
+  admitted by the real core loader). Release acceptance (`--revision 78cb993`,
+  dirty_tree false, build/int4-acc/summary.json): **17/17 scenarios, 933 checks, 0
+  failed, journal replay digest match + mutation self-test 17/17**. atlas-engine
+  d463f9ab…, atlas-marketlab 7c98f420…. Checkpoint: local engine/integration
+  fast-forwarded to 78cb993 and pushed to origin engine/demo-baseline (no hosted run
+  triggered; hosted CI remains PENDING, Actions allowance exhausted). Evidence for the
+  17-scenario set is committed after T11d/T10q land, to avoid churn.
 - T11d RUNNING (same worker): F3, F4 (+ new 18th scenario `late-group-within`: late group
   within original quantity → LATE_GROUP_AFTER_TERMINAL with the real ledger), F5, F7, F8.
   Then T10q (same worker, core): F1 carry the ledger quarantine code into the
