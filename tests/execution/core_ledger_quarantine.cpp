@@ -15,7 +15,13 @@
 //       must commit that input with decision code EXECUTION_QUARANTINED (T10q-2, never OK),
 //       emit `execution.quarantined` with the ledger's reason as its detail (T10q-1), fence
 //       the account (FINANCE_ACCOUNT_FENCE) and leave history, fees and the finance
-//       revision unchanged.
+//       revision unchanged;
+//     * (T10r-2) the same quarantine followed, in ONE transaction, by a benign duplicate
+//       frame (a buffered repeat of an applied PublicationFence drained after it) keeps
+//       the decision EXECUTION_QUARANTINED instead of the later DUPLICATE_FENCE;
+//     * (T10r-3) a port that quarantines without naming a reason (the real ledger behind
+//       a decorator that clears FinancialDelta.quarantine_code) yields the fixed
+//       `execution.quarantined` detail FINANCE_QUARANTINE, never an empty one.
 //   Expected values are derived from the ledger source (reservations.cpp observe_posted,
 //   ledger_financial_port.cpp project) and the oms.cpp quarantined branch, never read back.
 //
@@ -33,6 +39,54 @@ using namespace atlas::execution::test;
 namespace c = atlas::contracts;
 
 namespace {
+// The production ledger port except that it never names a quarantine reason: every
+// prepared delta's quarantine_code is cleared, as a port that predates T10q (or another
+// adapter) may leave it. Everything else forwards unchanged.
+struct UnnamedQuarantinePort final : FinancialPort {
+  const FinancialPort &inner;
+  explicit UnnamedQuarantinePort(const FinancialPort &port) : inner(port) {}
+  // Forward, then drop the reason from the proposed delta.
+  Result<PreparedFinance, FinancialError> prepare(const FinanceStateHandle &base,
+                                                  const FinancialTxnKey &key,
+                                                  std::uint64_t expected_revision,
+                                                  std::span<const FinanceOperation> ops,
+                                                  const FinancialContext &context) const override {
+    auto prepared = inner.prepare(base, key, expected_revision, ops, context);
+    if (prepared)
+      prepared.value().delta.quarantine_code.clear();
+    return prepared;
+  }
+  // Forward unchanged (the digest covers the next state, not the delta).
+  c::Check validate(const PreparedFinance &prepared,
+                    const FinanceStateHandle &base) const override {
+    return inner.validate(prepared, base);
+  }
+  // Forward unchanged.
+  c::AccountRiskSnapshot snapshot(const FinanceStateHandle &base) const override {
+    return inner.snapshot(base);
+  }
+  // Forward unchanged.
+  Result<PreparedFinance, FinancialError>
+  recover(const FinanceStateHandle &base,
+          const ValidatedFinancialRecovery &recovery) const override {
+    return inner.recover(base, recovery);
+  }
+  // Forward unchanged (the ledger returns the prepared delta itself).
+  const FinancialDelta &describe(const PreparedFinance &prepared) const override {
+    return inner.describe(prepared);
+  }
+};
+
+// A one-channel publication fence for `child` (channel 5, epoch 1, packet 10).
+wire::PublicationFence fence_frame(const ChildId &child) {
+  wire::PublicationFence f;
+  f.child_id = child.bytes();
+  f.terminal_report_seq = 1;
+  f.fence.fence_id = make_id<c::FenceId>(0xF1, 1).bytes();
+  f.fence.watermarks.value.push_back({5, 1, 10, 0, 1});
+  return f;
+}
+
 // Shared v2 bundle (catalog, run, account limits) loaded through the config contracts.
 const SharedContractBundle &bundle() {
   static auto loaded =
@@ -48,9 +102,11 @@ const SharedContractBundle &bundle() {
 // frames) is reused unchanged.
 struct LedgerHarness : Harness {
   LedgerFinancialPort ledger;
+  UnnamedQuarantinePort unnamed{ledger};
 
-  // Build the ledger's initial state and a fresh live runtime over it.
-  LedgerHarness() : Harness(false) {
+  // Build the ledger's initial state and a fresh live runtime over it; with
+  // `unnamed_quarantine` the runtime sees the ledger through UnnamedQuarantinePort.
+  explicit LedgerHarness(bool unnamed_quarantine = false) : Harness(false) {
     const auto &manifest = bundle().configuration;
     instrument = must(InstrumentId::generated(1, 1)); // 0100..0001..: LAB:CL:M01
     const auto *spec = bundle().foundation->catalog->find(instrument);
@@ -73,8 +129,10 @@ struct LedgerHarness : Harness {
         manifest.authoritative.broker_cash, {}, {}));
     journal =
         std::make_unique<MemoryJournal>(policy.run, policy.host, policy.boot, policy.config_hash);
-    runtime = std::make_unique<CoreRuntime>(binding(), ledger, gateway, permits.get(),
-                                            journal.get(), RuntimeMode::live);
+    const FinancialPort &port = unnamed_quarantine ? static_cast<const FinancialPort &>(unnamed)
+                                                   : static_cast<const FinancialPort &>(ledger);
+    runtime = std::make_unique<CoreRuntime>(binding(), port, gateway, permits.get(), journal.get(),
+                                            RuntimeMode::live);
   }
 
   // One CL BUY execution group at 70.00 with the catalog's cumulative fee (fee policy 1:
@@ -104,6 +162,17 @@ struct LedgerHarness : Harness {
     f.group_hash = sha256({reinterpret_cast<const char *>(bytes.data()), bytes.size()}).bytes;
     f.fragment.value = bytes;
     return f;
+  }
+
+  // One BUY 1 child of a fresh parent whose first group (1 lot) posted: the shape both
+  // quarantine cases start from. Returns the child and the decision of that group.
+  std::pair<ChildId, CoreDecision> filled_child() {
+    start();
+    market({candidate(10, 7000)});
+    const auto parent = submit(spec(1));
+    const auto child = authorize(parent, 1);
+    report(order_report(child, 1, 0, 1));
+    return {child, report(group(child, 1, 1, 1))};
   }
 
   // Committed public events named `kind`, as (child, detail) pairs.
@@ -150,4 +219,46 @@ BOOST_AUTO_TEST_CASE(overfill_group_commits_execution_quarantined_with_ledger_re
   BOOST_TEST(h.state().account_fence_reasons.contains("FINANCE_ACCOUNT_FENCE"));
   BOOST_TEST(h.child(child).historical == 1); // the overfill posted nothing
   BOOST_TEST(h.events("wave.late_execution").empty());
+}
+
+// T10r-2: a buffered benign duplicate drained after the quarantining group in the same
+// transaction does not relabel the commit. Report N+2 (a repeat of the child's applied
+// PublicationFence, alone a DUPLICATE_FENCE) arrives first and is buffered; report N+1 (the
+// overfill group) then applies in order (quarantine) and drains N+2. The one decision must
+// stay COMMITTED EXECUTION_QUARANTINED; the quarantine and account fence are committed.
+BOOST_AUTO_TEST_CASE(later_benign_frame_keeps_execution_quarantined_code) {
+  LedgerHarness h;
+  const auto [child, first] = h.filled_child();
+  BOOST_REQUIRE(first.code == "OK");
+  const auto fenced = h.report(fence_frame(child));
+  BOOST_REQUIRE(static_cast<int>(fenced.kind) == static_cast<int>(DecisionKind::committed));
+  const auto base = h.report_seq;
+  const auto buffered = h.apply(h.gateway_input(base + 2, h.frame(base + 2, fence_frame(child))),
+                                Producer::io_private);
+  BOOST_REQUIRE(buffered.code == "BUFFERED");
+  const auto both = h.apply(h.gateway_input(base + 1, h.frame(base + 1, h.group(child, 2, 1, 2))),
+                            Producer::io_private);
+  h.report_seq = base + 2;
+  BOOST_TEST(static_cast<int>(both.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(both.code == "EXECUTION_QUARANTINED");
+  BOOST_TEST(h.state().sessions.begin()->second->applied == base + 2); // N+2 was drained
+  const auto quarantined = h.events("execution.quarantined");
+  BOOST_REQUIRE_EQUAL(quarantined.size(), 1U);
+  BOOST_TEST(quarantined[0].second == "EXECUTION_HISTORY_GAP");
+  BOOST_TEST(h.state().account_fenced);
+  // The same repeat alone is still the benign duplicate it was.
+  BOOST_TEST(h.report(fence_frame(child)).code == "DUPLICATE_FENCE");
+}
+
+// T10r-3: a quarantining port that names no reason gets the fixed detail.
+BOOST_AUTO_TEST_CASE(unnamed_quarantine_gets_fixed_detail) {
+  LedgerHarness h(true);
+  const auto [child, first] = h.filled_child();
+  BOOST_REQUIRE(first.code == "OK");
+  const auto late = h.report(h.group(child, 2, 1, 2));
+  BOOST_TEST(late.code == "EXECUTION_QUARANTINED");
+  const auto quarantined = h.events("execution.quarantined");
+  BOOST_REQUIRE_EQUAL(quarantined.size(), 1U);
+  BOOST_TEST(quarantined[0].second == "FINANCE_QUARANTINE");
+  BOOST_TEST(h.state().account_fenced);
 }

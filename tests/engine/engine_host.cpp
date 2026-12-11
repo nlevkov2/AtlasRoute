@@ -1704,11 +1704,13 @@ BOOST_AUTO_TEST_CASE(failed_gates_name_every_broken_gate) {
   broken.sessions[1].core_ready = false;
   broken.sessions[1].gateway_ready_new = false;
   broken.sessions.push_back(GateInputs::Session{2, false, false, false, false, true});
+  broken.account_fenced = true;
   broken.journal_ok = false;
   broken.export_ok = false;
-  BOOST_TEST((failed_gates(broken) ==
-              Names{"plant:1", "session:0:frozen", "session:0:gap", "session:1:not_ready",
-                    "session:1:gateway", "session:2:missing", "writer:journal", "writer:events"}));
+  BOOST_TEST((failed_gates(broken) == Names{"plant:1", "session:0:frozen", "session:0:gap",
+                                            "session:1:not_ready", "session:1:gateway",
+                                            "session:2:missing", "account:fenced", "writer:journal",
+                                            "writer:events"}));
   BOOST_TEST(!startup_gates_hold(broken));
   BOOST_TEST(!live_trading_ready(true, broken));
   BOOST_TEST(failed_required_owners(broken) == nlohmann::json::array());
@@ -1717,6 +1719,16 @@ BOOST_AUTO_TEST_CASE(failed_gates_name_every_broken_gate) {
   frozen.sessions[1].frozen = true;
   BOOST_TEST((failed_gates(frozen) == Names{"session:1:frozen"}));
   BOOST_TEST(!live_trading_ready(true, frozen));
+  // T10r: a fenced account alone breaks live readiness (every submission would be
+  // refused ACCOUNT_FENCED) and, before RUNNING, the startup rule too.
+  auto fenced = inputs;
+  fenced.account_fenced = true;
+  BOOST_TEST((failed_gates(fenced) == Names{"account:fenced"}));
+  BOOST_TEST(!live_trading_ready(true, fenced));
+  BOOST_TEST(failed_required_owners(fenced) == nlohmann::json::array());
+  fenced.lifecycle = ex::RunLifecycle::synchronizing;
+  BOOST_TEST((failed_gates(fenced) == Names{"account:fenced", "lifecycle"}));
+  BOOST_TEST(!startup_gates_hold(fenced));
 }
 
 namespace {
@@ -1731,7 +1743,8 @@ struct DriverHarness {
   ReadinessDriver driver;
   ex::RunLifecycle lifecycle = ex::RunLifecycle::synchronizing;
   bool frozen = false;
-  std::uint64_t flow = 1; // stands in for plant republication and session traffic
+  bool account_fenced = false; // the core's latched account fence
+  std::uint64_t flow = 1;      // stands in for plant republication and session traffic
   std::vector<std::string> calls;
   std::vector<nlohmann::json> lines;
   ReadinessDriver::Hooks hooks;
@@ -1762,6 +1775,7 @@ struct DriverHarness {
     session.known = session.core_ready = session.gateway_ready_new = true;
     session.frozen = frozen;
     value.sessions = {session};
+    value.account_fenced = account_fenced;
     value.lifecycle = lifecycle;
     return value;
   }
@@ -1969,6 +1983,38 @@ BOOST_AUTO_TEST_CASE(readiness_stays_truthful_after_running) {
   BOOST_TEST(line["markets"][1]["worst_synchronization_state"].get<std::string>() == "FAILED");
   BOOST_TEST(!line["trading_ready"].get<bool>());
   BOOST_TEST(line["reached_running"].get<bool>());
+}
+
+// T10r: an account fence after RUNNING, end to end through the driver. Every owner,
+// plant, session and writer holds, yet the fence must make trading_ready false with
+// failed_gates exactly ["account:fenced"] (one line), reached_running staying true;
+// together with a frozen session (the late-group-within shape) both are named in gate
+// order; the line never returns to ready while the fence stays latched.
+BOOST_AUTO_TEST_CASE(account_fence_fails_readiness_after_running) {
+  DriverHarness h;
+  h.both_live();
+  BOOST_TEST(h.poll(kInterval));
+  BOOST_REQUIRE(h.driver.reached_running());
+  BOOST_TEST(h.poll(kAfterSpacing));
+  BOOST_REQUIRE(h.lines.back()["trading_ready"].get<bool>());
+  const auto lines_at_running = h.lines.size();
+  using Gates = nlohmann::json;
+  h.account_fenced = true;
+  (void)h.poll(kAfterSpacing);
+  BOOST_REQUIRE_EQUAL(h.lines.size(), lines_at_running + 1);
+  auto line = h.lines.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["reached_running"].get<bool>());
+  BOOST_TEST(line["failed_required_owners"] == Gates::array());
+  BOOST_TEST(line["failed_gates"] == Gates::array({"account:fenced"}));
+  for (int n = 0; n < 3; ++n) // latched and unchanged: no further line
+    (void)h.poll(kAfterSpacing);
+  BOOST_TEST(h.lines.size() == lines_at_running + 1);
+  h.frozen = true;
+  (void)h.poll(kAfterSpacing);
+  line = h.lines.back();
+  BOOST_TEST(!line["trading_ready"].get<bool>());
+  BOOST_TEST(line["failed_gates"] == Gates::array({"session:0:frozen", "account:fenced"}));
 }
 
 // T10j: stop. A change deferred by the post-RUNNING spacing when the run stops is

@@ -368,7 +368,10 @@ SCENARIOS['fence-missing'] = {
 #     apply_group's quarantined branch), never OK.
 #   * The account fence latches (execution/src/oms.cpp fence_account), so a later
 #     submission is refused by admit_parent with 503 ACCOUNT_FENCED before any parent,
-#     grant, order or exposure exists.
+#     grant, order or exposure exists. The engine's readiness gate account:fenced
+#     (engine/src/host.cpp failed_gates) therefore fails from the fence to the stop: the
+#     final trading_ready is false with failed_gates exactly [account:fenced] (no owner,
+#     session or writer is broken).
 #   * The parent stays TERMINAL FILLED with confirmed 1 (refresh_parent only corrects a
 #     FILLED outcome on a residual, and nothing changed) and its wave stays reconciled. The
 #     stop can therefore drain and seal: execution/src/core_runtime.cpp enters DRAINING
@@ -384,6 +387,7 @@ LATE_GROUP = {
     'endpoint': 1,
     'faults': ['LATE_GROUP'],
     'absent_codes': ('LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'),
+    'failed_gates': ['account:fenced'],
     'refused': 'submit lg-2 BUY LAB:CL:M03 1 immediate 4',
 }
 SCENARIOS['late-group'] = {
@@ -436,7 +440,8 @@ SCENARIOS['late-group'] = {
 #     so no EXTERNAL_OVERFILL.
 #   * The parent stays TERMINAL CANCELLED_WITH_RESIDUAL with confirmed 4: refresh_parent
 #     corrects only a FILLED outcome, so no parent.outcome_corrected.
-#   * The frozen session fails readiness gate session:0:frozen (engine/src/host.cpp), so
+#   * The frozen session fails readiness gate session:0:frozen and the latched account
+#     fence fails account:fenced (engine/src/host.cpp failed_gates, in that order), so
 #     final trading_ready is false. No child is live, so no dispatch fence is requested
 #     and the stop drains and seals (SEALED).
 #   * As in late-group, a later submission is refused 503 ACCOUNT_FENCED.
@@ -450,7 +455,7 @@ LATE_GROUP_WITHIN = {
     'late_fill': 2,
     'child_terminal': 'IOC_REMAINDER_CANCELLED',
     'parent_reason': 'CANCELLED',
-    'frozen_gate': 'session:0:frozen',
+    'failed_gates': ['session:0:frozen', 'account:fenced'],
     'endpoint': 1,
     # The CL native incremental channel (owner 101, see GAP) and the bundle's cancel time
     # relative to the offers (make_bundles.WITHIN_CANCEL_NS; test_demo_bundles.py checks

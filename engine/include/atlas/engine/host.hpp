@@ -236,13 +236,17 @@ struct GateInputs {
   std::vector<Owner> owners;          // every configured receiver owner
   std::vector<bool> plants_published; // per ticker plant: publication revision > 0
   std::vector<Session> sessions;      // every configured gateway session, in slot order
+  // The core's latched account fence (CoreState::account_fenced): while set, admit_parent
+  // refuses every submission 503 ACCOUNT_FENCED, so trading cannot be ready.
+  bool account_fenced = false;
   bool journal_ok = true, export_ok = true;
   execution::RunLifecycle lifecycle = execution::RunLifecycle::configured;
 };
 // Every gate failing now, in a fixed order: `owner:<id>`, `plant:<index>`,
 // `session:<slot>:missing|not_ready|frozen|gap|gateway` (each failing part of a session),
-// `writer:journal` (core journal), `writer:events` (export), and `lifecycle` when the core
-// is not RUNNING. Empty exactly when trading could be ready.
+// `account:fenced` (the core's latched account fence), `writer:journal` (core journal),
+// `writer:events` (export), and `lifecycle` when the core is not RUNNING. Empty exactly
+// when trading could be ready.
 std::vector<std::string> failed_gates(const GateInputs &inputs);
 // The startup rule that admits READY/RUNNING: every gate except the lifecycle (which is
 // not RUNNING yet by definition) holds. ReadinessDriver::check applies exactly this.

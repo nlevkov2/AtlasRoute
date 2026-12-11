@@ -74,15 +74,17 @@ Scenarios (see SCENARIOS below; expected economics in expectations.py)
     late-group   : (tag-three bundle, atlas-scenario/2 LATE_GROUP at t=11.5 s) BUY 1 M03
                    ends FILLED; the repeated execution is refused by the ledger ->
                    execution.quarantined + account.fenced FINANCE_ACCOUNT_FENCE with no
-                   economic change; a follow-up BUY is refused 503 ACCOUNT_FENCED; the
-                   truth log shows LATE_GROUP dispatched.
+                   economic change; readiness fails account:fenced (trading_ready false);
+                   a follow-up BUY is refused 503 ACCOUNT_FENCED; the truth log shows
+                   LATE_GROUP dispatched.
     late-group-within: (tag-three bundle; FORWARDING_HOLD + CANCEL shrink the book while
                    the child is held, LATE_GROUP at t=11.5 s) BUY 5 M03 IOC child fills 2,
                    the parent is cancelled (CANCELLED_WITH_RESIDUAL); the repeated 2-lot
                    execution (cumulative 4 <= 5) is posted and credited, then
                    wave.late_execution AFTER_RECONCILED + account.fenced
                    TERMINAL_HISTORY_EXCEEDED + decision FAULT LATE_GROUP_AFTER_TERMINAL,
-                   session frozen (readiness false), follow-up BUY refused ACCOUNT_FENCED.
+                   session frozen and account fenced (readiness fails session:0:frozen and
+                   account:fenced), follow-up BUY refused ACCOUNT_FENCED.
 
 Every scenario additionally verifies the run's ATJR v6 core journal with the independent
 reader `journal_check.py` (record integrity, input/decision pairing, record count, and
@@ -375,9 +377,10 @@ def scenarios():
         # Late execution group (tag-three bundle, LATE_GROUP at t=11.5 s). The parent fills
         # and ends FILLED about 0.1 s after the submit (t ~ 2 s); 'sleep 14' then outlasts
         # the late group by about 2 s before a follow-up submission, which the account
-        # fence must refuse, and the final status and stop.
+        # fence must refuse, and the final status and stop. The latched fence keeps
+        # trading_ready false (readiness gate account:fenced).
         'late-group': dict(
-            bundle='late-group', before=[], truth=True,
+            bundle='late-group', before=[], truth=True, final_ready=False,
             refused={X.LATE_GROUP['refused']: 'ACCOUNT_FENCED'},
             after=[await_(m03_offer), 'submit lg-1 BUY LAB:CL:M03 1 immediate 4',
                    'wait-terminal lg-1 30', 'sleep 14', X.LATE_GROUP['refused']]),
@@ -389,7 +392,8 @@ def scenarios():
         # after the held child has ended ('sleep 5') the client cancels the parent,
         # which ends CANCELLED_WITH_RESIDUAL; 'sleep 9' then outlasts the LATE_GROUP
         # (t=11.5 s, about 10 s after the offer) before a follow-up submission, which the
-        # account fence must refuse. The frozen session keeps trading_ready false.
+        # account fence must refuse. The frozen session and the account fence keep
+        # trading_ready false.
         'late-group-within': dict(
             bundle='late-group-within', before=[], truth=True, final_ready=False,
             refused={X.LATE_GROUP_WITHIN['refused']: 'ACCOUNT_FENCED'},
@@ -772,7 +776,7 @@ def fence_missing_checks(projection, events, results, checks):
                    [e['detail'] for e in failed] == ['SHUTDOWN_DRAIN_TIMEOUT']))
 
 
-def late_group_checks(projection, events, results, checks):
+def late_group_checks(projection, events, results, status, checks):
     """Quarantine of an execution group arriving after its child and parent ended.
 
     Expected (expectations.LATE_GROUP, derived from source): the parent ends FILLED (its
@@ -783,7 +787,8 @@ def late_group_checks(projection, events, results, checks):
     EXECUTION_HISTORY_GAP, and one `account.fenced` FINANCE_ACCOUNT_FENCE in the same
     decision, which commits with code EXECUTION_QUARANTINED and does not move the finance
     revision; no late-group OMS code, wave.late_execution or outcome correction appears,
-    and only one fill exists.
+    and only one fill exists. From the fence on, readiness fails exactly account:fenced
+    while RUNNING and at the final status (`fenced_readiness_checks`).
     The latched fence then refuses a follow-up submission (`fenced_refusal_checks`).
     """
     want = X.LATE_GROUP
@@ -851,8 +856,32 @@ def late_group_checks(projection, events, results, checks):
                    len(projection['fills']) == 1))
     checks.append((f"{instruction}: final parent TERMINAL (lifecycle {parent.get('lifecycle')})",
                    parent.get('lifecycle') == 'TERMINAL'))
+    fenced_readiness_checks(instruction, want['failed_gates'], 'the account fence',
+                            fenced[0]['seq'] if len(fenced) == 1 else None, events, status,
+                            checks)
     fenced_refusal_checks(projection, events, results, want['refused'],
                           fenced[0]['seq'] if len(fenced) == 1 else None, checks)
+
+
+def fenced_readiness_checks(instruction, gates, what, after_seq, events, status, checks):
+    """Readiness after an account fence (engine/src/host.cpp failed_gates, T10r).
+
+    The fence latches and refuses every submission, so every `readiness.gates` line after
+    export seq `after_seq` while the core is RUNNING, and the final status, must fail
+    exactly `gates` (in failed_gates order), with trading_ready false. At least one such
+    RUNNING line must exist, so the check cannot pass vacuously.
+    """
+    lines = [e for e in events if e['kind'] == 'readiness.gates' and after_seq is not None
+             and e['seq'] > after_seq and e.get('lifecycle') == 'RUNNING']
+    final = status.get('gates', {})
+    checks.append((f"{instruction}: readiness after {what} fails exactly {gates} while "
+                   f"RUNNING, and the final status too (lines "
+                   f"{[e['failed_gates'] for e in lines]}, final {final.get('failed_gates')}, "
+                   f"trading_ready {final.get('trading_ready')})",
+                   bool(lines) and all(e['failed_gates'] == gates
+                                       and e.get('trading_ready') is False for e in lines)
+                   and final.get('failed_gates') == gates
+                   and final.get('trading_ready') is False))
 
 
 def fenced_refusal_checks(projection, events, results, command, fenced_seq, checks):
@@ -897,8 +926,8 @@ def late_group_within_checks(projection, events, results, status, checks):
     and the core applies the terminal-history rule in that same decision:
     wave.late_execution AFTER_RECONCILED, account.fenced TERMINAL_HISTORY_EXCEEDED and
     decision FAULT LATE_GROUP_AFTER_TERMINAL, then child.fill 2. The parent outcome is
-    not corrected, the frozen session fails readiness gate session:0:frozen to the end,
-    and a follow-up submission is refused. A TIMING PRECONDITION check reports the
+    not corrected, readiness fails session:0:frozen and account:fenced to the end, and a
+    follow-up submission is refused. A TIMING PRECONDITION check reports the
     measured margins, so a miss explains itself.
     """
     want = X.LATE_GROUP_WITHIN
@@ -997,17 +1026,9 @@ def late_group_within_checks(projection, events, results, status, checks):
     checks.append((f"{instruction}: two fills recorded ({len(projection['fills'])}); final "
                    f"parent TERMINAL (lifecycle {parent.get('lifecycle')})",
                    len(projection['fills']) == 2 and parent.get('lifecycle') == 'TERMINAL'))
-    # The frozen session fails its readiness gate from the late group to the stop.
-    gate = want['frozen_gate']
-    lines = [e for e in events if e['kind'] == 'readiness.gates']
-    frozen = [e for e in lines if late and e['seq'] > late[0]['seq']
-              and e.get('lifecycle') == 'RUNNING']
-    checks.append((f"{instruction}: readiness after the late group fails only {gate} while "
-                   f"RUNNING, and the final status too (lines "
-                   f"{[e['failed_gates'] for e in frozen]}, final "
-                   f"{status.get('gates', {}).get('failed_gates')})",
-                   bool(frozen) and all(e['failed_gates'] == [gate] for e in frozen)
-                   and status.get('gates', {}).get('failed_gates') == [gate]))
+    # The frozen session and the account fence fail readiness from the late group on.
+    fenced_readiness_checks(instruction, want['failed_gates'], 'the late group',
+                            late[0]['seq'] if len(late) == 1 else None, events, status, checks)
     fenced_refusal_checks(projection, events, results, want['refused'],
                           fenced[0]['seq'] if len(fenced) == 1 else None, checks)
 
@@ -1958,7 +1979,7 @@ def evaluate(name, spec, run_dir, bundle_dir, planner, results, status, summary,
         fence_missing_checks(projection, events, results, checks)
         truth_fault_checks(run_dir, X.FENCE_MISSING['faults'], checks)
     if name == 'late-group':
-        late_group_checks(projection, events, results, checks)
+        late_group_checks(projection, events, results, status, checks)
         truth_fault_checks(run_dir, X.LATE_GROUP['faults'], checks)
     if name == 'late-group-within':
         late_group_within_checks(projection, events, results, status, checks)

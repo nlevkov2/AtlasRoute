@@ -750,6 +750,7 @@ GateInputs EngineHost::gate_inputs() const {
         client_->session_state(static_cast<std::uint8_t>(slot)) == gw::SessionState::ready_new;
     inputs.sessions.push_back(session);
   }
+  inputs.account_fenced = root.account_fenced;
   inputs.journal_ok = !journal_->failed();
   inputs.export_ok = !export_->failed();
   inputs.lifecycle = root.lifecycle;
@@ -1200,6 +1201,10 @@ std::vector<std::string> failed_gates(const GateInputs &inputs) {
     if (!session.gateway_ready_new)
       failed.push_back(prefix + "gateway");
   }
+  // The fence latches until explicit recovery and refuses every submission, so it fails
+  // readiness (fail closed) even though no owner, session or writer is broken.
+  if (inputs.account_fenced)
+    failed.push_back("account:fenced");
   if (!inputs.journal_ok)
     failed.push_back("writer:journal");
   if (!inputs.export_ok)
