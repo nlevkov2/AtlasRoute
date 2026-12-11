@@ -110,6 +110,20 @@ class CatalogV2Shapes(unittest.TestCase):
         self.agrees_v3('ScenarioV2', dict(schema_version='atlas-scenario/2', events=new), True)
         self.agrees_v3('ScenarioV2', dict(schema_version='atlas-scenario/1', events=[]), False)
         self.agrees_v3('Scenario', dict(schema_version='atlas-scenario/2', events=[]), False)
+        # The scenario-v2 root is the compiled shared-v3 vocabulary with only its identity
+        # and root reference changed: core loads ScenarioV2 from shared_v3_schema.inc, so a
+        # drifting root file would validate scenarios differently from the core. Compared
+        # parsed (minus $id/$ref) and byte for byte after swapping those two members.
+        shared_v3_bytes = (ROOT / 'contracts/shared-v3.schema.json').read_bytes()
+        scenario_v2_bytes = (ROOT / 'contracts/scenario-v2.schema.json').read_bytes()
+        shared_v3 = json.loads(shared_v3_bytes)
+        identity = lambda document: {k: v for k, v in document.items() if k not in ('$id', '$ref')}
+        self.assertEqual(identity(scenario_v2), identity(shared_v3))
+        root = '"$id":"https://atlasroute.invalid/contracts/{}.schema.json","$ref":"#/$defs/{}"'
+        self.assertEqual(shared_v3_bytes.count(root.format('shared-v3', 'SharedBundle').encode()), 1)
+        self.assertEqual(scenario_v2_bytes,
+                         shared_v3_bytes.replace(root.format('shared-v3', 'SharedBundle').encode(),
+                                                 root.format('scenario-v2', 'ScenarioV2').encode()))
         # Only the v3 binding names format two; the released v2 binding does not.
         self.assertEqual(json.loads((ROOT / 'contracts/shared-v3.schema.json').read_bytes())
                          ['$defs']['ScenarioBinding']['properties']['format_version'],
