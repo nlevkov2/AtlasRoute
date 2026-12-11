@@ -111,7 +111,7 @@ cmd_run() {
   say "run $run"
   on "$COLLECTOR_HOST" "set -e; mkdir -p $LAB_DIR/captures/$run; cd $LAB_DIR/captures/$run
     dev=\$(ip route get $EXEC_IP | awk '{for(i=1;i<NF;i++) if(\$i==\"dev\") print \$(i+1)}')
-    nohup dumpcap -q -i \$dev -s 0 -n -f 'udp port 6081 and src host $EXEC_IP' \
+    nohup dumpcap -q -i \$dev -s 0 -n -f 'src host $EXEC_IP and (udp port 6081 or (ip[6:2] & 0x1fff != 0))' \
       -b filesize:102400 -b files:20 -w lab.pcapng >dumpcap.log 2>&1 & echo \$! > dumpcap.pid
     for i in \$(seq 50); do ls lab_*.pcapng >/dev/null 2>&1 && break; sleep 0.1; done; ls lab_*.pcapng >/dev/null"
   echo "collector capture ready"

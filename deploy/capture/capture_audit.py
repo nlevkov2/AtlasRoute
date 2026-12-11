@@ -75,6 +75,37 @@ def _pcap(data, endian):
         offset += 16 + captured
 
 
+_FRAGMENTS = {}
+
+
+def _reassemble(packet):
+    """Collect one IPv4 fragment; return the reassembled packet once every piece is in."""
+    header = (packet[0] & 0x0F) * 4
+    total, ident, flags = struct.unpack_from(">HHH", packet, 2)
+    key = (packet[12:20], ident, packet[9])
+    entry = _FRAGMENTS.setdefault(key, {"pieces": {}, "end": None, "header": None})
+    offset = (flags & 0x1FFF) * 8
+    entry["pieces"][offset] = packet[header:total]
+    if offset == 0:
+        entry["header"] = bytearray(packet[:header])
+    if not flags & 0x2000:  # last fragment
+        entry["end"] = offset + total - header
+    if entry["header"] is None or entry["end"] is None:
+        return None
+    data, cursor = bytearray(), 0
+    for start in sorted(entry["pieces"]):
+        if start > cursor:
+            return None  # a hole remains
+        data += entry["pieces"][start][cursor - start:]
+        cursor = max(cursor, start + len(entry["pieces"][start]))
+    if cursor < entry["end"]:
+        return None
+    del _FRAGMENTS[key]
+    head = entry["header"]
+    struct.pack_into(">HHH", head, 2, len(head) + entry["end"], ident, 0)
+    return bytes(head) + bytes(data[:entry["end"]])
+
+
 def udp_payload(linktype, frame):
     """Return (destination port, payload) of an IPv4/IPv6 UDP frame, else None."""
     if linktype == 1:  # Ethernet (Linux loopback is captured as Ethernet)
@@ -96,7 +127,10 @@ def udp_payload(linktype, frame):
         if len(frame) < cursor + 20 or frame[cursor + 9] != 17:
             return None
         if struct.unpack_from(">H", frame, cursor + 6)[0] & 0x3FFF:
-            return None  # IP fragment: ALMD datagrams are at most 1,200 bytes
+            # A fragment. Feed datagrams fit one frame, but a mirrored (GENEVE) copy of a
+            # full-size packet arrives as outer fragments: reassemble, then parse it whole.
+            whole = _reassemble(frame[cursor:])
+            return udp_payload(101, whole) if whole else None
         cursor += (frame[cursor] & 0x0F) * 4
     elif ethertype == 0x86DD:
         if len(frame) < cursor + 40 or frame[cursor + 6] != 17:

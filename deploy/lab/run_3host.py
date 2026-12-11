@@ -14,7 +14,7 @@ absolute path), with the lab bundle written by make_lab_bundle.py:
       --build build/linux-release --run-dir runs/two-segment
 
 The bundle defaults to deploy/lab/bundles/<the scenario's bundle>. The market host's
-marketlab journal and result are copied back into the run directory before the checks.
+marketlab journal, result and truth log (when asked for) are copied back into the run directory before the checks.
 """
 import argparse
 import importlib.util
@@ -81,7 +81,9 @@ class RemoteMarket:
         if self.fetched:
             return
         self.fetched = True
-        for flag in ('--journal', '--result'):
+        for flag in ('--journal', '--result', '--truth'):  # --truth only in fault scenarios
+            if flag not in self.argv:
+                continue
             path = self.argv[self.argv.index(flag) + 1]
             subprocess.run(['scp', '-q', '-o', 'BatchMode=yes', f'{self.host}:{path}', path],
                            check=False)
