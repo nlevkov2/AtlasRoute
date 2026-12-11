@@ -21,7 +21,13 @@
 //       the decision EXECUTION_QUARANTINED instead of the later DUPLICATE_FENCE;
 //     * (T10r-3) a port that quarantines without naming a reason (the real ledger behind
 //       a decorator that clears FinancialDelta.quarantine_code) yields the fixed
-//       `execution.quarantined` detail FINANCE_QUARANTINE, never an empty one.
+//       `execution.quarantined` detail FINANCE_QUARANTINE, never an empty one;
+//     * (T11f F2) the reverse order, an in-order duplicate fence then the drained
+//       quarantining group, commits COMMITTED EXECUTION_QUARANTINED, never a
+//       DUPLICATE-kind decision carrying the quarantine code;
+//     * (T11f F7) a ReplayBatch whose second original is buffered (a gap inside the batch,
+//       which the codec admits: originals only need strictly increasing numbers) keeps
+//       the first original's EXECUTION_QUARANTINED instead of the later BUFFERED.
 //   Expected values are derived from the ledger source (reservations.cpp observe_posted,
 //   ledger_financial_port.cpp project) and the oms.cpp quarantined branch, never read back.
 //
@@ -260,5 +266,68 @@ BOOST_AUTO_TEST_CASE(unnamed_quarantine_gets_fixed_detail) {
   const auto quarantined = h.events("execution.quarantined");
   BOOST_REQUIRE_EQUAL(quarantined.size(), 1U);
   BOOST_TEST(quarantined[0].second == "FINANCE_QUARANTINE");
+  BOOST_TEST(h.state().account_fenced);
+}
+
+// T11f F2: reverse order of the T10r-2 case. Report N+2 (the overfill group) arrives first
+// and is buffered; report N+1 (a repeat of the child's applied PublicationFence) then
+// applies in order as a DUPLICATE_FENCE (kind duplicate) and drains N+2, which finance
+// quarantines. The decision must be COMMITTED EXECUTION_QUARANTINED: the quarantine
+// branch sets the kind as well as the code.
+BOOST_AUTO_TEST_CASE(drained_quarantine_after_duplicate_fence_is_committed) {
+  LedgerHarness h;
+  const auto [child, first] = h.filled_child();
+  BOOST_REQUIRE(first.code == "OK");
+  BOOST_REQUIRE(static_cast<int>(h.report(fence_frame(child)).kind) ==
+                static_cast<int>(DecisionKind::committed));
+  const auto base = h.report_seq;
+  const auto buffered = h.apply(
+      h.gateway_input(base + 2, h.frame(base + 2, h.group(child, 2, 1, 2))), Producer::io_private);
+  BOOST_REQUIRE(buffered.code == "BUFFERED");
+  const auto both = h.apply(h.gateway_input(base + 1, h.frame(base + 1, fence_frame(child))),
+                            Producer::io_private);
+  h.report_seq = base + 2;
+  BOOST_TEST(static_cast<int>(both.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(both.code == "EXECUTION_QUARANTINED");
+  BOOST_TEST(h.state().sessions.begin()->second->applied == base + 2); // N+2 was drained
+  BOOST_REQUIRE_EQUAL(h.events("execution.quarantined").size(), 1U);
+  BOOST_TEST(h.state().account_fenced);
+}
+
+// T11f F7: the ReplayBatch-original path of keep_severest_outcome. One batch carries the
+// overfill group as original N+1 (applies in order, quarantined) and a fence as original
+// N+3 (N+2 missing, so it is buffered: code BUFFERED without any frame being applied, a
+// path the in-order and drain guards never see). The batch's one decision must keep
+// COMMITTED EXECUTION_QUARANTINED; N+1 is applied and N+3 waits in the window.
+BOOST_AUTO_TEST_CASE(replay_batch_buffered_original_keeps_execution_quarantined_code) {
+  LedgerHarness h;
+  const auto [child, first] = h.filled_child();
+  BOOST_REQUIRE(first.code == "OK");
+  const auto base = h.report_seq;
+  // An original record is the frame's type and body: the encoded frame minus its 44-byte
+  // header (length 4, version 2, type 2, run 16, epoch 8, sequence 8, endpoint 4).
+  const auto original = [&](std::uint64_t seq, wire::GatewayPayload payload) {
+    const auto bytes = h.frame(seq, std::move(payload));
+    wire::OriginalReport record;
+    record.wire_sequence = seq;
+    record.type = static_cast<std::uint16_t>(bytes[6] | (bytes[7] << 8));
+    record.body.value.assign(bytes.begin() + 44, bytes.end());
+    return record;
+  };
+  wire::ReplayBatch batch;
+  batch.request_id = make_id<CommandId>(0xB7, 1).bytes();
+  batch.first_original_seq = base + 1;
+  batch.last_original_seq = base + 3;
+  batch.records.value.push_back(original(base + 1, h.group(child, 2, 1, 2)));
+  batch.records.value.push_back(original(base + 3, fence_frame(child)));
+  batch.complete = true;
+  const auto decision =
+      h.apply(h.gateway_input(base + 1, h.frame(base + 1, batch)), Producer::io_private);
+  BOOST_TEST(static_cast<int>(decision.kind) == static_cast<int>(DecisionKind::committed));
+  BOOST_TEST(decision.code == "EXECUTION_QUARANTINED");
+  const auto &session = *h.state().sessions.begin()->second;
+  BOOST_TEST(session.applied == base + 1);
+  BOOST_TEST(session.window.contains(base + 3));
+  BOOST_REQUIRE_EQUAL(h.events("execution.quarantined").size(), 1U);
   BOOST_TEST(h.state().account_fenced);
 }

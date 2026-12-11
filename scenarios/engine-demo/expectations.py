@@ -412,11 +412,14 @@ SCENARIOS['late-group'] = {
 #     reconciles. That the engine authorizes the child before its receiver commits the
 #     cancel is a timing precondition, not a source fact; run_demo's TIMING PRECONDITION
 #     check measures it.
-#   * Because the held child's first report cannot arrive within status_after_ns (1 s,
-#     execution/include/atlas/execution/runtime_types.hpp) of its authorization, the core
-#     sends at least one status request, and one more every status_interval_ns (1 s, at
-#     most status_attempts = 3) while the child is not terminal
-#     (execution/src/core_runtime.cpp, child_status timer). Each is held too, and its
+#   * The child_status timer is armed at authorization and re-armed status_after_ns (1 s,
+#     execution/include/atlas/execution/runtime_types.hpp) after the NewOrder's
+#     frame_submitted transport outcome (execution/src/oms.cpp apply_transport), so it
+#     fires about 1 s after the send. The held child's first report cannot arrive by
+#     then, so the core sends at least one status request, and one more every
+#     status_interval_ns (1 s, at most status_attempts = 3) while the child is not
+#     terminal (execution/src/core_runtime.cpp; child.terminal disarms the timer, so no
+#     request is ever sent for a terminal child). Each is held too, and its
 #     reply repeats the already covered fence after the wave reconciled: one benign
 #     wave.late_fence DUPLICATE (decision LATE_FENCE_DUPLICATE) per request. Recorded
 #     runs saw the reports about 1.5 s after the send, so one request; a host on which
