@@ -922,6 +922,9 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     txn.event("execution.quarantined", existing->parent, id,
               delta.quarantine_code.empty() ? std::string(kFinanceQuarantineFallback)
                                             : delta.quarantine_code);
+    // Committed explicitly: an earlier frame of the same transaction (e.g. an in-order
+    // duplicate fence before this drained group) may have left kind duplicate/noop.
+    txn.kind = DecisionKind::committed;
     txn.code = kExecutionQuarantined;
     return;
   }

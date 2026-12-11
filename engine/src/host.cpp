@@ -1201,7 +1201,8 @@ std::vector<std::string> failed_gates(const GateInputs &inputs) {
     if (!session.gateway_ready_new)
       failed.push_back(prefix + "gateway");
   }
-  // The fence latches until explicit recovery and refuses every submission, so it fails
+  // The fence latches for the rest of the run (this delivery has no account recovery path;
+  // account-snapshot recovery is excluded scope) and refuses every submission, so it fails
   // readiness (fail closed) even though no owner, session or writer is broken.
   if (inputs.account_fenced)
     failed.push_back("account:fenced");
@@ -1417,6 +1418,12 @@ bool EngineHost::turn() {
                      {"request", id_hex(event.request_id)},
                      {"child", resolved_child_hex(resolved)},
                      {"gateway_child", id_hex(event.child_id)},
+                     // The control a control_outcome concerns (order_gateway ControlKind:
+                     // cancel 1, status 2, ...; 0 otherwise) and the transport outcome kind
+                     // of a frame write (contracts TransportOutcomeKind; 0 when the event
+                     // carries none, e.g. a control rejected before any write).
+                     {"control", static_cast<int>(event.control)},
+                     {"outcome", event.outcome ? static_cast<int>(event.outcome->kind) : 0},
                      {"decisions", decisions},
                      {"reason", gw::reason_name(event.reason)}});
   }

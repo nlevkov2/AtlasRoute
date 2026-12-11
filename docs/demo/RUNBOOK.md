@@ -219,9 +219,12 @@ fact (1.26 s of margin measured in a development run). run_demo's `TIMING PRECON
 check verifies it and prints the authorize-to-cancel-commit margin, the venue trade time
 after the cancel, the child's send-to-terminal latency and the number of status requests.
 
-Two side effects follow from the hold. The child's first report cannot arrive within the
-core's 1 s `status_after_ns`, so the core sends at least one status request, and one more
-every 1 s (`status_interval_ns`, at most 3) while the child is not terminal. Each is held
+Two side effects follow from the hold. The core's status timer fires `status_after_ns`
+(1 s) after the NewOrder's `frame_submitted` transport outcome, before the held child's
+first report can arrive, so the core sends at least one status request, and one more
+every 1 s (`status_interval_ns`, at most 3) while the child is not terminal; none is sent
+once it is terminal. The check counts the status controls actually written for the
+child (`gateway.event` `control` 2, `outcome` 4), wherever they fall in the export. Each is held
 too, and its reply repeats the already covered fence after the wave reconciled, which
 the core classifies as a benign `wave.late_fence` DUPLICATE. Recorded runs saw the
 reports about 1.5 s after the send, so one request; a host where they take more than

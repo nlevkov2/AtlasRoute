@@ -675,6 +675,10 @@ def fence_checks(projection, events, results, checks):
 # LAB v1 gateway frame type of ExecutionFragment (GatewayPayload variant index + 1), the
 # carrier of every economic group, including a late one.
 EXECUTION_FRAGMENT = 10
+# gateway.event `control` of a status control (order_gateway ControlKind status) and
+# `outcome` of a fully written frame (contracts TransportOutcomeKind frame_submitted).
+STATUS_CONTROL = 2
+FRAME_SUBMITTED = 4
 # Scenario gateway-endpoint fault names whose dispatch only the simulator's truth log can
 # show (FORWARDING_HOLD shapes late-group-within's timing).
 GATEWAY_FAULTS = ('FENCE_DROP', 'LATE_GROUP', 'FORWARDING_HOLD')
@@ -992,19 +996,27 @@ def late_group_within_checks(projection, events, results, status, checks):
     # repeat of the covered fence, a benign wave.late_fence DUPLICATE. How many requests
     # go out depends on when the held reports reach the engine (a timing fact, not a
     # source fact), so the expected count is read from the export: the ClientEventKind
-    # control_outcome (5) rows naming the child before child.terminal, distinct by
-    # request. At least one is required (the hold outlasts status_after_ns).
+    # control_outcome (5) rows naming the child whose control is a status request
+    # (order_gateway ControlKind status = 2) and whose transport outcome is
+    # frame_submitted (TransportOutcomeKind 4: the whole frame was written), distinct by
+    # request. A cancel control, a control rejected before send (unsent_control) or a
+    # possibly-sent one is not counted, so an ambiguous write fails the check closed. No
+    # position filter: the core sends no status request for a terminal child (the timer
+    # needs a non-terminal child and child.terminal disarms it, execution/src/oms.cpp),
+    # but the IO thread may queue the terminal report before the last status write
+    # completes, so a request row may follow child.terminal in the export. At least one
+    # is required (the hold outlasts status_after_ns).
     mine = [e for e in core if e.get('parent') == pid]
     seq = {name: [e['seq'] for e in mine if e['event'] == name]
            for name in ('child.terminal', 'wave.reconciled')}
     terminal = [e for e in mine if e['event'] == 'parent.terminal']
     late_fences = [e for e in mine if e['event'] == 'wave.late_fence']
-    ended = seq['child.terminal'][0] if len(seq['child.terminal']) == 1 else None
     requests = sorted({e['request'] for e in events if e['kind'] == 'gateway.event'
                        and e['event'] == 5 and e.get('gateway_child') == child
-                       and ended is not None and e['seq'] < ended})
+                       and e.get('control') == STATUS_CONTROL
+                       and e.get('outcome') == FRAME_SUBMITTED})
     checks.append((f"{instruction}: child.terminal, wave.reconciled, one wave.late_fence "
-                   f"DUPLICATE per status request sent before child.terminal (>= 1; "
+                   f"DUPLICATE per status request sent for the child (>= 1; "
                    f"{len(requests)} sent, late fences "
                    f"{[(e['seq'], e['detail']) for e in late_fences]}) and parent.terminal "
                    f"{want['parent_reason']} precede the late execution ({seq}, terminal "
@@ -1038,19 +1050,27 @@ def timing_checks(want, events, mine, child, requests, checks):
 
     The bundle cancels the 3-lot offer `cancel_after_offer_ns` after the offers. The
     engine sizes its child to SELL 5 only if it authorized the child before its receiver
-    committed that cancel (the channel's market.commit whose publisher sending time is
-    exactly the offer commit's plus `cancel_after_offer_ns`); this margin depends on the
-    host's speed, which no source fact bounds. The text also reports the venue's trade
-    after the cancel (the next commit on the channel, scenario time), the child's
-    send-to-terminal latency and the number of status requests, so a FAIL elsewhere in
-    this scenario can be read against the timing that produced it.
+    committed that cancel; this margin depends on the host's speed, which no source fact
+    bounds. The anchor is explicit: the offers are the channel's market.commit rows the
+    engine had applied when it authorized the child, which must share one publisher
+    sending time (both offers rest at the same scenario instant); the cancel is the
+    channel's commit whose sending time is exactly that anchor plus
+    `cancel_after_offer_ns`. If the child was authorized after the cancel, the rows before
+    it carry two sending times, no anchor exists and the check fails, naming them. The
+    text also reports the venue's trade after the cancel (the next commit on the channel,
+    scenario time), the child's send-to-terminal latency and the number of status
+    requests, so a FAIL elsewhere in this scenario can be read against the timing that
+    produced it.
     """
     commits = [e for e in events if e['kind'] == 'market.commit'
                and e.get('channel') == want['channel'] and 'source_sending_time' in e]
     sent = [e['source_sending_time']['value_ns'] for e in commits]
-    cancel = next((i for i, value in enumerate(sent)
-                   if value - sent[0] == want['cancel_after_offer_ns']), None)
     authorized = [e for e in mine if e['event'] == 'child.authorized' and e.get('child') == child]
+    offers = sorted({value for value, e in zip(sent, commits)
+                     if len(authorized) == 1 and e['seq'] < authorized[0]['seq']})
+    anchor = offers[0] if len(offers) == 1 else None
+    cancel = next((i for i, value in enumerate(sent) if anchor is not None
+                   and value - anchor == want['cancel_after_offer_ns']), None)
     ended = [e for e in mine if e['event'] == 'child.terminal' and e.get('child') == child]
     sends = [e for e in events if e['kind'] == 'gateway.event' and e['event'] == 3
              and e.get('gateway_child') == child]
@@ -1065,7 +1085,8 @@ def timing_checks(want, events, mine, child, requests, checks):
              if cancel is not None and cancel + 1 < len(sent) else None)
     latency = ended[0]['t_ns'] - sends[0]['t_ns'] if ended and sends else None
     checks.append((f"TIMING PRECONDITION: child.authorized precedes the channel-"
-                   f"{want['channel']} market.commit of the cancel (authorize -> cancel "
+                   f"{want['channel']} market.commit of the cancel (offers' sending times "
+                   f"before authorize {offers}; authorize -> cancel "
                    f"commit {seconds(margin)}; venue trade after the cancel "
                    f"{seconds(trade)} scenario time; send -> child.terminal "
                    f"{seconds(latency)}; status requests {len(requests)})",
