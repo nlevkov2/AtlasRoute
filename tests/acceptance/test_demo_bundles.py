@@ -31,8 +31,8 @@ What is checked, per bundle
     * gap-post-running carries one CL incremental loss (total, both paths, never lifted)
       that swallows exactly one later offer, timed between the first and second TWAP bins
       (with expectations.GAP_POST_RUNNING agreeing);
-    * owning tag and scenario format: the tag-three bundles (fence-missing, late-group)
-      say `atlas-contracts/3.0.0` in bundle, configuration and run manifest, bind
+    * owning tag and scenario format: the tag-three bundles (fence-missing, late-group,
+      late-group-within) say `atlas-contracts/3.0.0` in bundle, configuration and run manifest, bind
       `atlas-scenario/2` in the configuration and the document, carry byte copies of
       `contracts/shared-v3.schema.json`, `contracts/scenario-v2.schema.json` and
       `contracts/schemas/foundations-v3.schema.json` bound as SHARED_SCHEMA,
@@ -42,7 +42,13 @@ What is checked, per bundle
       other bundle stays tag two / atlas-scenario/1 with no such file;
     * fence-missing carries exactly one FENCE_DROP (endpoint 1, count 1) at 1.5 s, at or
       before the offer, and late-group exactly one LATE_GROUP on endpoint 1 at least 5 s
-      after the offer, each on the M03 endpoint from the catalog (expectations agreeing).
+      after the offer, each on the M03 endpoint from the catalog (expectations agreeing);
+    * late-group-within holds endpoint-1 client frames (FORWARDING_HOLD, below the
+      simulator gateway's silence limit from the bundle's own heartbeat settings) from
+      before its two M03 offers (SELL 2 + SELL 3 @ 70 at 1.5 s), cancels the 3-lot offer
+      inside the hold, ends the hold after the cancel and fires LATE_GROUP >= 5 s after
+      the offer; the expected late cumulative (twice the surviving offer) stays within the
+      child's original (the visible total), as expectations.LATE_GROUP_WITHIN says.
     With `--probe PATH` (the built `atlas-contract-probe`), every bundle is also loaded by
     the real core: `--shared bundle.json` must admit it with the committed index root and
     `--run-contract-only run-manifest.json` must admit its run manifest. Without a probe
@@ -73,7 +79,7 @@ REBOUND = {'bundle.json', 'configuration.json', 'run-manifest.json', 'receiver-b
 OFFSET_NS = 1_500_000_000
 FAILURES = []
 # Bundles bound to the proposed tag-three owning contract and atlas-scenario/2.
-TAG_THREE = {'fence-missing', 'late-group'}
+TAG_THREE = {'fence-missing', 'late-group', 'late-group-within'}
 OWNING = {2: 'atlas-contracts/2.0.0', 3: 'atlas-contracts/3.0.0'}
 # Tag-three schema copies: bundle path -> committed source.
 V3_SCHEMAS = {'shared-v3.schema.json': ROOT / 'contracts/shared-v3.schema.json',
@@ -329,6 +335,73 @@ def check_gateway_fault_bundles(catalog_by_id):
                   int(late.get('time_ns', 0)) - OFFSET_NS >= 5_000_000_000)
 
 
+def check_late_group_within(catalog_by_id):
+    """late-group-within shrinks the book under a held child, then repeats its fill.
+
+    Static facts of the committed bundle (times, quantities, endpoints from the catalog
+    and the bundle's own transport settings, never from make_bundles.py), and agreement
+    of expectations.LATE_GROUP_WITHIN with them. Whether the engine actually submits
+    inside the window is a live fact, checked by run_demo.py.
+    """
+    name = 'late-group-within'
+    want = X.LATE_GROUP_WITHIN
+    directory = DEMO / f'bundles/{name}'
+    endpoint = str(catalog_by_id[X.CL_M03]['endpoint'])
+    events = json.loads((directory / f'scenarios/{name}.json').read_bytes())['events']
+    transport = json.loads((directory / 'configuration.json').read_bytes())['transport']
+    faults = [e for e in events if e['type'] == 'FAULT']
+    places = [e for e in events if e['type'] == 'PLACE']
+    cancels = [e for e in events if e['type'] == 'CANCEL']
+    check(f"{name}: exactly the faults {want['faults']} on the M03 endpoint {endpoint} "
+          f"(got {[(f['fault'], f.get('endpoint')) for f in faults]}); expectations "
+          f"endpoint {want['endpoint']}",
+          [f['fault'] for f in faults] == want['faults']
+          and all(f['endpoint'] == endpoint for f in faults)
+          and str(want['endpoint']) == endpoint)
+    offers = [(p['ref'], p['instrument'], p['side'], p['price'], p['quantity'],
+               int(p['time_ns'])) for p in places]
+    check(f'{name}: M03 SELL 2 and SELL 3 @ 70 at 1.5 s, one CANCEL, nothing else '
+          f'(offers {offers})',
+          len(places) + len(faults) + len(cancels) == len(events)
+          and [o[1:] for o in offers] == [(X.CL_M03, 'SELL', '70', '2', OFFSET_NS),
+                                         (X.CL_M03, 'SELL', '70', '3', OFFSET_NS)])
+    hold, release, late = (faults + [{}, {}, {}])[:3]
+    cancel = cancels[0] if len(cancels) == 1 else {}
+    cancelled = next((p for p in places if p['ref'] == cancel.get('ref')), {})
+    delay = int(hold.get('delay_ns', 0))
+    # The simulator gateway drops a client silent for heartbeat_misses intervals; the
+    # hold onset adds `delay` to one interval of the engine's frames.
+    silence = int(transport['heartbeat_ns']) * int(transport['heartbeat_misses'])
+    check(f"{name}: the hold ({delay} ns) is listed first at 1.5 s and stays below the "
+          f"gateway silence limit minus one heartbeat ({silence} - "
+          f"{transport['heartbeat_ns']} ns)",
+          events and events[0] is hold and int(hold.get('time_ns', -1)) == OFFSET_NS
+          and 0 < delay < silence - int(transport['heartbeat_ns']))
+    check(f"{name}: the 3-lot offer is cancelled after the offers and inside the hold of a "
+          f"child sent at the offer ({cancel.get('time_ns')} in ({OFFSET_NS}, "
+          f"{OFFSET_NS + delay}))",
+          cancelled.get('quantity') == '3'
+          and OFFSET_NS < int(cancel.get('time_ns', 0)) < OFFSET_NS + delay)
+    check(f"{name}: the hold ends (delay 0) after the cancel, and LATE_GROUP (no count) "
+          f">= 5 s after the offer and after the release",
+          release.get('delay_ns') == '0'
+          and int(release.get('time_ns', 0)) > int(cancel.get('time_ns', 0))
+          and 'count' not in late
+          and int(late.get('time_ns', 0)) - OFFSET_NS >= 5_000_000_000
+          and int(late.get('time_ns', 0)) > int(release.get('time_ns', 0)))
+    visible = sum(int(p['quantity']) for p in places)
+    surviving = visible - int(cancelled.get('quantity', 0))
+    # run_demo.py locates the cancel's market.commit by this offset from the offers.
+    offset = int(cancel.get('time_ns', 0)) - OFFSET_NS
+    check(f"{name}: expectations agree (original {want['original']} = visible {visible}, "
+          f"first fill {want['first_fill']} = surviving {surviving}, late fill "
+          f"{want['late_fill']}; late cumulative {2 * surviving} <= original; cancel "
+          f"{want['cancel_after_offer_ns']} ns = {offset} ns after the offers)",
+          want['original'] == visible and want['first_fill'] == surviving
+          and want['late_fill'] == surviving and 2 * surviving <= visible
+          and want['cancel_after_offer_ns'] == offset)
+
+
 def probe_checks(probe, directories):
     """Load every bundle with the real core through `atlas-contract-probe`.
 
@@ -571,6 +644,7 @@ def main():
     check_gap_bundle()
     check_gap_post_running_bundle()
     check_gateway_fault_bundles(by_id)
+    check_late_group_within(by_id)
     check(f'tag-three bundles present {sorted(TAG_THREE)}',
           TAG_THREE <= {d.name for d in directories})
     probe_checks(probe, directories)

@@ -356,12 +356,22 @@ SCENARIOS['fence-missing'] = {
 #     reason are retained, and the projected delta is `quarantined` with `account_fence`.
 #   * So apply_group takes its quarantined branch and returns before the terminal-history
 #     rule: it fences the account (account.fenced FINANCE_ACCOUNT_FENCE) and emits
-#     execution.quarantined for the child; no position, fee, cash, confirmed quantity or
-#     ledger revision changes. The OMS late-group codes LATE_GROUP_AFTER_TERMINAL /
-#     LATE_GROUP_AFTER_NATIVE_TERMINAL and wave.late_execution belong to finance ports
-#     that post such a group (the T10c/T10p OMS tests use a fake finance that does); the
-#     real ledger quarantines first, so neither appears here. The decision is a committed
-#     no-effect one (code OK), so the export carries no ledger code.
+#     execution.quarantined for the child with the ledger's reason as its detail
+#     (FinancialDelta.quarantine_code = the first quarantined operation's code,
+#     EXECUTION_HISTORY_GAP); no position, fee, cash, confirmed quantity or ledger revision
+#     changes. The real ledger quarantines only a late group whose cumulative exceeds the
+#     child's original quantity, as here; a late group within the
+#     original quantity is posted by the real ledger and reaches the OMS terminal-history
+#     rule (wave.late_execution, LATE_GROUP_AFTER_TERMINAL), which the late-group-within
+#     bundle below demonstrates. Neither appears here. The decision is a committed
+#     no-effect one under its own code EXECUTION_QUARANTINED (execution/src/oms.cpp,
+#     apply_group's quarantined branch), never OK.
+#   * The account fence latches (execution/src/oms.cpp fence_account), so a later
+#     submission is refused by admit_parent with 503 ACCOUNT_FENCED before any parent,
+#     grant, order or exposure exists. The engine's readiness gate account:fenced
+#     (engine/src/host.cpp failed_gates) therefore fails from the fence to the stop: the
+#     final trading_ready is false with failed_gates exactly [account:fenced] (no owner,
+#     session or writer is broken).
 #   * The parent stays TERMINAL FILLED with confirmed 1 (refresh_parent only corrects a
 #     FILLED outcome on a residual, and nothing changed) and its wave stays reconciled. The
 #     stop can therefore drain and seal: execution/src/core_runtime.cpp enters DRAINING
@@ -372,14 +382,93 @@ LATE_GROUP = {
     'instruction': 'lg-1',
     'account_fence': 'FINANCE_ACCOUNT_FENCE',
     'event': 'execution.quarantined',
+    'detail': 'EXECUTION_HISTORY_GAP',
+    'code': 'EXECUTION_QUARANTINED',
     'endpoint': 1,
     'faults': ['LATE_GROUP'],
     'absent_codes': ('LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'),
+    'failed_gates': ['account:fenced'],
+    'refused': 'submit lg-2 BUY LAB:CL:M03 1 immediate 4',
 }
 SCENARIOS['late-group'] = {
     'parent': {'lg-1': {'outcome': 'FILLED', 'confirmed': 1}},
     'children': [(CL_M03, 'BUY', 1, 1, '70')],
     'account': account([(CL_M03, 1, '70')]),
+}
+
+# Late execution group within the original order (tag-three bundle late-group-within),
+# derived from the bundle and the core, ledger and simulator source (the 60 s deadline
+# floor and the held status request were first noticed in a development run, then traced
+# to the source cited below; no number here is read from engine output):
+#   * The engine sees SELL 2 + SELL 3 @ 70.00 as one 5-lot level and sizes its immediate
+#     child to the parent remainder bounded by the public capacity
+#     (execution/src/planning_coordinator.cpp: original = quantum x bundles), so the child
+#     is BUY 5 IOC @ 70.00 (exchange children of the direct planner are IOC).
+#   * FORWARDING_HOLD delays the child's NewOrder by 1.5 s; the 3-lot offer is cancelled
+#     1.4 s after the offers (cancel_after_offer_ns), which is before any child sent after
+#     the offers can be applied (sent at offer + x, applied at offer + x + 1.5 s), so
+#     matching fills 2 against the 2-lot offer and the venue cancels the IOC remainder 3
+#     (child.terminal IOC_REMAINDER_CANCELLED). The fill's fence covers the wave, which
+#     reconciles. That the engine authorizes the child before its receiver commits the
+#     cancel is a timing precondition, not a source fact; run_demo's TIMING PRECONDITION
+#     check measures it.
+#   * Because the held child's first report cannot arrive within status_after_ns (1 s,
+#     execution/include/atlas/execution/runtime_types.hpp) of its authorization, the core
+#     sends at least one status request, and one more every status_interval_ns (1 s, at
+#     most status_attempts = 3) while the child is not terminal
+#     (execution/src/core_runtime.cpp, child_status timer). Each is held too, and its
+#     reply repeats the already covered fence after the wave reconciled: one benign
+#     wave.late_fence DUPLICATE (decision LATE_FENCE_DUPLICATE) per request. Recorded
+#     runs saw the reports about 1.5 s after the send, so one request; a host on which
+#     they take more than about 2 s sends a second. That bound is a timing assumption,
+#     so run_demo reads the request count from the export and requires that many
+#     DUPLICATEs (at least one).
+#   * An immediate parent's deadline is at least 60 s (engine/src/commands.cpp), so the
+#     scenario cancels it once the child has ended: residual 3 > 0, wave reconciled ->
+#     CANCELLED_WITH_RESIDUAL (refresh_parent, cancel_requested), confirmed 2.
+#   * Gateway::late_group repeats the 2-lot group under a new execution ID: target 2,
+#     cumulative 2 + 2 = 4, leaves 0, cumulative fee 4 USD, no fence.
+#   * The ledger posts it: the history step holds (4 = 2 + 2), target 2 <= original 5,
+#     and the posted history 4 <= original 5 passes observe_posted, so nothing is
+#     quarantined (contrast late-group). Position, fee and cash are credited.
+#   * apply_group then sees a TERMINAL child whose terminal bound is max(native cumulative
+#     2, historical 2) = 2 < 4: wave.late_execution AFTER_RECONCILED (the wave was
+#     reconciled), parent deficit, account.fenced TERMINAL_HISTORY_EXCEEDED, and
+#     freeze_session sets the decision code LATE_GROUP_AFTER_TERMINAL (kind fault,
+#     exported as decision FAULT); child.fill 2 follows. No execution.quarantined and no
+#     FINANCE_ACCOUNT_FENCE (the ledger did not quarantine). historical 4 <= original 5,
+#     so no EXTERNAL_OVERFILL.
+#   * The parent stays TERMINAL CANCELLED_WITH_RESIDUAL with confirmed 4: refresh_parent
+#     corrects only a FILLED outcome, so no parent.outcome_corrected.
+#   * The frozen session fails readiness gate session:0:frozen and the latched account
+#     fence fails account:fenced (engine/src/host.cpp failed_gates, in that order), so
+#     final trading_ready is false. No child is live, so no dispatch fence is requested
+#     and the stop drains and seals (SEALED).
+#   * As in late-group, a later submission is refused 503 ACCOUNT_FENCED.
+LATE_GROUP_WITHIN = {
+    'instruction': 'lw-1',
+    'detail': 'AFTER_RECONCILED',
+    'code': 'LATE_GROUP_AFTER_TERMINAL',
+    'account_fence': 'TERMINAL_HISTORY_EXCEEDED',
+    'original': 5,
+    'first_fill': 2,
+    'late_fill': 2,
+    'child_terminal': 'IOC_REMAINDER_CANCELLED',
+    'parent_reason': 'CANCELLED',
+    'failed_gates': ['session:0:frozen', 'account:fenced'],
+    'endpoint': 1,
+    # The CL native incremental channel (owner 101, see GAP) and the bundle's cancel time
+    # relative to the offers (make_bundles.WITHIN_CANCEL_NS; test_demo_bundles.py checks
+    # the committed bundle agrees), which locate the cancel's market.commit exactly.
+    'channel': 101,
+    'cancel_after_offer_ns': 1_400_000_000,
+    'faults': ['FORWARDING_HOLD', 'FORWARDING_HOLD', 'LATE_GROUP'],
+    'refused': 'submit lw-2 BUY LAB:CL:M03 1 immediate 4',
+}
+SCENARIOS['late-group-within'] = {
+    'parent': {'lw-1': {'outcome': 'CANCELLED_WITH_RESIDUAL', 'confirmed': 4}},
+    'children': [(CL_M03, 'BUY', 1, 4, '70')],
+    'account': account([(CL_M03, 4, '70')]),
 }
 
 # Self-consistency of the hand derivations above (run on import; cheap and exact).
@@ -401,3 +490,8 @@ assert SCENARIOS['gap-post-running']['account']['reference_gross'] == Fraction(1
 # Neither tag-three fault changes the one credited fill: both keep first-trade's account.
 assert SCENARIOS['fence-missing']['account'] == SCENARIOS['first-trade']['account']
 assert SCENARIOS['late-group']['account'] == SCENARIOS['first-trade']['account']
+# The late group is credited: 2 + 2 lots, one child's cumulative fee F(4) = 4 USD.
+assert LATE_GROUP_WITHIN['first_fill'] + LATE_GROUP_WITHIN['late_fill'] <= \
+    LATE_GROUP_WITHIN['original']
+assert SCENARIOS['late-group-within']['account']['fees'] == Fraction(4)
+assert SCENARIOS['late-group-within']['account']['cash'] == Fraction(999_996)

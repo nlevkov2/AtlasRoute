@@ -18,6 +18,12 @@
 namespace atlas::execution {
 namespace {
 
+// Decision code of a commit in which finance quarantined an execution group (T10q-2).
+constexpr const char *kExecutionQuarantined = "EXECUTION_QUARANTINED";
+// `execution.quarantined` detail when the financial port quarantines without naming a
+// reason (FinancialDelta.quarantine_code empty, e.g. another port): never an empty detail.
+constexpr const char *kFinanceQuarantineFallback = "FINANCE_QUARANTINE";
+
 // Resolve a wire identity into a typed engine identity; zero/invalid refuses.
 template <class T> T from_wire(const wire::Id &bytes) {
   auto parsed = T::parse(id_hex(bytes));
@@ -596,6 +602,29 @@ void freeze_session(CoreTransaction &txn, const SessionKey &key, const std::stri
   txn.kind = DecisionKind::fault;
   txn.code = code;
 }
+// Severity of the transaction's decision outcome so far: a FAULT (a frozen session)
+// outranks a finance quarantine (EXECUTION_QUARANTINED, kind committed), which outranks
+// every other outcome (T10r-2).
+int outcome_severity(const CoreTransaction &txn) {
+  if (txn.kind == DecisionKind::fault)
+    return 2;
+  return txn.code == kExecutionQuarantined ? 1 : 0;
+}
+// Apply one frame step of a multi-frame input (a ReplayBatch original or a buffered frame
+// drained after the in-order one) so that a later, less severe frame cannot hide an
+// earlier fault or quarantine. Each frame assigns kind/code as if it were alone, so a
+// DUPLICATE_FENCE or NON_MATERIAL_FRAME after a quarantining group would otherwise label
+// the whole commit a duplicate/no-op. Only the decision label is kept; state is unchanged.
+template <class Step> void keep_severest_outcome(CoreTransaction &txn, Step &&step) {
+  const auto kind = txn.kind;
+  const auto code = txn.code;
+  const auto before = outcome_severity(txn);
+  step();
+  if (outcome_severity(txn) < before) {
+    txn.kind = kind;
+    txn.code = code;
+  }
+}
 // Outcome of recording one publication fence for one child.
 enum class FenceRecord : std::uint8_t {
   changed = 1,   // the wave's required vector or the child's covered history grew
@@ -886,7 +915,14 @@ void apply_group(CoreTransaction &txn, const SessionKey &key, const wire::Econom
     // Finance decides whether a quarantine also fences the account; honor it here too.
     if (delta.account_fence)
       fence_account(txn, "FINANCE_ACCOUNT_FENCE");
-    txn.event("execution.quarantined", existing->parent, id);
+    // The event names finance's reason (e.g. EXECUTION_HISTORY_GAP), or the fixed
+    // fallback when the port named none. The decision still commits (the fences and
+    // finance's retained quarantine are committed state), under its own code, so a
+    // quarantining group is never exported as an ordinary OK decision.
+    txn.event("execution.quarantined", existing->parent, id,
+              delta.quarantine_code.empty() ? std::string(kFinanceQuarantineFallback)
+                                            : delta.quarantine_code);
+    txn.code = kExecutionQuarantined;
     return;
   }
   auto &child = txn.child(id);
@@ -1191,7 +1227,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       // Embedded originals carry no coverage proof: the strict consecutive rule applies.
       GatewayInputV1 expanded{key,           input.incarnation,         original.wire_sequence,
                               bytes.value(), hash_bytes(bytes.value()), std::nullopt};
-      apply_gateway_input(txn, expanded);
+      keep_severest_outcome(txn, [&] { apply_gateway_input(txn, expanded); });
       if (txn.find_session(key)->frozen)
         return;
     }
@@ -1250,8 +1286,8 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
     return;
   }
   // In order (previous == applied): apply, then drain buffered frames whose proof now
-  // chains from the advanced cursor.
-  apply_frame(txn, key, input.report_seq, input.frame);
+  // chains from the advanced cursor. Inside a ReplayBatch this frame may follow others.
+  keep_severest_outcome(txn, [&] { apply_frame(txn, key, input.report_seq, input.frame); });
   if (txn.find_session(key)->frozen)
     return;
   {
@@ -1278,7 +1314,7 @@ void apply_gateway_input(CoreTransaction &txn, const GatewayInputV1 &input) {
       m.window.erase(seq);
       m.window_bytes -= pending.frame.size();
     }
-    apply_frame(txn, key, seq, pending.frame);
+    keep_severest_outcome(txn, [&] { apply_frame(txn, key, seq, pending.frame); });
     if (txn.find_session(key)->frozen)
       return;
     auto &m = txn.session(key);

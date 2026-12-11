@@ -199,7 +199,8 @@ plant refresh and before any gateway event or planner result of that turn is app
 The host moves the core to READY then RUNNING only when, simultaneously: every receiver
 owner publishes an available (VALID/LIVE) generation; every ticker plant has published;
 every configured gateway session is READY in the core (reconciled, no gap, not frozen)
-and READY_NEW in the gateway; and no durable writer has failed. Submissions before that
+and READY_NEW in the gateway; the core's account is not fenced; and no durable writer has
+failed. Submissions before that
 are refused by the core (`RUN_NOT_RUNNING`). The final owner rows are also saved as
 `markets` in `projection.json`.
 
@@ -212,15 +213,15 @@ lines) carries:
 | Field | Meaning |
 |---|---|
 | `reached_running` | latched: the host moved the core to RUNNING through every gate at some point; never cleared |
-| `trading_ready` | live: `reached_running` and `failed_gates` is empty, i.e. the core lifecycle is still `RUNNING` (not stopping, draining, sealed or failed) and every startup gate above holds now. After RUNNING it goes false when a required owner withdraws or fails, a session freezes, gaps, leaves READY in the core or READY_NEW in the gateway, a writer fails, or the core leaves RUNNING; it is true again once the gate recovers. `wait-ready` waits on this value |
+| `trading_ready` | live: `reached_running` and `failed_gates` is empty, i.e. the core lifecycle is still `RUNNING` (not stopping, draining, sealed or failed) and every startup gate above holds now. After RUNNING it goes false when a required owner withdraws or fails, a session freezes, gaps, leaves READY in the core or READY_NEW in the gateway, the account is fenced, a writer fails, or the core leaves RUNNING; it is true again once the gate recovers (the account fence latches until explicit recovery, so it stays false for the rest of the run). `wait-ready` waits on this value |
 | `failed_required_owners` | owner ids whose market gate does not hold (`available` false), in owner order. Every configured receiver owner is required, the same rule as startup readiness; `[]` when every owner holds |
-| `failed_gates` | every gate failing now, in this order: `owner:<id>`, `plant:<index>` (unpublished; only before the first publication, since a plant's publication revision never returns to 0), `session:<slot>:missing` (no core row), `session:<slot>:not_ready`, `session:<slot>:frozen`, `session:<slot>:gap`, `session:<slot>:gateway` (not READY_NEW), `writer:journal` (core journal), `writer:events` (export), `lifecycle` (core not RUNNING, including before RUNNING). `trading_ready` is false exactly when RUNNING was never reached or this list is non-empty, so a false value always names its reason |
+| `failed_gates` | every gate failing now, in this order: `owner:<id>`, `plant:<index>` (unpublished; only before the first publication, since a plant's publication revision never returns to 0), `session:<slot>:missing` (no core row), `session:<slot>:not_ready`, `session:<slot>:frozen`, `session:<slot>:gap`, `session:<slot>:gateway` (not READY_NEW), `account:fenced` (the core's latched account fence: `admit_parent` refuses every submission 503 `ACCOUNT_FENCED`; reasons in `projection.account_fence_reasons`), `writer:journal` (core journal), `writer:events` (export), `lifecycle` (core not RUNNING, including before RUNNING). `trading_ready` is false exactly when RUNNING was never reached or this list is non-empty, so a false value always names its reason |
 
 Session rows carry the core's `frozen` and `gap` flags beside `core_ready`, so a
 broken session gate is visible in the row too.
 
 `trading_ready: true` does not mean every instrument is tradable. The gates are
-owner-, session- and writer-wide: an instrument quarantined after a receiver gap
+owner-, session-, account- and writer-wide: an instrument quarantined after a receiver gap
 (`status.quarantined`), a source held by an unreconciled wave (plant holds) or a row
 withdrawn by the plant is not in them, and those are refused per candidate.
 

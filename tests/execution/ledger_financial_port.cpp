@@ -246,6 +246,7 @@ BOOST_AUTO_TEST_CASE(replacement_first_is_quarantined_then_completed) {
   replacement.postings.value[0].allocated_price = r(7001, 100);
   auto delta = core.commit({group_op(child, replacement)});
   BOOST_CHECK(delta.quarantined);
+  BOOST_CHECK_EQUAL(delta.quarantine_code, x::kReplacementBeforeAssociation);
   BOOST_CHECK(!delta.account_fence);
   BOOST_CHECK(delta.deficits.empty());
   BOOST_CHECK(core.ledger().quarantine.empty());     // no integrity record retained
@@ -256,6 +257,7 @@ BOOST_AUTO_TEST_CASE(replacement_first_is_quarantined_then_completed) {
   delta = core.commit({x::ApplyCorrection{
       child, association(child, g, 400, replacement.execution_id), c::AccountScope::futures}});
   BOOST_CHECK(!delta.quarantined);
+  BOOST_CHECK(delta.quarantine_code.empty());
   BOOST_CHECK_EQUAL(core.ledger().wallets.at(c::AccountScope::futures).state().replacements.size(),
                     0U);
   const auto value = core.ledger().wallets.at(c::AccountScope::futures).valuation({{CL, r(70)}});
@@ -332,12 +334,39 @@ BOOST_AUTO_TEST_CASE(wrong_cumulative_fee_is_integrity_quarantine_and_fences_acc
   bad.cumulative_fees.value[0].amount = 300'000'000;
   const auto delta = core.commit({group_op(child, bad)});
   BOOST_CHECK(delta.quarantined);
+  BOOST_CHECK_EQUAL(delta.quarantine_code, "FEE_POLICY_MISMATCH");
   BOOST_CHECK(delta.account_fence);
   BOOST_CHECK(delta.children.empty()); // nothing posted
   BOOST_REQUIRE_EQUAL(core.ledger().quarantine.size(), 1U);
   BOOST_CHECK_EQUAL(core.ledger().quarantine[0].code, "FEE_POLICY_MISMATCH");
   BOOST_CHECK(core.ledger().freeze_reasons.contains("FEE_POLICY_MISMATCH"));
   BOOST_CHECK(core.ledger().wallets.at(c::AccountScope::futures).state().executions.empty());
+}
+
+// A repeated group above the child's original order (the simulator's LATE_GROUP on a fully
+// filled BUY 1: cumulative 2 = 1 + 1, target 1 <= original 1) passes the accounting history
+// step, but the posted history 2 exceeds the original 1 (reservations observe_posted), so
+// the ledger rolls it back as EXECUTION_HISTORY_GAP. The delta carries exactly that code
+// (T10q), fences the account and posts nothing; an ordinary group carries no code.
+BOOST_AUTO_TEST_CASE(overfilled_history_quarantine_carries_the_ledger_code) {
+  Core core;
+  const auto parent = id<ParentId>(1);
+  const auto child = id<ChildId>(10);
+  core.commit({parent_bind(parent, r(1))});
+  core.commit(wave_ops(parent, child, 1, 1));
+  auto delta = core.commit({group_op(child, fill(child, 300, 1, r(70), 1))});
+  BOOST_CHECK(!delta.quarantined);
+  BOOST_CHECK(delta.quarantine_code.empty());
+  delta = core.commit({group_op(child, fill(child, 301, 1, r(70), 2))});
+  BOOST_CHECK(delta.quarantined);
+  BOOST_CHECK_EQUAL(delta.quarantine_code, "EXECUTION_HISTORY_GAP");
+  BOOST_CHECK(delta.account_fence);
+  BOOST_CHECK(delta.children.empty()); // the overfill posted nothing
+  BOOST_REQUIRE_EQUAL(core.ledger().quarantine.size(), 1U);
+  BOOST_CHECK_EQUAL(core.ledger().quarantine[0].code, "EXECUTION_HISTORY_GAP");
+  BOOST_CHECK_EQUAL(core.ledger().quarantine[0].path, "/child/posted_historical");
+  BOOST_CHECK_EQUAL(core.ledger().wallets.at(c::AccountScope::futures).state().executions.size(),
+                    1U);
 }
 
 // Broker parent with a $150 lifetime cash budget: the $100 original (+0.02 fee) fits; a

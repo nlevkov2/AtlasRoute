@@ -50,11 +50,11 @@ Ownership and assumptions
       scenarios with every event time shifted by `OFFSET_NS`; event order, prices,
       quantities and `native_depth` are preserved, so the README's hand computation holds.
 
-Tag-three bundles (`TAG_THREE`: fence-missing, late-group)
+Tag-three bundles (`TAG_THREE`: fence-missing, late-group, late-group-within)
     The simulator faults FENCE_DROP and LATE_GROUP exist only in the proposed shared
     `atlas-scenario/2` format, which only a tag-three (`atlas-contracts/3.0.0`) owning
     contract may bind (core/src/config.cpp `manifest()`; docs/contracts/ownership.md,
-    Proposed, unapproved). For these two bundles only, `promote_tag_three` moves the
+    Proposed, unapproved). For these three bundles only, `promote_tag_three` moves the
     owning artifacts to tag three as the loader requires, then the common rebinding in
     `build` reseals every identity from the resulting bytes:
       * `configuration.json` and `run-manifest.json`: `schema_version` and
@@ -161,6 +161,20 @@ def late_group(endpoint, at_ns):
             'time_ns': str(OFFSET_NS + at_ns)}
 
 
+def cancel(ref, at_ns):
+    """Cancel the LAB resting order `ref` at OFFSET_NS + at_ns (a shared scenario CANCEL;
+    marketlab/src/scenario.cpp requires `ref` to be placed earlier and cancelled once)."""
+    return {'type': 'CANCEL', 'ref': ref, 'time_ns': str(OFFSET_NS + at_ns)}
+
+
+def forwarding_hold(endpoint, delay_ns, at_ns):
+    """FORWARDING_HOLD at OFFSET_NS + at_ns: every later client frame of `endpoint` is
+    applied `delay_ns` after the simulator observed it, in order (a shared scenario fault;
+    marketlab/src/live_kernel.cpp `LiveKernel::admit`); delay 0 ends the hold."""
+    return {'type': 'FAULT', 'fault': 'FORWARDING_HOLD', 'endpoint': str(endpoint),
+            'delay_ns': str(delay_ns), 'time_ns': str(OFFSET_NS + at_ns)}
+
+
 def flood():
     """FLOOD_ORDERS resting M03 SELL 1 @ 70.00 offers, FLOOD_STEP_NS apart from OFFSET_NS."""
     return [place(f'flood-{k}', M03, 'SELL', '70', 1, k * FLOOD_STEP_NS)
@@ -205,6 +219,28 @@ LOSS_NS, LOST_NS = 1_500_000_000, 1_700_000_000
 LATE_GROUP_NS = 10_000_000_000
 # Gateway endpoint of segment 1 (LAB:CL), the engine's only route for M03.
 CL_ENDPOINT = 1
+# late-group-within: the engine sizes its immediate child to the visible capacity
+# (execution/src/planning_coordinator.cpp: quantum x bundles, gated by the public
+# capacity), so a child can only fill partly if the book shrinks while it is in flight.
+# Two LAB offers (2 + 3 lots) rest at OFFSET_NS, so the engine sees SELL 5 and sends a
+# BUY 5 IOC child (three recorded runs sent it about 0.13-0.16 s after the offers). From
+# OFFSET_NS every endpoint-1 client frame is applied HOLD_NS later (FORWARDING_HOLD), so
+# the child reaches matching HOLD_NS after it was sent (recorded trades 1.63-1.67 s after
+# the offers). The 3-lot offer is cancelled WITHIN_CANCEL_NS after the offers, below
+# HOLD_NS, so any child sent after the offers is applied after the cancel: it fills 2
+# and the venue cancels its IOC remainder 3. The engine must also authorize its child
+# before its receiver commits the cancel (else it would size the child to 2); that
+# margin (1.26 s measured in a development run; 0.85-0.88 s at the former 1.0 s) is a
+# timing precondition which run_demo.py measures and reports. HOLD_NS stays below 2 s:
+# the simulator gateway drops a client silent for 3 heartbeat intervals (3 x 1 s,
+# marketlab/src/gateway.cpp), and the hold onset adds HOLD_NS to one interval. The hold
+# ends (delay 0) WITHIN_RELEASE_NS after the offers, after the child; the late group then
+# repeats the 2-lot group as cumulative 4, within the child's original 5. All three
+# times, like every helper's `at_ns`, are relative to OFFSET_NS (absolute scenario time =
+# OFFSET_NS + value: hold 1.5 s, cancel 2.9 s, release 4.5 s).
+HOLD_NS = 1_500_000_000
+WITHIN_CANCEL_NS = 1_400_000_000
+WITHIN_RELEASE_NS = 3_000_000_000
 
 
 # The segment-2 books of the denomination demo (also the deep demo's equity rows):
@@ -313,9 +349,24 @@ BUNDLES = {
         'cumulative 2 of an original 1) must be quarantined, changing no engine economics.',
         [place('m03-ask', M03, 'SELL', '70', 5), late_group(CL_ENDPOINT, LATE_GROUP_NS)],
         version='atlas-scenario/2'),
+    'late-group-within': scenario(
+        'Engine demo late execution group within the original order (atlas-scenario/2, '
+        'tag three; times are absolute scenario time): M03 SELL 2 and SELL 3 @ 70.00 from '
+        't=1.5 s; FORWARDING_HOLD endpoint 1 delays client frames by 1.5 s from t=1.5 s '
+        "to t=4.5 s; the 3-lot offer is cancelled at t=2.9 s, while the engine's BUY 5 "
+        'IOC child is held, so it fills 2 and its remainder is cancelled; LATE_GROUP '
+        'endpoint 1 at t=11.5 s repeats that '
+        'group as cumulative 4 of the original 5, which the ledger posts and the core must '
+        'treat as execution after a terminal child.',
+        [forwarding_hold(CL_ENDPOINT, HOLD_NS, 0),
+         place('m03-a', M03, 'SELL', '70', 2), place('m03-b', M03, 'SELL', '70', 3),
+         cancel('m03-b', WITHIN_CANCEL_NS),
+         forwarding_hold(CL_ENDPOINT, 0, WITHIN_RELEASE_NS),
+         late_group(CL_ENDPOINT, LATE_GROUP_NS)],
+        version='atlas-scenario/2'),
 }
 # Bundles promoted to the tag-three owning contract (see the module docstring).
-TAG_THREE = {'fence-missing', 'late-group'}
+TAG_THREE = {'fence-missing', 'late-group', 'late-group-within'}
 OWNING_THREE = 'atlas-contracts/3.0.0'
 
 

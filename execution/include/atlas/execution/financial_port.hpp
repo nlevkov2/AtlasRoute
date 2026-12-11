@@ -250,7 +250,18 @@ struct FinancialDelta {
   bool duplicate{};
   bool quarantined{};
   bool account_fence{};
+  // Reason of a quarantine, empty unless `quarantined`: exactly one code, so the value is
+  // deterministic and bounded. An integrity quarantine (the fact was rolled back) carries
+  // the finance refusal code of its FIRST quarantined operation in operation order (for
+  // example EXECUTION_HISTORY_GAP for history above the original order); a replacement
+  // retained ahead of its association, which posts nothing and is not an integrity fault,
+  // carries kReplacementBeforeAssociation. The core uses it as the detail of its
+  // `execution.quarantined` event.
+  std::string quarantine_code;
 };
+// quarantine_code of a replacement group retained ahead of its correction association
+// (core-oms "Replacement-first": quarantine the replacement, post nothing).
+inline constexpr const char *kReplacementBeforeAssociation = "REPLACEMENT_BEFORE_ASSOCIATION";
 // Immutable staged financial result. Move-only: one identity commits at most once.
 struct PreparedFinance {
   FinancialTxnKey key;

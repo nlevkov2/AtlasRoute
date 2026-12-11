@@ -50,7 +50,7 @@ ROOT = HERE.parents[1]
 DEFAULT = ['first-trade', 'first-trade-t0', 'refusal', 'equity-route', 'two-segment',
            'denomination', 'twap-cl', 'vwap-cl', 'twap-nes', 'vwap-nes', 'deep-depth2',
            'deep-depth1', 'fence-uncovered', 'gap-unrecovered', 'gap-post-running',
-           'fence-missing', 'late-group']
+           'fence-missing', 'late-group', 'late-group-within']
 # The journal verifier's mutation self-test, run over every scenario's run directory.
 MUTATION_TEST = ROOT / 'tests/acceptance/test_journal_check.py'
 # Text artifacts copied into evidence (relative to the run directory).
@@ -58,7 +58,10 @@ KEEP = ['checks.json', 'replies.json', 'scenario.json', 'engine.json', 'status.j
         'engine.stdout.jsonl',
         'engine.stderr.log', 'marketlab.stdout.log', 'marketlab.stderr.log',
         'marketlab.result.json', 'demo.stdout.log', 'demo.stderr.log',
-        'engine/projection.json', 'engine/run.json', 'engine/events.jsonl']
+        'engine/projection.json', 'engine/run.json', 'engine/events.jsonl',
+        # The simulator's hidden truth log, written only by scenarios with `truth`
+        # (the gateway-fault bundles); their truth_fault_checks read it.
+        'marketlab.truth.jsonl']
 
 
 def sha256_file(path):
