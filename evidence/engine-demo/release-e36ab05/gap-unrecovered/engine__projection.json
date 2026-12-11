@@ -1,0 +1,1152 @@
+{
+  "books": [
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000100000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000200000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000300000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000400000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000500000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000600000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000700000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000800000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000900000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000a00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000b00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000c00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000d00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000e00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000000f00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001000000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001100000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001200000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001300000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001400000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001500000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001600000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001700000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001800000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001900000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000001a00000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003000000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003100000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003200000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003300000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003400000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003500000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003600000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003700000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003800000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000003900000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000005400000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    },
+    {
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "instrument": "01000000000000005500000000000000",
+      "owner": 101,
+      "sides": [],
+      "synchronization_state": "FAILED",
+      "unrecovered_gap": "DEFINITION_STARTUP_BOUND",
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      }
+    }
+  ],
+  "markets": [
+    {
+      "available": false,
+      "cause": {
+        "applied_ns": 1232401212127366,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "DEFINITION_STARTUP_BOUND",
+        "synchronization_state": "GAP_DETECTED"
+      },
+      "cut": {
+        "channel": 0,
+        "epoch": 0,
+        "event": 0,
+        "message": 0,
+        "packet": 0
+      },
+      "owner": 101,
+      "synchronization": 6,
+      "synchronization_state": "FAILED",
+      "unrecovered_gaps": [
+        {
+          "instrument": null,
+          "packet": 1,
+          "reason": "DEFINITION_STARTUP_BOUND"
+        }
+      ],
+      "validity": 3,
+      "withdrawal": {
+        "applied_ns": 1232401670832491,
+        "clock": "LOCAL_MONOTONIC",
+        "reason": "RECOVERY_EXHAUSTED",
+        "synchronization_state": "FAILED"
+      },
+      "worst_synchronization_state": "FAILED"
+    },
+    {
+      "available": true,
+      "cause": null,
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 1,
+        "message": 2,
+        "packet": 1
+      },
+      "owner": 102,
+      "synchronization": 2,
+      "synchronization_state": "LIVE",
+      "unrecovered_gaps": [],
+      "validity": 1,
+      "withdrawal": null,
+      "worst_synchronization_state": null
+    }
+  ],
+  "projection": {
+    "account_fence_reasons": [],
+    "account_fenced": false,
+    "candidates": [],
+    "core_lifecycle": "DRAINING",
+    "core_seq": 22,
+    "fills": [],
+    "finance_revision": 1,
+    "orders": [],
+    "parent_references": [],
+    "parents": [],
+    "planner_decisions": [],
+    "reservations": [],
+    "wallets": [
+      {
+        "cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "executions": 0,
+        "fees": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {},
+        "reference_gross": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "revision": 1,
+        "scope": 1
+      },
+      {
+        "cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "executions": 0,
+        "fees": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "held_margin": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "initial_cash": {
+          "coefficient": 100000000000000,
+          "currency": 1
+        },
+        "positions": {},
+        "reference_gross": {
+          "coefficient": 0,
+          "currency": 1
+        },
+        "revision": 1,
+        "scope": 2
+      }
+    ]
+  }
+}

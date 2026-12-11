@@ -1,0 +1,44 @@
+[demo     0.7s] starting engine
+[demo     1.7s] starting simulator
+[demo     1.9s] > connect
+[demo     1.9s] < {"command": "connect", "ok": true}
+[demo     1.9s] > wait-ready 90
+[demo     2.0s] < {"command": "wait-ready", "ok": true}
+[demo     2.0s] > status
+[demo     2.0s] < {"command": "status"}
+[demo     2.0s] > sleep 0.25
+[demo     2.2s] < {"command": "sleep", "ok": true}
+[demo     2.2s] > status
+[demo     2.2s] < {"command": "status"}
+[demo     2.2s] > sleep 0.25
+[demo     2.5s] < {"command": "sleep", "ok": true}
+[demo     2.5s] > status
+[demo     2.5s] < {"command": "status"}
+[demo     2.5s] > sleep 0.25
+[demo     2.8s] < {"command": "sleep", "ok": true}
+[demo     2.8s] > status
+[demo     2.8s] < {"command": "status"}
+[demo     2.8s] > sleep 0.25
+[demo     3.0s] < {"command": "sleep", "ok": true}
+[demo     3.0s] > status
+[demo     3.0s] < {"command": "status"}
+[demo     3.0s] > sleep 0.25
+[demo     3.3s] < {"command": "sleep", "ok": true}
+[demo     3.3s] > status
+[demo     3.3s] < {"command": "status"}
+[demo     3.3s] > sleep 0.25
+[demo     3.5s] < {"command": "sleep", "ok": true}
+[demo     3.5s] > status
+[demo     3.5s] < {"command": "status"}
+[demo     3.5s] > status
+[demo     3.5s] < {"command": "status"}
+[demo     3.5s] > status
+[demo     3.5s] < {"command": "status"}
+[demo     3.5s] > submit nano-127 BUY LAB:SP500:NANO 127 immediate 4
+[demo     3.5s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000001b00000000000000", "01000000000000001c00000000000000", "01000000000000001d00000000000000"], "basis": 201, "decision": "COMMITTED", "http_status": 201, "instrument": "", "parent": "01110000000000000100000000000000", "substitution_profile": "LAB:SP500_DENOMINATIONS"}, "ok": true}
+[demo     3.5s] > wait-terminal nano-127 30
+[demo     3.6s] < {"command": "wait-terminal", "instruction": "nano-127", "ok": true, "outcome": "FILLED"}
+[demo     3.6s] > status
+[demo     3.6s] < {"command": "status"}
+[demo     3.6s] > stop 10
+[demo     4.2s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 104}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 127, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"io_fault_count": 0, "io_fault_counts": {"BIND_FAILED": 0, "CONNECT_FAILED": 0, "COUNTER_EXHAUSTED": 

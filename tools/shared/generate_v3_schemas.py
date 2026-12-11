@@ -40,6 +40,16 @@ Ownership and assumptions
     * atlas-scenario/2, its schema `$id` and the two fault variants are equally a
       proposal (docs/contracts/ownership.md); the simulator owner implemented their
       semantics in marketlab, but no shared-contract approval has occurred.
+    * A v3 shared bundle may carry the exact source run-manifest bytes under the
+      SharedArtifact role `SOURCE_RUN_MANIFEST` (required by the core loader whenever
+      any channel selects recovery mode V2), so the publisher can read the admitted
+      `run_manifest_sha256` the same way it reads `config_hash` and `catalog_hash`. The
+      SharedArtifact role is free text in every tag; the loader gives that role meaning
+      only under tag three. The closed RunManifest `artifact` enum does not gain it, so
+      a run manifest can never reference a run manifest. The only schema change is the
+      v3 SharedBundle artifact bound (`SHARED_BUNDLE_MAX_ARTIFACTS`): the publisher
+      baseline already holds 31 artifacts, so the v2 bound of 32 cannot fit both
+      NATIVE_RECOVERY_SCHEMA and SOURCE_RUN_MANIFEST.
     * `PositiveCounter` is not widened. The zero baseline gets its own U32S-shaped
       definition instead, so no existing positive-counter field changes meaning.
 """
@@ -55,6 +65,9 @@ OWNING_TAG_THREE = ('RunManifest', 'SharedBundle', 'configuration', 'run_manifes
 RECOVERY_MODES = ('LAB_ALRC_NATIVE_CUT_V1', 'LAB_ALRC_NATIVE_CUT_V2')
 # The artifact role the aggregate schema is referenced under; added only in v3.
 RECOVERY_SCHEMA_ROLE = 'NATIVE_RECOVERY_SCHEMA'
+# Upper bound on v3 SharedBundle artifacts (v2: 32). Room for the 31-artifact publisher
+# baseline plus NATIVE_RECOVERY_SCHEMA and SOURCE_RUN_MANIFEST, with bounded headroom.
+SHARED_BUNDLE_MAX_ARTIFACTS = 64
 AGGREGATE_ID = 'https://atlasroute.invalid/contracts/native-market-snapshot-v2.schema.json'
 SHARED_V3_ID = 'https://atlasroute.invalid/contracts/shared-v3.schema.json'
 FOUNDATIONS_V3_ID = 'https://atlasroute.invalid/contracts/schemas/foundations-v3.schema.json'
@@ -228,6 +241,11 @@ def generate():
     roles = defs['artifact']['properties']['role']['enum']
     if RECOVERY_SCHEMA_ROLE not in roles:
         roles.append(RECOVERY_SCHEMA_ROLE)
+    # A v3 shared bundle can carry NATIVE_RECOVERY_SCHEMA and SOURCE_RUN_MANIFEST on top
+    # of the 31-artifact publisher baseline, which the v2 bound of 32 cannot hold.
+    shared_artifacts = defs['SharedBundle']['properties']['artifacts']
+    assert shared_artifacts['maxItems'] == 32, shared_artifacts
+    shared_artifacts['maxItems'] = SHARED_BUNDLE_MAX_ARTIFACTS
     defs['NativeBinding'] = native_binding_v3(defs['NativeBinding'])
     scenario_two(defs)
 
@@ -240,7 +258,9 @@ def generate():
                                  'owning run manifest, configuration and shared bundle move '
                                  'to tag three, together with the native recovery mode and '
                                  'aggregate schema binding, and the owning scenario binding '
-                                 'may additionally name scenario format atlas-scenario/2.')})
+                                 'may additionally name scenario format atlas-scenario/2. '
+                                 'A shared bundle may list up to 64 artifacts, including '
+                                 'the source run manifest (role SOURCE_RUN_MANIFEST).')})
     write('contracts/shared-v3.schema.json', document)
     foundation = dict(document, **{'$id': FOUNDATIONS_V3_ID, '$ref': '#/$defs/bundle'})
     write('contracts/schemas/foundations-v3.schema.json', foundation)

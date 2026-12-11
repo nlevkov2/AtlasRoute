@@ -1,0 +1,16 @@
+[demo     0.7s] starting engine
+[demo     2.3s] starting simulator
+[demo     2.5s] > connect
+[demo     2.5s] < {"command": "connect", "ok": true}
+[demo     2.5s] > wait-ready 20
+[demo    22.5s] < {"command": "wait-ready", "ok": false}
+[demo    22.5s] > status
+[demo    22.6s] < {"command": "status"}
+[demo    22.6s] > submit gap-1 BUY LAB:CL:M03 1 immediate 4
+[demo    22.6s] < {"code": "RUN_NOT_RUNNING", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "REFUSED", "http_status": 503, "instrument": "01000000000000000300000000000000"}, "ok": false}
+[demo    22.6s] > sleep 5
+[demo    27.6s] < {"command": "sleep", "ok": true}
+[demo    27.6s] > status
+[demo    27.6s] < {"command": "status"}
+[demo    27.6s] > stop 10
+[demo    28.1s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 32}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 48, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"io_fault_count": 1, "io_fault_counts": {"BIND_FAILED": 0, "CONNECT_FAILED": 1, "COUNTER_EXHAUSTED": 0,

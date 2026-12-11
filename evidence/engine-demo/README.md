@@ -304,3 +304,34 @@ Copied from the lead's `build/int4d-acc/` (container atlas-int4-build) without t
 mutation-test logs; the three fault scenarios also keep `marketlab.truth.jsonl` (the
 simulator's dispatch record of the fault). Binary journals stay in the run directories.
 Supersedes `release-1d1c032`.
+
+## release-e36ab05 (lead, 2026-12-11)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `e36ab05`. That is the merge of
+`engine/source-run-manifest` (T11g `aaf293d` and its review fixes `f8b6228`); its tree
+equals `f8b6228`. Validation at that source: Debug and Release full ctest 84/84,
+ASan+UBSan targeted 59/59, format, check_contracts (build and catalog-contract-v2 corpus),
+make_bundles --check, and `test_demo_bundles.py --probe` (all 14 bundles admitted by the
+real core loader). Binaries: atlas-engine `6be1777c…6833`, atlas-marketlab `faf0a78d…fabfc`.
+
+The round implements the V2 run-manifest agreement with the simulator owner:
+
+- a v3 shared bundle may carry the source run manifest as `SOURCE_RUN_MANIFEST`. It is
+  required when any channel selects recovery mode V2, and must equal the bundle
+  CONFIGURATION exactly apart from `kind` and `artifacts`;
+- the receiver companion must bind the same bytes;
+- the v3 SharedBundle artifact bound is raised to 64.
+
+The demo bundles still use mode V1 and carry no manifest. Only the three tag-three bundles
+were resealed, for the regenerated v3 schema bytes; their scenarios are unchanged.
+
+Result: 18/18 scenarios, 1002 checks, 0 failed. Every `journal.replay` is VERIFIED, and
+the journal mutation self-test passes 18/18.
+
+Compared with `release-f73fce9`, wallets, fills, account fences and lifecycle are
+identical in all 18 scenarios (ids and timestamps excluded). The only difference is in
+`two-segment`, where the two concurrent parents received their reservation and wave ids
+in the opposite order; amounts and statuses are equal.
+
+Copied from the lead's `build/int5-acc/` (container atlas-int5-build), with the same file
+set as `release-f73fce9`. Supersedes `release-f73fce9`.
