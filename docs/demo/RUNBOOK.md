@@ -49,6 +49,9 @@ CONFIGURATION references, the bundle root, and the receiver-binding hashes. Ever
 scenario event is at t >= 1.5 s, after the first native definition loop, so the receiver
 builds each book from packet one. The one deliberate exception is the `gap-unrecovered`
 definition-loss fault at t = 0, which must precede the first definition loop.
+The two tag-three bundles (`fence-missing`, `late-group`) also move the owning artifacts
+to `atlas-contracts/3.0.0` and bind `atlas-scenario/2` and the v3 schema copies. They are
+described in section 4.
 
 ```sh
 python3.12 scenarios/engine-demo/make_bundles.py            # regenerate (deterministic)
@@ -68,6 +71,8 @@ python3.12 tests/acceptance/test_demo_bundles.py            # independent static
 | `deep-depth1` | the same events at native_depth 1 (paired control), +1.5 s |
 | `gap-unrecovered` | FEED fault at t = 0: CL definition channel 201 lost on both paths for the whole run; 300 x M03 SELL 1 @ 70.00, 2 ms apart from 1.5 s |
 | `gap-post-running` | M03 SELL 12 @ 70.00 at 1.5 s; FEED fault at 3.0 s: CL incremental channel 101 lost on both paths to the end of the run; M01 SELL 1 @ 80.00 at 3.2 s (lost: the channel's last packet) |
+| `fence-missing` | tag three, `atlas-scenario/2`: FENCE_DROP endpoint 1 count 1 at 1.5 s, then M03 SELL 5 @ 70.00 |
+| `late-group` | tag three, `atlas-scenario/2`: M03 SELL 5 @ 70.00 at 1.5 s; LATE_GROUP endpoint 1 at 11.5 s |
 
 ## 4. Run one scenario
 
@@ -106,6 +111,8 @@ process, add `--recheck`:
 | `fence-uncovered` | fence-uncovered | await M03 offer and M01 marker; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; PublicationFence received; one `wave.blocked` FENCE_NOT_COVERED; no `wave.reconciled`/`parent.terminal`; source holds kept; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`), never SEALED |
 | `gap-unrecovered` | gap-unrecovered | `wait-ready 20` must FAIL; await the owner-101 gap in the engine's gate; BUY 1 M03 immediate; sleep 5 | receiver gap `[{instrument: null, packet: 1, reason: DEFINITION_STARTUP_BOUND}]` exported on `market.commit` (withdrawal on packet 257) and `readiness.gates`, never cleared; owner 102 gap-free; all 38 owner-101 book rows carry `unrecovered_gap`, no level; 3 recovery attempts FAILED `RECOVERY_CONTRACT_UNAVAILABLE`, then `RECOVERY_EXHAUSTED`; never RUNNING; BUY refused `RUN_NOT_RUNNING`; no parent, job, candidate, order, fill, fee or margin; core SEALED |
 | `gap-post-running` | gap-post-running | await M03 12 @ 70.00; BUY 10 M03 twap 20 (4 bins of 5 s); sleep 18 | first release 2 fills @ 70.00 and reconciles while live; owner 101 withdrawals exactly `AUXILIARY_TAIL_EVIDENCE` (snapshot channel 301), `UNREPAIRED_GAP`, `RECOVERY_EXHAUSTED`, `ENGINE_STOP`, never available again; last committed cut = simulator's last packet - 1; 3 recovery requests (`UNREPAIRED_GAP`, `RETRY`, `RETRY`) anchored at that cut, all FAILED `RECOVERY_CONTRACT_UNAVAILABLE`; final gate INVALID (3) / FAILED (6); owner 102 available; M03 candidates published while live, none after the withdrawal, first market decision after it invalidates M03; no job, child authorization or gateway send/unsent/progress after the withdrawal (one transport outcome in the run) while grants keep being re-created and returned unused; simulator journal: exactly one NewOrder, before the loss fault; position +2 M03, fees 2.00, cash 999,998.00, margin 10,000, gross 140,000; parent ACTIVE, 2 of 10, 8 never executed; core SEALED |
+| `fence-missing` | fence-missing | await M03 offer; BUY 1 M03 immediate; sleep 9; `stop 3` | fill economics of first-trade; no PublicationFence; one `wave.blocked` FENCE_MISSING; owner 101 still committing; holds kept; no account fence; core stop FAILED (`SHUTDOWN_DRAIN_TIMEOUT`); truth log FENCE_DROP |
+| `late-group` | late-group | await M03 offer; BUY 1 M03 immediate; wait-terminal; sleep 14 | parent FILLED before the late group; one `execution.quarantined` + `account.fenced` FINANCE_ACCOUNT_FENCE, finance revision unchanged; economics of first-trade, one fill; no LATE_GROUP_* code; core SEALED; truth log LATE_GROUP |
 
 ### Fail-closed wave reconciliation (`fence-uncovered`)
 
@@ -127,18 +134,45 @@ Two side effects are expected. About 2.4 s after the snapshot loop goes silent, 
 receiver invalidates owner 101 (`market.commit` channel 301, `AUX_FRESHNESS`). The
 simulator still seals its run, because modeled drops are not publication failures.
 
-The other fail-closed paths cannot be produced with the current simulator faults:
+The missing-fence and late-execution paths need the simulator faults `FENCE_DROP` and
+`LATE_GROUP`, which only the proposed `atlas-scenario/2` format admits. See the two
+tag-three scenarios below.
 
-- FENCE_MISSING: `REPORT_DROP` drops whole report writes, and the gateway replays any
-  gap.
-- `wave.late_execution`: no fault creates an execution after a terminal report.
+### Missing publication fence (`fence-missing`, tag three)
 
-Both need a new simulator fault, which the simulator owner would add:
+The `fence-missing` bundle binds the proposed tag-three contract (`atlas-contracts/3.0.0`,
+`atlas-scenario/2`, `contracts/scenario-v2.schema.json`; Proposed, not approved, see
+`docs/contracts/ownership.md`), with native recovery kept at V1. Its scenario applies
+`FENCE_DROP` endpoint 1 count 1 at t = 1.5 s, before any engine order, then rests M03
+SELL 5 @ 70.00. The engine's BUY 1 child trades and is reported, and its economic group
+is posted: position +1 M03, fees 1.00, cash 999,999.00, margin 5,000, gross 70,000, the
+same as first-trade. No type-14 PublicationFence ever arrives, while the receiver keeps
+committing owner 101, so market data stays healthy. After one wave lifetime (5 s) the
+core emits one `wave.blocked` FENCE_MISSING: `expire_wave` sees an executed child whose
+history no fence covers. The core then keeps the source holds, adds no order and raises
+no account fence. The parent stays ACTIVE with 1 confirmed and never ends, so `stop 3`
+times out to FAILED (`SHUTDOWN_DRAIN_TIMEOUT`). The simulator's truth log
+(`marketlab.truth.jsonl`, written with `--truth` and read only after the run) must show
+the FENCE_DROP fired at script index 0.
 
-- a fault that suppresses the type-14 PublicationFence of the next N executions on an
-  endpoint, including in status replies and replays;
-- a fault that sends one extra execution group for a client child after its terminal
-  report.
+### Late execution group (`late-group`, tag three)
+
+The `late-group` bundle uses the same tag-three binding. M03 SELL 5 @ 70.00 rests from
+t = 1.5 s, and `LATE_GROUP` endpoint 1 fires at t = 11.5 s, about 10 s after the engine's
+BUY 1 child filled, was fenced and covered, and its parent ended FILLED. The simulator
+repeats that execution under a new ID with cumulative 2 for an original order of 1 (one
+ExecutionFragment, no fence). The core posts every group through finance first. The real
+ledger refuses a posted history above the original order (`observe_posted`:
+EXECUTION_HISTORY_GAP) and rolls the fact back. The core therefore emits one
+`execution.quarantined` for the child and one `account.fenced` FINANCE_ACCOUNT_FENCE in
+the same committed decision, whose finance revision does not move.
+
+Position, fees, cash, margin, gross, confirmed quantity and the single fill all stay
+exactly as first-trade. The parent stays TERMINAL FILLED and the run still SEALs.
+The OMS codes LATE_GROUP_AFTER_TERMINAL and LATE_GROUP_AFTER_NATIVE_TERMINAL, and
+`wave.late_execution`, do not appear: they belong to a finance port that would post the
+group, and the real ledger quarantines it before that rule. The truth log must show the
+LATE_GROUP fired at script index 1.
 
 ### Unrecovered receiver gap (`gap-unrecovered`)
 
@@ -339,7 +373,7 @@ docker exec atlas-demo-$USER python3.12 scenarios/engine-demo/run_acceptance.py 
   --evidence evidence/engine-demo/<label> --revision "$REV" [--scenario NAME ...]
 ```
 
-With no `--scenario`, the pass runs all 15 scenarios in the table above. The
+With no `--scenario`, the pass runs all 17 scenarios in the table above. The
 twap/vwap rows count as two scenarios each.
 
 After each scenario, the pass also runs the journal verifier's mutation self-test

@@ -49,7 +49,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DEFAULT = ['first-trade', 'first-trade-t0', 'refusal', 'equity-route', 'two-segment',
            'denomination', 'twap-cl', 'vwap-cl', 'twap-nes', 'vwap-nes', 'deep-depth2',
-           'deep-depth1', 'fence-uncovered', 'gap-unrecovered', 'gap-post-running']
+           'deep-depth1', 'fence-uncovered', 'gap-unrecovered', 'gap-post-running',
+           'fence-missing', 'late-group']
 # The journal verifier's mutation self-test, run over every scenario's run directory.
 MUTATION_TEST = ROOT / 'tests/acceptance/test_journal_check.py'
 # Text artifacts copied into evidence (relative to the run directory).
