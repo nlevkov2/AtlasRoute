@@ -506,10 +506,29 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   follows v1 (0 allowed); marketlab adapter mapping (~6 lines) included as a minimal
   compatibility fix, Richard informed. Prototype: v3+/2 with both faults loads, 9/9
   negatives refused, all existing bundles still load.
-- T11b RUNNING (same worker, phase 1): v3 generator + scenario-v2 schema, core loader
-  (scenario_format, tag-aware native artifacts, two kinds), marketlab adapter, tests, Proposed
-  ownership.md row. Phase 2 (after review): tag-3 demo bundles `fence-missing` and
-  `late-group`, run_demo checks, real runs.
+- T11b DONE (same worker, phase 1): commit `e3d28a8` on engine/scenario-faults (base
+  43afebb; not merged yet). v3 generator + contracts/scenario-v2.schema.json (027cf8b3…),
+  core loader (`V2RunConfiguration::scenario_format`, /2 refused under tag < 3, tag-aware
+  validate_native_artifacts, `v3:ScenarioV2` for format 2, fence_drop count bounded by
+  report_fault_count), marketlab adapter mapping, Proposed ownership.md row. Only v3 bytes
+  rehash (shared-v3 4807e8c1…, foundations-v3 2c536e7d…); scenario-v1 26fc6db2… (now pinned
+  by a test), shared-v2 2ead9f58…, evidence and the 11 bundles unchanged. Worker results
+  (container atlas-t11b, logs build/t11b-*.log in its worktree): Debug full 82/82, Release
+  focused 39/39, ASan focused 39/39 after a test-only use-after-free fix, check_contracts
+  build + catalog-contract-v2 corpus PASS, make_bundles --check reproducible,
+  test_demo_bundles 0 failures, format clean, 2 mutations caught.
+- T7y RUNNING (engine-review, read-only): independent review of e3d28a8 vs 43afebb.
+- T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
+  container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
+  buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
+  → quarantine, no economic change), run_demo/expectations checks with mutations,
+  DEFAULT 15 → 17, real runs + full acceptance.
+- Disk: 14 GiB free. Deleting the build/ dirs of six finished, merged, clean worker
+  worktrees (~37 GiB) was refused by the permission classifier; not retried. Work proceeds
+  with incremental builds in existing trees. Next lead steps: after T7y, merge e3d28a8 into
+  engine/int-stage2 (trial merge clean), revalidate incrementally in int-stage2's existing
+  build trees (Debug/Release/ASan focused + full Debug, check_contracts both modes,
+  make_bundles --check), then merge T11c and run 17-scenario acceptance.
   HANDOFFS corrected: late-group code depends on timing (two codes); the stale "ownership.md
   pin" is the release-evidence hash of that file; V2 manifest format already proposed in
   spec 02.
