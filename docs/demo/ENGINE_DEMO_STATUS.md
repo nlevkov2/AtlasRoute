@@ -620,6 +620,28 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
 - T11e + T10r RUNNING (same worker): T11e fixes (1),(2), nits, WITHIN_CANCEL_NS ≈ 1.4 s;
   T10r `account:fenced` readiness gate, decision-code precedence, empty-code fallback.
   Then lead merges a8c454e..T10r into staging, validates, records 18-scenario evidence.
+- T11e DONE `5af746e`: duplicate count derived from exported status requests (≥ 1, after
+  wave.reconciled), WITHIN_CANCEL_NS 1.4 s after offers (2.9 s absolute), TIMING
+  PRECONDITION check with printed margins, timing comments, wait-terminal definition, test
+  header wording. late-group-within root 5047e64c…, scenario 7bbc8435…; other 13 bundles
+  byte-identical. Measured margin authorize→cancel commit +1.259 s (was ~0.86 s).
+- T10r DONE `1b6bb58`: `account:fenced` gate (GateInputs.account_fenced from CoreState;
+  also blocks startup) → late-group final not ready ['account:fenced'], late-group-within
+  ['session:0:frozen','account:fenced'], other 16 unchanged; `keep_severest_outcome`
+  (FAULT > EXECUTION_QUARANTINED > other) across in-order/drained/ReplayBatch frames;
+  empty quarantine code → FINANCE_QUARANTINE. Also touched host.hpp, INTEGRATION.md
+  T10r-2/3, RUNBOOK readiness text. Worker at clean 1b6bb58: Debug full 83/83, ASan
+  targeted 20/20, format, check_contracts, make_bundles --check, probe 0 failures,
+  acceptance 18/18 (atlas-engine 44688b3b…), demo mutations 0 missed, 3/3 C++ mutations.
+- T7ab DONE (engine-review): verdict MERGE. Host rechecks of all 18 clean runs pass; bundle
+  diff only late-group-within. Findings (none can cause a false PASS): F1 status-request
+  count filter `seq < ended` can false-FAIL in a narrow race (drop it); F2 quarantined
+  branch should also set kind COMMITTED (pre-existing label nit); F3 deferred: a later
+  benign drained frame can relabel earlier real work DUPLICATE/NOOP (pre-existing, no demo
+  path); F4 'latches until explicit recovery' wording (no recovery path exists); F5 status
+  timer anchored at frame_submitted, not authorization; F6 timing anchor implicit; F7 no
+  dedicated ReplayBatch precedence case. → T11f (same worker).
+- Lead merges 1b6bb58 into engine/int-stage2 and validates (round 4 part C).
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
