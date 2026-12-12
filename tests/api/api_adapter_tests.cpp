@@ -1,10 +1,18 @@
+// AtlasRoute API adapter tests (atlas_api, core/src/api/server.cpp).
+//
+// Purpose: exercise the HTTP/SSE adapter end to end over real loopback sockets with a stand-in
+// core thread on the other side of the SPSC bridge: health and run endpoints, bearer-token
+// authentication (the raw token must never reach the core), idempotency replay/conflict,
+// the 64 KiB body limit, the If-Match precondition, SSE replay after Last-Event-ID and the
+// cross-run 410. The server binds 127.0.0.1 on an ephemeral port, so the test runs under
+// --network=none and never collides with fixed ports.
 #define BOOST_TEST_MODULE AtlasApiAdapterTests
 
-#include <boost/asio/streambuf.hpp>
 #include <atlas/api/server.hpp>
 #include <boost/asio/connect.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/read_until.hpp>
+#include <boost/asio/streambuf.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/test/included/unit_test.hpp>
@@ -24,9 +32,9 @@ using tcp = asio::ip::tcp;
 
 namespace {
 
+// Send one HTTP/1.1 request on a fresh loopback connection and return the full response.
 http::response<http::string_body> send_http(std::uint16_t port, http::verb method,
-                                            const std::string &target,
-                                            const std::string &body = {},
+                                            const std::string &target, const std::string &body = {},
                                             const std::string &auth_token = "secret-bearer-token",
                                             const std::string &idem_key = {},
                                             const std::string &if_match = {}) {
@@ -63,8 +71,10 @@ http::response<http::string_body> send_http(std::uint16_t port, http::verb metho
   return res;
 }
 
-void assert_problem_schema(const http::response<http::string_body> &res, std::uint16_t expected_status,
-                           const std::string &expected_code, const RunId &expected_run) {
+// Check that a response is an RFC 7807 Problem with the expected status, code and run id.
+void assert_problem_schema(const http::response<http::string_body> &res,
+                           std::uint16_t expected_status, const std::string &expected_code,
+                           const RunId &expected_run) {
   BOOST_TEST(res.result_int() == expected_status);
   BOOST_TEST(res[http::field::content_type] == "application/problem+json");
   auto j = nlohmann::json::parse(res.body());
@@ -79,6 +89,8 @@ void assert_problem_schema(const http::response<http::string_body> &res, std::ui
 
 } // namespace
 
+// REST path: health, run, auth (token never forwarded), idempotent replay and conflict,
+// the body limit and the If-Match precondition, against a stand-in core thread.
 BOOST_AUTO_TEST_CASE(rest_idempotency_auth_and_payload_limit) {
   const RunId run_id = RunId::generated(0x5a, 1).value();
   const RunEpoch epoch = RunEpoch::make(1).value();
@@ -86,20 +98,22 @@ BOOST_AUTO_TEST_CASE(rest_idempotency_auth_and_payload_limit) {
   api::ApiBridge bridge;
   std::atomic<bool> stop_core{false};
   std::atomic<int> core_commands_seen{0};
+  // Plain fields written by the core thread before it increments core_commands_seen; the main
+  // thread reads them only after observing that increment, which orders the accesses.
   std::string observed_client_id;
-  bool token_leaked = false;
+  std::atomic<bool> token_leaked{false};
 
   std::thread core_thread([&]() {
     while (!stop_core.load(std::memory_order_acquire)) {
       api::CommandDescriptor desc{};
       if (bridge.api_to_core_commands.try_pop(desc)) {
         const auto &cmd = bridge.command_slots[desc.slot];
-        ++core_commands_seen;
         observed_client_id = cmd.authenticated_client_id;
         if (cmd.body.find("secret-bearer-token") != std::string::npos ||
             cmd.authenticated_client_id.find("secret-bearer-token") != std::string::npos) {
           token_leaked = true;
         }
+        ++core_commands_seen; // publishes the writes above to the main thread
         auto &out = bridge.outcome_slots[desc.slot];
         out = api::OutcomeSlot{};
         out.http_status = 201;
@@ -108,7 +122,8 @@ BOOST_AUTO_TEST_CASE(rest_idempotency_auth_and_payload_limit) {
                                   {"status", "ADMITTED"}}
                        .dump();
         out.commit_idempotency = true;
-        while (!bridge.core_to_api_outcomes.try_push(api::OutcomeDescriptor{desc.slot, desc.generation})) {
+        while (!bridge.core_to_api_outcomes.try_push(
+            api::OutcomeDescriptor{desc.slot, desc.generation})) {
           std::this_thread::yield();
         }
       } else {
@@ -181,6 +196,7 @@ BOOST_AUTO_TEST_CASE(rest_idempotency_auth_and_payload_limit) {
   core_thread.join();
 }
 
+// SSE path: a cross-run cursor gets 410; a valid Last-Event-ID replays strictly later events.
 BOOST_AUTO_TEST_CASE(sse_replay_last_event_id_and_cross_run_410) {
   const RunId run_id = RunId::generated(0x5b, 1).value();
   const RunId other_run_id = RunId::generated(0x5c, 1).value();
@@ -207,9 +223,6 @@ BOOST_AUTO_TEST_CASE(sse_replay_last_event_id_and_cross_run_410) {
   });
   core_pub.join();
 
-  // Give the reactor poll timer a brief moment to ingest the two events.
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
-
   // 1. Cross-run cursor -> 410 Problem
   const std::string wrong_cursor =
       contracts::encode_cursor(PublicCursor{other_run_id, epoch, ApiEventSeq::make(1).value()});
@@ -234,20 +247,36 @@ BOOST_AUTO_TEST_CASE(sse_replay_last_event_id_and_cross_run_410) {
   const std::string cursor_2 =
       contracts::encode_cursor(PublicCursor{run_id, epoch, ApiEventSeq::make(2).value()});
   {
+    // The reactor ingests published events on its poll timer, so until it has, a valid cursor
+    // is answered 410 (no history yet). Retry on 410 for up to ~5 s rather than sleeping a fixed
+    // interval, and read the header block up to CRLFCRLF so a 410 never blocks the read.
     asio::io_context ioc;
     tcp::resolver resolver{ioc};
-    tcp::socket sock{ioc};
-    asio::connect(sock, resolver.resolve("127.0.0.1", std::to_string(port)));
-
-    std::string raw_req =
-        "GET /v1/events HTTP/1.1\r\nHost: 127.0.0.1\r\nLast-Event-ID: " + cursor_1 + "\r\n\r\n";
-    asio::write(sock, asio::buffer(raw_req));
-
-    asio::streambuf sbuf;
-    asio::read_until(sock, sbuf, "\n\n");
-    std::string chunk((std::istreambuf_iterator<char>(&sbuf)), std::istreambuf_iterator<char>());
-    BOOST_TEST(chunk.find("200 OK") != std::string::npos);
-    BOOST_TEST(chunk.find("text/event-stream") != std::string::npos);
+    std::string headers, chunk;
+    for (int attempt = 0; attempt < 500; ++attempt) {
+      tcp::socket sock{ioc};
+      asio::connect(sock, resolver.resolve("127.0.0.1", std::to_string(port)));
+      const std::string raw_req =
+          "GET /v1/events HTTP/1.1\r\nHost: 127.0.0.1\r\nLast-Event-ID: " + cursor_1 + "\r\n\r\n";
+      asio::write(sock, asio::buffer(raw_req));
+      asio::streambuf sbuf;
+      const auto header_end = asio::read_until(sock, sbuf, "\r\n\r\n");
+      std::string all((std::istreambuf_iterator<char>(&sbuf)), std::istreambuf_iterator<char>());
+      headers = all.substr(0, header_end);
+      if (headers.find(" 410 ") != std::string::npos) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        continue;
+      }
+      // Event frames end with a blank line; read until the first complete frame is present.
+      chunk = all.substr(header_end);
+      while (chunk.find("\n\n") == std::string::npos) {
+        char more[4096];
+        chunk.append(more, sock.read_some(asio::buffer(more)));
+      }
+      break;
+    }
+    BOOST_TEST(headers.find("200 OK") != std::string::npos);
+    BOOST_TEST(headers.find("text/event-stream") != std::string::npos);
     BOOST_TEST(chunk.find("id: " + cursor_2) != std::string::npos);
     BOOST_TEST(chunk.find("id: " + cursor_1) == std::string::npos);
   }

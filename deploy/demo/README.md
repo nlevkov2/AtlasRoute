@@ -34,7 +34,7 @@ the compile cache.
 | `capture` | `dumpcap` on the loopback interface, full snapshot length, PCAPNG ring of 100 MB files (at most 20, `CAPTURE_FILES` to change; the background market writes about 80 MB a minute) | Records every packet: order entry, A/B market data, recovery, public feeds. Becomes healthy once its first file exists |
 | `marketlab` | `atlas-marketlab --scenario …` with journal, trace, result and truth files | The exchange. Starts only after capture is ready, so the first packet is recorded |
 | `watch` (profile `tools`) | `atlas-marketlab-watch` | Terminal replay of a scenario for the video; its own virtual run, no network |
-| `dashboard` (profile `dashboard`) | nginx serving `dashboard/` | Miguel's dashboard, once `miguel/api-and-analytics` is merged: `./demo.sh up --dashboard` |
+| `dashboard` (profile `dashboard`) | `dashboard/server.py` (Python 3.12, standard library) over recorded engine evidence (`DASHBOARD_EVIDENCE`, default `evidence/engine-demo/release-e36ab05`) | Miguel's dashboard: `./demo.sh up --dashboard` |
 
 Why one shared namespace: the run manifest (`scenarios/shared/configuration-v1b.json`) is immutable
 and binds every endpoint to `127.0.0.1`. Containers sharing `net`'s namespace see one loopback

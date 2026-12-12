@@ -329,6 +329,9 @@ if(BUILD_TESTING)
 endif()
 
 # HTTP/SSE API adapter (single-threaded Boost.Beast reactor + SPSC descriptors).
+# Threads is looked up here, outside the test block above, so that configuring with
+# BUILD_TESTING=OFF (the deploy/demo image) still resolves Threads::Threads.
+find_package(Threads REQUIRED)
 add_library(atlas_api core/src/api/server.cpp)
 add_library(atlas::api ALIAS atlas_api)
 target_include_directories(atlas_api SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost" "${ATLAS_TOOLCHAIN}/json/include")

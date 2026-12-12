@@ -119,8 +119,8 @@ std::map<std::string, std::string> fingerprint(const fs::path &root) {
         hash_hex(sha256(bytes)) + ":" + std::to_string(bytes.size()) + ":" +
         // libc++ (macOS) represents file_clock ticks as __int128, for which std::to_string
         // has no overload; narrowing to long long keeps the fingerprint portable.
-        std::to_string(static_cast<long long>(
-            fs::last_write_time(entry.path()).time_since_epoch().count()));
+        std::to_string(
+            static_cast<long long>(fs::last_write_time(entry.path()).time_since_epoch().count()));
   }
   return out;
 }

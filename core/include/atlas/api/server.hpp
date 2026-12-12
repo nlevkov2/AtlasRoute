@@ -1,3 +1,15 @@
+// AtlasRoute HTTP/SSE API adapter (atlas_api).
+//
+// Purpose: the public REST + Server-Sent-Events edge in front of the core. One API reactor
+// thread (Boost.Asio/Beast) parses, authenticates and idempotency-checks requests, then hands
+// fixed-size descriptors to the single core thread over bounded lock-free SPSC lanes; owned
+// payloads live in fixed slot arrays indexed by those descriptors, so nothing is allocated or
+// shared across threads beyond the slot handed over. Core outcomes and public events come back
+// the same way; events are retained for SSE replay after Last-Event-ID.
+//
+// Status: a library with its own loopback tests (tests/api/api_adapter_tests.cpp). The engine
+// host does not link or start it yet; the demo dashboard reads recorded engine exports through
+// dashboard/server.py instead. Default bind is 127.0.0.1.
 #pragma once
 
 #include <atlas/contracts/api.hpp>
@@ -98,9 +110,17 @@ struct ApiBridge {
   std::array<OutcomeSlot, kPreAdmissionCapacity> outcome_slots{};
   std::array<PublicEventSlot, kEventQueueCapacity> event_slots{};
 
-  // Core-side helper: publish a public event onto the SPSC event lane.
+  // Core-side helper: publish a public event onto the SPSC event lane. Returns false (event not
+  // published) when the lane is too full to write a slot safely.
   bool core_publish_event(const PublicEventSlot &event) {
-    const std::uint32_t slot = static_cast<std::uint32_t>(core_event_write_cursor_ % kEventQueueCapacity);
+    // Slots are reused in cursor order. The consumer pops a descriptor and only then copies its
+    // slot, so the slots in use are every queued descriptor plus at most one popped and still
+    // being copied. Writing is safe only while at least two lane places are free; otherwise the
+    // slot at this cursor could be one the API thread has yet to read.
+    if (core_to_api_events.write_available() < 2)
+      return false;
+    const std::uint32_t slot =
+        static_cast<std::uint32_t>(core_event_write_cursor_ % kEventQueueCapacity);
     event_slots[slot] = event;
     if (!core_to_api_events.try_push(EventDescriptor{slot, event.cursor.sequence.value()})) {
       return false;
@@ -128,11 +148,11 @@ struct ServerConfig {
   AuthValidator auth_validator;
 };
 
-// Build an RFC 7807 Problem JSON payload conforming to contracts/shared-v1.schema.json#/$defs/Problem.
-std::string build_problem_json(std::uint16_t status, std::string_view code,
-                               std::string_view title, std::string_view detail,
-                               std::string_view instance, const RunId &run_id,
-                               std::string_view field = {},
+// Build an RFC 7807 Problem JSON payload conforming to
+// contracts/shared-v1.schema.json#/$defs/Problem.
+std::string build_problem_json(std::uint16_t status, std::string_view code, std::string_view title,
+                               std::string_view detail, std::string_view instance,
+                               const RunId &run_id, std::string_view field = {},
                                std::optional<std::uint64_t> retry_after_ms = std::nullopt);
 
 class ApiServer {
@@ -148,12 +168,14 @@ public:
   // Stop accepting, close active sessions, and join the reactor thread.
   void stop();
 
+  // Port actually bound by start() (useful with port 0); 0 before start.
   std::uint16_t bound_port() const noexcept;
+  // Running and no service-fault stop has been requested through the bridge.
   bool is_ready() const noexcept;
 
 private:
   struct Impl;
-  std::shared_ptr<Impl> impl_;;
+  std::shared_ptr<Impl> impl_;
 };
 
 } // namespace atlas::api

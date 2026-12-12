@@ -1,3 +1,11 @@
+// AtlasRoute HTTP/SSE API adapter implementation (atlas_api); see atlas/api/server.hpp.
+//
+// Purpose: the single-threaded reactor behind ApiServer. It routes /v1 requests, authenticates
+// bearer tokens (the raw token never enters a CommandSlot), enforces the non-evicting
+// idempotency table and the api-behavior-v1 retry order, admits commands into fixed
+// pre-admission slots over the SPSC lane, writes core outcomes back as JSON or RFC 7807
+// Problems, and fans retained public events out to SSE subscribers with per-subscriber
+// pending-byte bounds. All Impl state is touched only on the reactor thread.
 #include <atlas/api/server.hpp>
 
 #include <boost/asio/bind_executor.hpp>
@@ -30,6 +38,7 @@ namespace beast = boost::beast;
 namespace http = beast::http;
 using tcp = asio::ip::tcp;
 
+// Reason phrase used as the Problem title for the statuses this adapter emits.
 std::string_view default_title_for_status(std::uint16_t status) {
   switch (status) {
   case 400:
@@ -51,11 +60,13 @@ std::string_view default_title_for_status(std::uint16_t status) {
   }
 }
 
+// Request target without its query string.
 std::string_view strip_query(std::string_view target) {
   const auto q = target.find('?');
   return q == std::string_view::npos ? target : target.substr(0, q);
 }
 
+// Raw (not percent-decoded) value of the first `key=` query parameter, if present.
 std::optional<std::string> extract_query_param(std::string_view target, std::string_view key) {
   const auto q = target.find('?');
   if (q == std::string_view::npos)
@@ -75,6 +86,7 @@ std::optional<std::string> extract_query_param(std::string_view target, std::str
   return std::nullopt;
 }
 
+// Non-empty path segments, ignoring repeated slashes.
 std::vector<std::string_view> split_path(std::string_view path) {
   std::vector<std::string_view> segs;
   std::size_t i = 0;
@@ -90,6 +102,7 @@ std::vector<std::string_view> split_path(std::string_view path) {
   return segs;
 }
 
+// Token from an `Authorization: Bearer <token>` header; nullopt if absent or malformed.
 std::optional<std::string_view> extract_bearer_token(const http::request<http::string_body> &req) {
   auto it = req.find(http::field::authorization);
   if (it == req.end())
@@ -101,6 +114,7 @@ std::optional<std::string_view> extract_bearer_token(const http::request<http::s
   return val.substr(kPrefix.size());
 }
 
+// Header value as a string, or empty when the header is absent.
 std::string header_string(const http::request<http::string_body> &req, std::string_view name) {
   auto it = req.find(name);
   if (it == req.end())
@@ -108,6 +122,8 @@ std::string header_string(const http::request<http::string_body> &req, std::stri
   return std::string(it->value().data(), it->value().size());
 }
 
+// Canonical JSON dump used to compare idempotent retries semantically (key order ignored);
+// a body that is not JSON is compared byte for byte.
 std::string normalize_json_or_raw(std::string_view body) {
   if (body.empty())
     return {};
@@ -125,6 +141,7 @@ struct RouteMatch {
   bool requires_if_match{false};
 };
 
+// Map a /v1 method and path to its core operation and its idempotency/If-Match rules.
 std::optional<RouteMatch> match_v1_route(http::verb method, std::string_view path) {
   const auto segs = split_path(path);
   if (segs.size() < 2 || segs[0] != "v1")
@@ -134,7 +151,8 @@ std::optional<RouteMatch> match_v1_route(http::verb method, std::string_view pat
     return RouteMatch{contracts::CoreOperation::read_snapshot, "", false, false, false};
   }
   if (segs.size() == 2 && segs[1] == "instruments" && method == http::verb::get) {
-    return RouteMatch{contracts::CoreOperation::read_projection, "instruments", false, false, false};
+    return RouteMatch{contracts::CoreOperation::read_projection, "instruments", false, false,
+                      false};
   }
   if (segs.size() == 3 && segs[1] == "instruments" && segs[2] == "definitions" &&
       method == http::verb::post) {
@@ -142,13 +160,15 @@ std::optional<RouteMatch> match_v1_route(http::verb method, std::string_view pat
   }
   if (segs.size() == 4 && segs[1] == "instruments" && segs[3] == "rfq" &&
       method == http::verb::post) {
-    return RouteMatch{contracts::CoreOperation::request_rfq, std::string(segs[2]), true, false, false};
+    return RouteMatch{contracts::CoreOperation::request_rfq, std::string(segs[2]), true, false,
+                      false};
   }
   if (segs.size() == 2 && segs[1] == "instructions" && method == http::verb::post) {
     return RouteMatch{contracts::CoreOperation::submit_parent, "", true, false, false};
   }
   if (segs.size() == 3 && segs[1] == "instructions" && method == http::verb::get) {
-    return RouteMatch{contracts::CoreOperation::read_projection, std::string(segs[2]), false, false, false};
+    return RouteMatch{contracts::CoreOperation::read_projection, std::string(segs[2]), false, false,
+                      false};
   }
   if (segs.size() == 4 && segs[1] == "instructions") {
     const std::string id(segs[2]);
@@ -190,6 +210,7 @@ struct RetainedEvent {
   std::string sse_frame;
 };
 
+// One SSE frame: id, event type and single-line JSON data, terminated by a blank line.
 std::string format_sse_frame(std::string_view cursor, std::string_view event_type,
                              std::string_view payload_json) {
   std::string out;
@@ -206,10 +227,10 @@ std::string format_sse_frame(std::string_view cursor, std::string_view event_typ
 
 } // namespace
 
-std::string build_problem_json(std::uint16_t status, std::string_view code,
-                               std::string_view title, std::string_view detail,
-                               std::string_view instance, const RunId &run_id,
-                               std::string_view field,
+// Build the RFC 7807 Problem body declared in server.hpp.
+std::string build_problem_json(std::uint16_t status, std::string_view code, std::string_view title,
+                               std::string_view detail, std::string_view instance,
+                               const RunId &run_id, std::string_view field,
                                std::optional<std::uint64_t> retry_after_ms) {
   nlohmann::json j;
   j["type"] = "urn:atlasroute:problem:" + std::string(code);
@@ -287,6 +308,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     SseSubscriber(tcp::socket &&sock, std::size_t max_pending)
         : socket(std::move(sock)), max_pending_bytes(max_pending) {}
 
+    // Queue bytes for this subscriber; exceeding the pending-byte bound disconnects it.
     void enqueue_raw(std::string data) {
       if (closed)
         return;
@@ -300,6 +322,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
         do_write();
     }
 
+    // Overflow: send a gap event then close when idle, or close at once if a write is stalled.
     void trigger_overflow_disconnect() {
       if (closed)
         return;
@@ -318,6 +341,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
       }
     }
 
+    // Close the socket and drop everything queued (idempotent).
     void force_close() {
       if (closed)
         return;
@@ -329,6 +353,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
       socket.close(ec);
     }
 
+    // Write the queue head; the completion handler continues with the next frame.
     void do_write() {
       if (closed || queue.empty()) {
         writing = false;
@@ -336,31 +361,30 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
       }
       writing = true;
       auto self = shared_from_this();
-      asio::async_write(
-          socket, asio::buffer(queue.front()),
-          [self](beast::error_code ec, std::size_t bytes_written) {
-            if (self->closed)
-              return;
-            if (ec) {
-              self->force_close();
-              return;
-            }
-            if (self->pending_bytes >= bytes_written)
-              self->pending_bytes -= bytes_written;
-            else
-              self->pending_bytes = 0;
-            if (!self->queue.empty())
-              self->queue.pop_front();
-            if (self->close_after_flush && self->queue.empty()) {
-              self->force_close();
-              return;
-            }
-            if (!self->queue.empty()) {
-              self->do_write();
-            } else {
-              self->writing = false;
-            }
-          });
+      asio::async_write(socket, asio::buffer(queue.front()),
+                        [self](beast::error_code ec, std::size_t bytes_written) {
+                          if (self->closed)
+                            return;
+                          if (ec) {
+                            self->force_close();
+                            return;
+                          }
+                          if (self->pending_bytes >= bytes_written)
+                            self->pending_bytes -= bytes_written;
+                          else
+                            self->pending_bytes = 0;
+                          if (!self->queue.empty())
+                            self->queue.pop_front();
+                          if (self->close_after_flush && self->queue.empty()) {
+                            self->force_close();
+                            return;
+                          }
+                          if (!self->queue.empty()) {
+                            self->do_write();
+                          } else {
+                            self->writing = false;
+                          }
+                        });
     }
   };
 
@@ -375,6 +399,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
 
     void start() { do_read(); }
 
+    // Read the next request with the body limit and a 30 s idle timeout.
     void do_read() {
       parser.emplace();
       parser->body_limit(server->config.max_request_body_bytes);
@@ -384,6 +409,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
                        [self](beast::error_code ec, std::size_t) { self->on_read(ec); });
     }
 
+    // Dispatch a parsed request, answer an over-limit body, or end the session.
     void on_read(beast::error_code ec) {
       if (ec == http::error::end_of_stream) {
         beast::error_code shut_ec;
@@ -400,23 +426,24 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
       server->handle_request(shared_from_this(), parser->release());
     }
 
+    // Send a response (with CORS origin) and keep reading if the connection stays open.
     void send_response(http::response<http::string_body> res) {
       res.set(http::field::access_control_allow_origin, "*");
       auto sp = std::make_shared<http::response<http::string_body>>(std::move(res));
       sp->prepare_payload();
       const bool close = sp->need_eof();
       auto self = shared_from_this();
-      http::async_write(stream, *sp,
-                        [self, sp, close](beast::error_code ec, std::size_t) {
-                          if (ec || close) {
-                            beast::error_code shut_ec;
-                            self->stream.socket().shutdown(tcp::socket::shutdown_send, shut_ec);
-                            return;
-                          }
-                          self->do_read();
-                        });
+      http::async_write(stream, *sp, [self, sp, close](beast::error_code ec, std::size_t) {
+        if (ec || close) {
+          beast::error_code shut_ec;
+          self->stream.socket().shutdown(tcp::socket::shutdown_send, shut_ec);
+          return;
+        }
+        self->do_read();
+      });
     }
 
+    // Send a JSON (or given content-type) response with an optional ETag.
     void send_json(std::uint16_t status, std::string body, unsigned version, bool keep_alive,
                    std::optional<std::string> etag = std::nullopt,
                    std::string content_type = "application/json") {
@@ -430,18 +457,20 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
       send_response(std::move(res));
     }
 
+    // Send an RFC 7807 Problem response.
     void send_problem(std::uint16_t status, std::string_view code, std::string_view detail,
                       std::string_view instance, unsigned version, bool keep_alive,
                       std::string_view field = {},
                       std::optional<std::uint64_t> retry_after_ms = std::nullopt) {
-      std::string payload = build_problem_json(status, code, default_title_for_status(status),
-                                               detail, instance, server->config.run_id, field,
-                                               retry_after_ms);
+      std::string payload =
+          build_problem_json(status, code, default_title_for_status(status), detail, instance,
+                             server->config.run_id, field, retry_after_ms);
       send_json(status, std::move(payload), version, keep_alive, std::nullopt,
                 "application/problem+json");
     }
   };
 
+  // Accept connections until stopped, one HttpSession per connection.
   void start_accept() {
     auto self = shared_from_this();
     acceptor.async_accept([self](beast::error_code ec, tcp::socket socket) {
@@ -454,6 +483,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     });
   }
 
+  // Poll the core-to-API lanes every poll_interval_us on the reactor thread.
   void schedule_poll() {
     if (!running.load(std::memory_order_acquire))
       return;
@@ -468,16 +498,17 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     });
   }
 
+  // Deliver core outcomes to their waiting sessions and commit idempotency records.
   void drain_core_outcomes() {
     OutcomeDescriptor desc{};
     while (bridge.core_to_api_outcomes.try_pop(desc)) {
       if (desc.slot >= kPreAdmissionCapacity)
         continue;
       auto &slot_req = in_flight[desc.slot];
-      if (!slot_req.has_value() || slot_req->generation != desc.generation) {
-        free_slots.push_back(desc.slot);
+      // A stale or duplicate outcome: the slot was already returned to free_slots when its
+      // request completed (or reset at stop), so it must not be pushed a second time.
+      if (!slot_req.has_value() || slot_req->generation != desc.generation)
         continue;
-      }
 
       const OutcomeSlot &out = bridge.outcome_slots[desc.slot];
       InFlightRequest req_meta = std::move(*slot_req);
@@ -514,6 +545,7 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     }
   }
 
+  // Retain new public events (bounded history) and fan them out to SSE subscribers.
   void drain_core_events() {
     EventDescriptor desc{};
     while (bridge.core_to_api_events.try_pop(desc)) {
@@ -549,8 +581,8 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
     }
   }
 
-  void handle_request(std::shared_ptr<HttpSession> session,
-                      http::request<http::string_body> req) {
+  // Route one request: CORS preflight, health, auth, run, SSE, or admission of a core command.
+  void handle_request(std::shared_ptr<HttpSession> session, http::request<http::string_body> req) {
     const std::string target(req.target().data(), req.target().size());
     const std::string_view path = strip_query(target);
     const unsigned ver = req.version();
@@ -649,8 +681,8 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
 
       const std::string op_resource =
           std::string(http::to_string(req.method())) + " " + std::string(path);
-      const std::string key = std::to_string(config.run_epoch.value()) + "|" +
-                              principal.client_id + "|" + op_resource + "|" + idempotency_key;
+      const std::string key = std::to_string(config.run_epoch.value()) + "|" + principal.client_id +
+                              "|" + op_resource + "|" + idempotency_key;
       const std::string semantic_body = normalize_json_or_raw(req.body());
 
       // Strict retry order from api-behavior-v1.json:
@@ -752,9 +784,10 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
         InFlightRequest{gen, session, std::string(path), keep_alive, ver, std::move(map_key)};
   }
 
+  // Validate the resume cursor, upgrade the socket to an SSE stream and replay later events.
   void handle_sse_subscribe(std::shared_ptr<HttpSession> session,
-                            const http::request<http::string_body> &req,
-                            std::string_view target, std::string_view path) {
+                            const http::request<http::string_body> &req, std::string_view target,
+                            std::string_view path) {
     const unsigned ver = req.version();
     const bool keep_alive = req.keep_alive();
 
@@ -775,9 +808,10 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
         return;
       }
       if (latest_cursor.sequence.value() == 0) {
-        session->send_problem(410, "RESNAPSHOT_REQUIRED_OR_RUN_EXPIRED",
-                              "No public history available for supplied cursor; resnapshot required",
-                              path, ver, keep_alive, "Last-Event-ID");
+        session->send_problem(
+            410, "RESNAPSHOT_REQUIRED_OR_RUN_EXPIRED",
+            "No public history available for supplied cursor; resnapshot required", path, ver,
+            keep_alive, "Last-Event-ID");
         return;
       }
       auto decoded = contracts::decode_cursor(resume_cursor, latest_cursor, first_retained_seq);
@@ -796,12 +830,11 @@ struct ApiServer::Impl : std::enable_shared_from_this<ApiServer::Impl> {
                                                config.max_sse_subscriber_pending_bytes);
     sse_subscribers.push_back(sub);
 
-    std::string headers =
-        "HTTP/1.1 200 OK\r\n"
-        "Content-Type: text/event-stream\r\n"
-        "Cache-Control: no-cache\r\n"
-        "Connection: keep-alive\r\n"
-        "Access-Control-Allow-Origin: *\r\n\r\n";
+    std::string headers = "HTTP/1.1 200 OK\r\n"
+                          "Content-Type: text/event-stream\r\n"
+                          "Cache-Control: no-cache\r\n"
+                          "Connection: keep-alive\r\n"
+                          "Access-Control-Allow-Origin: *\r\n\r\n";
     sub->enqueue_raw(std::move(headers));
 
     // Replay retained events strictly after resume_after_seq.
@@ -818,6 +851,7 @@ ApiServer::ApiServer(ServerConfig config, ApiBridge &bridge)
 
 ApiServer::~ApiServer() { stop(); }
 
+// Bind, listen and start the reactor thread (idempotent).
 void ApiServer::start() {
   if (impl_->running.exchange(true, std::memory_order_acq_rel))
     return;
@@ -837,6 +871,7 @@ void ApiServer::start() {
   impl_->reactor_thread = std::thread([self = impl_]() { self->ioc.run(); });
 }
 
+// Close the acceptor and subscribers on the reactor, then join it (idempotent).
 void ApiServer::stop() {
   if (!impl_ || !impl_->running.exchange(false, std::memory_order_acq_rel))
     return;

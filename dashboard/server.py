@@ -52,6 +52,7 @@ def load_catalog_index(catalog_path: pathlib.Path) -> dict[str, dict[str, Any]]:
 
 
 def format_price(raw_price: Any, scale: int = 2) -> float | None:
+    """Display value of an integer price coefficient at the instrument's decimal scale."""
     if raw_price is None:
         return None
     try:
@@ -61,6 +62,7 @@ def format_price(raw_price: Any, scale: int = 2) -> float | None:
 
 
 def format_money(obj: Any) -> float | None:
+    """Display value of an export Money object (coefficient at the fixed 1e8 money scale)."""
     if not isinstance(obj, dict) or "coefficient" not in obj:
         return None
     try:
@@ -447,6 +449,20 @@ def summarize_run(run_dir: pathlib.Path, catalog: dict[str, dict[str, Any]]) -> 
     }
 
 
+def scenario_dir(evidence_dir: pathlib.Path, name: str) -> pathlib.Path | None:
+    """Directory of a recorded scenario, or None unless `name` is one plain path component.
+
+    Request-supplied names are joined to evidence_dir; refusing separators, '.' and '..'
+    (and anything that resolves outside evidence_dir) keeps requests inside the evidence tree.
+    """
+    if not name or name in (".", "..") or "/" in name or "\\" in name:
+        return None
+    target = (evidence_dir / name).resolve()
+    if target.parent != evidence_dir.resolve():
+        return None
+    return target
+
+
 def make_handler(
     evidence_dir: pathlib.Path,
     live_run_dir: pathlib.Path | None,
@@ -510,7 +526,7 @@ def make_handler(
 
             if path.startswith("/v1/scenarios/"):
                 name = path[len("/v1/scenarios/"):].strip("/")
-                target = live_run_dir if (name == "live" and live_run_dir) else (evidence_dir / name)
+                target = live_run_dir if (name == "live" and live_run_dir) else scenario_dir(evidence_dir, name)
                 if not target or not target.exists() or not target.is_dir():
                     self._send_json({"error": f"Scenario not found: {name}"}, HTTPStatus.NOT_FOUND)
                     return
@@ -533,11 +549,18 @@ def make_handler(
 
             if path == "/v1/events":
                 scenario_name = (qs.get("scenario") or [""])[0]
-                delay_ms = max(0, min(500, int((qs.get("delay_ms") or ["12"])[0])))
+                try:
+                    delay_ms = max(0, min(500, int((qs.get("delay_ms") or ["12"])[0])))
+                except ValueError:
+                    self._send_json({"error": "delay_ms must be an integer"}, HTTPStatus.BAD_REQUEST)
+                    return
                 follow = (qs.get("follow") or ["0"])[0] == "1"
 
                 if scenario_name and scenario_name != "live":
-                    target = evidence_dir / scenario_name
+                    target = scenario_dir(evidence_dir, scenario_name)
+                    if target is None:
+                        self._send_json({"error": f"Scenario not found: {scenario_name}"}, HTTPStatus.NOT_FOUND)
+                        return
                 elif live_run_dir is not None:
                     target = live_run_dir
                     follow = True

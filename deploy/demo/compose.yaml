@@ -101,13 +101,28 @@ services:
     tty: true
     command: ["atlas-marketlab-watch", "--scenario", "${SCENARIO:-scenarios/marketlab/demo.json}"]
 
-  # Miguel's dashboard (dashboard/index.html on miguel/api-and-analytics), served
-  # statically on http://127.0.0.1:8080 once that branch is merged:
+  # Miguel's dashboard on http://127.0.0.1:8080:
   #   ./demo.sh up --dashboard
+  # index.html calls same-origin /v1/scenarios, /v1/events and /v1/capture, which only
+  # dashboard/server.py provides (a static file server would render an empty page), so the
+  # bridge itself runs here (standard library only) over the recorded engine evidence. The
+  # repository is mounted read-only; the bridge listens on all container interfaces, but
+  # the published port is bound to host loopback only.
   dashboard:
-    image: nginx:1.27-alpine
+    image: python:3.12-alpine
     profiles: [dashboard]
     volumes:
-      - ../../dashboard:/usr/share/nginx/html:ro
+      - ../..:/repo:ro
+    command:
+      - python3
+      - /repo/dashboard/server.py
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --evidence-dir
+      - /repo/${DASHBOARD_EVIDENCE:-evidence/engine-demo/release-e36ab05}
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
     ports:
-      - "127.0.0.1:${DASHBOARD_PORT:-8080}:80"
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:8080"

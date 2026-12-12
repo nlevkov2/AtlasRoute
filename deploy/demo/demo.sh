@@ -45,7 +45,7 @@ cmd_up() {
     case "$1" in
       --dashboard)
         [[ -f "$root/dashboard/index.html" ]] \
-          || die "dashboard/index.html not found (it lives on miguel/api-and-analytics until merged)"
+          || die "dashboard/index.html not found"
         profiles+=(--profile dashboard) ;;
       --scenario) scenario="${2:?--scenario needs a file under scenarios/}"; shift ;;
       *) die "unknown option $1" ;;
