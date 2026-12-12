@@ -144,6 +144,7 @@ private:
   Options options_;
   mutable std::uint32_t definition_sequence_ = 0, snapshot_sequence_ = 0;
   atlas::wire::ChannelCut cut_{};
+  std::uint32_t cut_packet_messages_ = 0; // complete messages in the cut's packet
 };
 
 } // namespace marketlab

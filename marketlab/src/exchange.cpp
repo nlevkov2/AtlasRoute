@@ -210,15 +210,11 @@ Exchange::Exchange(const atlas::SharedContractBundle &shared,
       owner.shared_bundle_root = shared.root.bytes;
       if (binding.recovery_schema_hash)
         owner.recovery_schema_sha256 = binding.recovery_schema_hash->bytes;
-      // `run_manifest_sha256` must be the hash of the admitted source run-manifest bytes,
-      // which the receiver binds through its SOURCE_RUN_MANIFEST reference. The shared
-      // bundle does not carry those bytes (its CONFIGURATION artifact is a different
-      // file), and the simulator is given only the bundle. Rather than stamp a stand-in
-      // hash that every receiver would reject, mode V2 is refused until an owner
-      // supplies the manifest hash as an admitted input.
+      // The admitted source run-manifest bytes, carried by a v3 bundle as SOURCE_RUN_MANIFEST.
+      // The core loader requires that artifact for any V2 channel and checks it equals the
+      // bundle CONFIGURATION, so channels and epochs above can keep coming from the bundle.
       if (binding.recovery_mode == atlas::contracts::NativeRecoveryMode::lab_alrc_native_cut_v2)
-        throw std::invalid_argument("RECOVERY_CONTRACT_UNAVAILABLE: mode V2 needs the admitted "
-                                    "source run-manifest hash, which the simulator is not given");
+        owner.run_manifest_sha256 = shared_artifact_hash(shared, "SOURCE_RUN_MANIFEST").bytes;
       endpoint.native = std::make_unique<CmePublisher>(
           catalog, binding.source.value(),
           CmePublisher::Options{.incremental_channel = binding.incremental.value(),

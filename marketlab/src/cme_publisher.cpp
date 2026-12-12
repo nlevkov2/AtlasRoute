@@ -384,11 +384,13 @@ Packets CmePublisher::finish(std::uint64_t utc) {
   cut_.packet_sequence = sequence_;
   ++cut_.event_ordinal;
   cut_.message_ordinal = 0;
+  cut_packet_messages_ = 0;
   // Native messages include their own byte length; the final cut is the last
   // complete message in the last packet, rather than the source LAB ordinal.
   for (std::size_t at = 12; at < packets.back().size();) {
     const auto &packet = packets.back();
     at += static_cast<std::size_t>(packet[at]) + (static_cast<std::size_t>(packet[at + 1]) << 8);
+    ++cut_packet_messages_;
     if (at < packet.size())
       ++cut_.message_ordinal;
   }
@@ -653,10 +655,11 @@ std::string CmePublisher::native_aggregate(std::string_view source_json,
   if (!direct || !implied)
     return {};
 
-  // `CmePublisher::finish` always ends an event at the last message of its last
-  // packet, so this producer's cut packet holds exactly message_ordinal + 1 messages.
-  // An interior cut is a valid receiver contract but is not generated here.
+  // Spec 02 §8.4.2: the count is message_ordinal + 1 only when the cut is the last
+  // complete message of its packet. Check it against the packet as sent; refuse otherwise.
   const auto message_count = cut_.message_ordinal + 1;
+  if (cut_packet_messages_ != message_count)
+    return {};
   nlohmann::json aggregate{{"schema_version", "atlas-native-market-snapshot/2"},
                            {"format_version", 2},
                            {"snapshot_id", atlas::id_hex(snapshot_id)},
