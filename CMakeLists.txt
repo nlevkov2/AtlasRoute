@@ -328,6 +328,19 @@ if(BUILD_TESTING)
   set_tests_properties(catalog-v2-corpus PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
 
+# HTTP/SSE API adapter (single-threaded Boost.Beast reactor + SPSC descriptors).
+add_library(atlas_api core/src/api/server.cpp)
+add_library(atlas::api ALIAS atlas_api)
+target_include_directories(atlas_api SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost" "${ATLAS_TOOLCHAIN}/json/include")
+target_link_libraries(atlas_api PUBLIC atlas::operational atlas::queues Threads::Threads)
+atlas_target(atlas_api)
+if(BUILD_TESTING)
+  add_executable(api-adapter-tests tests/api/api_adapter_tests.cpp)
+  target_include_directories(api-adapter-tests SYSTEM PRIVATE "${ATLAS_TOOLCHAIN}/boost" "${ATLAS_TOOLCHAIN}/json/include")
+  target_link_libraries(api-adapter-tests PRIVATE atlas::api)
+  atlas_target(api-adapter-tests)
+  add_test(NAME api-adapter COMMAND api-adapter-tests)
+endif()
 # The engine market-data receiver is downstream of the shared contract/wire libraries
 # and strictly independent of marketlab: tests may launch that simulator as a separate
 # process, but no receiver library includes its headers or links its targets.
