@@ -1,0 +1,4 @@
+# Lab host list, generated bundles and run results stay local
+hosts.env
+bundles/
+runs/

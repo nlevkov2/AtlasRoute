@@ -1,0 +1,113 @@
+# AtlasRoute local demo stack. Run it through deploy/demo/demo.sh, which builds the
+# images, gives every run its own artifact folder and checks the result.
+#
+# The run manifest (scenarios/shared/configuration-v1b.json) is immutable and binds
+# every endpoint to 127.0.0.1, so all services share one network namespace, owned by
+# `net`. `capture` joins it and records loopback traffic before the market starts;
+# `marketlab` waits for that capture-ready barrier (spec §10.2).
+name: atlasroute-demo
+
+x-demo: &demo
+  image: atlasroute-demo:local
+  platform: linux/amd64
+  init: false # tini is the image entrypoint
+  volumes:
+    - ./artifacts:/artifacts
+
+services:
+  net:
+    <<: *demo
+    build:
+      context: ../..
+      dockerfile: deploy/demo/Dockerfile
+      additional_contexts:
+        locked-cache: ../../.cache
+      args:
+        TOOLCHAIN_IMAGE: ${TOOLCHAIN_IMAGE:-atlasroute-task1a:local}
+        JOBS: ${JOBS:-2}
+    # Owns the shared namespace and publishes the loopback-bound public feeds to the
+    # host: WebSocket 14000 and REST 14001 (snapshot, fund, readiness).
+    command:
+      - sh
+      - -c
+      - >-
+        socat TCP-LISTEN:24000,fork,reuseaddr TCP:127.0.0.1:14000 &
+        exec socat TCP-LISTEN:24001,fork,reuseaddr TCP:127.0.0.1:14001
+    ports:
+      - "127.0.0.1:${WS_PORT:-14000}:24000"
+      - "127.0.0.1:${REST_PORT:-14001}:24001"
+
+  capture:
+    <<: *demo
+    network_mode: service:net
+    depends_on: [net]
+    cap_add: [NET_ADMIN, NET_RAW]
+    # Full snapshot length, PCAPNG ring buffer of 100 MB files (at most 20, ~2 GB), so a long
+    # run cannot fill the disk. Every packet on loopback is kept: order-entry TCP,
+    # A/B market-data UDP, recovery TCP and the public WebSocket/REST traffic.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /artifacts/$${RUN_ID}/capture &&
+        exec dumpcap -q -i lo -s 0 -n
+        -b filesize:102400 -b files:${CAPTURE_FILES:-20}
+        -w /artifacts/$${RUN_ID}/capture/lab.pcapng
+    environment:
+      RUN_ID: ${RUN_ID:-latest}
+    stop_signal: SIGINT
+    healthcheck:
+      test: ["CMD-SHELL", "ls /artifacts/$${RUN_ID}/capture/lab_*.pcapng >/dev/null 2>&1"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  marketlab:
+    <<: *demo
+    network_mode: service:net
+    depends_on:
+      capture:
+        condition: service_healthy
+    # SIGINT seals the run: reports drain, then the result, truth file, journal and
+    # trace are written into this run's artifact folder.
+    command:
+      - sh
+      - -c
+      - >-
+        mkdir -p /artifacts/$${RUN_ID}/run &&
+        exec atlas-marketlab --scenario "$${SCENARIO}"
+        --journal /artifacts/$${RUN_ID}/run/journal.atjr
+        --trace /artifacts/$${RUN_ID}/run/trace.atjr
+        --result /artifacts/$${RUN_ID}/run/result.json
+        --truth /artifacts/$${RUN_ID}/run/truth.json
+    environment:
+      RUN_ID: ${RUN_ID:-latest}
+      SCENARIO: ${SCENARIO:-scenarios/marketlab/demo.json}
+    stop_signal: SIGINT
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:14001/health/ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  # Terminal viewer of a scripted market (its own virtual run, not the live one):
+  #   ./demo.sh watch
+  watch:
+    <<: *demo
+    profiles: [tools]
+    network_mode: none
+    stdin_open: true
+    tty: true
+    command: ["atlas-marketlab-watch", "--scenario", "${SCENARIO:-scenarios/marketlab/demo.json}"]
+
+  # Miguel's dashboard (dashboard/index.html on miguel/api-and-analytics), served
+  # statically on http://127.0.0.1:8080 once that branch is merged:
+  #   ./demo.sh up --dashboard
+  dashboard:
+    image: nginx:1.27-alpine
+    profiles: [dashboard]
+    volumes:
+      - ../../dashboard:/usr/share/nginx/html:ro
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8080}:80"
