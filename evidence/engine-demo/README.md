@@ -335,3 +335,42 @@ in the opposite order; amounts and statuses are equal.
 
 Copied from the lead's `build/int5-acc/` (container atlas-int5-build), with the same file
 set as `release-f73fce9`. Supersedes `release-f73fce9`.
+
+## release-cab2a78 (lead, 2026-12-12)
+
+Clean-tree Release acceptance on `engine/int-stage2` @ `cab2a78` (integration round 6), on
+top of `release-e36ab05`. The round merges:
+
+- Richard's `marketlab/v2-recovery` `55795b6`: the simulator side of recovery mode V2. The
+  publisher takes `run_manifest_sha256` from the bundle's `SOURCE_RUN_MANIFEST` and refuses
+  a V2 aggregate unless the cut is the last complete message of its packet;
+- PR #7 `aryan/demo-stack` `8732627`: the demo compose stack, packet-capture audit and
+  three-host lab (deploy/ only);
+- PR #8 `miguel/api-and-analytics` `0272c93`: the `atlas_api` HTTP/SSE library (not yet
+  wired into the engine), the dashboard bridge `dashboard/server.py`, the analytics
+  pipeline, and the API/data owner sign-offs in `docs/contracts/ownership.md`;
+- `310fe61` (macOS libc++ build fix in `engine_replay.cpp`) and `cab2a78` (independent-review
+  fixes: the `BUILD_TESTING=OFF` configure, formatting, an `atlas_api` event-slot race,
+  test synchronization, dashboard path containment, and the compose dashboard profile).
+
+Validation at that source: Debug and Release full ctest 85/85, ASan+UBSan targeted 60/60,
+format, check_contracts (build and catalog-contract-v2 corpus), make_bundles --check,
+`test_demo_bundles.py --probe`, the dashboard unit tests, and a `BUILD_TESTING=OFF`
+configure. `analysis/test_pipeline.py` needs duckdb, which is not in the pinned offline
+image; its result is the API/data owner's own run. Binaries: atlas-engine `6be1777c…6833`
+(unchanged from `release-e36ab05`), atlas-marketlab `2b936b28…7190be`.
+
+The demo bundles still bind recovery mode V1 (the shared-contract row in ownership.md is
+Proposed), so the simulator's V2 path is exercised by `marketlab-scenario_v3` only.
+
+Result: 18/18 scenarios, 1002 checks, 0 failed. Every `journal.replay` is VERIFIED, and
+the journal mutation self-test passes 18/18.
+
+Compared with `release-e36ab05`, wallets, fills, account fences and lifecycle are
+identical in all 18 scenarios (ids and timestamps excluded). The only difference is again
+`two-segment`: the two concurrent parents received their reservation, wave and child ids
+in the opposite order, and the final `core_seq` is 110 rather than 106. Amounts and
+statuses are equal.
+
+Copied from the lead's `build/int6-acc/` (container atlas-int6-build), with the same file
+set as `release-e36ab05`. Supersedes `release-e36ab05`.

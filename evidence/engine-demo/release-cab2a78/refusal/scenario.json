@@ -1,0 +1,6 @@
+{
+  "scenario": "refusal",
+  "bundle": "scenarios/engine-demo/bundles/refusal",
+  "planner": "direct",
+  "bundle_root": "633c3026817c3bac8b6d0358fc54aa1ff31ac3a990a62a6053a999463b598d14"
+}

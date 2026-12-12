@@ -1,7 +1,8 @@
-# Engine demo handoffs (Richard, Miguel)
+# Engine demo handoffs (Richard, Miguel, Aryan)
 
 Purpose: ready-to-send handoff text from the engine integration lead to the simulator
-owner (Richard) and the observability/capture owner (Miguel). The lead does not message
+owner (Richard), the observability/capture owner (Miguel) and the deployment/capture
+lab owner (Aryan). The lead does not message
 them directly (controller policy); Nate forwards or adapts these notes. Every claim
 names the revision and evidence it rests on, so the recipient can verify it against the
 repository instead of trusting the summary. Keep this file current with
@@ -54,6 +55,19 @@ Validated locally only:
 The change had an independent review (MERGE WITH FIXES, then MERGE after the fixes).
 Hosted CI is still pending.
 
+Newest local checkpoint: `release-cab2a78` (integration round 6, staging `cab2a78` plus
+its evidence commit, pushed to origin `engine/demo-baseline`). It merges Richard's
+`marketlab/v2-recovery` `55795b6`, PR #7 (`aryan/demo-stack` `8732627`) and PR #8
+(`miguel/api-and-analytics` `0272c93`), the macOS `engine_replay.cpp` fix `310fe61`, and
+independent-review fixes `cab2a78`. Validated locally only:
+
+- Debug and Release full ctest 85/85 and ASan targeted 60/60; format, contracts, corpus,
+  bundles and the bundle-loader probe; dashboard unit tests; `BUILD_TESTING=OFF` configure;
+- acceptance 18/18 (1002 checks), with every core journal replay VERIFIED, in
+  `evidence/engine-demo/release-cab2a78/`. Economics are identical to `release-e36ab05`.
+
+The engine binary is unchanged and the export is unchanged. Hosted CI is still pending.
+
 ## For Richard (simulator / publisher)
 
 1. **Time-zero events before the first definition loop: no change needed.**
@@ -92,9 +106,9 @@ Hosted CI is still pending.
    released evidence and the older bundles are byte-identical. Core loads both faults
    (`EndpointFault::Kind::fence_drop`/`late_group`; FENCE_DROP `count` ≤ the run's
    `report_fault_count`), and `marketlab/src/scenario.cpp` got only the two adapter map
-   entries plus an explicit LATE_GROUP no-op branch (please review). Pending your
-   sign-off: the Proposed row "Scenario tag `atlas-scenario/2` …" in
-   `docs/contracts/ownership.md` (shared-contract, simulator, API/data owners).
+   entries plus an explicit LATE_GROUP no-op branch (approved by you 2026-12-11). The
+   ownership.md row "Scenario tag `atlas-scenario/2` …" is signed off by you (simulator)
+   and Miguel (API/data); the shared-contract owner is still Proposed.
 6. **Receiver gap recovery is unavailable with the current recovery mode** (from verification
    T6c, branch `engine/verify-t6c`; scenario `gap-unrecovered`). The publisher's recovery
    mode `LAB_ALRC_NATIVE_CUT_V1` is refused by the receiver (`RECOVERY_CONTRACT_UNAVAILABLE`,
@@ -237,8 +251,23 @@ Hosted CI is still pending.
      - `tests/shared/scenario_v3_fixture.hpp` options `recovery_v2` and
        `source_run_manifest` build such bundles at run time.
        `tests/market_data/source_run_manifest.cpp` shows the admitted and refused cases.
-   - **Ownership:** the shared-contract owner (the v3 role and the bound) and the API/data
-     owners remain Proposed in `ownership.md`.
+   - **Ownership:** the API/data owner rows are signed off (Miguel, 2026-12-11). The
+     shared-contract owner row (the v3 role and the bound) is still Proposed.
+
+9. **Merged: your simulator side of V2** (`marketlab/v2-recovery` `55795b6`, checkpoint
+   `release-cab2a78`). Reviewed independently: correct, and V1 output is byte-identical.
+   - Your macOS report is fixed in `310fe61`: `engine_replay.cpp` narrows the file-clock
+     count to `long long` before `std::to_string` (libc++ uses `__int128` there).
+   - Review note, no change requested: in `CmePublisher::finish` the count and
+     `message_ordinal` are taken in the same loop over the same packet, so the new check
+     cannot fail with today's packer (every event ends at its packet's end). It is a guard
+     for a future packer that cuts mid-packet. The comment "check it against the packet as
+     sent" claims a little more than that; reword it when convenient. The
+     `cut_packet_message_count` assertion in `scenario_v3_test` is correspondingly
+     always true.
+   - The committed demo bundles still bind V1 until the shared-contract row in
+     `ownership.md` clears, so `marketlab-scenario_v3` is the only V2 run for now. After it
+     clears, a V2 covered-gap recovery acceptance scenario is the next step.
 
 ## For Miguel (observability export / capture)
 
@@ -404,7 +433,53 @@ Hosted CI is still pending.
    `unrecovered_gaps`. Friction is now measured against the catalog admission
    reference (spec §538; ES/MES/NES 7000.00, CL 70.00): the demo denomination choice
    reports 26.75 USD vs 37.00 for the runner-up, checked exactly by `run_demo.py`.
-5. **Sample runs to capture from:** `evidence/engine-demo/release-e36ab05/<scenario>/`
+5. **Sample runs to capture from:** `evidence/engine-demo/release-cab2a78/<scenario>/`
    (export unchanged from `release-f73fce9`)
    (`engine__events.jsonl`, `engine__projection.json`, `engine__run.json`). Commands to
    reproduce: `docs/demo/RUNBOOK.md`.
+6. **Merged: PR #8** (`0272c93`, checkpoint `release-cab2a78`), with independent-review fixes
+   in `cab2a78`. Please pull before your next change:
+   - `CMakeLists.txt`: `find_package(Threads)` moved out of the test block. `atlas_api`
+     links `Threads::Threads`, and the demo image configures with `BUILD_TESTING=OFF`, so
+     that configure failed.
+   - clang-format applied to `server.hpp`, `server.cpp` and `api_adapter_tests.cpp`. CI's
+     format-check gate failed on lines over 100 columns and on include order. Purpose
+     headers and function comments were added (repo rule).
+   - `ApiBridge::core_publish_event` refuses unless two lane places are free. Before, with
+     1023 events queued, the core could overwrite the slot the API thread was still
+     copying. A stale or duplicate outcome no longer frees its slot twice.
+   - `api_adapter_tests`: the core-thread fields are ordered by the atomic counter, and the
+     fixed 10 ms sleep is a bounded retry on 410. A slow host previously hung for 30 s and
+     then failed.
+   - `dashboard/server.py`: scenario names must be one path component inside the
+     evidence directory (`../..` previously reached any directory with an
+     `events.jsonl`); a non-integer `delay_ms` answers 400.
+   - `deploy/demo/compose.yaml`: the `--dashboard` profile now runs `server.py`. nginx
+     served the page without its `/v1` API, so it rendered empty.
+   - **Deferred to you (not blocking; `atlas_api` is not wired into the engine yet):**
+     - `/v1/events` with no cursor replays the whole retained history synchronously. Past
+       the 1 MiB subscriber bound, every new subscriber is force-closed without a gap
+       event (about 10,000 frames of 105 bytes or more).
+     - There is no cap on HTTP sessions or SSE subscribers.
+     - CORS `*` on the mutating routes, with no auth validator configured, lets any
+       browser page POST to the loopback API.
+     - `analysis/pipeline.py` reads the analytics-v1 dataset files, not
+       `events.jsonl`, so it cannot be pointed at an engine run directory as is. The
+       README says so; the demo should not imply otherwise.
+     - `analysis/test_pipeline.py` needs duckdb, which the pinned offline image lacks.
+       The integration ran only the dashboard tests, so please keep running the pipeline
+       tests yourself.
+
+## For Aryan (deployment / capture lab)
+
+1. **Merged: PR #7** (`8732627`, checkpoint `release-cab2a78`). Your three-host result on
+   `e36ab05` (18/18, 1002 checks, 0 drops) matches the local acceptance.
+2. **Changes to your files in `cab2a78`:**
+   - the `dashboard` compose profile runs `dashboard/server.py` on `python:3.12-alpine`
+     with the repository mounted read-only (`DASHBOARD_EVIDENCE` selects the evidence
+     directory);
+   - the demo image's `BUILD_TESTING=OFF` configure works again with PR #8 merged.
+3. **Next:** rerun the three-host lab and `./demo.sh up --dashboard` on the new checkpoint,
+   with the simulator, engine, dashboard and packet capture together, and share the
+   results. Also, `deploy/lab/hosts.env.example` commits `root@10.0.0.x` targets; if those
+   are real internal hosts, replace them with placeholders.

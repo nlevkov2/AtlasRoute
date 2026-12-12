@@ -32,7 +32,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 |---|---|
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
-| Local integration tip | `engine/integration` = staging `engine/int-stage2` @ `e36ab05` + status/evidence commit (round 5: T11g v3 SOURCE_RUN_MANIFEST, reviews T7ad/T7ad-2; acceptance `evidence/engine-demo/release-e36ab05` 18/18, 1002 checks). Previous: `f73fce9` + evidence `98e3391` (round 4, release-f73fce9). Earlier: staging `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
+| Local integration tip | staging `engine/int-stage2` @ `cab2a78` + status/evidence commit (round 6: Richard `marketlab/v2-recovery` 55795b6, PR #7, PR #8, macOS fix 310fe61, review fixes cab2a78; reviews T7ae/T7ae-2; acceptance `evidence/engine-demo/release-cab2a78` 18/18, 1002 checks). Previous: `e36ab05` + status/evidence commit (round 5: T11g v3 SOURCE_RUN_MANIFEST, reviews T7ad/T7ad-2; acceptance `evidence/engine-demo/release-e36ab05` 18/18, 1002 checks). Earlier: `f73fce9` + evidence `98e3391` (round 4, release-f73fce9). Earlier: staging `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -729,6 +729,58 @@ verified ancestor of 9721b24) → 62 GiB free. Workers (isolated worktrees, base
   - External, Miguel: capture and GCP.
   - Later, engine side: re-record the ownership.md hash in task1a/task1b-release.json
     once the rows settle.
+- **Round 6 (lead, 2026-12-12): team branches integrated on 1a3f9d3.**
+  - **Inputs, merged with normal merge commits into engine/int-stage2:**
+    - `56f8a0c`: Richard's `marketlab/v2-recovery` `55795b6` (simulator side of V2: owner
+      run_manifest_sha256 from SOURCE_RUN_MANIFEST; V2 aggregate refused unless the cut is
+      the last complete message of its packet; scenario_v3_test V2 recovery case);
+    - `061433c`: PR #7 `aryan/demo-stack` `8732627` (deploy/ only);
+    - `cbc1186`: PR #8 `miguel/api-and-analytics` `0272c93` (atlas_api library and test,
+      dashboard bridge, analytics pipeline, API/data owner sign-offs);
+    - `310fe61`: macOS libc++ `std::to_string(__int128)` fix in engine_replay.cpp
+      (Richard's report).
+  - **Review T7ae (engine-review) of 1a3f9d3..310fe61:** two blockers, both from PR #8 and
+    310fe61. Richard's change is correct and V1 is byte-identical.
+    - B1: `BUILD_TESTING=OFF` configure failed (`Threads::Threads` only found inside the
+      test block), which broke the deploy/demo image.
+    - B2: format-check failures in the atlas_api sources, its test and the 310fe61 cast.
+    - Should-fix: atlas_api event-slot race (F3), SSE replay past 1 MiB (F4), flaky and
+      racy test (F5), the compose dashboard profile served statically (F6), missing
+      headers and comments (F7), stale status docs (F8). Nits: Richard's check cannot
+      fail with today's packer (F9); stale outcome double-free, session caps, CORS
+      (F10); dashboard path traversal and delay_ms (F11); analysis reads the
+      analytics-v1 files, not events.jsonl (F12).
+  - **Fixes `cab2a78`:** B1, B2, F3, F5, F6, F7, F8 (ownership.md), F10 double-free, F11.
+    Deferred to Miguel (HANDOFFS Miguel item 6): F4, session caps, CORS, F12. F9 noted to
+    Richard (HANDOFFS item 9), no change.
+  - **T7ae-2 re-review of `cab2a78`:** MERGE WITH FIXES, docs only (the HANDOFFS deferral
+    entry and the stale API/data "Proposed" wording). Both are fixed in the evidence
+    commit.
+  - **Validation at `cab2a78`** (container atlas-int6-build, logs build/int6-*):
+    - Debug and Release 85/85; ASan targeted 60/60 (now including api-adapter);
+    - format, contracts, corpus, make_bundles --check, test_demo_bundles; probe 0
+      failures; dashboard unit tests; `BUILD_TESTING=OFF` configure;
+    - api-adapter-tests passed 3/3 consecutive runs after the test fix;
+    - `analysis/test_pipeline.py` not run (duckdb is absent from the offline image);
+    - binaries atlas-engine 6be1777c… (unchanged) and atlas-marketlab 2b936b28….
+  - **Acceptance at `cab2a78`** (dirty_tree false): 18/18, 1002 checks, all replays
+    VERIFIED, mutation self-test 18/18. Economics are equal to release-e36ab05 in all 18;
+    two-segment differs only in id order and final core_seq (110 vs 106). Evidence is in
+    `evidence/engine-demo/release-cab2a78/`.
+  - **Disk:** 10 GiB free at the start. Deleting merged worker build trees (core-oms,
+    ledger-risk) was refused by the permission classifier, so incremental builds were
+    used; they fit.
+- **Round 6 state:** checkpoint release-cab2a78 pushed to origin engine/demo-baseline. PRs
+  #7 and #8 show as merged once their heads are in demo-baseline. Hosted CI PENDING.
+  - External, shared-contract owner (unnamed; ownership.md puts shared build and
+    versioning with the execution workstream): sign off the v3 row and the
+    atlas-scenario/2 row. That is what lets the demo bind V2 and add a covered-gap V2
+    recovery scenario.
+  - External, Aryan: rerun the three-host lab and the dashboard profile on
+    release-cab2a78; GCP credits.
+  - External, Miguel: the deferred atlas_api items (HANDOFFS Miguel item 6); wiring
+    atlas_api into the engine host is a separate, unscheduled task.
+  - External, Richard: optional requests a–c (item 7); F9 comment wording (item 9).
 - T11c RUNNING (same worker, phase 2, on e3d28a8, incremental builds in its own trees,
   container atlas-t11c): tag-3 demo bundles `fence-missing` (FENCE_DROP before the first
   buy → wave.blocked FENCE_MISSING, holds kept) and `late-group` (LATE_GROUP after the fill
@@ -985,6 +1037,8 @@ pending; never reported as passed.
 | #4 | integration/catalog-ci → marketlab/review-fixes | head `f124eb8` (collector fix); hosted run 48231480560 SUCCESS |
 | #5 | engine/core-oms → engine/integration | MERGED (promotion 9c6e611) |
 | #6 | engine/ledger-risk → engine/integration | MERGED (promotion 9c6e611) |
+| #7 | aryan/demo-stack → engine/demo-baseline | head `8732627` merged at round 6 (`061433c`), in checkpoint release-cab2a78 |
+| #8 | miguel/api-and-analytics → engine/demo-baseline | head `0272c93` merged at round 6 (`cbc1186`) with review fixes `cab2a78`, in checkpoint release-cab2a78; its hosted check failed only on the Actions spending limit |
 
 ## External handoffs
 
@@ -1003,32 +1057,34 @@ git checkout -- evidence/catalog-contract-v2/   # live tests rewrite these
 python3.12 scenarios/engine-demo/run_acceptance.py build/linux-release ...   # see RUNBOOK
 ```
 
-Next work (state 2026-12-11, lead).
+Next work (state 2026-12-12, lead).
 - **Branch state:** local `engine/integration` = origin `engine/demo-baseline` =
-  staging `e36ab05` + evidence commit (release-e36ab05). Each push is a fast-forward to
-  demo-baseline only; no PR has it as head. Origin `engine/integration` stays at 9c6e611.
-  Hosted validation: PENDING.
+  staging `cab2a78` + evidence commit (release-cab2a78). Each push is a fast-forward to
+  demo-baseline only. PRs #7 and #8 had demo-baseline as base, so their heads are now
+  contained in it. Origin `engine/integration` stays at 9c6e611. Hosted validation: PENDING.
 - **No locally actionable engine task is open.** Deferred, recorded:
   - F3 benign-frame relabel (round 4);
   - outcome_revision export;
   - account-snapshot recovery (excluded scope);
   - a race-free simulator partial-fill mechanism (Richard request a);
-  - T11g F4 manifest re-read window.
+  - T11g F4 manifest re-read window;
+  - wiring atlas_api into the engine host (unscheduled; Miguel's deferred items first);
+  - re-record the ownership.md hash in task1a/task1b-release.json once the rows settle.
 
 Externally blocked (exact inputs needed):
 - **Hosted CI on the exact revision:** the Actions allowance is exhausted and paid usage
   is not authorized. Hosted CI is needed before promoting origin engine/integration or
   merging to main. Native TSan runs only there.
-- **Richard:**
-  - the simulator side of V2 (exchange.cpp run_manifest_sha256 from SOURCE_RUN_MANIFEST,
-    last-message check), after which a covered-gap V2 recovery scenario becomes possible;
-  - optional requests a–c (HANDOFFS item 7).
-- **Shared-contract and API/data owners:** the Proposed ownership.md rows.
-- **Miguel:** GCP capture/analytics against the export contract in HANDOFFS.md.
+- **Shared-contract owner:** the Proposed ownership.md rows (API/data signed off by
+  Miguel 2026-12-11; simulator signed off by Richard 2026-12-11). Clearing them allows the
+  demo bundles to bind V2 and a covered-gap V2 recovery scenario to be added.
+- **Aryan:** the three-host lab and the dashboard profile on release-cab2a78; GCP credits.
+- **Miguel:** the deferred atlas_api items (HANDOFFS Miguel item 6).
+- **Richard:** optional requests a–c (HANDOFFS item 7); item 9's comment wording.
 
 Restart:
 - Read the controller packet, then this file.
 - The staging worktree is /Users/natelevkov/AtlasRoute/worktrees/int-stage2
   (`engine/int-stage2`).
-- Container atlas-int5-build is removed at the end of round 5. Rebuild in a fresh
+- Container atlas-int6-build is removed at the end of round 6. Rebuild in a fresh
   container from the pinned image and validate per "Next commands".

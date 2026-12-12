@@ -1,0 +1,6 @@
+{
+  "scenario": "fence-missing",
+  "bundle": "scenarios/engine-demo/bundles/fence-missing",
+  "planner": "direct",
+  "bundle_root": "4ffc1ccd85c58e5667bc733036de1d46ebeba0a1a3f4f90e3f3c703bdb4b9a08"
+}
