@@ -22,7 +22,7 @@ receiver-binding.json. run_demo.py still rebinds a private copy to the measured 
 binary at run time.
 
 Usage:
-  make_lab_bundle.py --market-ip 10.0.0.38 --exec-ip 10.0.0.243 \
+  make_lab_bundle.py --market-ip 192.0.2.20 --exec-ip 192.0.2.10 \
       [--source scenarios/engine-demo/bundles/two-segment] [--out deploy/lab/bundles/two-segment]
 """
 import argparse

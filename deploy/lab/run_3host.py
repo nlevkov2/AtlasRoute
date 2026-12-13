@@ -10,7 +10,7 @@ team's own code, and the checks are evaluated exactly as for a single-host run.
 Run it on the execution host, from a checkout laid out identically on both hosts (same
 absolute path), with the lab bundle written by make_lab_bundle.py:
 
-  run_3host.py --market-host root@10.0.0.38 --scenario two-segment \
+  run_3host.py --market-host root@192.0.2.20 --scenario two-segment \
       --build build/linux-release --run-dir runs/two-segment
 
 The bundle defaults to deploy/lab/bundles/<the scenario's bundle>. The market host's
@@ -91,7 +91,7 @@ class RemoteMarket:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('--market-host', required=True, help='SSH target, e.g. root@10.0.0.38')
+    parser.add_argument('--market-host', required=True, help='SSH target, e.g. root@192.0.2.20')
     known, rest = parser.parse_known_args()
     run_demo = load_run_demo()
 

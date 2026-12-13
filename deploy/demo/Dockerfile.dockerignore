@@ -14,6 +14,7 @@
 !market_data/
 !execution/
 !implied/
+!engine/
 !engine_io/
 !planner/
 !tests/
