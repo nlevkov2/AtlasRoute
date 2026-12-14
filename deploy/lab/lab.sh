@@ -11,18 +11,24 @@
 #   ./lab.sh all NAME...  setup, build, bundles, deploy, mirror-up, then run each NAME
 #   ./lab.sh mirror-down | status
 #
-# Hosts come from deploy/lab/hosts.env (git-ignored; see hosts.env.example).
+# Hosts come from deploy/lab/hosts.env (git-ignored; see hosts.env.example), or from the
+# file named by LAB_HOSTS. Optional overrides (defaults are the home-lab GENEVE setup):
+#   LAB_RUNS        local results directory (default deploy/lab/runs)
+#   CAPTURE_FILTER  collector dumpcap filter (default: GENEVE from EXEC plus IP fragments)
+#   CAPTURE_DEV     collector capture interface (default: the route towards EXEC)
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-[[ -f "$here/hosts.env" ]] || { echo "lab: copy hosts.env.example to hosts.env and set the hosts" >&2; exit 2; }
-# shellcheck disable=SC1091
-source "$here/hosts.env"
+hosts_file="${LAB_HOSTS:-$here/hosts.env}"
+[[ -f "$hosts_file" ]] || { echo "lab: copy hosts.env.example to hosts.env and set the hosts" >&2; exit 2; }
+# shellcheck disable=SC1090
+source "$hosts_file"
 : "${EXEC_HOST:?}" "${MARKET_HOST:?}" "${COLLECTOR_HOST:?}"
-: "${LAB_DIR:=/opt/atlaslab}" "${JOBS:=4}" "${VNI:=6081}"
+: "${LAB_DIR:=/opt/atlaslab}" "${JOBS:=4}" "${VNI:=6081}" "${LAB_RUNS:=$here/runs}"
 ip_of() { echo "${1#*@}"; }
 EXEC_IP=$(ip_of "$EXEC_HOST") MARKET_IP=$(ip_of "$MARKET_HOST") COLLECTOR_IP=$(ip_of "$COLLECTOR_HOST")
+: "${CAPTURE_FILTER:=src host $EXEC_IP and (udp port $VNI or (ip[6:2] & 0x1fff != 0))}"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
 on() { local host=$1; shift; "${SSH[@]}" "$host" "$@"; }
 say() { printf '\n== %s\n' "$*"; }
@@ -106,12 +112,12 @@ cmd_mirror_down() {
 cmd_run() {
   local name="${1:?scenario name}" run
   run="$(date -u +%Y%m%dT%H%M%SZ)-$name"
-  local out="$here/runs/$run"
+  local out="$LAB_RUNS/$run"
   mkdir -p "$out"
   say "run $run"
   on "$COLLECTOR_HOST" "set -e; mkdir -p $LAB_DIR/captures/$run; cd $LAB_DIR/captures/$run
-    dev=\$(ip route get $EXEC_IP | awk '{for(i=1;i<NF;i++) if(\$i==\"dev\") print \$(i+1)}')
-    nohup dumpcap -q -i \$dev -s 0 -n -f 'src host $EXEC_IP and (udp port 6081 or (ip[6:2] & 0x1fff != 0))' \
+    dev=${CAPTURE_DEV:-\$(ip route get $EXEC_IP | awk '{for(i=1;i<NF;i++) if(\$i==\"dev\") print \$(i+1)}')}
+    nohup dumpcap -q -i \$dev -s 0 -n -f '$CAPTURE_FILTER' \
       -b filesize:102400 -b files:20 -w lab.pcapng >dumpcap.log 2>&1 & echo \$! > dumpcap.pid
     for i in \$(seq 50); do ls lab_*.pcapng >/dev/null 2>&1 && break; sleep 0.1; done; ls lab_*.pcapng >/dev/null"
   echo "collector capture ready"
@@ -120,7 +126,7 @@ cmd_run() {
     --scenario $name --build build/linux-release --run-dir runs/$run" | tee "$out/run.log" || status=$?
   sleep 1
   on "$COLLECTOR_HOST" "cd $LAB_DIR/captures/$run; kill -INT \$(cat dumpcap.pid); sleep 1; grep -i dropped dumpcap.log || true"
-  say "collector audit (mirrored GENEVE frames)"
+  say "collector audit (filter: $CAPTURE_FILTER)"
   scp -q -o BatchMode=yes "$EXEC_HOST:$LAB_DIR/runs/$run/publisher/configuration.json" "$out/configuration.json"
   scp -q -o BatchMode=yes "$out/configuration.json" "$COLLECTOR_HOST:$LAB_DIR/captures/$run/"
   on "$COLLECTOR_HOST" "cd $LAB_DIR/captures/$run; capinfos -c -d -u lab_*.pcapng 2>/dev/null | grep -E 'Number|Data size|duration'
@@ -130,7 +136,7 @@ cmd_run() {
     scp -q -o BatchMode=yes "$COLLECTOR_HOST:$LAB_DIR/captures/$run/$file" "$out/" || true
   done
   rsync -az --exclude publisher --exclude 'engine/*.atjr' "$EXEC_HOST:$LAB_DIR/runs/$run/" "$out/engine-run/" || true
-  echo "lab: results in deploy/lab/runs/$run (scenario exit $status)"
+  echo "lab: results in $out (scenario exit $status)"
   return "$status"
 }
 
@@ -152,5 +158,5 @@ case "${1:-}" in
   status) cmd_status ;;
   all) shift; cmd_setup; cmd_build; cmd_bundles; cmd_deploy; cmd_mirror_up
        for name in "$@"; do cmd_run "$name" || true; done ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  *) sed -n '2,19p' "$0"; exit 2 ;;
 esac
