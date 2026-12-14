@@ -15,6 +15,8 @@
 #   ./gcp.sh run [NAME...]  run scenarios (default: all 18) with the GCP capture filter
 #   ./gcp.sh verify         check the latest GCP run of each scenario against release-cab2a78
 #   ./gcp.sh collect        copy the collector's pcaps into deploy/lab/runs/gcp
+#   ./gcp.sh dashboard [stop]  Miguel's dashboard on EXEC following each run live, reached
+#                           only through an SSH tunnel: http://localhost:8090 (DASH_PORT)
 #   ./gcp.sh status | ssh-config | stop | start
 #   ./gcp.sh down [--yes]   collect, then delete every resource this script created
 #
@@ -39,6 +41,9 @@ SCENARIOS=(first-trade first-trade-t0 two-segment denomination equity-route deep
   twap-cl twap-nes vwap-cl vwap-nes refusal fence-uncovered fence-missing late-group
   late-group-within gap-unrecovered gap-post-running)
 SUMMARY="$root/evidence/engine-demo/release-cab2a78/summary.json"
+: "${DASH_PORT:=8090}"
+LAB=/opt/atlaslab
+tunnel_pattern="ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -f -N -L $DASH_PORT:127.0.0.1:8088 root@$EXEC_IP"
 include_line="Include $state/ssh.conf"
 
 say() { printf '\n== %s\n' "$*"; }
@@ -218,7 +223,7 @@ cmd_run() {
   [[ -f "$state/hosts.env" ]] || die "run ./gcp.sh up first"
   local names=("$@") failed=()
   ((${#names[@]})) || names=("${SCENARIOS[@]}")
-  for name in "${names[@]}"; do lab run "$name" || failed+=("$name"); done
+  for name in "${names[@]}"; do lab run "$name" || failed+=("$name"); dashboard_audit "$name"; done
   echo; echo "gcp: ran ${#names[@]} scenario(s); non-zero exit: ${failed[*]:-none}"
   ((${#failed[@]} == 0))
 }
@@ -231,6 +236,46 @@ cmd_verify() {
   done
   ((${#dirs[@]})) || die "no GCP runs in $runs"
   python3 "$here/verify_runs.py" "$SUMMARY" "${dirs[@]}"
+}
+
+cmd_dashboard() {
+  # server.py listens on EXEC's loopback only; nothing is opened in the firewall.
+  # Every process started here is stopped by its pid (pid files in /root on EXEC).
+  if [[ "${1:-}" == stop ]]; then
+    pkill -f "^$tunnel_pattern\$" 2>/dev/null && echo "tunnel closed" || echo "no tunnel"
+    "${SSH[@]}" "root@$EXEC_IP" "for f in /root/atlas-dashboard.pid /root/atlas-follow.pid; do
+        test -f \$f && kill \$(cat \$f) 2>/dev/null; rm -f \$f; done; echo 'dashboard stopped on EXEC'" || true
+    return
+  fi
+  [[ -f "$state/hosts.env" ]] || die "run ./gcp.sh up first"
+  say "dashboard/server.py on EXEC (127.0.0.1:8088), following the newest run"
+  "${SSH[@]}" "root@$EXEC_IP" "set -e
+    for f in /root/atlas-dashboard.pid /root/atlas-follow.pid; do test -f \$f && kill \$(cat \$f) 2>/dev/null || true; rm -f \$f; done
+    mkdir -p $LAB/runs; rm -rf $LAB/live; mkdir -p $LAB/live; rm -f $LAB/live-audit.json
+    cd $LAB
+    nohup python3 dashboard/server.py --host 127.0.0.1 --port 8088 --run-dir $LAB/live \
+      --evidence-dir $LAB/evidence/engine-demo/release-cab2a78 --capture-audit $LAB/live-audit.json \
+      </dev/null >/root/atlas-dashboard.log 2>&1 &
+    echo \$! > /root/atlas-dashboard.pid
+    # Re-point $LAB/live at each new run's engine directory as soon as run_3host.py creates it.
+    nohup bash -c 'base=\$(ls $LAB/runs | sort | tail -1); while true; do now=\$(ls $LAB/runs | sort | tail -1)
+      if [ -n \"\$now\" ] && [ \"\$now\" != \"\$base\" ]; then rm -rf $LAB/live; ln -sfn $LAB/runs/\$now/engine $LAB/live; base=\$now; fi
+      sleep 0.1; done' </dev/null >/dev/null 2>&1 &
+    echo \$! > /root/atlas-follow.pid
+    for i in \$(seq 50); do curl -fs http://127.0.0.1:8088/v1/health >/dev/null && break; sleep 0.2; done
+    curl -fsS http://127.0.0.1:8088/v1/health; echo"
+  pkill -f "^$tunnel_pattern\$" 2>/dev/null || true
+  $tunnel_pattern </dev/null >/dev/null 2>"$state/tunnel.log" || { cat "$state/tunnel.log" >&2; die "SSH tunnel failed (is port $DASH_PORT free? set DASH_PORT=...)"; }
+  echo "dashboard: http://localhost:$DASH_PORT  (SSH tunnel only; ./gcp.sh dashboard stop to close)"
+  echo "it switches to each new run as ./gcp.sh run starts it; reload the page for a new scenario"
+}
+
+dashboard_audit() {
+  # After a run, hand its capture audit to a running dashboard (no-op when none is running).
+  local d; d=$(ls -d "$runs"/*Z-"$1" 2>/dev/null | sort | tail -1 || true)
+  [[ -n "$d" && -f "$d/audit.json" ]] || return 0
+  "${SSH[@]}" "root@$EXEC_IP" "test -f /root/atlas-dashboard.pid" 2>/dev/null || return 0
+  scp -q -o BatchMode=yes "$d/audit.json" "root@$EXEC_IP:$LAB/live-audit.json" && echo "dashboard: capture audit of $(basename "$d") loaded"
 }
 
 cmd_collect() {
@@ -258,6 +303,7 @@ cmd_down() {
   if [[ "${1:-}" != --yes ]]; then
     read -r -p "Delete every atlas-* resource in project $PROJECT? [y/N] " ok; [[ "$ok" == y ]] || exit 1
   fi
+  pkill -f "^$tunnel_pattern\$" 2>/dev/null && echo "dashboard tunnel closed" || true
   [[ -f "$state/hosts.env" ]] && { cmd_collect || echo "collect failed; continuing"; }
   say "deleting (missing resources are skipped)"
   del() { exists "$@" describe "${del_args[@]}" && g "$@" delete "${del_args[@]}" && echo "deleted: $* ${del_args[0]}" || true; }
@@ -291,9 +337,10 @@ case "${1:-}" in
   run) shift; cmd_run "$@" ;;
   verify) cmd_verify ;;
   collect) cmd_collect ;;
+  dashboard) shift; cmd_dashboard "$@" ;;
   status) cmd_status ;;
   stop) cmd_stop ;;
   start) cmd_start ;;
   down) shift; cmd_down "$@" ;;
-  *) sed -n '2,23p' "$0"; exit 2 ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

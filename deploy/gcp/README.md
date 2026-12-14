@@ -111,6 +111,7 @@ deploy/gcp/gcp.sh up             # VPC, firewall, 3 VMs, root SSH, ~/.ssh/config
 deploy/gcp/gcp.sh mirror-up      # collector load balancer + Packet Mirroring policy
 deploy/gcp/gcp.sh mirror-check   # EXEC -> MARKET probes must show up at COLLECTOR
 deploy/gcp/gcp.sh lab            # lab.sh setup, build, bundles, deploy (uploads ~1.4 GB toolchain)
+deploy/gcp/gcp.sh dashboard      # optional: live dashboard at http://localhost:8090 (SSH tunnel)
 deploy/gcp/gcp.sh run            # all 18 scenarios
 deploy/gcp/gcp.sh verify         # every check passed, replay VERIFIED, capture complete
 deploy/gcp/gcp.sh down           # copy pcaps home, delete everything, remove the Include line
@@ -122,6 +123,20 @@ deploy/gcp/gcp.sh down           # copy pcaps home, delete everything, remove th
 - The hosts file and SSH mapping are kept in `~/.config/atlasroute-gcp/`, outside the repo.
 - `up` adds one line, `Include ~/.config/atlasroute-gcp/ssh.conf`, to the top of
   `~/.ssh/config`. `down` removes it.
+
+**Live dashboard.**
+
+- `gcp.sh dashboard` starts Miguel's `dashboard/server.py` on `atlas-exec`. The server
+  listens on the VM's loopback only, and you reach it through an SSH tunnel at
+  `http://localhost:8090` (`DASH_PORT`). No firewall port is opened, and nobody else can
+  reach it.
+- **Following runs:** it follows each run that `gcp.sh run` starts and streams the engine
+  events live. It loads each run's capture audit when the run finishes. Reload the page when
+  the next scenario starts.
+- **Stopping:** `gcp.sh dashboard stop` closes the tunnel and stops the server. `down` closes
+  the tunnel too.
+- **Tested:** on the home lab with two scenarios back to back (first-trade, then twap-cl).
+  All 80 and 182 events streamed through the tunnel, matching each run's `events.jsonl`.
 
 **Pausing.** `gcp.sh stop` / `gcp.sh start` pause the VMs. Disks are still billed while
 they're stopped. `start` re-reads the new external IPs.
