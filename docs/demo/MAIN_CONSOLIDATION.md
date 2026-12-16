@@ -16,7 +16,7 @@ Source: `deploy/gcp/README.md` at `7a32ea1` (Aryan's PR #10), checked against gi
 | Item | Exact revision | Notes |
 |---|---|---|
 | Engine and marketlab source | `cab2a7839eb67143d92100991fe3c3f8bd28dd61` | Integration round 6. `git diff cab2a78 64c9284` touches only `deploy/`, `evidence/` and `docs/`; no source file differs. |
-| Tree built on `atlas-exec` | `64c9284d3d7dbfcf30d2c975d128b5dca9ea4fdc` | PR #9 head; its parent is `5c64022`. Built with the pinned Clang 18.1.8 Release toolchain. |
+| Tree built on `atlas-exec` | `64c9284d3d7dbfcf30d2c975d128b5dca9ea4fdc` | Named in Aryan's README. PR #9 head; its parent is `5c64022`. Built with the pinned Clang 18.1.8 Release toolchain. `lab.sh` rsyncs the working tree, which was probably at `e8b9e01`. That commit adds only `deploy/gcp/` and `lab.sh` changes, so the built source is identical either way. |
 | GCP deployment scripts used for the run | `e8b9e018099b4bd94494fc967351eec347d5cca3` | Adds `deploy/gcp/{README.md,gcp.sh,startup.sh,verify_runs.py}` and changes `deploy/lab/lab.sh`. Its README holds the 18-scenario results table. |
 | Latest dashboard launcher | `7a32ea14bdf15956c0f7652b957bc6a20e0f7aff` | Current PR #10 head. Adds `gcp.sh dashboard [stop]` and has `gcp.sh run` hand each run's capture audit to the dashboard. **Tested on the home lab** (first-trade 80/80, twap-cl 182/182 events). It was added after the recorded GCP run, so that run did not use it. |
 | Reference acceptance | `evidence/engine-demo/release-cab2a78/summary.json` | 18/18 scenarios, 1002 checks, `dirty_tree: false`, revision `cab2a78…`. |
@@ -48,7 +48,7 @@ Source: `deploy/gcp/README.md` at `7a32ea1` (Aryan's PR #10), checked against gi
 - `engine/integration` (`9c6e611`), `catalog-simulator-integration`, `marketlab/review-fixes`, `marketlab/options-fx`, `integration/catalog-ci`, `ci/parallel-jobs`
 - engine components: `engine/core-oms`, `engine/ledger-risk`, `engine/gateway`, `engine/ticker*`, `engine/runtime-host`, `engine/planner-demo`, `engine/ledger-lifetime-debit`
 - `integration/receiver-simulator`, `market-data-receiver`, `marketlab/fail-closed-faults`, `marketlab/v2-recovery` (`55795b6`)
-- merged PRs #5–#8: `miguel/api-and-analytics` and `aryan/demo-stack` `8732627`
+- merged PRs #5–#8: `engine/core-oms` (#5) and `engine/ledger-risk` (#6), both listed above, plus `aryan/demo-stack` `8732627` (#7) and `miguel/api-and-analytics` `0272c93` (#8)
 - `task1a`
 
 **Not yet in `demo-baseline`:**
@@ -66,6 +66,7 @@ The consolidated tree therefore equals `5c64022`, the tree validated by `release
 ## 3. Merge plan
 
 1. **One integration PR into `main`:** `integration/main-consolidation` → `main`, using a normal merge commit with no squash or rebase, so every teammate's commit stays reachable.
+   - GitHub will list 303 commits: the 297 in `demo-baseline`, PR #9 and PR #10's three commits, and this branch's three.
 2. **No changes to existing branches.**
    - `engine/demo-baseline`, `aryan/*`, `miguel/*`, `marketlab/*` and all `engine/*` branches stay as they are.
    - No branch is deleted.
@@ -80,6 +81,8 @@ The consolidated tree therefore equals `5c64022`, the tree validated by `release
    - current-revision hosted CI, or an explicit decision by Nate.
 
    Hosted CI cannot run at the moment. The GitHub-hosted jobs for PR #10 (run 49205999010) were "not started because … spending limit needs to be increased", and paid Actions usage is not authorized. The private repository's plan does not enforce branch protection, so the gate rests on process, not on GitHub, and this PR must not be merged around it.
+
+   Opening the PR starts the `pull_request` workflow, and the jobs will show a red X with "not started". That red X is a billing block, not a code failure.
 
 ## 4. Changes that need approval (not made)
 
@@ -115,3 +118,30 @@ The consolidated tree therefore equals `5c64022`, the tree validated by `release
 - `deploy/gcp/verify_runs.py` needs the raw GCP run directories, which are git-ignored and kept on Aryan's machine.
 - The GCP run itself.
 - Both are taken from the evidence in Aryan's PR #10 (section 1).
+
+## 6. Independent review (2026-12-16, engine-review, read-only)
+
+**Verdict:** nothing blocks this PR.
+
+**What the review checked:**
+
+- **No new behavior:** the consolidated tree has no changes beyond the tested demo.
+- **Clean merge:** `git merge-tree --write-tree origin/main e052811` gives exactly the branch tree.
+- **Nothing missing:** every origin branch except `main` is an ancestor.
+- **`deploy/` delta reviewed for exposure and safety:**
+  - no secrets, project IDs or real addresses;
+  - SSH limited to the operator's /32;
+  - dashboard on loopback through an SSH tunnel;
+  - deletions use hardcoded paths;
+  - dockerignore correct.
+
+**Handed to Aryan (teammate-owned file; not changed here because it would change the filming tooling):**
+
+- **Should-fix:** `deploy/gcp/gcp.sh` `cmd_run` calls `dashboard_audit` under `set -euo pipefail`.
+  - If that function's `scp` fails while the live dashboard is running, `gcp.sh run` exits after the current scenario.
+  - The recorded GCP run did not use the launcher.
+  - Fix: `dashboard_audit "$name" || true`.
+- **Nits:**
+  - Re-running `lab.sh` setup or build rsyncs with `--delete` and removes the run directories on EXEC.
+  - `verify_runs.py` does not require the planned equity-route gap to be present.
+  - The SSH `Include` maps 10.40.0.x for all SSH use until `down`.
