@@ -1,0 +1,20 @@
+[
+  {
+    "case": "port_sum_overflow",
+    "exit_code": 1,
+    "stderr": "atlas-marketlab: PORT_OVERFLOW: shifted endpoint\n",
+    "passed": true
+  },
+  {
+    "case": "seed_override",
+    "exit_code": 1,
+    "stderr": "atlas-marketlab: CONFIGURATION_BINDING: v2 seed/background settings come from the bound manifest/scenario\n",
+    "passed": true
+  },
+  {
+    "case": "unbound_scenario",
+    "exit_code": 1,
+    "stderr": "atlas-marketlab: HASH_MISMATCH:/artifacts/SCENARIO:CLI input differs from bound exact bytes\n",
+    "passed": true
+  }
+]

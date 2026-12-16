@@ -1,0 +1,677 @@
+{
+  "account_fence_reasons": [],
+  "account_fenced": false,
+  "books": [
+    {
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 6,
+        "message": 1,
+        "packet": 7
+      },
+      "instrument": "01000000000000000100000000000000",
+      "owner": 101,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 7040,
+              "quantity": 1
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 6,
+        "message": 1,
+        "packet": 7
+      },
+      "instrument": "01000000000000000300000000000000",
+      "owner": 101,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 6970,
+              "quantity": 4
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 6,
+        "message": 1,
+        "packet": 7
+      },
+      "instrument": "01000000000000003500000000000000",
+      "owner": 101,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 7010,
+              "quantity": 2
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 101,
+        "epoch": 1,
+        "event": 6,
+        "message": 1,
+        "packet": 7
+      },
+      "instrument": "01000000000000005500000000000000",
+      "owner": 101,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 20,
+              "quantity": 3
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 5,
+        "message": 0,
+        "packet": 5
+      },
+      "instrument": "01000000000000001b00000000000000",
+      "owner": 102,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 700025,
+              "quantity": 2
+            },
+            {
+              "price": 700050,
+              "quantity": 3
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 5,
+        "message": 0,
+        "packet": 5
+      },
+      "instrument": "01000000000000001c00000000000000",
+      "owner": 102,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 700025,
+              "quantity": 5
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    },
+    {
+      "cut": {
+        "channel": 102,
+        "epoch": 1,
+        "event": 5,
+        "message": 0,
+        "packet": 5
+      },
+      "instrument": "01000000000000001d00000000000000",
+      "owner": 102,
+      "sides": [
+        {
+          "domain": 1,
+          "levels": [
+            {
+              "price": 700050,
+              "quantity": 20
+            }
+          ],
+          "side": "SELL"
+        }
+      ],
+      "validity": 1
+    }
+  ],
+  "candidates": [],
+  "core_lifecycle": "RUNNING",
+  "core_seq": 62,
+  "export_lines": 68,
+  "fills": [
+    {
+      "execution": "02000000000000000200000000000001",
+      "scope": 1
+    }
+  ],
+  "finance_revision": 6,
+  "gates": {
+    "lifecycle": "RUNNING",
+    "markets": [
+      {
+        "available": true,
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 6,
+          "message": 1,
+          "packet": 7
+        },
+        "owner": 101,
+        "synchronization": 2,
+        "validity": 1
+      },
+      {
+        "available": true,
+        "cut": {
+          "channel": 102,
+          "epoch": 1,
+          "event": 5,
+          "message": 0,
+          "packet": 5
+        },
+        "owner": 102,
+        "synchronization": 2,
+        "validity": 1
+      }
+    ],
+    "sessions": [
+      {
+        "acked": 5,
+        "applied": 5,
+        "core_ready": true,
+        "endpoint": 1,
+        "gateway": "READY_NEW",
+        "slot": 0
+      },
+      {
+        "acked": 0,
+        "applied": 0,
+        "core_ready": true,
+        "endpoint": 2,
+        "gateway": "READY_NEW",
+        "slot": 1
+      }
+    ],
+    "tickers": [
+      {
+        "direct_rows": 8,
+        "matching_depth": 2,
+        "owners": [
+          101,
+          102
+        ],
+        "publication_revision": 108,
+        "selection": "demo"
+      }
+    ],
+    "trading_ready": true,
+    "writers_ok": true
+  },
+  "gateway_events": 25,
+  "orders": [
+    {
+      "child": "02110000000000000100000000000000",
+      "economic": 2,
+      "endpoint": 1,
+      "fees": {
+        "coefficient": 200000000,
+        "currency": 1
+      },
+      "historical": 2,
+      "instrument": "01000000000000000100000000000000",
+      "leaves": 0,
+      "lifecycle": "TERMINAL",
+      "limit": 7000,
+      "original": 2,
+      "parent": "01110000000000000100000000000000",
+      "request": "07110000000000000300000000000000",
+      "side": "BUY",
+      "terminal_reason": "FILLED",
+      "unresolved": 0,
+      "wave": "05110000000000000100000000000000"
+    }
+  ],
+  "parents": [
+    {
+      "basis": 1,
+      "children": 1,
+      "confirmed": "2",
+      "historical": "2",
+      "instruction": "deep-1",
+      "lifecycle": "TERMINAL",
+      "outcome": "FILLED",
+      "parent": "01110000000000000100000000000000",
+      "side": "BUY",
+      "target": "2",
+      "terminal_reason": "FILLED"
+    }
+  ],
+  "planner_decisions": [],
+  "quarantined": [],
+  "receiver": {
+    "bound_sockets": 12,
+    "commits": 11,
+    "datagrams": 80,
+    "ingress_faults": 0,
+    "invalidations": 0,
+    "recovery_requests": 0
+  },
+  "reservations": [
+    {
+      "children": 1,
+      "parent": "01110000000000000100000000000000",
+      "reservation": "06110000000000000100000000000000",
+      "status": 2,
+      "wave": "05110000000000000100000000000000"
+    }
+  ],
+  "ticker_inputs": [
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000000100000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 3,
+        "report_baseline": 2,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000000200000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000000300000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 4,
+        "report_baseline": 3,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000000400000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000001b00000000000000",
+      "levels": [
+        0,
+        2,
+        0,
+        0
+      ],
+      "owner": 102,
+      "present": true,
+      "receiver": {
+        "explicit_version": 4,
+        "report_baseline": 2,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000001c00000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 102,
+      "present": true,
+      "receiver": {
+        "explicit_version": 3,
+        "report_baseline": 1,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000001d00000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 102,
+      "present": true,
+      "receiver": {
+        "explicit_version": 3,
+        "report_baseline": 1,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003000000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003100000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003200000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003300000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003400000000000000",
+      "levels": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 2,
+        "report_baseline": 0,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 2,
+      "gate": 0,
+      "instrument": "01000000000000003500000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 4,
+        "report_baseline": 3,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    },
+    {
+      "definition_version": 1,
+      "gate": 0,
+      "instrument": "01000000000000005500000000000000",
+      "levels": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "owner": 101,
+      "present": true,
+      "receiver": {
+        "explicit_version": 4,
+        "report_baseline": 3,
+        "synchronization": 2,
+        "validity": 1
+      },
+      "synchronization": 2,
+      "trading_state": 3,
+      "validity": 1
+    }
+  ],
+  "wallets": [
+    {
+      "cash": {
+        "coefficient": 99999800000000,
+        "currency": 1
+      },
+      "executions": 1,
+      "fees": {
+        "coefficient": 200000000,
+        "currency": 1
+      },
+      "held_margin": {
+        "coefficient": 1000000000000,
+        "currency": 1
+      },
+      "initial_cash": {
+        "coefficient": 100000000000000,
+        "currency": 1
+      },
+      "positions": {
+        "01000000000000000100000000000000": 2
+      },
+      "reference_gross": {
+        "coefficient": 14000000000000,
+        "currency": 1
+      },
+      "revision": 2,
+      "scope": 1
+    },
+    {
+      "cash": {
+        "coefficient": 100000000000000,
+        "currency": 1
+      },
+      "executions": 0,
+      "fees": {
+        "coefficient": 0,
+        "currency": 1
+      },
+      "held_margin": {
+        "coefficient": 0,
+        "currency": 1
+      },
+      "initial_cash": {
+        "coefficient": 100000000000000,
+        "currency": 1
+      },
+      "positions": {},
+      "reference_gross": {
+        "coefficient": 0,
+        "currency": 1
+      },
+      "revision": 1,
+      "scope": 2
+    }
+  ],
+  "worker_computed": 1
+}

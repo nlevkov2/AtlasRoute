@@ -1,0 +1,34 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 60 @ 7000.50 on 01000000000000001d00000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS twap-27 accepted by the core (CREATED)
+PASS twap-27: parent exists
+PASS twap-27: outcome FILLED (got FILLED)
+PASS twap-27: confirmed 27 (got 27)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000001d00000000000000: children filled 27 (got 27 in 4 children)
+PASS 01000000000000001d00000000000000: every child BUY on endpoint 2
+PASS 01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [700050])
+PASS 01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS schedule releases [6, 7, 7, 7] (got ['6', '7', '7', '7'])
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000001d00000000000000': 27} (got {'01000000000000001d00000000000000': 27}): no other exposure
+PASS futures fees == 27 USD (coefficient 2700000000; got 2700000000)
+PASS futures cash == 999973 USD (coefficient 99997300000000; got 99997300000000)
+PASS futures held_margin == 2700 USD (coefficient 270000000000; got 270000000000)
+PASS futures reference_gross == 94500 USD (coefficient 9450000000000; got 9450000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop sealed the core

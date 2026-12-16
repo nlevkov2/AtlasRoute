@@ -1,0 +1,183 @@
+{
+  "measurement": "Exact equality outcomes asserted by registered Debug financial CTests; final Release/ASan verification is recorded in status.json",
+  "source_tests": [
+    "tests/contracts/correction_accounting.cpp",
+    "marketlab/tests/catalog_v2_test.cpp"
+  ],
+  "futures": [
+    {
+      "case": "FUTURES_ORIGINAL",
+      "quantity": "5",
+      "entry_price": "70",
+      "entry_notional": "350000",
+      "reference_gross": "350000",
+      "held_margin": "25000",
+      "cash_delta": "-5",
+      "fees": "5",
+      "settlements": [],
+      "history": "5",
+      "confirmed": "5"
+    },
+    {
+      "case": "FUTURES_COMPLETE_BUST",
+      "position": "0",
+      "history": "5",
+      "confirmed": "0",
+      "remaining_target": "5",
+      "terminal_ioc_leaves": "0",
+      "reference_gross": "0",
+      "held_margin": "0",
+      "cash_delta": "-5",
+      "fees": "5",
+      "settlements": [],
+      "replacement_child_created": false
+    },
+    {
+      "case": "FUTURES_PRICE_CORRECTION",
+      "position": "5",
+      "entry_price": "70.01",
+      "entry_notional": "350050",
+      "reference_gross": "350000",
+      "held_margin": "25000",
+      "fixed_mark": "70",
+      "valuation_change": "-50",
+      "settlement_cash_change": "0",
+      "cash_delta": "-5",
+      "fees": "5",
+      "history": "5",
+      "confirmed": "5"
+    }
+  ],
+  "calendars": [
+    {
+      "case": "CL",
+      "directions": [
+        "BUY",
+        "SELL"
+      ],
+      "prices": [
+        "70",
+        "69",
+        "68.5"
+      ],
+      "buy_positions": [
+        "2",
+        "-4",
+        "2"
+      ],
+      "sell_positions": [
+        "-2",
+        "4",
+        "-2"
+      ],
+      "target_quote": "0.5",
+      "source_remainders": [
+        "1",
+        "2"
+      ],
+      "held_margin": "40000",
+      "fee": "2",
+      "cash_delta": "-2",
+      "settlements": [],
+      "public_strategy_prints": 3,
+      "public_outright_prints": 0
+    },
+    {
+      "case": "ORIGINAL_SR3",
+      "directions": [
+        "BUY",
+        "SELL"
+      ],
+      "prices": [
+        "70",
+        "69.98",
+        "69.97"
+      ],
+      "buy_positions": [
+        "2",
+        "-4",
+        "2"
+      ],
+      "sell_positions": [
+        "-2",
+        "4",
+        "-2"
+      ],
+      "target_quote": "0.01",
+      "source_remainders": [
+        "1",
+        "2"
+      ],
+      "held_margin": "16000",
+      "fee": "2",
+      "cash_delta": "-2",
+      "settlements": [],
+      "public_strategy_prints": 3,
+      "public_outright_prints": 0
+    },
+    {
+      "case": "COARSE_SR3",
+      "directions": [
+        "BUY",
+        "SELL"
+      ],
+      "prices": [
+        "99.9525",
+        "99.9375",
+        "99.9275"
+      ],
+      "buy_positions": [
+        "2",
+        "-4",
+        "2"
+      ],
+      "sell_positions": [
+        "-2",
+        "4",
+        "-2"
+      ],
+      "target_quote": "0.005",
+      "source_remainders": [
+        "0",
+        "0"
+      ],
+      "held_margin": "40000",
+      "fee": "2",
+      "cash_delta": "-2",
+      "settlements": [],
+      "public_strategy_prints": 3,
+      "public_outright_prints": 0
+    }
+  ],
+  "broker": {
+    "result": "PASS",
+    "reservation": "251.06",
+    "fill_cash_delta": "-250.05",
+    "price_correction_cash_delta": "-250.15",
+    "bust_cash_delta": "-0.05",
+    "terminal_reservation": "0",
+    "futures_wallet_delta": "0"
+  },
+  "affine": {
+    "constant": "6",
+    "divisor": "4",
+    "weights": [
+      "1",
+      "-1"
+    ],
+    "quote": "2",
+    "frozen_first": "70",
+    "solved_last": "68",
+    "former_solver_last": "86",
+    "former_repriced_quote": "-2.5",
+    "relative_baseline": "1.5",
+    "relative_equal_shift_prices": [
+      "71",
+      "71"
+    ],
+    "relative_anchored_prices": [
+      "70",
+      "72"
+    ]
+  }
+}

@@ -1,0 +1,64 @@
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 1656408415
+INFO: Loaded 1 modules   (171286 inline 8-bit counters): 171286 [0x555556fcee38, 0x555556ff8b4e), 
+INFO: Loaded 1 PC tables (171286 PCs): 171286 [0x555556ff8b50,0x555557295cb0), 
+INFO:        3 files found in /tmp/atlas-finalhash-fuzz-corpus
+INFO: seed corpus: files: 3 min: 50b max: 219b total: 464b rss: 75Mb
+#4	INITED cov: 11557 ft: 17450 corp: 3/464b exec/s: 4 rss: 96Mb
+	NEW_FUNC[1/77]: 0x5555562c6530 in std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>::empty() const /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:1221
+	NEW_FUNC[2/77]: 0x5555562deb78 in nlohmann::json_abi_v3_11_3::detail::exception::name(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&, int) /opt/atlas/json/include/nlohmann/detail/exceptions.hpp:55
+#5	NEW    cov: 12011 ft: 18724 corp: 4/518b lim: 219 exec/s: 2 rss: 100Mb L: 54/219 MS: 1 CMP- DE: "\001\000\000 "-
+#7	NEW    cov: 12037 ft: 19040 corp: 5/737b lim: 219 exec/s: 3 rss: 100Mb L: 219/219 MS: 2 ChangeASCIIInt-CopyPart-
+#8	pulse  cov: 12037 ft: 19088 corp: 5/737b lim: 219 exec/s: 2 rss: 100Mb
+#8	NEW    cov: 12048 ft: 19088 corp: 6/932b lim: 219 exec/s: 2 rss: 100Mb L: 195/219 MS: 1 ChangeBit-
+#9	NEW    cov: 12058 ft: 19457 corp: 7/1131b lim: 219 exec/s: 3 rss: 102Mb L: 199/219 MS: 1 PersAutoDict- DE: "\001\000\000 "-
+#10	NEW    cov: 12059 ft: 19484 corp: 8/1340b lim: 219 exec/s: 3 rss: 106Mb L: 209/219 MS: 1 InsertRepeatedBytes-
+	NEW_FUNC[1/2]: 0x555556324840 in nlohmann::json_abi_v3_11_3::detail::json_sax_dom_callback_parser<nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>>::number_unsigned(unsigned long) /opt/atlas/json/include/nlohmann/detail/input/json_sax.hpp:389
+	NEW_FUNC[2/2]: 0x555556369a10 in std::pair<bool, nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>*> nlohmann::json_abi_v3_11_3::detail::json_sax_dom_callback_parser<nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>>::handle_value<unsigned long&>(unsigned long&, bool) /opt/atlas/json/include/nlohmann/detail/input/json_sax.hpp:568
+#15	NEW    cov: 12096 ft: 19603 corp: 9/1559b lim: 219 exec/s: 3 rss: 124Mb L: 219/219 MS: 5 ChangeASCIIInt-CopyPart-PersAutoDict-CopyPart-ChangeBit- DE: "\001\000\000 "-
+#16	pulse  cov: 12096 ft: 19604 corp: 9/1559b lim: 219 exec/s: 3 rss: 127Mb
+#16	NEW    cov: 12096 ft: 19604 corp: 10/1778b lim: 219 exec/s: 3 rss: 127Mb L: 219/219 MS: 1 InsertRepeatedBytes-
+#17	NEW    cov: 12096 ft: 19659 corp: 11/1973b lim: 219 exec/s: 2 rss: 131Mb L: 195/219 MS: 1 PersAutoDict- DE: "\001\000\000 "-
+	NEW_FUNC[1/4]: 0x5555562f9d20 in nlohmann::json_abi_v3_11_3::detail::lexer<nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>, nlohmann::json_abi_v3_11_3::detail::iterator_input_adapter<char const*>>::next_byte_in_range(std::initializer_list<int>) /opt/atlas/json/include/nlohmann/detail/input/lexer.hpp:219
+	NEW_FUNC[2/4]: 0x5555562fb690 in std::initializer_list<int>::size() const /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/initializer_list:69
+#18	NEW    cov: 12113 ft: 19677 corp: 12/2192b lim: 219 exec/s: 3 rss: 134Mb L: 219/219 MS: 1 ChangeBinInt-
+#19	NEW    cov: 12113 ft: 19937 corp: 13/2411b lim: 219 exec/s: 3 rss: 140Mb L: 219/219 MS: 1 CrossOver-
+#20	NEW    cov: 12113 ft: 19938 corp: 14/2569b lim: 219 exec/s: 2 rss: 144Mb L: 158/219 MS: 1 CrossOver-
+#21	NEW    cov: 12122 ft: 19987 corp: 15/2788b lim: 219 exec/s: 3 rss: 147Mb L: 219/219 MS: 1 CopyPart-
+#23	REDUCE cov: 12122 ft: 19987 corp: 15/2747b lim: 219 exec/s: 2 rss: 154Mb L: 178/219 MS: 2 ShuffleBytes-EraseBytes-
+#27	NEW    cov: 12122 ft: 19988 corp: 16/2875b lim: 219 exec/s: 3 rss: 168Mb L: 128/219 MS: 4 PersAutoDict-CMP-InsertRepeatedBytes-EraseBytes- DE: "\001\000\000 "-"\377\377\377\377\377\377\377\177"-
+#31	NEW    cov: 12122 ft: 20047 corp: 17/3085b lim: 219 exec/s: 3 rss: 181Mb L: 210/219 MS: 4 InsertByte-ChangeBinInt-ChangeASCIIInt-ChangeByte-
+#32	pulse  cov: 12122 ft: 20051 corp: 17/3085b lim: 219 exec/s: 3 rss: 185Mb
+#32	NEW    cov: 12126 ft: 20051 corp: 18/3304b lim: 219 exec/s: 3 rss: 185Mb L: 219/219 MS: 1 ChangeBit-
+#33	NEW    cov: 12126 ft: 20053 corp: 19/3523b lim: 219 exec/s: 3 rss: 189Mb L: 219/219 MS: 1 PersAutoDict- DE: "\377\377\377\377\377\377\377\177"-
+#38	NEW    cov: 12136 ft: 20063 corp: 20/3628b lim: 219 exec/s: 3 rss: 206Mb L: 105/219 MS: 5 ChangeASCIIInt-CopyPart-PersAutoDict-CrossOver-ChangeBinInt- DE: "\377\377\377\377\377\377\377\177"-
+#39	NEW    cov: 12136 ft: 20072 corp: 21/3823b lim: 219 exec/s: 3 rss: 209Mb L: 195/219 MS: 1 PersAutoDict- DE: "\377\377\377\377\377\377\377\177"-
+#40	NEW    cov: 12136 ft: 20126 corp: 22/3945b lim: 219 exec/s: 3 rss: 213Mb L: 122/219 MS: 1 EraseBytes-
+#46	NEW    cov: 12137 ft: 20137 corp: 23/4154b lim: 219 exec/s: 3 rss: 233Mb L: 209/219 MS: 1 ChangeBit-
+#47	NEW    cov: 12137 ft: 20139 corp: 24/4301b lim: 219 exec/s: 2 rss: 237Mb L: 147/219 MS: 1 EraseBytes-
+#50	NEW    cov: 12138 ft: 20140 corp: 25/4460b lim: 219 exec/s: 2 rss: 247Mb L: 159/219 MS: 3 ChangeByte-ChangeBit-InsertByte-
+#53	NEW    cov: 12149 ft: 20152 corp: 26/4640b lim: 219 exec/s: 3 rss: 257Mb L: 180/219 MS: 3 CMP-CopyPart-CrossOver- DE: "idempotency"-
+#54	NEW    cov: 12150 ft: 20153 corp: 27/4849b lim: 219 exec/s: 3 rss: 261Mb L: 209/219 MS: 1 ChangeByte-
+#56	NEW    cov: 12150 ft: 20157 corp: 28/4907b lim: 219 exec/s: 3 rss: 268Mb L: 58/219 MS: 2 InsertByte-CMP- DE: "tit"-
+#61	NEW    cov: 12151 ft: 20158 corp: 29/5126b lim: 219 exec/s: 3 rss: 285Mb L: 219/219 MS: 5 CMP-ChangeByte-ChangeASCIIInt-ChangeBinInt-ChangeByte- DE: "prop"-
+#64	pulse  cov: 12151 ft: 20160 corp: 29/5126b lim: 219 exec/s: 3 rss: 295Mb
+#64	NEW    cov: 12151 ft: 20160 corp: 30/5135b lim: 219 exec/s: 3 rss: 295Mb L: 9/219 MS: 3 ChangeBit-CopyPart-CrossOver-
+#71	NEW    cov: 12152 ft: 20161 corp: 31/5189b lim: 219 exec/s: 3 rss: 319Mb L: 54/219 MS: 2 ChangeByte-ChangeByte-
+#72	NEW    cov: 12152 ft: 20224 corp: 32/5239b lim: 219 exec/s: 3 rss: 323Mb L: 50/219 MS: 1 ChangeASCIIInt-
+#80	NEW    cov: 12153 ft: 20236 corp: 33/5454b lim: 219 exec/s: 3 rss: 350Mb L: 215/219 MS: 3 ChangeASCIIInt-InsertRepeatedBytes-ChangeBit-
+#89	NEW    cov: 12154 ft: 20237 corp: 34/5500b lim: 219 exec/s: 3 rss: 381Mb L: 46/219 MS: 4 CrossOver-CopyPart-PersAutoDict-CMP- DE: "tit"-"\016\000"-
+#95	NEW    cov: 12154 ft: 20260 corp: 35/5719b lim: 219 exec/s: 3 rss: 402Mb L: 219/219 MS: 1 ChangeASCIIInt-
+#96	NEW    cov: 12155 ft: 20279 corp: 36/5938b lim: 219 exec/s: 3 rss: 405Mb L: 219/219 MS: 1 CMP- DE: "\000a"-
+#97	NEW    cov: 12156 ft: 20283 corp: 37/6056b lim: 219 exec/s: 3 rss: 409Mb L: 118/219 MS: 1 EraseBytes-
+#100	NEW    cov: 12157 ft: 20284 corp: 38/6193b lim: 219 exec/s: 3 rss: 419Mb L: 137/219 MS: 3 ChangeByte-EraseBytes-InsertByte-
+#100	DONE   cov: 12157 ft: 20284 corp: 38/6193b lim: 219 exec/s: 3 rss: 419Mb
+###### Recommended dictionary. ######
+"\001\000\000 " # Uses: 7
+"\377\377\377\377\377\377\377\177" # Uses: 3
+"idempotency" # Uses: 0
+"tit" # Uses: 3
+"prop" # Uses: 0
+"\016\000" # Uses: 0
+"\000a" # Uses: 0
+###### End of recommended dictionary. ######
+Done 100 runs in 33 second(s)

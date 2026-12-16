@@ -1,0 +1,6 @@
+{
+  "scenario": "twap-cl",
+  "bundle": "scenarios/engine-demo/bundles/schedule-cl",
+  "planner": "direct",
+  "bundle_root": "28503dbb3c661431264632917ce2cdee37415654a174f376091d29ad57f58668"
+}

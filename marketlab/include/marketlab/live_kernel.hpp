@@ -1,3 +1,7 @@
+// Owned live-input scheduling and immutable journal contracts for LAB replay.
+// One event owner orders socket observations and timer deadlines against a
+// monotonic clock; bounded pending work and preserved late-time facts prevent
+// wall-clock changes or replay races from rewriting financial event order.
 #pragma once
 #include "marketlab/event_kernel.hpp"
 
@@ -15,13 +19,15 @@ namespace marketlab {
 
 // Everything that can change exchange state. Values are part of the journal format.
 enum class InputKind : std::uint16_t {
-  Open = 1,       // opening book and market start
-  Frame = 2,      // one complete gateway frame; source = endpoint
-  Disconnect = 3, // gateway transport lost; source = endpoint
-  Tick = 4,       // gateway heartbeat timer; source = endpoint
-  Step = 5,       // one background generator step
-  Scenario = 6,   // one scripted event; source = its index
-  Seal = 7,       // end of the run: no new orders, working orders ended
+  Open = 1,             // opening book and market start
+  Frame = 2,            // one complete gateway frame; source = endpoint
+  Disconnect = 3,       // gateway transport lost; source = endpoint
+  Tick = 4,             // gateway heartbeat timer; source = endpoint
+  Step = 5,             // one background generator step
+  Scenario = 6,         // one scripted event; source = its index
+  NativeDefinition = 8, // v2 owner-ordered native definition loop, source = incremental channel
+  NativeSnapshot = 9,   // v2 owner-ordered native snapshot loop, source = incremental channel
+  Seal = 7,             // end of the run: no new orders, working orders ended
 };
 
 struct JournalEntry {
@@ -37,14 +43,18 @@ struct JournalEntry {
 // caller chooses. Enough to replay a live run exactly (spec §9.2).
 class InputJournal {
 public:
+  // Open the applied-input journal and persist its immutable configuration header.
   InputJournal(const std::filesystem::path &file, const std::string &header);
+  // Persist original/effective/handled time and redacted bytes in final owner order.
   void append(const JournalEntry &entry);
+  // Flush the owned output and refuse incomplete persistent evidence.
   void finish(const std::string &footer); // throws if anything failed to reach the file
 
   struct Contents {
     std::string header, footer;
     std::vector<JournalEntry> entries;
   };
+  // Read a complete bounded framed request or immutable journal representation.
   static Contents read(const std::filesystem::path &file); // throws on a malformed or cut-off file
 
 private:
@@ -68,13 +78,17 @@ public:
   static constexpr SimTime kRound = 2'000'000; // 2 ms
 
   // `journal` may be null and must outlive the kernel.
-  LiveKernel(boost::asio::io_context &io, RunId run, Clock clock, InputJournal *journal = nullptr);
+  LiveKernel(boost::asio::io_context &io, RunId run, Clock clock, InputJournal *journal = nullptr,
+             std::size_t capacity = EventKernel::kDefaultCapacity, std::size_t safety_reserve = 0);
 
+  // Stamp observed input and queue it once at the clamped owner-effective time.
   void admit(InputKind kind, std::uint32_t source, std::vector<std::uint8_t> bytes, Apply apply);
   // Forwarding hold: later frames and disconnects of `source` apply this long after they were
   // observed, never overtaking earlier ones. The journal keeps both times.
   void hold(std::uint32_t source, SimTime delay);
+  // Set the current logical owner time for every subsequent event publication.
   void at(SimTime deadline, InputKind kind, std::uint32_t source, Apply apply);
+  // Stop admission and cancel owner timers before destroying referenced services.
   void stop(); // nothing further runs
 
   struct Stats { // timers only; every late one still runs at its logical time
@@ -82,7 +96,9 @@ public:
     SimTime max_late = 0, last_late = 0;
     std::size_t max_pending = 0; // inputs and timers waiting at once
   };
+  // Read bounded owner queue and timer high-water/lateness evidence.
   const Stats &stats() const { return stats_; }
+  // Read logical owner time without consulting or changing wall-clock ordering.
   SimTime now() const { return kernel_.now(); }
 
 private:
@@ -92,10 +108,15 @@ private:
     std::vector<std::uint8_t> bytes;
     Apply apply;
   };
+  // Retain an already admitted event payload and update queue high-water evidence.
   void add(Ordinal ordinal, Pending pending);
+  // Return the running causal parent without retaining borrowed event storage.
   std::vector<Ordinal> parents() const;
+  // Arrange owner-thread pumping without creating concurrent event reducers.
   void wake();
+  // Run a bounded batch before allowing socket observations to progress.
   void pump();
+  // Apply one admitted event at its effective time and journal the resolved outcome.
   void run(const Event &event);
 
   boost::asio::io_context &io_;
@@ -109,6 +130,7 @@ private:
   };
   std::unordered_map<std::uint32_t, Hold> holds_;
   std::optional<Ordinal> running_; // becomes the parent of anything scheduled meanwhile
+  std::size_t capacity_, safety_reserve_;
   bool posted_ = false, stopped_ = false;
   Stats stats_;
 };

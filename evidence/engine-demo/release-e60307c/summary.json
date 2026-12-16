@@ -1,0 +1,147 @@
+{
+  "schema": "atlas-engine-demo-acceptance/1",
+  "revision": "e60307c02ec5f975487d92509db4a90ae3cc21df",
+  "dirty_tree": false,
+  "build": "build/linux-release",
+  "binaries": {
+    "atlas-engine": "e678e55912c6e10a1da82c63a5be99c819e95e5ee6e835cf85deb714b640bfa5",
+    "atlas-marketlab": "502fec03abd3bfdddf0b4ebb626e3d8dac43ee46777efd24a235e1984ed23f59"
+  },
+  "scenarios": [
+    {
+      "scenario": "first-trade",
+      "exit": 0,
+      "seconds": 4.5,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 27,
+      "run_dir": "build/wf-runs2/first-trade",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/first-trade --scenario first-trade"
+    },
+    {
+      "scenario": "first-trade-t0",
+      "exit": 0,
+      "seconds": 2.9,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 27,
+      "run_dir": "build/wf-runs2/first-trade-t0",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/first-trade-t0 --scenario first-trade-t0"
+    },
+    {
+      "scenario": "refusal",
+      "exit": 0,
+      "seconds": 10.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 30,
+      "run_dir": "build/wf-runs2/refusal",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/refusal --scenario refusal"
+    },
+    {
+      "scenario": "equity-route",
+      "exit": 0,
+      "seconds": 5.7,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 11,
+      "run_dir": "build/wf-runs2/equity-route",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/equity-route --scenario equity-route"
+    },
+    {
+      "scenario": "two-segment",
+      "exit": 0,
+      "seconds": 4.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 38,
+      "run_dir": "build/wf-runs2/two-segment",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/two-segment --scenario two-segment"
+    },
+    {
+      "scenario": "denomination",
+      "exit": 0,
+      "seconds": 4.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 45,
+      "run_dir": "build/wf-runs2/denomination",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/denomination --scenario denomination"
+    },
+    {
+      "scenario": "twap-cl",
+      "exit": 0,
+      "seconds": 10.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 34,
+      "run_dir": "build/wf-runs2/twap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/twap-cl --scenario twap-cl"
+    },
+    {
+      "scenario": "vwap-cl",
+      "exit": 0,
+      "seconds": 10.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 34,
+      "run_dir": "build/wf-runs2/vwap-cl",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/vwap-cl --scenario vwap-cl"
+    },
+    {
+      "scenario": "twap-nes",
+      "exit": 0,
+      "seconds": 10.5,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 34,
+      "run_dir": "build/wf-runs2/twap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/twap-nes --scenario twap-nes"
+    },
+    {
+      "scenario": "vwap-nes",
+      "exit": 0,
+      "seconds": 10.2,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 34,
+      "run_dir": "build/wf-runs2/vwap-nes",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/vwap-nes --scenario vwap-nes"
+    },
+    {
+      "scenario": "deep-depth2",
+      "exit": 0,
+      "seconds": 4.5,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 27,
+      "run_dir": "build/wf-runs2/deep-depth2",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/deep-depth2 --scenario deep-depth2"
+    },
+    {
+      "scenario": "deep-depth1",
+      "exit": 0,
+      "seconds": 34.3,
+      "passed": true,
+      "failed_checks": [],
+      "check_count": 26,
+      "run_dir": "build/wf-runs2/deep-depth1",
+      "command": "python3.12 scenarios/engine-demo/run_demo.py build/linux-release --run-dir /workspace/build/wf-runs2/deep-depth1 --scenario deep-depth1"
+    }
+  ],
+  "passed": [
+    "first-trade",
+    "first-trade-t0",
+    "refusal",
+    "equity-route",
+    "two-segment",
+    "denomination",
+    "twap-cl",
+    "vwap-cl",
+    "twap-nes",
+    "vwap-nes",
+    "deep-depth2",
+    "deep-depth1"
+  ],
+  "failed": []
+}

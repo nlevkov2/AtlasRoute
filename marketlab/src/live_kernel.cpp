@@ -1,3 +1,7 @@
+// Monotonic single-owner input scheduling and exact applied-input journaling.
+// Late observations clamp once to committed time; requested, effective and handled
+// times remain separate. Bounded pumping yields to sockets without changing owner
+// order, and journals redact credentials while preserving deterministic replay.
 #include "marketlab/live_kernel.hpp"
 
 #include <atlas/wire/codec.hpp>
@@ -11,6 +15,7 @@
 namespace marketlab {
 
 namespace {
+// Decode one canonical lower-case hexadecimal journal digit or refuse the input.
 int digit(char c) {
   if (c >= '0' && c <= '9')
     return c - '0';
@@ -36,6 +41,7 @@ std::vector<std::uint8_t> without_credential(const JournalEntry &e) {
 }
 } // namespace
 
+// Open the applied-input journal and persist its immutable configuration header.
 InputJournal::InputJournal(const std::filesystem::path &file, const std::string &header)
     : out_(file, std::ios::binary) {
   out_ << header << '\n';
@@ -43,6 +49,7 @@ InputJournal::InputJournal(const std::filesystem::path &file, const std::string 
     throw std::runtime_error("cannot write input journal " + file.string());
 }
 
+// Persist original/effective/handled time and redacted bytes in final owner order.
 void InputJournal::append(const JournalEntry &e) {
   static constexpr char kHex[] = "0123456789abcdef";
   std::string hex;
@@ -57,12 +64,14 @@ void InputJournal::append(const JournalEntry &e) {
        << '\n';
 }
 
+// Flush the owned output and refuse incomplete persistent evidence.
 void InputJournal::finish(const std::string &footer) {
   out_ << "end " << footer << '\n';
   if (!out_.flush())
     throw std::runtime_error("input journal is incomplete: write failed");
 }
 
+// Read a complete bounded framed request or immutable journal representation.
 InputJournal::Contents InputJournal::read(const std::filesystem::path &file) {
   std::ifstream in(file, std::ios::binary);
   Contents c;
@@ -78,7 +87,8 @@ InputJournal::Contents InputJournal::read(const std::filesystem::path &file) {
     std::uint16_t kind = 0;
     std::string hex;
     if (!(fields >> e.effective >> e.requested >> e.handled >> kind >> e.source >> hex) ||
-        kind < 1 || kind > 7 || (hex != "-" && hex.size() % 2 != 0))
+        kind < 1 || kind > (c.header.find("marketlab-journal/2") != std::string::npos ? 9 : 7) ||
+        (hex != "-" && hex.size() % 2 != 0))
       throw std::runtime_error("input journal: malformed line");
     e.kind = static_cast<InputKind>(kind);
     if (hex != "-")
@@ -89,36 +99,55 @@ InputJournal::Contents InputJournal::read(const std::filesystem::path &file) {
   throw std::runtime_error("input journal: no end line, the run did not finish cleanly");
 }
 
-LiveKernel::LiveKernel(boost::asio::io_context &io, RunId run, Clock clock, InputJournal *journal)
-    : io_(io), timer_(io), kernel_(run, EventKernel::kDefaultCapacity, false),
-      clock_(std::move(clock)), journal_(journal) {}
+// Pin the monotonic owner clock, applied-input journal and admitted heap capacity.
+LiveKernel::LiveKernel(boost::asio::io_context &io, RunId run, Clock clock, InputJournal *journal,
+                       std::size_t capacity, std::size_t safety_reserve)
+    : io_(io), timer_(io), kernel_(run, capacity, false), clock_(std::move(clock)),
+      journal_(journal), capacity_(capacity), safety_reserve_(safety_reserve) {
+  if (safety_reserve_ >= capacity_)
+    throw KernelError("SAFETY_RESERVE_BOUND");
+}
 
+// Return the running causal parent without retaining borrowed event storage.
 std::vector<Ordinal> LiveKernel::parents() const {
   return running_ ? std::vector<Ordinal>{*running_} : std::vector<Ordinal>{};
 }
 
+// Stamp observed input and queue it once at the clamped owner-effective time.
 void LiveKernel::admit(InputKind kind, std::uint32_t source, std::vector<std::uint8_t> bytes,
                        Apply apply) {
+  if (safety_reserve_ && kind != InputKind::Seal && kind != InputKind::Disconnect &&
+      kind != InputKind::Tick && kernel_.pending() >= capacity_ - safety_reserve_)
+    throw KernelError("PENDING_KERNEL_CAPACITY_EXCEEDED");
   const SimTime observed = clock_();
   SimTime effective = observed;
   if (kind == InputKind::Frame || kind == InputKind::Disconnect)
-    if (const auto h = holds_.find(source); h != holds_.end())
+    if (const auto h = holds_.find(source); h != holds_.end()) {
+      if (observed > INT64_MAX - h->second.delay)
+        throw KernelError("DEADLINE_OVERFLOW");
       effective = h->second.last = std::max(observed + h->second.delay, h->second.last);
+    }
   add(kernel_.admit_external(effective, static_cast<std::uint16_t>(kind), source, 0, parents()),
       {observed, false, std::move(bytes), std::move(apply)});
 }
 
+// Set ordered forwarding delay for later admitted inputs from this owner.
 void LiveKernel::hold(std::uint32_t source, SimTime delay) {
   if (delay < 0)
     throw std::invalid_argument("LiveKernel: negative hold");
   holds_[source].delay = delay;
 }
 
+// Set the current logical owner time for every subsequent event publication.
 void LiveKernel::at(SimTime deadline, InputKind kind, std::uint32_t source, Apply apply) {
+  if (safety_reserve_ && kind != InputKind::Seal && kind != InputKind::Disconnect &&
+      kind != InputKind::Tick && kernel_.pending() >= capacity_ - safety_reserve_)
+    throw KernelError("PENDING_KERNEL_CAPACITY_EXCEEDED");
   add(kernel_.schedule(deadline, static_cast<std::uint16_t>(kind), source, 0, parents()),
       {deadline, true, {}, std::move(apply)});
 }
 
+// Retain an already admitted event payload and update queue high-water evidence.
 void LiveKernel::add(Ordinal ordinal, Pending pending) {
   pending_.emplace(ordinal, std::move(pending));
   stats_.max_pending = std::max(stats_.max_pending, pending_.size());
@@ -126,6 +155,7 @@ void LiveKernel::add(Ordinal ordinal, Pending pending) {
     wake();
 }
 
+// Arrange owner-thread pumping without creating concurrent event reducers.
 void LiveKernel::wake() {
   if (posted_ || stopped_)
     return;
@@ -133,11 +163,13 @@ void LiveKernel::wake() {
   boost::asio::post(io_, [this] { pump(); });
 }
 
+// Stop admission and cancel owner timers before destroying referenced services.
 void LiveKernel::stop() {
   stopped_ = true;
   timer_.cancel();
 }
 
+// Run a bounded batch before allowing socket observations to progress.
 void LiveKernel::pump() {
   posted_ = false;
   const SimTime round = clock_();
@@ -160,6 +192,7 @@ void LiveKernel::pump() {
   }
 }
 
+// Apply one admitted event at its effective time and journal the resolved outcome.
 void LiveKernel::run(const Event &e) {
   auto node = pending_.extract(e.ordinal);
   Pending &p = node.mapped();

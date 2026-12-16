@@ -1,0 +1,58 @@
+{
+  "package": "2.0.0",
+  "lab_wire_version": 1,
+  "native_schema_id": 1,
+  "native_schema_version": 13,
+  "release_qualified": false,
+  "reason": "Authoritative native Linux TSan unavailable on emulated host",
+  "binaries": [
+    {
+      "binary": "atlas-marketlab",
+      "shared_contracts": "TESTED",
+      "lab_publisher": "TESTED",
+      "native_publisher": "TESTED",
+      "native_templates": [
+        30,
+        46,
+        48,
+        52,
+        54,
+        56
+      ],
+      "native_engine_decoder": "UNIMPLEMENTED_C7",
+      "native_engine_trading": false,
+      "evidence": [
+        "marketlab-native-v2-capture",
+        "marketlab-native-live"
+      ]
+    },
+    {
+      "binary": "engine-contract-consumer",
+      "shared_contracts": "CONTRACT_ONLY",
+      "opens_sockets": false,
+      "native_engine_trading": false
+    },
+    {
+      "binary": "simulator-contract-consumer",
+      "shared_contracts": "CONTRACT_ONLY",
+      "opens_sockets": false
+    },
+    {
+      "binary": "api-contract-consumer",
+      "shared_contracts": "CONTRACT_ONLY",
+      "opens_sockets": false
+    },
+    {
+      "binary": "atlas_execution",
+      "engine_owned_correction_reducer": "TESTED",
+      "full_engine_service": false,
+      "native_consumption": false,
+      "evidence": [
+        "correction-accounting",
+        "marketlab-catalog_v2"
+      ]
+    }
+  ],
+  "instrument_decoder_metadata": "DECLARED; unchanged by publisher admission",
+  "task1_gcp_qualification": false
+}

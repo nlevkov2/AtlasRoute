@@ -1,0 +1,129 @@
+{
+  "live_checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "await: ticker plant copy of 01000000000000000200000000000000 is HALTED",
+      "ok": true
+    }
+  ],
+  "replies": {
+    "submit early-1 BUY LAB:CL:M03 1 immediate 4": {
+      "code": "RUN_NOT_RUNNING",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000000300000000000000"
+        ],
+        "basis": 3,
+        "decision": "REFUSED",
+        "http_status": 503,
+        "instrument": "01000000000000000300000000000000"
+      },
+      "ok": false
+    },
+    "submit guard-1 BUY LAB:CL:M03 1 immediate 2 6999": {
+      "code": "CREATED",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000000300000000000000"
+        ],
+        "basis": 3,
+        "decision": "COMMITTED",
+        "http_status": 201,
+        "instrument": "01000000000000000300000000000000",
+        "parent": "01110000000000000100000000000000"
+      },
+      "ok": true
+    },
+    "sleep 3": {
+      "command": "sleep",
+      "ok": true
+    },
+    "cancel guard-1": {
+      "code": "CANCEL_REQUESTED",
+      "command": "cancel",
+      "ok": true
+    },
+    "wait-terminal guard-1 20": {
+      "command": "wait-terminal",
+      "instruction": "guard-1",
+      "ok": true,
+      "outcome": "CANCELLED_WITH_RESIDUAL"
+    },
+    "submit halt-1 BUY LAB:CL:M02 1 immediate 2": {
+      "code": "CREATED",
+      "command": "submit",
+      "detail": {
+        "allowed": [
+          "01000000000000000200000000000000"
+        ],
+        "basis": 2,
+        "decision": "COMMITTED",
+        "http_status": 201,
+        "instrument": "01000000000000000200000000000000",
+        "parent": "01110000000000000200000000000000"
+      },
+      "ok": true
+    },
+    "cancel halt-1": {
+      "code": "CANCEL_REQUESTED",
+      "command": "cancel",
+      "ok": true
+    },
+    "wait-terminal halt-1 20": {
+      "command": "wait-terminal",
+      "instruction": "halt-1",
+      "ok": true,
+      "outcome": "CANCELLED_WITH_RESIDUAL"
+    }
+  },
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 72
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 87,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "io_fault_count": 0,
+      "io_fault_counts": {
+        "BIND_FAILED": 0,
+        "CONNECT_FAILED": 0,
+        "COUNTER_EXHAUSTED": 0,
+        "DRAIN_INCOMPLETE": 0,
+        "FRAME_LENGTH": 0,
+        "HANDLE_UNREADABLE": 0,
+        "INGRESS_FULL": 0,
+        "RELEASE_REFUSED": 0,
+        "SLOT_LEAKED": 0,
+        "SOCKET_FAILED": 0,
+        "UNBOUND_FLOW": 0
+      },
+      "io_faults": [],
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "releases_deferred": 0,
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  }
+}

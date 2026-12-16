@@ -1,0 +1,35 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-native /workspace/build/linux-fuzz/corpus/native -max_total_time=60 -seed=173 -max_len=1421 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (221486 inline 8-bit counters): 221486 [0x5555577b2fe8, 0x5555577e9116), 
+INFO: Loaded 1 PC tables (221486 PCs): 221486 [0x5555577e9118,0x555557b4a3f8), 
+INFO:      116 files found in /workspace/build/linux-fuzz/corpus/native
+INFO: seed corpus: files: 116 min: 1b max: 757b total: 11194b rss: 77Mb
+#32	pulse  cov: 5092 ft: 6164 corp: 25/59b exec/s: 16 rss: 109Mb
+#64	pulse  cov: 5454 ft: 7075 corp: 42/242b exec/s: 12 rss: 138Mb
+#117	INITED cov: 13383 ft: 18100 corp: 72/7096b exec/s: 13 rss: 195Mb
+#119	REDUCE cov: 13383 ft: 18100 corp: 72/7094b lim: 757 exec/s: 13 rss: 197Mb L: 4/757 MS: 2 ChangeASCIIInt-EraseBytes-
+#128	pulse  cov: 13383 ft: 18100 corp: 72/7094b lim: 757 exec/s: 12 rss: 205Mb
+#210	REDUCE cov: 13383 ft: 18100 corp: 72/7092b lim: 757 exec/s: 13 rss: 278Mb L: 4/757 MS: 1 EraseBytes-
+#226	NEW    cov: 13384 ft: 18101 corp: 73/7129b lim: 757 exec/s: 12 rss: 293Mb L: 37/757 MS: 1 InsertRepeatedBytes-
+	NEW_FUNC[1/9]: 0x555556915260 in nlohmann::json_abi_v3_11_3::detail::json_sax_dom_callback_parser<nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>>::number_integer(long) /opt/atlas/json/include/nlohmann/detail/input/json_sax.hpp:383
+	NEW_FUNC[2/9]: 0x555556926b00 in nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>::json_value::json_value(long) /opt/atlas/json/include/nlohmann/json.hpp:447
+#242	REDUCE cov: 13437 ft: 18154 corp: 74/7133b lim: 757 exec/s: 12 rss: 308Mb L: 4/757 MS: 1 ChangeByte-
+#256	pulse  cov: 13437 ft: 18154 corp: 74/7133b lim: 757 exec/s: 12 rss: 308Mb
+#284	REDUCE cov: 13437 ft: 18154 corp: 74/7050b lim: 757 exec/s: 12 rss: 330Mb L: 135/757 MS: 2 ShuffleBytes-EraseBytes-
+	NEW_FUNC[1/4]: 0x5555568ec000 in std::initializer_list<int>::size() const /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/initializer_list:69
+	NEW_FUNC[2/4]: 0x5555568ec0f0 in std::initializer_list<int>::begin() const /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/initializer_list:73
+#322	NEW    cov: 13454 ft: 18171 corp: 75/7166b lim: 757 exec/s: 12 rss: 365Mb L: 116/757 MS: 3 InsertRepeatedBytes-CopyPart-ChangeByte-
+#389	NEW    cov: 13455 ft: 18172 corp: 76/7171b lim: 757 exec/s: 12 rss: 426Mb L: 5/757 MS: 2 ChangeBit-ChangeBit-
+#438	NEW    cov: 13458 ft: 18175 corp: 77/7177b lim: 757 exec/s: 12 rss: 469Mb L: 6/757 MS: 4 ShuffleBytes-ChangeBit-CopyPart-ChangeBit-
+#464	REDUCE cov: 13458 ft: 18175 corp: 77/7176b lim: 757 exec/s: 12 rss: 482Mb L: 2/757 MS: 1 EraseBytes-
+#512	pulse  cov: 13458 ft: 18175 corp: 77/7176b lim: 757 exec/s: 12 rss: 484Mb
+#626	NEW    cov: 13459 ft: 18176 corp: 78/7273b lim: 757 exec/s: 12 rss: 485Mb L: 97/757 MS: 2 ChangeBinInt-CrossOver-
+#647	NEW    cov: 13459 ft: 18187 corp: 79/7283b lim: 757 exec/s: 12 rss: 486Mb L: 10/757 MS: 1 CopyPart-
+#693	REDUCE cov: 13459 ft: 18187 corp: 79/7280b lim: 757 exec/s: 12 rss: 486Mb L: 8/757 MS: 1 EraseBytes-
+#725	REDUCE cov: 13459 ft: 18187 corp: 79/7278b lim: 757 exec/s: 12 rss: 486Mb L: 4/757 MS: 2 CopyPart-EraseBytes-
+	NEW_FUNC[1/11]: 0x555556913c48 in std::isfinite(double) /usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/cmath:1127
+	NEW_FUNC[2/11]: 0x555556914c60 in nlohmann::json_abi_v3_11_3::detail::json_sax_dom_callback_parser<nlohmann::json_abi_v3_11_3::basic_json<std::map, std::vector, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>>, bool, long, unsigned long, double, std::allocator, nlohmann::json_abi_v3_11_3::adl_serializer, std::vector<unsigned char, std::allocator<unsigned char>>, void>>::number_float(double, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char>> const&) /opt/atlas/json/include/nlohmann/detail/input/json_sax.hpp:395
+#734	NEW    cov: 13519 ft: 18301 corp: 80/7311b lim: 757 exec/s: 12 rss: 487Mb L: 33/757 MS: 4 CopyPart-ChangeASCIIInt-CopyPart-InsertRepeatedBytes-
+#759	DONE   cov: 13519 ft: 18301 corp: 80/7311b lim: 757 exec/s: 12 rss: 487Mb
+Done 759 runs in 61 second(s)

@@ -1,0 +1,29 @@
+Test project /workspace/build/linux-debug
+    Start 11: correction-accounting
+1/5 Test #11: correction-accounting ............   Passed    0.84 sec
+    Start 12: catalog-v2-contracts
+2/5 Test #12: catalog-v2-contracts .............   Passed    0.15 sec
+    Start 13: catalog-v2-corpus
+3/5 Test #13: catalog-v2-corpus ................***Failed   10.30 sec
+Traceback (most recent call last):
+  File "/workspace/tools/check_contracts", line 191, in <module>
+    main()
+  File "/workspace/tools/check_contracts", line 177, in main
+    check(args.build)
+  File "/workspace/tools/shared/check_catalog_v2.py", line 130, in check
+    assert result.returncode==0,(executable,result.stdout,result.stderr)
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('engine-contract-consumer', '', 'SCHEMA_IDENTITY:/artifacts/SHARED_SCHEMA\n')
+
+    Start 27: marketlab-catalog_v2
+4/5 Test #27: marketlab-catalog_v2 .............   Passed   11.51 sec
+    Start 28: marketlab-native-v2-capture
+5/5 Test #28: marketlab-native-v2-capture ......   Passed    1.35 sec
+
+80% tests passed, 1 tests failed out of 5
+
+Total Test time (real) =  24.18 sec
+
+The following tests FAILED:
+	 13 - catalog-v2-corpus (Failed)
+Errors while running CTest

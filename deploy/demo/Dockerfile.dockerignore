@@ -1,0 +1,25 @@
+# Build context for deploy/demo/Dockerfile. BuildKit reads this file instead of the
+# root .dockerignore, which admits only the toolchain archives. Send the sources the
+# CMake build reads and the runtime scenarios; leave out caches, builds, Git history,
+# evidence, captures and demo run artifacts.
+**
+!CMakeLists.txt
+!CMakePresets.json
+!dependencies.lock.json
+!cmake/
+!core/
+!contracts/
+!protocol/
+!marketlab/
+!market_data/
+!execution/
+!implied/
+!engine/
+!engine_io/
+!planner/
+!tests/
+!tools/
+!scenarios/
+!dev/
+**/__pycache__/
+**/*.pcap*

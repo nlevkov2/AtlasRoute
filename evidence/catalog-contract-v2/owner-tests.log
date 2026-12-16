@@ -1,0 +1,22 @@
+Test project /workspace/build/linux-debug
+    Start 27: marketlab-catalog_v2
+1/2 Test #27: marketlab-catalog_v2 .............***Failed   11.44 sec
+Running 12 test cases...
+unknown location(0): [4;31;49mfatal error: in "real_tcp_coarse_sp_two_calendar_bf_and_fx_k": std::runtime_error: TCP rejection: ALLOCATION_PRECISION: unpermitted off-tick private price[0;39;49m
+/workspace/marketlab/tests/catalog_v2_test.cpp(458): [1;36;49mlast checkpoint[0;39;49m
+
+[1;31;49m*** 1 failure is detected in the test module "MarketlabCatalogV2"
+[0;39;49m
+
+    Start 28: marketlab-native-v2-capture
+2/2 Test #28: marketlab-native-v2-capture ......***Timeout 300.05 sec
+
+
+0% tests passed, 2 tests failed out of 2
+
+Total Test time (real) = 311.52 sec
+
+The following tests FAILED:
+	 27 - marketlab-catalog_v2 (Failed)
+	 28 - marketlab-native-v2-capture (Timeout)
+Errors while running CTest

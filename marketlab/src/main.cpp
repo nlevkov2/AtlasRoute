@@ -1,6 +1,8 @@
 // atlas-marketlab: LAB exchange process for the energy, equity and rates endpoints and the
 // fractional fund broker, with a seeded background market at 1 ms logical steps. Everything on the
-// wire uses the shared LAB v1 formats. Usage: atlas-marketlab [--bundle
+// LAB wire retains version 1; selected audited native streams use the pinned SBE
+// subset. Publisher capability is owned by this binary, separately from the
+// unimplemented engine native decoder. Usage: atlas-marketlab [--bundle
 // scenarios/shared/bundle.json]
 // [--port-offset 0] [--trace FILE]
 //                        [--seed N] [--no-background] [--no-gross-cap] [--scenario FILE] [--journal
@@ -27,31 +29,58 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <string>
 
 using namespace marketlab;
 namespace asio = boost::asio;
 
 namespace {
-std::optional<Scenario> scenario(const std::string &path, const atlas::Catalog &catalog) {
-  if (path.empty())
-    return std::nullopt;
-  return load_scenario(path, catalog);
+// Parse unsigned CLI values without truncation, signed wrap or trailing garbage.
+std::uint64_t cli_number(const char *text, std::uint64_t maximum) {
+  std::uint64_t value = 0;
+  const auto end = text + std::strlen(text);
+  const auto parsed = std::from_chars(text, end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || value > maximum)
+    throw std::invalid_argument("CLI_BOUND: invalid unsigned option value");
+  return value;
 }
 
+// Select explicit v1 compatibility or exact manifest-bound v2 scenario admission.
+std::optional<Scenario> scenario(const std::string &path, const atlas::SharedContractBundle &shared,
+                                 const std::filesystem::path &bundle_path, bool live_transport) {
+  if (shared.configuration.v2) {
+    auto selected = std::find_if(shared.artifacts.begin(), shared.artifacts.end(),
+                                 [](const auto &a) { return a.role == "SCENARIO"; });
+    if (selected == shared.artifacts.end())
+      throw std::invalid_argument("MISSING_ARTIFACT: SCENARIO");
+    return load_shared_scenario(path.empty() ? bundle_path.parent_path() / selected->path
+                                             : std::filesystem::path(path),
+                                shared, live_transport);
+  }
+  if (path.empty())
+    return std::nullopt;
+  return load_scenario(path, *shared.foundation->catalog);
+}
+
+// Replay original owner-ordered inputs only after exact run/scenario identity validation.
 void replay(const std::string &journal, const std::string &bundle_path,
             const atlas::SharedContractBundle &shared, const std::string &scenario_path) {
   const auto run = InputJournal::read(journal);
   const auto header = nlohmann::json::parse(run.header);
+  const auto compiled = publisher_capabilities();
   Exchange exchange(shared, bundle_path, std::stoull(header.at("seed").get<std::string>()),
                     header.at("background").get<bool>(),
-                    scenario(scenario_path, *shared.foundation->catalog),
-                    header.at("gross_cap").get<bool>());
+                    // Replay validates retained live fault metadata, then applies
+                    // recorded owner inputs without constructing transport sockets.
+                    scenario(scenario_path, shared, bundle_path, true),
+                    header.at("gross_cap").get<bool>(), &compiled);
   if (exchange.identity() != run.header)
     throw std::runtime_error("the journal belongs to another configuration, catalog or scenario");
   for (const auto &entry : run.entries)
@@ -63,6 +92,7 @@ void replay(const std::string &journal, const std::string &bundle_path,
 }
 } // namespace
 
+// Parse startup options and validate immutable run/scenario bindings before opening sockets.
 int main(int argc, char **argv) {
   std::string bundle_path = "scenarios/shared/bundle.json";
   std::string trace_path, scenario_path, journal_path, replay_path, truth_path, result_path;
@@ -70,38 +100,45 @@ int main(int argc, char **argv) {
   std::optional<std::uint64_t> seed;
   SimTime virtual_time = 0;
   bool background = true, market_flags = false, gross_cap = true;
-  for (int i = 1; i < argc; ++i) {
-    const bool has_value = i + 1 < argc;
-    if (!std::strcmp(argv[i], "--no-background")) {
-      background = false;
-      market_flags = true;
-    } else if (!std::strcmp(argv[i], "--no-gross-cap"))
-      gross_cap = false;
-    else if (has_value && !std::strcmp(argv[i], "--bundle"))
-      bundle_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--port-offset"))
-      offset = static_cast<unsigned short>(std::atoi(argv[++i]));
-    else if (has_value && !std::strcmp(argv[i], "--trace"))
-      trace_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--scenario"))
-      scenario_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--journal"))
-      journal_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--virtual"))
-      virtual_time = std::strtoll(argv[++i], nullptr, 10) * 1'000'000;
-    else if (has_value && !std::strcmp(argv[i], "--truth"))
-      truth_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--result"))
-      result_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--replay"))
-      replay_path = argv[++i];
-    else if (has_value && !std::strcmp(argv[i], "--seed")) {
-      seed = std::strtoull(argv[++i], nullptr, 10);
-      market_flags = true;
-    } else {
-      std::fprintf(stderr, "unknown or incomplete option %s\n", argv[i]);
-      return 2;
+  try {
+    for (int i = 1; i < argc; ++i) {
+      const bool has_value = i + 1 < argc;
+      if (!std::strcmp(argv[i], "--no-background")) {
+        background = false;
+        market_flags = true;
+      } else if (!std::strcmp(argv[i], "--no-gross-cap"))
+        gross_cap = false;
+      else if (has_value && !std::strcmp(argv[i], "--bundle"))
+        bundle_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--port-offset"))
+        offset = static_cast<unsigned short>(cli_number(argv[++i], 65535));
+      else if (has_value && !std::strcmp(argv[i], "--trace"))
+        trace_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--scenario"))
+        scenario_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--journal"))
+        journal_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--virtual")) {
+        virtual_time = static_cast<SimTime>(cli_number(argv[++i], 86400000)) * 1'000'000;
+        if (virtual_time == 0)
+          throw std::invalid_argument("CLI_BOUND: --virtual requires positive milliseconds");
+      } else if (has_value && !std::strcmp(argv[i], "--truth"))
+        truth_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--result"))
+        result_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--replay"))
+        replay_path = argv[++i];
+      else if (has_value && !std::strcmp(argv[i], "--seed")) {
+        seed = cli_number(argv[++i], std::numeric_limits<std::uint64_t>::max());
+        market_flags = true;
+      } else {
+        std::fprintf(stderr, "unknown or incomplete option %s\n", argv[i]);
+        return 2;
+      }
     }
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "%s\n", e.what());
+    return 2;
   }
   if (market_flags && !scenario_path.empty()) {
     std::fprintf(stderr, "--seed and --no-background come from the scenario file\n");
@@ -136,12 +173,17 @@ int main(int argc, char **argv) {
       return 0;
     }
 
-    auto script = scenario(scenario_path, *shared.foundation->catalog);
+    if (shared.configuration.v2 && (market_flags || !gross_cap))
+      throw std::invalid_argument("CONFIGURATION_BINDING: v2 seed/background settings come from "
+                                  "the bound manifest/scenario");
+    auto script = scenario(scenario_path, shared, bundle_path, virtual_time == 0);
     if (script)
       seed = script->generator.seed;
     if (!seed)
       seed = random_stream(shared, "background").seed;
-    Exchange exchange(shared, bundle_path, *seed, background, std::move(script), gross_cap);
+    const auto compiled = publisher_capabilities();
+    Exchange exchange(shared, bundle_path, *seed, background, std::move(script), gross_cap,
+                      &compiled);
     std::unique_ptr<InputJournal> journal;
     if (!journal_path.empty())
       journal = std::make_unique<InputJournal>(journal_path, exchange.identity());

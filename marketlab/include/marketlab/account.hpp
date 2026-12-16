@@ -1,3 +1,7 @@
+// Authoritative simulator wallets, historical children and versioned execution lineage.
+// V2 corrections apply one atomic recorded settlement/position delta and retain
+// charged fees. Futures entry notional, valuation and margin never synthesize cash.
+// Legacy account recovery/behavior remains available only for explicitly v1 runs.
 #pragma once
 #include <atlas/core/config.hpp>
 #include <atlas/wire/codec.hpp>
@@ -26,15 +30,19 @@ class Account {
 public:
   static constexpr std::size_t kCapacity = 65'536; // accepted children, and economic identities
 
+  // Pin one authoritative wallet identity, scope and starting actual cash.
   Account(atlas::wire::Id id, std::string scope, atlas::Money cash)
       : id(id), scope_(std::move(scope)), currency_(cash.unit.value()), cash_(cash.coefficient) {}
+  // Release owned account history after all gateway owners have stopped.
   virtual ~Account() = default;
 
   // Whether one more order with at most `executions` fills fits both capacities.
   bool admits(std::uint64_t executions) const {
-    return orders.size() < kCapacity &&
+    return (!version_two_ || (orders.size() + 1) * 2048 + retained_bytes_ < retained_limit_) &&
+           orders.size() < kCapacity &&
            executions_.size() + corrections_.size() + executions <= kCapacity;
   }
+  // Test retained identity admission without evicting reversal or deduplication history.
   bool executions_full() const { return executions_.size() + corrections_.size() >= kCapacity; }
   // Applies postings, rounded settlements and the order's fee change.
   void post(const atlas::wire::EconomicGroup &group, atlas::wire::MoneyRecord fee_change);
@@ -44,6 +52,19 @@ public:
   void reverse(const atlas::wire::EconomicGroup &group, const atlas::wire::Id &correction,
                std::optional<atlas::wire::Id> replacement);
 
+  // Enable the v2 accounting contract only before this account has admitted activity.
+  void use_version_two(std::size_t byte_limit = 33554432);
+  // Atomically reverse/replace one active lineage head; identical redelivery is a no-op.
+  bool correct(const atlas::wire::EconomicGroup &prior,
+               const std::optional<atlas::wire::EconomicGroup> &replacement,
+               const atlas::wire::Id &correction);
+  // Effective native activity excludes busted heads; historical OrderState remains monotone.
+  std::uint64_t economic_quantity(const atlas::wire::Id &child) const;
+  // Return actual recorded cash only; this is simulator truth, never a notional measure.
+  std::int64_t cash_balance() const { return cash_; }
+  // Return separately retained fee expenditure in the wallet's posting units.
+  std::int64_t fee_total() const { return fees_; }
+  // Read the accounting version that invalidates stale planning and recovery views.
   std::uint64_t revision() const { return revision_; }
   // Canonical AccountRecovery JSON (contracts/account-recovery-v1.schema.json) for the whole
   // account at this instant; `cut` names the requesting session's position in it.
@@ -54,11 +75,16 @@ public:
   std::map<atlas::wire::Id, ClientOrder> orders; // by child ID, unique across endpoints
 
 protected:
+  // Identify the wallet policy domain; broker purchase cash remains separate.
   bool futures() const { return scope_ == "FUTURES"; }
+  // Read a recorded native position, treating an absent row as exact zero.
   std::int64_t position(const atlas::wire::Id &instrument) const;
 
   std::string scope_; // FUTURES or BROKER
   std::uint32_t currency_;
+  bool version_two_ = false;
+  std::size_t retained_bytes_ = 0;
+  std::size_t retained_limit_ = 33554432;
   std::int64_t cash_, fees_ = 0;                      // 1e-8 currency units, like atlas::Money
   std::map<atlas::wire::Id, std::int64_t> positions_; // signed native steps by instrument
 
@@ -67,10 +93,27 @@ private:
     atlas::wire::Id execution, child;
     std::uint32_t version;
   };
+  struct Lineage {
+    atlas::wire::EconomicGroup original;
+    std::optional<atlas::wire::EconomicGroup> active;
+    std::vector<atlas::wire::Id> corrections;
+  };
+  struct Head {
+    atlas::wire::Id origin{};
+    atlas::wire::Hash hash{};
+    std::uint32_t version{};
+  };
+  std::map<atlas::wire::Id, Lineage> lineages_;
+  std::map<atlas::wire::Id, Head> heads_;
   struct Corrected {
     atlas::wire::Id correction, prior;
     std::uint32_t version;
     std::optional<atlas::wire::Id> replacement;
+    atlas::wire::Id child{};
+    std::uint16_t reason = 1;
+    atlas::wire::Hash digest{};
+    atlas::wire::Hash prior_hash{};
+    std::optional<atlas::wire::Hash> replacement_hash{};
   };
   std::vector<Corrected> corrections_;
   std::uint64_t revision_ = 1;
@@ -93,8 +136,10 @@ public:
   // Stress rows bound |coefficient * net factor exposure| in USD. Factor exposure is in native
   // contracts, so a coefficient is USD per contract. The account's rows and those of the order's
   // instrument and legs apply.
+  // `premium`: cash the order pays at its limit when it fills completely (options), reserved
+  // from the cash check.
   const char *financial_refusal(const atlas::InstrumentSpec &spec, std::int64_t signed_lots,
-                                std::int64_t order_fee) const;
+                                std::int64_t order_fee, std::int64_t premium = 0) const;
 
 private:
   std::shared_ptr<const atlas::Catalog> catalog_;
@@ -109,7 +154,9 @@ public:
   // Starts with `start`'s broker cash and share positions.
   BrokerAccount(atlas::wire::Id id, const atlas::AccountSnapshot &start);
 
+  // Subtract outstanding broker cash reservations from actual spendable wallet cash.
   std::int64_t free_cash() const; // 1e-8 currency units
+  // Subtract possibly fillable broker sell reservations from recorded held shares.
   std::int64_t free_shares(const atlas::wire::Id &instrument) const;
 
   struct Working {

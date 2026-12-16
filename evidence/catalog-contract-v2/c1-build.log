@@ -1,0 +1,32 @@
+[0/2] Re-checking globbed directories...
+[1/2] Re-running CMake...
+-- Configuring done (4.8s)
+-- Generating done (0.2s)
+-- Build files have been written to: /workspace/build/linux-debug
+[0/4] Re-checking globbed directories...
+[1/36] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/34] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/30] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[4/30] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[5/30] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[6/30] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[7/30] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[8/30] Scanning /workspace/core/src/contracts/domain.cpp for CXX dependencies
+[9/30] Scanning /workspace/core/src/contracts/api.cpp for CXX dependencies
+[10/30] Scanning /workspace/tools/contract_probe.cpp for CXX dependencies
+[11/30] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[12/30] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[13/29] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/scenario.cpp.o
+[14/29] Scanning /workspace/tests/shared/catalog_v2.cpp for CXX dependencies
+[15/29] Generating CXX dyndep file CMakeFiles/atlas-contract-probe.dir/CXX.dd
+[16/29] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/native.cpp.o
+[17/29] Generating CXX dyndep file CMakeFiles/catalog-v2-contract-tests.dir/CXX.dd
+[18/29] Building CXX object CMakeFiles/atlas-contract-probe.dir/tools/contract_probe.cpp.o
+[19/29] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/domain.cpp.o
+[20/29] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/api.cpp.o
+[21/29] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[22/29] Linking CXX static library libatlas_config.a
+[23/29] Linking CXX static library libatlas_operational.a
+[24/29] Building CXX object CMakeFiles/catalog-v2-contract-tests.dir/tests/shared/catalog_v2.cpp.o
+[25/29] Linking CXX executable atlas-contract-probe
+[26/29] Linking CXX executable catalog-v2-contract-tests

@@ -1,0 +1,28 @@
+[0/2] Re-checking globbed directories...
+[1/48] Scanning /workspace/marketlab/src/allocation.cpp for CXX dependencies
+[2/48] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[3/28] Scanning /workspace/marketlab/tests/native_v2_test.cpp for CXX dependencies
+[4/28] Scanning /workspace/marketlab/tests/catalog_v2_test.cpp for CXX dependencies
+[5/28] Generating CXX dyndep file marketlab/CMakeFiles/native_v2_test.dir/CXX.dd
+[6/28] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[7/28] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/allocation.cpp.o
+[8/28] Linking CXX static library marketlab/libmarketlab_core.a
+[9/28] Linking CXX executable marketlab/event_kernel_test
+[10/28] Linking CXX executable marketlab/atlas-marketlab
+[11/28] Linking CXX executable marketlab/order_book_test
+[12/28] Linking CXX executable marketlab/gateway_test
+[13/28] Linking CXX executable marketlab/tcp_server_test
+[14/28] Linking CXX executable marketlab/background_generator_test
+[15/28] Linking CXX executable marketlab/market_data_test
+[16/28] Linking CXX executable marketlab/segment_engine_test
+[17/28] Linking CXX executable marketlab/allocation_test
+[18/28] Linking CXX executable marketlab/broker_test
+[19/28] Linking CXX executable marketlab/exchange_test
+[20/28] Linking CXX executable marketlab/faults_test
+[21/28] Linking CXX executable marketlab/public_feeds_test
+[22/28] Linking CXX executable marketlab/virtual_run_test
+[23/28] Linking CXX executable marketlab/cme_dump
+[24/28] Building CXX object marketlab/CMakeFiles/native_v2_test.dir/tests/native_v2_test.cpp.o
+[25/28] Linking CXX executable marketlab/native_v2_test
+[26/28] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+[27/28] Linking CXX executable marketlab/catalog_v2_test

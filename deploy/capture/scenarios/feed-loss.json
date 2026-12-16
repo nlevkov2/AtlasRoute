@@ -1,0 +1,11 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "Capture-audit check: the background market with seeded feed loss. Channel 1 loses 20% of path A, channel 2 loses 10% of path B, and channel 3 loses 5% on both paths between 4 s and 8 s. capture_audit.py must report A-only gaps on channel 1, B-only gaps on channel 2, both-path gaps only on channel 3, while channel 4 (FX) stays idle because this scenario does not enable FX.",
+  "background": {"seed": "9"},
+  "events": [
+    {"time_ns": "2000000000", "type": "FAULT", "fault": "FEED", "channel": "1", "path": "A", "loss_bp": "2000", "delay_ns": "0", "jitter_ns": "0"},
+    {"time_ns": "2000000000", "type": "FAULT", "fault": "FEED", "channel": "2", "path": "B", "loss_bp": "1000", "delay_ns": "0", "jitter_ns": "0"},
+    {"time_ns": "4000000000", "type": "FAULT", "fault": "FEED", "channel": "3", "path": "BOTH", "loss_bp": "500", "delay_ns": "0", "jitter_ns": "0"},
+    {"time_ns": "8000000000", "type": "FAULT", "fault": "FEED", "channel": "3", "path": "BOTH", "loss_bp": "0", "delay_ns": "0", "jitter_ns": "0"}
+  ]
+}

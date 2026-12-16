@@ -1,0 +1,46 @@
+{
+  "schema": "atlas-engine-config/1",
+  "shared_bundle": "/workspace/build/wf-runs2/denomination/publisher/bundle.json",
+  "receiver_binding": "/workspace/build/wf-runs2/denomination/publisher/receiver-binding.json",
+  "engine": {
+    "host_id": "0e000000000000000100000000000000",
+    "boot_id": "0e000000000000000200000000000000",
+    "gateway_client_id": "0e000000000000000300000000000000",
+    "api_client_id": "0e000000000000000400000000000000",
+    "core_id_prefix": 17,
+    "gateway_id_prefix": 18,
+    "command_id_prefix": 19
+  },
+  "segments": [
+    {
+      "endpoint": 1,
+      "session_id": "0e000000000000000500000000000000",
+      "expected_account": "02000000000000000000000000000100",
+      "credential_reference": "secret://lab/run-account"
+    },
+    {
+      "endpoint": 2,
+      "session_id": "0e000000000000000600000000000000",
+      "expected_account": "02000000000000000000000000000100",
+      "credential_reference": "secret://lab/run-account"
+    }
+  ],
+  "tickers": [
+    {
+      "selection": "demo",
+      "conflict_prefix": 77,
+      "owners": [
+        {
+          "owner_channel": 101
+        },
+        {
+          "owner_channel": 102
+        }
+      ]
+    }
+  ],
+  "schedule": {
+    "twap_bins": 4
+  },
+  "planner": "denomination"
+}

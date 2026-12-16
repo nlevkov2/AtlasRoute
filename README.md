@@ -51,7 +51,7 @@ On Apple Silicon, Docker may use Rosetta for Linux x86-64. The observed libuv ch
 
 Public includes use `<atlas/core/...>`. Every header is compiled in its own translation unit. Three independent [consumer programs](tests/contracts) load the same bundle without engine/simulator implementation dependencies. `atlas::wire`, `atlas::queues`, operational messages and OpenAPI are Task 1B deliverables and have no dummy success targets here. The `marketlab` simulator is a downstream consumer of these libraries.
 
-The master module layout reserves `market_data/`, `implied/`, `execution/`, `api/`, `capture/`, `analysis/` and `protocol/` for their owning workstreams. Empty directories need no placeholder libraries. Ownership, contracts, numeric limits and future barriers are documented in [docs/contracts](docs/contracts/ownership.md).
+The master module layout reserves `implied/`, `execution/`, `api/`, `capture/` and `analysis/` for their owning workstreams; `market_data/` and `protocol/` are now populated by the market-data receiver below. Empty directories need no placeholder libraries. Ownership, contracts, numeric limits and future barriers are documented in [docs/contracts](docs/contracts/ownership.md).
 
 ## Fixture identity and review
 
@@ -66,6 +66,12 @@ Every immutable file is hashed exactly as supplied. The bundle root hashes compa
 The Task 1B implementation adds `atlas::operational`, `atlas::wire`, `atlas::queues` and `atlas::trace` while retaining the standalone Task 1A dependency boundary. See [the handoff](docs/contracts/task1b-release.md) and [protocol/developer commands](docs/contracts/task1b-protocol.md).
 
 `tools/check_contracts --build build/linux-debug --subset all` checks both implemented subsets. The non-sending `atlas-contract-probe --shared scenarios/shared/bundle.json` validates the complete immutable operational bundle. Three CTest consumers exchange owned native-order/economic-report fixture artifacts. `atlas-trace-export` and `tools/shared/export_fixture_bundle.py` supply verified binary-prefix and six-dataset JSONL examples. All output remains `CONTRACT_ONLY`; native layouts and trading services are not promoted to readiness.
+
+## Market-data receiver (`market_data/`)
+
+The engine-side native receiver (spec §10) builds as part of the project and links `atlas::trace`. It binds CME MDP 3.0 multicast A and B paths, decodes the six pinned templates with exact integer arithmetic, arbitrates both physical paths, maintains market-by-price books, recovers coverage from an ALRC server, and records an ATJR version-two journal that replays exactly with sockets disabled. Its engine receiver state is independent of the simulator's matching state: no receiver header includes a simulator header and no receiver target links a simulator target.
+
+It is implemented and tested but **not receiver-ready, and it never enables engine trading**. The committed source binds native recovery mode V1, so full-channel recovery installation stays blocked and the runner reports that reason rather than readiness. Scope, usage, status and the outstanding cross-workstream release gates: [market_data/README.md](market_data/README.md). Per-capability evidence and what remains unverified: [evidence/market-data-receiver/README.md](evidence/market-data-receiver/README.md).
 
 ## Exchange simulator (`marketlab/`)
 
@@ -90,3 +96,5 @@ Addresses and ports come from the run manifest (`scenarios/shared/configuration-
 | 5 fund broker | 10005 | on channel 1 | on channel 1 |
 
 Public WebSocket stream: 14000. REST: `GET /v1/market/snapshot`, `GET /v1/fund` and `GET /health/ready` on 14001. `--virtual MS` runs the market in simulated time without sockets. The first SIGINT or SIGTERM seals the run; `--result FILE` then writes the shared `RunResult`, and `--truth FILE` keeps hidden simulator truth, which must never reach the engine.
+
+The isolated catalog contract v2 implementation, migration commands, readiness boundaries and evidence are documented in [catalog-contract-v2-migration.md](docs/contracts/catalog-contract-v2-migration.md). Check `evidence/catalog-contract-v2/status.json` for the current acceptance decision; catalog admission alone does not qualify the publisher release.

@@ -1,0 +1,118 @@
+{
+  "schema_version": "atlas-md-receiver-vectors/1",
+  "description": "Independently reviewed native price conversion vectors. whole_quote = mantissa * display_factor / 10^18 and coefficient = whole_quote * 10^scale. Expected coefficients were derived by hand from the specification and are not recorded from any implementation.",
+  "accepted": [
+    {
+      "id": "PC-01",
+      "note": "70.01 at scale 2 with the publisher factor 10^7",
+      "mantissa": "7001000000000",
+      "display_factor": "10000000",
+      "scale": 2,
+      "coefficient": "7001",
+      "whole_quote": "70.01"
+    },
+    {
+      "id": "PC-02",
+      "note": "99.9525 at scale 4",
+      "mantissa": "999525000000000",
+      "display_factor": "100000",
+      "scale": 4,
+      "coefficient": "999525",
+      "whole_quote": "99.9525"
+    },
+    {
+      "id": "PC-03",
+      "note": "1.10005 at scale 5",
+      "mantissa": "110005000000000",
+      "display_factor": "10000",
+      "scale": 5,
+      "coefficient": "110005",
+      "whole_quote": "1.10005"
+    },
+    {
+      "id": "PC-04",
+      "note": "negative price permitted by the instrument domain",
+      "mantissa": "-125000000000",
+      "display_factor": "10000000",
+      "scale": 2,
+      "coefficient": "-125",
+      "whole_quote": "-1.25"
+    },
+    {
+      "id": "PC-05",
+      "note": "factor 10^9 at scale 9 cancels the whole divisor, so INT64_MIN round-trips exactly without ever being negated in i64",
+      "mantissa": "-9223372036854775808",
+      "display_factor": "1000000000",
+      "scale": 9,
+      "coefficient": "-9223372036854775808",
+      "whole_quote": "-9223372036.854775808"
+    },
+    {
+      "id": "PC-06",
+      "note": "exact zero converts to exact zero",
+      "mantissa": "0",
+      "display_factor": "1000000000",
+      "scale": 0,
+      "coefficient": "0",
+      "whole_quote": "0"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "PC-R1",
+      "note": "a coefficient-producing remainder is refused, never rounded onto a tick",
+      "mantissa": "7001000000001",
+      "display_factor": "10000000",
+      "scale": 2,
+      "reason": "INEXACT"
+    },
+    {
+      "id": "PC-R2",
+      "note": "a zero DisplayFactor would annihilate the quote",
+      "mantissa": "7001000000000",
+      "display_factor": "0",
+      "scale": 2,
+      "reason": "DOMAIN"
+    },
+    {
+      "id": "PC-R3",
+      "note": "a negative DisplayFactor would invert the quote",
+      "mantissa": "7001000000000",
+      "display_factor": "-10000000",
+      "scale": 2,
+      "reason": "DOMAIN"
+    },
+    {
+      "id": "PC-R4",
+      "note": "scales above nine cannot cancel exactly in this envelope",
+      "mantissa": "1",
+      "display_factor": "1",
+      "scale": 10,
+      "reason": "DOMAIN"
+    },
+    {
+      "id": "PC-R5",
+      "note": "a factor that is not the expected power of ten still must divide exactly",
+      "mantissa": "7001000000000",
+      "display_factor": "3",
+      "scale": 2,
+      "reason": "INEXACT"
+    },
+    {
+      "id": "PC-R6",
+      "note": "INT64_MIN with the scale-2 factor leaves a remainder and is refused rather than truncated",
+      "mantissa": "-9223372036854775808",
+      "display_factor": "10000000",
+      "scale": 2,
+      "reason": "INEXACT"
+    },
+    {
+      "id": "PC-R7",
+      "note": "an exact 128-bit quotient outside i64 is an overflow, never a wrap: factor 10^10 at scale 9 makes the quotient ten times the mantissa",
+      "mantissa": "9223372036854775800",
+      "display_factor": "10000000000",
+      "scale": 9,
+      "reason": "OVERFLOW"
+    }
+  ]
+}

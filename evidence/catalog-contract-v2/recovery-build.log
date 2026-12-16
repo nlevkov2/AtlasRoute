@@ -1,0 +1,348 @@
+[0/2] Re-checking globbed directories...
+[1/2] Re-running CMake...
+-- Configuring done (4.8s)
+-- Generating done (0.2s)
+-- Build files have been written to: /workspace/build/linux-debug
+[0/4] Re-checking globbed directories...
+[1/79] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/77] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/73] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[4/73] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[5/73] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[6/68] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[7/68] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[8/68] Generating CXX dyndep file CMakeFiles/atlas_wire.dir/CXX.dd
+[9/65] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[10/65] Scanning /workspace/core/src/execution/gateway_recovery.cpp for CXX dependencies
+[11/65] Scanning /workspace/core/src/execution/correction_accounting.cpp for CXX dependencies
+[12/65] Scanning /workspace/marketlab/src/account.cpp for CXX dependencies
+[13/65] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[14/65] Scanning /workspace/marketlab/src/lab_segments.cpp for CXX dependencies
+[15/65] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/scenario.cpp.o
+[16/65] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/native.cpp.o
+[17/65] Scanning /workspace/marketlab/src/gateway.cpp for CXX dependencies
+[18/65] Scanning /workspace/marketlab/src/tcp_server.cpp for CXX dependencies
+[19/65] Scanning /workspace/marketlab/src/cme_publisher.cpp for CXX dependencies
+[20/65] Scanning /workspace/marketlab/src/scenario.cpp for CXX dependencies
+[21/65] Scanning /workspace/marketlab/src/broker.cpp for CXX dependencies
+[22/65] Scanning /workspace/marketlab/src/exchange.cpp for CXX dependencies
+[23/65] Scanning /workspace/marketlab/src/public_feeds.cpp for CXX dependencies
+[24/65] Generating CXX dyndep file CMakeFiles/atlas_execution.dir/CXX.dd
+[25/65] Scanning /workspace/marketlab/src/virtual_run.cpp for CXX dependencies
+[26/65] Scanning /workspace/marketlab/src/live_exchange.cpp for CXX dependencies
+[27/65] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[28/55] Scanning /workspace/tests/contracts/correction_accounting.cpp for CXX dependencies
+[29/55] Scanning /workspace/marketlab/tests/catalog_v2_test.cpp for CXX dependencies
+[30/55] Generating CXX dyndep file CMakeFiles/correction-accounting-tests.dir/CXX.dd
+[31/55] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/correction_accounting.cpp.o
+[32/55] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/gateway_recovery.cpp.o
+[33/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/account.cpp.o
+[34/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/lab_segments.cpp.o
+[35/55] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[36/55] Linking CXX static library libatlas_config.a
+[37/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/gateway.cpp.o
+[38/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/tcp_server.cpp.o
+[39/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[40/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/scenario.cpp.o
+[41/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/broker.cpp.o
+[42/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/exchange.cpp.o
+[43/55] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[44/55] Linking CXX static library libatlas_execution.a
+[45/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/virtual_run.cpp.o
+[46/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[47/55] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+FAILED: marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o 
+/opt/atlas/llvm/bin/clang++ -DATLAS_SOURCE_DIR=\"/workspace\" -I/workspace/marketlab/include -I/workspace/core/include -isystem /opt/atlas/json/include -isystem /opt/atlas/boost -g -std=c++20 -Wall -Wextra -Wconversion -Wsign-conversion -g -Werror -MD -MT marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o -MF marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o.d @marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o.modmap -o marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o -c /workspace/marketlab/tests/catalog_v2_test.cpp
+/workspace/marketlab/tests/catalog_v2_test.cpp:255:55: error: value of type 'lazy_ostream_impl<lazy_ostream, Result<bool, ValidationError>>' is not contextually convertible to 'bool'
+  255 |   const auto restored=owner.restore_gateway(snapshot);BOOST_REQUIRE_MESSAGE(bool(restored),restored ? "" : restored.error().code);
+      |                                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/opt/atlas/boost/boost/test/tools/old/interface.hpp:91:45: note: expanded from macro 'BOOST_REQUIRE_MESSAGE'
+   91 | #define BOOST_REQUIRE_MESSAGE( P, M )       BOOST_TEST_TOOL_IMPL( 2, (P), M, REQUIRE, CHECK_MSG, _ )
+      |                                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/opt/atlas/boost/boost/test/tools/old/interface.hpp:69:9: note: expanded from macro 'BOOST_TEST_TOOL_IMPL'
+   69 |         BOOST_TEST_LAZY_MSG( assertion_descr ),                                 \
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/opt/atlas/boost/boost/test/utils/lazy_ostream.hpp:137:35: note: expanded from macro 'BOOST_TEST_LAZY_MSG'
+  137 | #define BOOST_TEST_LAZY_MSG( M ) (::boost::unit_test::lazy_ostream::instance() << M)
+      |                                   ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/workspace/marketlab/tests/catalog_v2_test.cpp:265:49: error: too few arguments to function call, expected 2, have 1
+  265 |   const auto busted=h.segment->gateway.correct(0);
+      |                     ~~~~~~~~~~~~~~~~~~~~~~~~~~  ^
+/workspace/marketlab/include/marketlab/gateway.hpp:79:10: note: 'correct' declared here
+   79 |   Frames correct(SimTime now, std::optional<atlas::Rational> price);
+      |          ^       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In file included from /workspace/marketlab/tests/catalog_v2_test.cpp:7:
+In file included from /opt/atlas/boost/boost/test/included/unit_test.hpp:18:
+In file included from /opt/atlas/boost/boost/test/impl/compiler_log_formatter.ipp:28:
+In file included from /opt/atlas/boost/boost/test/utils/lazy_ostream.hpp:16:
+/opt/atlas/boost/boost/test/tools/detail/print_helper.hpp:53:39: error: static assertion failed due to requirement 'boost::has_left_shift<std::basic_ostream<char, std::char_traits<char>>, atlas::Result<bool, atlas::ValidationError>, boost::binary_op_detail::dont_care>::value': Type has to implement operator<< to be printable
+   53 |             BOOST_STATIC_ASSERT_MSG( (boost::has_left_shift<std::ostream,T>::value),
+      |                                       ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/opt/atlas/boost/boost/static_assert.hpp:32:59: note: expanded from macro 'BOOST_STATIC_ASSERT_MSG'
+   32 | #     define BOOST_STATIC_ASSERT_MSG( ... ) static_assert(__VA_ARGS__)
+      |                                                           ^~~~~~~~~~~
+/opt/atlas/boost/boost/test/tools/detail/print_helper.hpp:62:24: note: in instantiation of function template specialization 'boost::test_tools::tt_detail::impl::boost_test_print_type<atlas::Result<bool, atlas::ValidationError>>' requested here
+   62 |                 return boost_test_print_type(ostr, r);
+      |                        ^
+/opt/atlas/boost/boost/test/tools/detail/print_helper.hpp:91:9: note: in instantiation of function template specialization 'boost::test_tools::tt_detail::impl::boost_test_print_type_impl::operator()<atlas::Result<bool, atlas::ValidationError>>' requested here
+   91 |         boost_test_print_type(ostr, t);
+      |         ^
+/opt/atlas/boost/boost/test/tools/detail/print_helper.hpp:227:5: note: in instantiation of member function 'boost::test_tools::tt_detail::print_log_value<atlas::Result<bool, atlas::ValidationError>>::operator()' requested here
+  227 |     print_log_value<T>()( ostr, ph.m_t );
+      |     ^
+/opt/atlas/boost/boost/test/utils/lazy_ostream.hpp:82:29: note: in instantiation of function template specialization 'boost::test_tools::tt_detail::operator<<<atlas::Result<bool, atlas::ValidationError>>' requested here
+   82 |         return m_prev(ostr) << test_tools::tt_detail::print_helper(m_value);
+      |                             ^
+/workspace/marketlab/tests/catalog_v2_test.cpp:255:55: note: in instantiation of member function 'boost::unit_test::lazy_ostream_impl<boost::unit_test::lazy_ostream, atlas::Result<bool, atlas::ValidationError>>::operator()' requested here
+  255 |   const auto restored=owner.restore_gateway(snapshot);BOOST_REQUIRE_MESSAGE(bool(restored),restored ? "" : restored.error().code);
+      |                                                       ^
+/opt/atlas/boost/boost/test/tools/old/interface.hpp:91:45: note: expanded from macro 'BOOST_REQUIRE_MESSAGE'
+   91 | #define BOOST_REQUIRE_MESSAGE( P, M )       BOOST_TEST_TOOL_IMPL( 2, (P), M, REQUIRE, CHECK_MSG, _ )
+      |                                             ^
+/opt/atlas/boost/boost/test/tools/old/interface.hpp:69:9: note: expanded from macro 'BOOST_TEST_TOOL_IMPL'
+   69 |         BOOST_TEST_LAZY_MSG( assertion_descr ),                                 \
+      |         ^
+/opt/atlas/boost/boost/test/utils/lazy_ostream.hpp:137:80: note: expanded from macro 'BOOST_TEST_LAZY_MSG'
+  137 | #define BOOST_TEST_LAZY_MSG( M ) (::boost::unit_test::lazy_ostream::instance() << M)
+      |                                                                                ^
+In file included from /workspace/marketlab/tests/catalog_v2_test.cpp:7:
+In file included from /opt/atlas/boost/boost/test/included/unit_test.hpp:18:
+In file included from /opt/atlas/boost/boost/test/impl/compiler_log_formatter.ipp:28:
+In file included from /opt/atlas/boost/boost/test/utils/lazy_ostream.hpp:16:
+/opt/atlas/boost/boost/test/tools/detail/print_helper.hpp:55:18: error: invalid operands to binary expression ('std::ostream' (aka 'basic_ostream<char>') and 'const atlas::Result<bool, atlas::ValidationError>')
+   55 |             ostr << t;
+      |             ~~~~ ^  ~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/system_error:339:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const error_code' for 2nd argument
+  339 |     operator<<(basic_ostream<_CharT, _Traits>& __os, const error_code& __e)
+      |     ^                                                ~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:564:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'char' for 2nd argument
+  564 |     operator<<(basic_ostream<_CharT, _Traits>& __out, char __c)
+      |     ^                                                 ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:570:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'char' for 2nd argument
+  570 |     operator<<(basic_ostream<char, _Traits>& __out, char __c)
+      |     ^                                               ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:581:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'signed char' for 2nd argument
+  581 |     operator<<(basic_ostream<char, _Traits>& __out, signed char __c)
+      |     ^                                               ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:586:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'unsigned char' for 2nd argument
+  586 |     operator<<(basic_ostream<char, _Traits>& __out, unsigned char __c)
+      |     ^                                               ~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:595:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'wchar_t' for 2nd argument
+  595 |     operator<<(basic_ostream<char, _Traits>&, wchar_t) = delete;
+      |     ^                                         ~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:600:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'char8_t' for 2nd argument
+  600 |     operator<<(basic_ostream<char, _Traits>&, char8_t) = delete;
+      |     ^                                         ~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:605:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'char16_t' for 2nd argument
+  605 |     operator<<(basic_ostream<char, _Traits>&, char16_t) = delete;
+      |     ^                                         ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:609:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'char32_t' for 2nd argument
+  609 |     operator<<(basic_ostream<char, _Traits>&, char32_t) = delete;
+      |     ^                                         ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:662:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const char *' for 2nd argument
+  662 |     operator<<(basic_ostream<char, _Traits>& __out, const char* __s)
+      |     ^                                               ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:675:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const signed char *' for 2nd argument
+  675 |     operator<<(basic_ostream<char, _Traits>& __out, const signed char* __s)
+      |     ^                                               ~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:680:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const unsigned char *' for 2nd argument
+  680 |     operator<<(basic_ostream<char, _Traits>& __out, const unsigned char* __s)
+      |     ^                                               ~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:689:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const wchar_t *' for 2nd argument
+  689 |     operator<<(basic_ostream<char, _Traits>&, const wchar_t*) = delete;
+      |     ^                                         ~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:694:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const char8_t *' for 2nd argument
+  694 |     operator<<(basic_ostream<char, _Traits>&, const char8_t*) = delete;
+      |     ^                                         ~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:699:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const char16_t *' for 2nd argument
+  699 |     operator<<(basic_ostream<char, _Traits>&, const char16_t*) = delete;
+      |     ^                                         ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:703:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const char32_t *' for 2nd argument
+  703 |     operator<<(basic_ostream<char, _Traits>&, const char32_t*) = delete;
+      |     ^                                         ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/ostream.tcc:307:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const char *' for 2nd argument
+  307 |     operator<<(basic_ostream<_CharT, _Traits>& __out, const char* __s)
+      |     ^                                                 ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:81:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '_Resetiosflags' for 2nd argument
+   81 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Resetiosflags __f)
+      |     ^                                                ~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:111:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '_Setiosflags' for 2nd argument
+  111 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Setiosflags __f)
+      |     ^                                                ~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:145:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '_Setbase' for 2nd argument
+  145 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Setbase __f)
+      |     ^                                                ~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:210:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '_Setprecision' for 2nd argument
+  210 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Setprecision __f)
+      |     ^                                                ~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:240:5: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '_Setw' for 2nd argument
+  240 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Setw __f)
+      |     ^                                                ~~~~~~~~~
+/opt/atlas/boost/boost/assert/source_location.hpp:135:55: note: candidate function template not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const source_location' for 2nd argument
+  135 | template<class E, class T> std::basic_ostream<E, T> & operator<<( std::basic_ostream<E, T> & os, source_location const & loc )
+      |                                                       ^                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/cstddef:124:5: note: candidate function template not viable: no known conversion from 'std::ostream' (aka 'basic_ostream<char>') to 'byte' for 1st argument
+  124 |     operator<<(byte __b, _IntegerType __shift) noexcept
+      |     ^          ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:554:5: note: candidate template ignored: deduced conflicting types for parameter '_CharT' ('char' vs. 'atlas::Result<bool, atlas::ValidationError>')
+  554 |     operator<<(basic_ostream<_CharT, _Traits>& __out, _CharT __c)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/string_view:761:5: note: candidate template ignored: could not match 'basic_string_view' against 'Result'
+  761 |     operator<<(basic_ostream<_CharT, _Traits>& __os,
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/basic_string.h:4032:5: note: candidate template ignored: could not match 'basic_string' against 'Result'
+ 4032 |     operator<<(basic_ostream<_CharT, _Traits>& __os,
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:615:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  615 |     operator<<(basic_ostream<wchar_t, _Traits>&, char8_t) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:620:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  620 |     operator<<(basic_ostream<wchar_t, _Traits>&, char16_t) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:624:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  624 |     operator<<(basic_ostream<wchar_t, _Traits>&, char32_t) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:645:5: note: candidate template ignored: could not match 'const _CharT *' against 'atlas::Result<bool, atlas::ValidationError>'
+  645 |     operator<<(basic_ostream<_CharT, _Traits>& __out, const _CharT* __s)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:709:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  709 |     operator<<(basic_ostream<wchar_t, _Traits>&, const char8_t*) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:714:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  714 |     operator<<(basic_ostream<wchar_t, _Traits>&, const char16_t*) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:718:5: note: candidate template ignored: could not match 'wchar_t' against 'char'
+  718 |     operator<<(basic_ostream<wchar_t, _Traits>&, const char32_t*) = delete;
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:801:5: note: candidate template ignored: substitution failure [with _Ostream = std::ostream &, _Tp = atlas::Result<bool, atlas::ValidationError>]: constraints not satisfied for alias template '__rvalue_stream_insertion_t' [with _Os = std::basic_ostream<char> &, _Tp = atlas::Result<bool, atlas::ValidationError>]
+  800 |     inline __rvalue_stream_insertion_t<_Ostream, _Tp>
+      |            ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  801 |     operator<<(_Ostream&& __os, const _Tp& __x)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/unique_ptr.h:1142:5: note: candidate template ignored: could not match 'unique_ptr' against 'Result'
+ 1142 |     operator<<(basic_ostream<_CharT, _Traits>& __os,
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/shared_ptr.h:70:5: note: candidate template ignored: could not match '__shared_ptr' against 'Result'
+   70 |     operator<<(std::basic_ostream<_Ch, _Tr>& __os,
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:180:5: note: candidate template ignored: could not match '_Setfill' against 'Result'
+  180 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Setfill<_CharT> __f)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:313:5: note: candidate template ignored: could not match '_Put_money' against 'Result'
+  313 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Put_money<_MoneyT> __f)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/iomanip:365:5: note: candidate template ignored: could not match '_Put_time' against 'Result'
+  365 |     operator<<(basic_ostream<_CharT, _Traits>& __os, _Put_time<_CharT> __f)
+      |     ^
+/opt/atlas/boost/boost/smart_ptr/shared_ptr.hpp:1045:64: note: candidate template ignored: could not match 'shared_ptr' against 'Result'
+ 1045 | template<class E, class T, class Y> std::basic_ostream<E, T> & operator<< (std::basic_ostream<E, T> & os, shared_ptr<Y> const & p)
+      |                                                                ^
+/opt/atlas/boost/boost/test/utils/wrap_stringstream.hpp:64:1: note: candidate template ignored: could not match 'basic_wrap_stringstream' against 'basic_ostream'
+   64 | operator<<( basic_wrap_stringstream<CharT>& targ, T const& t )
+      | ^
+/opt/atlas/boost/boost/test/utils/wrap_stringstream.hpp:109:1: note: candidate template ignored: could not match 'basic_wrap_stringstream' against 'basic_ostream'
+  109 | operator<<( basic_wrap_stringstream<CharT>& targ, basic_wrap_stringstream<CharT>& src )
+      | ^
+/opt/atlas/boost/boost/test/utils/wrap_stringstream.hpp:121:1: note: candidate template ignored: could not match 'basic_wrap_stringstream' against 'basic_ostream'
+  121 | operator<<( basic_wrap_stringstream<CharT>& targ, std::ios_base& (BOOST_TEST_CALL_DECL *man)(std::ios_base&) )
+      | ^
+/opt/atlas/boost/boost/test/utils/wrap_stringstream.hpp:131:1: note: candidate template ignored: could not match 'basic_wrap_stringstream' against 'basic_ostream'
+  131 | operator<<( basic_wrap_stringstream<CharT>& targ, std::basic_ostream<Elem,Tr>& (BOOST_TEST_CALL_DECL *man)(std::basic_ostream<Elem, Tr>&) )
+      | ^
+/opt/atlas/boost/boost/test/utils/wrap_stringstream.hpp:141:1: note: candidate template ignored: could not match 'basic_wrap_stringstream' against 'basic_ostream'
+  141 | operator<<( basic_wrap_stringstream<CharT>& targ, std::basic_ios<Elem, Tr>& (BOOST_TEST_CALL_DECL *man)(std::basic_ios<Elem, Tr>&) )
+      | ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:413:5: note: candidate template ignored: could not match '_Expr' against 'basic_ostream'
+  413 |     _DEFINE_EXPR_BINARY_OPERATOR(<<, struct std::__shift_left)
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:344:5: note: expanded from macro '_DEFINE_EXPR_BINARY_OPERATOR'
+  344 |     operator _Op(const _Expr<_Dom1, typename _Dom1::value_type>& __v,   \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:413:5: note: candidate template ignored: could not match '_Expr' against 'basic_ostream'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:357:5: note: expanded from macro '_DEFINE_EXPR_BINARY_OPERATOR'
+  357 |     operator _Op(const _Expr<_Dom, typename _Dom::value_type>& __v,     \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:413:5: note: candidate template ignored: could not match '_Expr' against 'Result'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:370:5: note: expanded from macro '_DEFINE_EXPR_BINARY_OPERATOR'
+  370 |     operator _Op(const typename _Dom::value_type& __t,                  \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:413:5: note: candidate template ignored: could not match '_Expr' against 'basic_ostream'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:383:5: note: expanded from macro '_DEFINE_EXPR_BINARY_OPERATOR'
+  383 |     operator _Op(const _Expr<_Dom,typename _Dom::value_type>& __e,      \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:413:5: note: candidate template ignored: could not match '_Expr' against 'Result'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/bits/valarray_after.h:396:5: note: expanded from macro '_DEFINE_EXPR_BINARY_OPERATOR'
+  396 |     operator _Op(const valarray<typename _Dom::value_type>& __v,        \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1204:1: note: candidate template ignored: could not match 'valarray' against 'basic_ostream'
+ 1204 | _DEFINE_BINARY_OPERATOR(<<, __shift_left)
+      | ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1166:5: note: expanded from macro '_DEFINE_BINARY_OPERATOR'
+ 1166 |     operator _Op(const valarray<_Tp>& __v, const valarray<_Tp>& __w)    \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1204:1: note: candidate template ignored: could not match 'valarray' against 'basic_ostream'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1177:5: note: expanded from macro '_DEFINE_BINARY_OPERATOR'
+ 1177 |     operator _Op(const valarray<_Tp>& __v,                              \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1204:1: note: candidate template ignored: could not match 'valarray' against 'Result'
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/valarray:1188:5: note: expanded from macro '_DEFINE_BINARY_OPERATOR'
+ 1188 |     operator _Op(const typename valarray<_Tp>::value_type& __t,         \
+      |     ^
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:110:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '__ostream_type &(*)(__ostream_type &)' (aka 'basic_ostream<char, std::char_traits<char>> &(*)(basic_ostream<char, std::char_traits<char>> &)') for 1st argument
+  110 |       operator<<(__ostream_type& (*__pf)(__ostream_type&))
+      |       ^          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:119:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '__ios_type &(*)(__ios_type &)' (aka 'basic_ios<char, std::char_traits<char>> &(*)(basic_ios<char, std::char_traits<char>> &)') for 1st argument
+  119 |       operator<<(__ios_type& (*__pf)(__ios_type&))
+      |       ^          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:129:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'ios_base &(*)(ios_base &)' for 1st argument
+  129 |       operator<<(ios_base& (*__pf) (ios_base&))
+      |       ^          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:168:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'long' for 1st argument
+  168 |       operator<<(long __n)
+      |       ^          ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:172:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'unsigned long' for 1st argument
+  172 |       operator<<(unsigned long __n)
+      |       ^          ~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:176:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'bool' for 1st argument
+  176 |       operator<<(bool __n)
+      |       ^          ~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:180:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'short' for 1st argument
+  180 |       operator<<(short __n);
+      |       ^          ~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:183:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'unsigned short' for 1st argument
+  183 |       operator<<(unsigned short __n)
+      |       ^          ~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:191:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'int' for 1st argument
+  191 |       operator<<(int __n);
+      |       ^          ~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:194:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'unsigned int' for 1st argument
+  194 |       operator<<(unsigned int __n)
+      |       ^          ~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:203:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'long long' for 1st argument
+  203 |       operator<<(long long __n)
+      |       ^          ~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:207:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'unsigned long long' for 1st argument
+  207 |       operator<<(unsigned long long __n)
+      |       ^          ~~~~~~~~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:222:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'double' for 1st argument
+  222 |       operator<<(double __f)
+      |       ^          ~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:226:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'float' for 1st argument
+  226 |       operator<<(float __f)
+      |       ^          ~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:234:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'long double' for 1st argument
+  234 |       operator<<(long double __f)
+      |       ^          ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:292:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'const void *' for 1st argument; take the address of the argument with &
+  292 |       operator<<(const void* __p)
+      |       ^          ~~~~~~~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:297:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to 'nullptr_t' (aka 'std::nullptr_t') for 1st argument
+  297 |       operator<<(nullptr_t)
+      |       ^          ~~~~~~~~~
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../../include/c++/13/ostream:330:7: note: candidate function not viable: no known conversion from 'const atlas::Result<bool, atlas::ValidationError>' to '__streambuf_type *' (aka 'basic_streambuf<char, std::char_traits<char>> *') for 1st argument
+  330 |       operator<<(__streambuf_type* __sb);
+      |       ^          ~~~~~~~~~~~~~~~~~~~~~~
+4 errors generated.
+[48/55] Building CXX object CMakeFiles/correction-accounting-tests.dir/tests/contracts/correction_accounting.cpp.o
+[49/55] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/public_feeds.cpp.o
+ninja: build stopped: subcommand failed.

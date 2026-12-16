@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AtlasRoute — Live Observability Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #182032;
+      --border: #24304a;
+      --text: #e5ecf6;
+      --muted: #8ea0bd;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand h1 { margin: 0; font-size: 16px; letter-spacing: 0.3px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill.ok { color: #86efac; border-color: #166534; background: rgba(34,197,94,0.12); }
+    .pill.warn { color: #fde68a; border-color: #92400e; background: rgba(245,158,11,0.14); }
+    .pill.err { color: #fca5a5; border-color: #991b1b; background: rgba(239,68,68,0.15); }
+    .pill.info { color: #7dd3fc; border-color: #0369a1; background: rgba(56,189,248,0.12); }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    select, input, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-family: var(--sans);
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: #0284c7; border-color: #0369a1; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button:hover { border-color: var(--accent); }
+    main {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 12px;
+      padding: 14px 18px 28px;
+      max-width: 1680px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .col-12 { grid-column: span 12; }
+    .col-7 { grid-column: span 7; }
+    .col-6 { grid-column: span 6; }
+    .col-5 { grid-column: span 5; }
+    @media (max-width: 1100px) {
+      .col-7, .col-6, .col-5 { grid-column: span 12; }
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    .card-title { font-weight: 700; font-size: 13px; color: #f8fafc; }
+    .sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 8px;
+    }
+    .kpi {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .kpi-label { font-size: 10px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.4px; }
+    .kpi-val { font-size: 16px; font-weight: 700; font-family: var(--mono); margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--mono); }
+    th, td { text-align: left; padding: 5px 7px; border-bottom: 1px solid rgba(36,48,74,0.65); }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    .num { text-align: right; }
+    .buy { color: var(--green); font-weight: 700; }
+    .sell { color: var(--red); font-weight: 700; }
+    .winner { background: rgba(34,197,94,0.10); }
+    .scroll-box { max-height: 230px; overflow-y: auto; }
+    .log-box {
+      max-height: 240px;
+      overflow-y: auto;
+      background: #080b11;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .log-line { padding: 2px 0; border-bottom: 1px dashed rgba(36,48,74,0.45); white-space: pre-wrap; word-break: break-all; }
+    .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; margin-right: 6px; }
+    .tag-ok { background: rgba(34,197,94,0.18); color: #86efac; }
+    .tag-err { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .tag-info { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+    .tag-warn { background: rgba(245,158,11,0.2); color: #fde68a; }
+    .books-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+    .book-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .book-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-family: var(--mono); font-weight: 700; }
+    canvas { width: 100%; height: 120px; background: #080b11; border: 1px solid var(--border); border-radius: 6px; }
+    .empty { color: var(--muted); font-style: italic; font-size: 12px; padding: 6px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>AtlasRoute</h1>
+      <span id="connPill" class="pill info">atlas-engine-export/1</span>
+      <span id="readyPill" class="pill">LOADING</span>
+      <span id="replayPill" class="pill">REPLAY: —</span>
+    </div>
+    <div class="controls">
+      <label class="sub" for="scenarioSelect">Scenario:</label>
+      <select id="scenarioSelect"></select>
+      <button id="btnLoad" class="primary">Load Snapshot</button>
+      <button id="btnStream">Stream SSE (/v1/events)</button>
+      <button id="btnStop">Stop Stream</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. Readiness, Markets & Fail-Closed Gates -->
+    <section class="card col-12">
+      <div class="card-header">
+        <span class="card-title">Readiness, Markets &amp; Fail-Closed Safety Gates</span>
+        <span id="clockNote" class="sub">Clock: LOCAL_MONOTONIC (engine-side only)</span>
+      </div>
+      <div class="kpi-grid" id="readinessKpis"></div>
+      <div id="faultBanner"></div>
+    </section>
+
+    <!-- 2. Order Books & Deeper Implied -->
+    <section class="card col-6">
+      <div class="card-header">
+        <span class="card-title">Order Books &amp; Depth-2 Implied Candidates</span>
+        <span id="booksMeta" class="sub"></span>
+      </div>
+      <div class="books-grid" id="booksGrid"></div>
+      <div id="composedBox"></div>
+    </section>
+
+    <!-- 3. Execution Choices (DenominationPlanner) -->
+    <section class="card col-6">
+      <div class="card-header">
+        <span class="card-title">Execution Choices (DenominationPlanner &amp; Alternatives)</span>
+        <span id="plannerMeta" class="sub"></span>
+      </div>
+      <div id="plannerBox"></div>
+    </section>
+
+    <!-- 4. Child Orders, Fills & Causal Chain -->
+    <section class="card col-7">
+      <div class="card-header">
+        <span class="card-title">Child Orders &amp; Fills (MSGW-1 / MSGW-2)</span>
+        <span id="ordersMeta" class="sub"></span>
+      </div>
+      <div class="scroll-box">
+        <table>
+          <thead>
+            <tr>
+              <th>Instrument</th><th>Side</th><th class="num">Limit</th><th class="num">Orig/Fill</th>
+              <th>EP</th><th>Status</th><th class="num">Fees (USD)</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+      </div>
+      <div class="sub" style="margin-top:4px;">Causal Chain (submit → grant → fill → wave.reconciled)</div>
+      <div class="log-box" id="causalBox" style="max-height:130px;"></div>
+    </section>
+
+    <!-- 5. Positions & Financial Accounting -->
+    <section class="card col-5">
+      <div class="card-header">
+        <span class="card-title">Positions &amp; Financial Accounting (Ledger)</span>
+        <span id="financeMeta" class="sub"></span>
+      </div>
+      <div class="kpi-grid" id="walletKpis"></div>
+      <div class="scroll-box">
+        <table>
+          <thead><tr><th>Instrument</th><th class="num">Net Position</th></tr></thead>
+          <tbody id="positionsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 6. Latency (LOCAL_MONOTONIC) & Network Capture Audit -->
+    <section class="card col-5">
+      <div class="card-header">
+        <span class="card-title">Engine Latency (LOCAL_MONOTONIC) &amp; PCAP Audit</span>
+        <span class="sub">source_sending_time excluded</span>
+      </div>
+      <div class="kpi-grid" id="latencyKpis"></div>
+      <canvas id="latencyCanvas" width="560" height="130"></canvas>
+      <div id="captureBox"></div>
+    </section>
+
+    <!-- 7. Live SSE Event Stream -->
+    <section class="card col-7">
+      <div class="card-header">
+        <span class="card-title">Live SSE Event Stream (/v1/events)</span>
+        <span id="streamMeta" class="sub">0 events</span>
+      </div>
+      <div class="log-box" id="logBox"></div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const API_BASE = window.location.protocol.startsWith('http') ? '' : 'http://127.0.0.1:8088';
+    let eventSource = null;
+    let streamCount = 0;
+
+    function fmtUsd(v) {
+      if (v === null || v === undefined) return '—';
+      return '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function fmtUs(v) {
+      if (v === null || v === undefined) return '—';
+      return Number(v).toFixed(1) + ' µs';
+    }
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function appendLog(kind, payload) {
+      streamCount++;
+      $('streamMeta').textContent = `${streamCount} events`;
+      const div = document.createElement('div');
+      div.className = 'log-line';
+      const cls = /fault|fenced|quarantine|blocked|late_/i.test(kind + JSON.stringify(payload)) ? 'tag-err'
+                : /planner|fill|reconciled|submit/i.test(kind) ? 'tag-ok' : 'tag-info';
+      const seq = payload.seq !== undefined ? `#${payload.seq} ` : '';
+      const summary = payload.event || payload.code || payload.state || (payload.trading_ready !== undefined ? `trading_ready=${payload.trading_ready}` : '');
+      div.innerHTML = `<span class="tag ${cls}">${esc(kind)}</span>${esc(seq)}${esc(summary)} <span style="color:#64748b">${esc(JSON.stringify(payload).slice(0, 180))}</span>`;
+      const box = $('logBox');
+      box.appendChild(div);
+      if (box.children.length > 150) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function stopStream() {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      $('connPill').className = 'pill info';
+      $('connPill').textContent = 'SNAPSHOT MODE';
+    }
+
+    function drawLatencyChart(samples) {
+      const canvas = $('latencyCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!samples || !samples.length) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '12px monospace';
+        ctx.fillText('No LOCAL_MONOTONIC market.commit samples', 14, h / 2);
+        return;
+      }
+      const max = Math.max(...samples, 1);
+      const pad = 16;
+      const barW = Math.max(4, (w - pad * 2) / samples.length - 2);
+      samples.forEach((v, i) => {
+        const bh = Math.max(2, ((v / max) * (h - pad * 2)));
+        const x = pad + i * ((w - pad * 2) / samples.length);
+        const y = h - pad - bh;
+        ctx.fillStyle = v > max * 0.85 ? '#f59e0b' : '#38bdf8';
+        ctx.fillRect(x, y, barW, bh);
+      });
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '10px monospace';
+      ctx.fillText(`max ${max.toFixed(1)} µs (n=${samples.length})`, pad, 12);
+    }
+
+    function renderSummary(data) {
+      const r = data.readiness || {};
+      const failedGates = r.failed_gates || [];
+      const fenced = data.account_fenced;
+      const readyPill = $('readyPill');
+      if (fenced) {
+        readyPill.className = 'pill err';
+        readyPill.textContent = 'ACCOUNT_FENCED';
+      } else if (r.trading_ready) {
+        readyPill.className = 'pill ok';
+        readyPill.textContent = 'TRADING_READY';
+      } else if (data.fault_events && data.fault_events.length) {
+        readyPill.className = 'pill err';
+        readyPill.textContent = `FAIL-CLOSED (${data.fault_events.length} faults)`;
+      } else {
+        readyPill.className = 'pill warn';
+        readyPill.textContent = `LIFECYCLE: ${data.core_lifecycle || r.lifecycle || 'SEALED'}`;
+      }
+
+      const rp = data.journal_replay;
+      const replayPill = $('replayPill');
+      if (rp && rp.verified) {
+        replayPill.className = 'pill ok';
+        replayPill.textContent = `ATJR v6 ${rp.verdict} (${rp.recorded_decisions} decisions)`;
+      } else if (rp) {
+        replayPill.className = 'pill err';
+        replayPill.textContent = `REPLAY: ${rp.verdict || 'UNVERIFIED'}`;
+      } else {
+        replayPill.className = 'pill';
+        replayPill.textContent = 'REPLAY: N/A (LIVE)';
+      }
+
+      // 1. Readiness KPIs
+      const markets = data.markets || r.markets || [];
+      const marketSummary = markets.map(m => `Owner ${m.owner}: ${m.synchronization_state}${m.unrecovered_gaps?.length ? ' (GAP)' : ''}`).join(' | ') || '—';
+      $('readinessKpis').innerHTML = `
+        <div class="kpi"><div class="kpi-label">Scenario / Planner</div><div class="kpi-val">${esc(data.scenario)} <span class="sub">(${esc(data.run_start?.planner || 'direct')})</span></div></div>
+        <div class="kpi"><div class="kpi-label">Core Lifecycle</div><div class="kpi-val">${esc(data.core_lifecycle || r.lifecycle || '—')}</div></div>
+        <div class="kpi"><div class="kpi-label">Reached Running</div><div class="kpi-val">${r.reached_running ? 'YES' : 'NO'}</div></div>
+        <div class="kpi"><div class="kpi-label">Failed Gates</div><div class="kpi-val" style="font-size:12px;color:${failedGates.length ? '#fca5a5':'#86efac'}">${failedGates.length ? esc(failedGates.join(', ')) : 'NONE'}</div></div>
+        <div class="kpi"><div class="kpi-label">Markets (Receivers)</div><div class="kpi-val" style="font-size:12px;">${esc(marketSummary)}</div></div>
+        <div class="kpi"><div class="kpi-label">Total Events</div><div class="kpi-val">${data.event_count}</div></div>
+      `;
+
+      if ((data.fault_events && data.fault_events.length) || fenced) {
+        const items = (data.fault_events || []).slice(-6).map(f =>
+          `<span class="tag tag-err">${esc(f.kind)}</span> ${esc(f.code || f.decision || '')}`
+        ).join(' &nbsp; ');
+        $('faultBanner').innerHTML = `<div class="kpi" style="border-color:#991b1b;background:rgba(239,68,68,0.08)">
+          <div class="kpi-label" style="color:#fca5a5">Fail-Closed / Quarantine Events ${fenced ? '— Account Fenced: ' + esc((data.account_fence_reasons || []).join(', ')) : ''}</div>
+          <div style="margin-top:4px;font-family:var(--mono);font-size:11px;">${items || 'Account fenced'}</div>
+        </div>`;
+      } else {
+        $('faultBanner').innerHTML = '';
+      }
+
+      // 2. Books & Composed Depth-2
+      const books = data.books || [];
+      $('booksMeta').textContent = `${books.length} books | ${(data.composed_candidates || []).length} depth-2 composed`;
+      $('booksGrid').innerHTML = books.length ? books.map(b => {
+        const bidRows = (b.bids || []).map(l => `<div><span class="buy">BID</span> ${l.quantity} @ ${l.price}</div>`).join('');
+        const askRows = (b.asks || []).map(l => `<div><span class="sell">ASK</span> ${l.quantity} @ ${l.price}</div>`).join('');
+        const gapBadge = b.unrecovered_gap ? `<span class="tag tag-err">${esc(b.unrecovered_gap)}</span>` : `<span class="tag tag-ok">${esc(b.synchronization_state)}</span>`;
+        return `<div class="book-card">
+          <div class="book-head"><span>${esc(b.instrument)}</span>${gapBadge}</div>
+          <div style="font-family:var(--mono);font-size:11px;">${askRows || '<div class="empty">No asks</div>'}${bidRows || '<div class="empty">No bids</div>'}</div>
+        </div>`;
+      }).join('') : '<div class="empty">No active books in projection.</div>';
+
+      const comp = data.composed_candidates || [];
+      $('composedBox').innerHTML = comp.length ? `
+        <div class="sub" style="margin-bottom:4px;">Depth-2 Composed Implied Opportunities</div>
+        <table><thead><tr><th>Target</th><th>Side</th><th class="num">Limit</th><th class="num">Depth</th><th>Composed Chain</th><th class="num">Friction</th></tr></thead>
+        <tbody>${comp.slice(0, 6).map(c => `<tr>
+          <td>${esc(c.target)}</td><td class="${c.side === 'BUY' ? 'buy':'sell'}">${esc(c.side)}</td>
+          <td class="num">${c.limit ?? '—'}</td><td class="num">${c.composition_depth}</td>
+          <td>[${esc((c.composed || []).join(' → '))}]</td><td class="num">${fmtUsd(c.friction_usd)}</td>
+        </tr>`).join('')}</tbody></table>` : '';
+
+      // 3. Planner Decisions
+      const pds = data.planner_decisions || [];
+      $('plannerMeta').textContent = `${pds.length} decision(s)`;
+      if (pds.length) {
+        const pd = pds[pds.length - 1];
+        const legsStr = (legs) => (legs || []).map(l => `${l.bundles}× ${l.target}${l.limit ? ' @ ' + l.limit : ''}`).join(' + ');
+        $('plannerBox').innerHTML = `
+          <div class="kpi" style="border-color:#166534;background:rgba(34,197,94,0.08)">
+            <div class="kpi-label" style="color:#86efac">Selected Optimal Mix (Progress: ${esc(pd.progress)} | Friction: ${fmtUsd(pd.friction_usd)})</div>
+            <div class="kpi-val" style="font-size:13px;margin-top:4px;">${esc(legsStr(pd.selected))}</div>
+          </div>
+          <table>
+            <thead><tr><th>Rank</th><th>Candidate Mix</th><th class="num">Progress</th><th class="num">Friction (USD)</th></tr></thead>
+            <tbody>${(pd.alternatives || []).map(a => `<tr class="${a.rank === 0 ? 'winner' : ''}">
+              <td>#${a.rank}</td><td>${esc(legsStr(a.selected))}</td><td class="num">${esc(a.progress)}</td><td class="num">${fmtUsd(a.friction_usd)}</td>
+            </tr>`).join('')}</tbody>
+          </table>`;
+      } else {
+        $('plannerBox').innerHTML = '<div class="empty">Direct planner active (no multi-denomination search in this scenario).</div>';
+      }
+
+      // 4. Orders & Causal Chain
+      const orders = data.orders || [];
+      $('ordersMeta').textContent = `${orders.length} child orders | ${data.fills_count} fills`;
+      $('ordersBody').innerHTML = orders.length ? orders.map(o => `<tr>
+        <td>${esc(o.instrument)}</td>
+        <td class="${o.side === 'BUY' ? 'buy' : 'sell'}">${esc(o.side)}</td>
+        <td class="num">${o.limit ?? '—'}</td>
+        <td class="num">${o.original} / ${o.economic}</td>
+        <td>MSGW-${o.endpoint}</td>
+        <td><span class="tag ${o.terminal_reason === 'FILLED' ? 'tag-ok' : 'tag-warn'}">${esc(o.terminal_reason || o.lifecycle)}</span></td>
+        <td class="num">${fmtUsd(o.fees_usd)}</td>
+      </tr>`).join('') : '<tr><td colspan="7" class="empty">No child orders in this scenario.</td></tr>';
+
+      const chain = data.causal_chain || [];
+      $('causalBox').innerHTML = chain.length ? chain.map(c =>
+        `<div class="log-line"><span class="tag tag-info">#${c.seq}</span><b>${esc(c.kind)}</b> ${esc(c.summary || c.detail || '')}</div>`
+      ).join('') : '<div class="empty">No trade causal events recorded.</div>';
+
+      // 5. Wallets & Positions
+      const wallet = (data.wallets || []).find(w => w.scope === 1) || (data.wallets || [])[0];
+      if (wallet) {
+        $('financeMeta').textContent = `Executions: ${wallet.executions}`;
+        $('walletKpis').innerHTML = `
+          <div class="kpi"><div class="kpi-label">Cash</div><div class="kpi-val">${fmtUsd(wallet.cash_usd)}</div></div>
+          <div class="kpi"><div class="kpi-label">Fees</div><div class="kpi-val">${fmtUsd(wallet.fees_usd)}</div></div>
+          <div class="kpi"><div class="kpi-label">Held Margin</div><div class="kpi-val">${fmtUsd(wallet.held_margin_usd)}</div></div>
+          <div class="kpi"><div class="kpi-label">Ref Gross</div><div class="kpi-val">${fmtUsd(wallet.reference_gross_usd)}</div></div>
+        `;
+        const pos = Object.entries(wallet.positions || {});
+        $('positionsBody').innerHTML = pos.length ? pos.map(([inst, qty]) =>
+          `<tr><td>${esc(inst)}</td><td class="num">${qty}</td></tr>`
+        ).join('') : '<tr><td colspan="2" class="empty">Flat (no open positions)</td></tr>';
+      } else {
+        $('walletKpis').innerHTML = '<div class="empty">No wallet projection available.</div>';
+        $('positionsBody').innerHTML = '';
+      }
+
+      // 6. Latencies
+      const mc = (data.latencies_us || {}).market_commit || {};
+      const dp = (data.latencies_us || {}).dispatch_to_plan || {};
+      const sf = (data.latencies_us || {}).submit_to_fill || {};
+      $('latencyKpis').innerHTML = `
+        <div class="kpi"><div class="kpi-label">Market Commit p50</div><div class="kpi-val">${fmtUs(mc.p50)}</div></div>
+        <div class="kpi"><div class="kpi-label">Market Commit p99</div><div class="kpi-val">${fmtUs(mc.p99)}</div></div>
+        <div class="kpi"><div class="kpi-label">Dispatch → Plan p50</div><div class="kpi-val">${fmtUs(dp.p50)}</div></div>
+        <div class="kpi"><div class="kpi-label">Submit → Fill p50</div><div class="kpi-val">${fmtUs(sf.p50)}</div></div>
+      `;
+      drawLatencyChart(mc.samples || []);
+
+      // 7. Recent events in log box
+      $('logBox').innerHTML = '';
+      streamCount = 0;
+      (data.recent_events || []).forEach(ev => appendLog(ev.kind, ev));
+    }
+
+    async function loadCaptureAudit() {
+      try {
+        const res = await fetch(`${API_BASE}/v1/capture`);
+        const data = await res.json();
+        if (!data.available || !data.report) {
+          $('captureBox').innerHTML = `<div class="sub">PCAP / GENEVE Audit (Aryan): pass <code>--capture-audit report.json</code> to server.py to display A/B feed completeness.</div>`;
+          return;
+        }
+        const channels = data.report.channels || [];
+        $('captureBox').innerHTML = `
+          <div class="sub" style="margin-bottom:4px;">PCAP / GENEVE Audit (capture_audit.py)</div>
+          <table><thead><tr><th>Ch</th><th class="num">Range</th><th class="num">Path A</th><th class="num">Path B</th><th class="num">Dup/OOO</th><th class="num">Both Gaps</th></tr></thead>
+          <tbody>${channels.map(c => `<tr>
+            <td>${c.channel}</td>
+            <td class="num">${c.first_sequence ?? 0}-${c.last_sequence ?? 0}</td>
+            <td class="num">${c.A?.packets ?? 0}</td>
+            <td class="num">${c.B?.packets ?? 0}</td>
+            <td class="num">${(c.A?.duplicates ?? 0) + (c.B?.duplicates ?? 0)} / ${(c.A?.out_of_order ?? 0) + (c.B?.out_of_order ?? 0)}</td>
+            <td class="num" style="color:${(c.both_path_gaps || 0) ? '#fca5a5':'#86efac'}">${c.both_path_gaps ?? 0}</td>
+          </tr>`).join('')}</tbody></table>`;
+      } catch {
+        $('captureBox').innerHTML = '';
+      }
+    }
+
+    async function loadScenario(name) {
+      stopStream();
+      const res = await fetch(`${API_BASE}/v1/scenarios/${encodeURIComponent(name)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      renderSummary(data);
+    }
+
+    function startStream() {
+      stopStream();
+      const name = $('scenarioSelect').value || 'denomination';
+      $('logBox').innerHTML = '';
+      streamCount = 0;
+      $('connPill').className = 'pill ok';
+      $('connPill').textContent = `SSE LIVE: ${name}`;
+      eventSource = new EventSource(`${API_BASE}/v1/events?scenario=${encodeURIComponent(name)}&delay_ms=15`);
+      const kinds = [
+        'run.start','readiness.gates','market.commit','command.submit','job.dispatched',
+        'planner.decision','core.decision','core.event','gateway.event','candidate.quarantine','run.stop'
+      ];
+      kinds.forEach(k => {
+        eventSource.addEventListener(k, (e) => {
+          try { appendLog(k, JSON.parse(e.data)); } catch {}
+        });
+      });
+      eventSource.addEventListener('stream.eof', () => {
+        $('connPill').className = 'pill info';
+        $('connPill').textContent = `SSE COMPLETE (${streamCount})`;
+        eventSource.close();
+        eventSource = null;
+      });
+      eventSource.onerror = () => {
+        $('connPill').className = 'pill warn';
+        $('connPill').textContent = 'SSE DISCONNECTED';
+      };
+    }
+
+    async function init() {
+      try {
+        const res = await fetch(`${API_BASE}/v1/scenarios`);
+        const data = await res.json();
+        const sel = $('scenarioSelect');
+        const list = data.scenarios || [];
+        sel.innerHTML = list.map(s => `<option value="${esc(s.name)}">${esc(s.name)} (${esc(s.mode)})</option>`).join('');
+        const def = list.find(s => s.name === 'live') || list.find(s => s.name === 'denomination') || list[0];
+        if (def) {
+          sel.value = def.name;
+          await loadScenario(def.name);
+        }
+        await loadCaptureAudit();
+      } catch (e) {
+        $('readyPill').className = 'pill err';
+        $('readyPill').textContent = 'START dashboard/server.py';
+      }
+    }
+
+    $('btnLoad').addEventListener('click', () => loadScenario($('scenarioSelect').value));
+    $('scenarioSelect').addEventListener('change', () => loadScenario($('scenarioSelect').value));
+    $('btnStream').addEventListener('click', startStream);
+    $('btnStop').addEventListener('click', stopStream);
+    init();
+  </script>
+</body>
+</html>

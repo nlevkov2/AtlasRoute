@@ -1,0 +1,23 @@
+[0/2] Re-checking globbed directories...
+[1/39] Scanning /workspace/marketlab/src/cme_publisher.cpp for CXX dependencies
+[2/39] Scanning /workspace/marketlab/src/exchange.cpp for CXX dependencies
+[3/39] Scanning /workspace/marketlab/src/public_feeds.cpp for CXX dependencies
+[4/39] Scanning /workspace/marketlab/src/live_exchange.cpp for CXX dependencies
+[5/39] Scanning /workspace/marketlab/src/virtual_run.cpp for CXX dependencies
+[6/39] Scanning /workspace/marketlab/src/main.cpp for CXX dependencies
+[7/39] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[8/23] Scanning /workspace/marketlab/tests/native_live_test.cpp for CXX dependencies
+[9/23] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[10/23] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/exchange.cpp.o
+[11/23] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[12/23] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/virtual_run.cpp.o
+[13/23] Generating CXX dyndep file marketlab/CMakeFiles/atlas-marketlab.dir/CXX.dd
+[14/23] Generating CXX dyndep file marketlab/CMakeFiles/native_live_test.dir/CXX.dd
+[15/23] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/public_feeds.cpp.o
+[16/23] Linking CXX static library marketlab/libmarketlab_core.a
+[17/23] Building CXX object marketlab/CMakeFiles/atlas-marketlab.dir/src/main.cpp.o
+[18/23] Linking CXX executable marketlab/atlas-marketlab
+[19/23] Linking CXX executable marketlab/tcp_server_test
+[20/23] Linking CXX executable marketlab/market_data_test
+[21/23] Building CXX object marketlab/CMakeFiles/native_live_test.dir/tests/native_live_test.cpp.o
+[22/23] Linking CXX executable marketlab/native_live_test

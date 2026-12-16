@@ -1,0 +1,87 @@
+[0/2] Re-checking globbed directories...
+[1/88] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[2/88] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[3/88] Scanning /workspace/core/src/catalog.cpp for CXX dependencies
+[4/88] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[5/88] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[6/88] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[7/88] Scanning /workspace/core/src/contracts/domain.cpp for CXX dependencies
+[8/88] Scanning /workspace/core/src/contracts/api.cpp for CXX dependencies
+[9/88] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[10/88] Scanning /workspace/core/src/contracts/financial.cpp for CXX dependencies
+[11/88] Scanning /workspace/core/src/contracts/execution_v2.cpp for CXX dependencies
+[12/88] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[13/88] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/native.cpp.o
+[14/88] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[15/88] Scanning /workspace/core/src/contracts/codec.cpp for CXX dependencies
+[16/88] Scanning /workspace/core/src/contracts/journal_json.cpp for CXX dependencies
+[17/88] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/scenario.cpp.o
+[18/88] Building CXX object CMakeFiles/atlas_contracts.dir/core/src/catalog.cpp.o
+[19/88] Linking CXX static library libatlas_contracts.a
+[20/88] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/domain.cpp.o
+[21/88] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/financial.cpp.o
+[22/88] Generating CXX dyndep file CMakeFiles/atlas_wire.dir/CXX.dd
+[23/88] Scanning /workspace/core/src/execution/correction_accounting.cpp for CXX dependencies
+[24/88] Scanning /workspace/core/src/execution/gateway_recovery.cpp for CXX dependencies
+[25/88] Scanning /workspace/marketlab/src/allocation.cpp for CXX dependencies
+[26/88] Scanning /workspace/marketlab/src/order_book.cpp for CXX dependencies
+[27/88] Scanning /workspace/marketlab/src/segment_engine.cpp for CXX dependencies
+[28/88] Scanning /workspace/marketlab/src/account.cpp for CXX dependencies
+[29/88] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/execution_v2.cpp.o
+[30/88] Scanning /workspace/marketlab/src/stage_trace.cpp for CXX dependencies
+[31/88] Scanning /workspace/marketlab/src/lab_segments.cpp for CXX dependencies
+[32/88] Scanning /workspace/marketlab/src/gateway.cpp for CXX dependencies
+[33/88] Scanning /workspace/marketlab/src/tcp_server.cpp for CXX dependencies
+[34/88] Scanning /workspace/marketlab/src/background_generator.cpp for CXX dependencies
+[35/88] Scanning /workspace/marketlab/src/md_publisher.cpp for CXX dependencies
+[36/88] Scanning /workspace/marketlab/src/cme_publisher.cpp for CXX dependencies
+[37/88] Scanning /workspace/marketlab/src/md_transport.cpp for CXX dependencies
+[38/88] Scanning /workspace/marketlab/src/live_kernel.cpp for CXX dependencies
+[39/88] Scanning /workspace/marketlab/src/scenario.cpp for CXX dependencies
+[40/88] Scanning /workspace/marketlab/src/exchange.cpp for CXX dependencies
+[41/88] Scanning /workspace/marketlab/src/fund_market.cpp for CXX dependencies
+[42/88] Scanning /workspace/marketlab/src/broker.cpp for CXX dependencies
+[43/88] Scanning /workspace/marketlab/src/public_feeds.cpp for CXX dependencies
+[44/88] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/api.cpp.o
+[45/88] Scanning /workspace/marketlab/src/live_exchange.cpp for CXX dependencies
+[46/88] Scanning /workspace/marketlab/src/virtual_run.cpp for CXX dependencies
+[47/88] Generating CXX dyndep file CMakeFiles/atlas_execution.dir/CXX.dd
+[48/88] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[49/87] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[50/87] Linking CXX static library libatlas_config.a
+[51/87] Linking CXX static library libatlas_operational.a
+[52/87] Scanning /workspace/marketlab/tests/catalog_v2_test.cpp for CXX dependencies
+[53/87] Scanning /workspace/marketlab/tests/native_v2_test.cpp for CXX dependencies
+[54/87] Building CXX object CMakeFiles/atlas_wire.dir/core/src/contracts/journal_json.cpp.o
+[55/87] Building CXX object CMakeFiles/atlas_wire.dir/core/src/contracts/codec.cpp.o
+[56/87] Linking CXX static library libatlas_wire.a
+[57/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/allocation.cpp.o
+[58/87] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/correction_accounting.cpp.o
+[59/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/order_book.cpp.o
+[60/87] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/gateway_recovery.cpp.o
+[61/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/segment_engine.cpp.o
+[62/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/stage_trace.cpp.o
+[63/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/lab_segments.cpp.o
+[64/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/account.cpp.o
+[65/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/background_generator.cpp.o
+[66/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/gateway.cpp.o
+[67/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/tcp_server.cpp.o
+[68/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/md_publisher.cpp.o
+[69/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[70/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/md_transport.cpp.o
+[71/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_kernel.cpp.o
+[72/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/fund_market.cpp.o
+[73/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/scenario.cpp.o
+[74/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/broker.cpp.o
+[75/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/exchange.cpp.o
+[76/87] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[77/87] Generating CXX dyndep file marketlab/CMakeFiles/native_v2_test.dir/CXX.dd
+[78/87] Linking CXX static library libatlas_execution.a
+[79/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/virtual_run.cpp.o
+[80/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[81/87] Building CXX object marketlab/CMakeFiles/native_v2_test.dir/tests/native_v2_test.cpp.o
+[82/87] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/public_feeds.cpp.o
+[83/87] Linking CXX static library marketlab/libmarketlab_core.a
+[84/87] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+[85/87] Linking CXX executable marketlab/native_v2_test
+[86/87] Linking CXX executable marketlab/catalog_v2_test

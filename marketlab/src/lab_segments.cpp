@@ -1,4 +1,9 @@
+// Convert owned LAB catalog/configuration into simulator-only books and publishers.
+// V2 policy IDs are resolved exactly; unsupported selected instruments refuse
+// admission. Channel lookup includes format, preventing native additions from
+// redirecting LAB traffic. This adapter grants no engine decoder capability.
 #include "marketlab/lab_segments.hpp"
+#include <atlas/contracts/native.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -6,7 +11,28 @@
 
 namespace marketlab {
 
+// Pin the reviewed simulator universe independently of caller-controlled JSON.
+// Native publication qualification is separate from native engine consumption;
+// full release qualification also requires the external native Linux TSan gate.
+atlas::CompiledRunCapabilities publisher_capabilities() {
+  atlas::CompiledRunCapabilities result;
+  result.simulator_publisher_tested = true;
+  result.native_publisher_tested = true;
+  result.live_scenario_faults_tested = true;
+  for (std::uint32_t id = 1; id <= 33; ++id)
+    result.instruments.push_back(atlas::InstrumentId::generated(1, id).value());
+  for (std::uint32_t id = 48; id <= 63; ++id)
+    result.instruments.push_back(atlas::InstrumentId::generated(1, id).value());
+  for (const auto id :
+       {75U, 79U, 83U, 84U, 85U, 86U, 87U, 88U, 89U, 90U, 91U, 92U, 93U, 94U, 95U, 96U, 97U, 98U})
+    result.instruments.push_back(atlas::InstrumentId::generated(1, id).value());
+  for (std::uint32_t id = 1; id <= 9; ++id)
+    result.profiles.emplace_back(id);
+  return result;
+}
+
 namespace {
+// Require exact frozen financial values in the destination book price scale.
 Price scaled(atlas::Rational value, unsigned scale, const char *what) {
   const auto p = atlas::to_scaled_exact(value, scale);
   if (!p)
@@ -44,6 +70,22 @@ bool strategy_quote(const atlas::Catalog &catalog, const atlas::InstrumentSpec &
     a = &m->affine;
   if (const auto *r = std::get_if<atlas::SettlementRelativeQuote>(&q->parameters))
     a = &r->affine; // direct trading only: the anchors matter to the gateway's leg prices
+  if (const auto *g = std::get_if<atlas::GroupedQuote>(&q->parameters)) {
+    // Signed sum of group averages: one common divisor, each leg in exactly one group.
+    weights.assign(s.legs.size(), 0);
+    for (const auto &group : g->groups) {
+      if (!whole(group.divisor) || group.divisor.numerator() <= 0 || std::abs(group.sign) != 1 ||
+          (&group != &g->groups.front() && divisor != group.divisor.numerator()))
+        return false;
+      divisor = static_cast<std::int32_t>(group.divisor.numerator());
+      for (const auto ordinal : group.leg_ordinals) {
+        if (ordinal >= weights.size() || weights[ordinal] != 0)
+          return false;
+        weights[ordinal] = group.sign;
+      }
+    }
+    return std::find(weights.begin(), weights.end(), 0) == weights.end();
+  }
   if (a)
     return a->constant == atlas::Rational{} && a->frozen_references.empty() &&
            a->weights.size() == a->sources.size() &&
@@ -71,25 +113,70 @@ constexpr atlas::Family kFamilies[] = {atlas::Family::outright,
                                        atlas::Family::mixed_calendars,
                                        atlas::Family::ai,
                                        atlas::Family::ab,
-                                       atlas::Family::pk};
+                                       atlas::Family::pk,
+                                       atlas::Family::option_calendar,
+                                       atlas::Family::vertical,
+                                       atlas::Family::diagonal,
+                                       atlas::Family::straddle,
+                                       atlas::Family::strangle,
+                                       atlas::Family::double_pair,
+                                       atlas::Family::guts,
+                                       atlas::Family::risk_reversal,
+                                       atlas::Family::gd};
 
-bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
+// An option, or a strategy with an option leg.
+bool is_option(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s) {
+  return s.kind == atlas::InstrumentKind::option ||
+         std::any_of(s.legs.begin(), s.legs.end(), [&](const auto &l) {
+           const auto *leg = catalog.find(l.instrument);
+           return leg && leg->kind == atlas::InstrumentKind::option;
+         });
+}
+
+// The FX triangle parameters of a quote policy, if it is one.
+const atlas::FxQuote *fx_quote(const atlas::QuotePolicy &q) {
+  if (const auto *n = std::get_if<atlas::NonInvertedFxQuote>(&q.parameters))
+    return &n->parameters;
+  if (const auto *i = std::get_if<atlas::InvertedFxQuote>(&q.parameters))
+    return &i->parameters;
+  return nullptr;
+}
+
+// Prove this definition belongs to the simulator implementation subset.
+bool supported(const atlas::Catalog &catalog, const atlas::InstrumentSpec &s,
+               const NativeOptions &run) {
+  const bool options = run.options;
+  const bool option = is_option(catalog, s);
+  const bool fx = run.fx && (s.kind == atlas::InstrumentKind::fx_spot ||
+                             s.kind == atlas::InstrumentKind::fx_link);
   const bool outright =
-      s.kind == atlas::InstrumentKind::future && s.family == atlas::Family::outright;
+      (s.kind == atlas::InstrumentKind::future || s.kind == atlas::InstrumentKind::option || fx) &&
+      s.family == atlas::Family::outright;
   bool strategy =
       s.kind == atlas::InstrumentKind::strategy || s.kind == atlas::InstrumentKind::futures_uds;
   strategy = strategy && s.family != atlas::Family::outright && !s.legs.empty() &&
              std::find(std::begin(kFamilies), std::end(kFamilies), s.family) != std::end(kFamilies);
   const bool fund = s.kind == atlas::InstrumentKind::fund; // quoted at the broker
-  if ((!outright && !strategy && !fund) || s.pricing.bands.size() != 1)
+  if ((!outright && !strategy && !fund) || (option && !options) || s.pricing.bands.empty() ||
+      (s.pricing.bands.size() != 1 && !option))
     return false;
   for (const auto &l : s.legs) {
     const auto *leg = catalog.find(l.instrument);
-    if (!leg || !leg->legs.empty() || !supported(catalog, *leg) || leg->endpoint != s.endpoint ||
+    if (!leg || !leg->legs.empty() || !supported(catalog, *leg, run) ||
+        leg->endpoint != s.endpoint ||
         leg->multiplier != catalog.find(s.legs.front().instrument)->multiplier)
       return false;
   }
   return true;
+}
+
+// The options profile of an instrument, if it has one with a cabinet price.
+const atlas::ExecutionProfile *cabinet_profile(const atlas::Catalog &catalog,
+                                               const atlas::InstrumentSpec &s) {
+  for (const auto &p : catalog.definitions().profiles)
+    if (p.cabinet && std::find(s.profiles.begin(), s.profiles.end(), p.id) != s.profiles.end())
+      return &p;
+  return nullptr;
 }
 
 // The strategy's IN recipe, if a profile of the strategy lets the exchange match it.
@@ -125,6 +212,7 @@ const atlas::RecipeSpec *native_in(const atlas::Catalog &catalog, const atlas::I
   }
   return nullptr;
 }
+// Resolve an exact bound artifact role or refuse an incomplete run identity.
 atlas::ContentHash artifact_hash(const std::vector<atlas::ArtifactReference> &artifacts,
                                  std::string_view role) {
   for (const auto &a : artifacts)
@@ -133,6 +221,7 @@ atlas::ContentHash artifact_hash(const std::vector<atlas::ArtifactReference> &ar
   throw std::invalid_argument("bundle has no artifact " + std::string(role));
 }
 
+// Resolve the manifest market producer without borrowing another owner namespace.
 std::uint64_t market_prefix(const atlas::RunManifest &run) {
   for (const auto &p : run.producers)
     if (p.owner == "market")
@@ -141,6 +230,7 @@ std::uint64_t market_prefix(const atlas::RunManifest &run) {
 }
 } // namespace
 
+// Decode the catalog instrument counter only from its approved producer prefix.
 std::uint32_t local_id(const atlas::InstrumentId &id) {
   std::uint64_t prefix = 0, counter = 0;
   for (std::size_t i = 0; i < 8; ++i) {
@@ -152,6 +242,7 @@ std::uint32_t local_id(const atlas::InstrumentId &id) {
   return static_cast<std::uint32_t>(counter);
 }
 
+// Resolve a configured LAB alias exactly; callers cannot invent a missing instrument.
 const atlas::InstrumentSpec &instrument(const atlas::Catalog &catalog, std::string_view alias) {
   for (const auto &i : catalog.definitions().instruments)
     if (std::find(i.aliases.begin(), i.aliases.end(), alias) != i.aliases.end())
@@ -159,6 +250,7 @@ const atlas::InstrumentSpec &instrument(const atlas::Catalog &catalog, std::stri
   throw std::invalid_argument("catalog has no instrument " + std::string(alias));
 }
 
+// Resolve the frozen catalog reference on the exact book price scale.
 Price reference_price(const atlas::Catalog &catalog, const atlas::InstrumentSpec &spec) {
   for (const auto &a : catalog.definitions().anchors)
     if (a.id == spec.admission.reference)
@@ -166,6 +258,7 @@ Price reference_price(const atlas::Catalog &catalog, const atlas::InstrumentSpec
   throw std::invalid_argument("catalog instrument has no reference price");
 }
 
+// Compile applicable typed matching stages without choosing policy by letter.
 AllocationProfile allocation_profile(const atlas::MatchingPolicy &policy, bool option) {
   AllocationProfile p;
   p.direct_first = policy.direct_before_implied_at_equal_price;
@@ -201,6 +294,7 @@ AllocationProfile allocation_profile(const atlas::MatchingPolicy &policy, bool o
   return p;
 }
 
+// Compile the selected simulator-supported definition/policy set before opening books.
 std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
                                                  std::uint32_t endpoint,
                                                  const NativeOptions &options) {
@@ -208,38 +302,90 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
   std::vector<EngineInstrument> out;
   unsigned finest = 0;
   for (const auto &s : catalog.definitions().instruments)
-    if (s.endpoint.value() == endpoint && supported(catalog, s))
+    if (s.endpoint.value() == endpoint && supported(catalog, s, options))
       finest = std::max(finest, s.pricing.scale);
   for (const auto &s : catalog.definitions().instruments) {
-    if (s.endpoint.value() != endpoint || !supported(catalog, s))
+    if (s.endpoint.value() != endpoint)
       continue;
+    if (!options.selected_instruments.empty() &&
+        std::find(options.selected_instruments.begin(), options.selected_instruments.end(), s.id) ==
+            options.selected_instruments.end())
+      continue;
+    if (!supported(catalog, s, options)) {
+      if (catalog.definitions().contract_version == 2 && !options.selected_instruments.empty())
+        throw std::invalid_argument(
+            "UNSUPPORTED_POLICY: selected instrument is not matched by this binary");
+      continue;
+    }
     const unsigned scale = s.pricing.scale;
-    const InstrumentRules rules{scaled(s.pricing.bands.front().step, scale, "tick"),
-                                s.quantity.lot_quantum, s.quantity.maximum,
-                                scaled(s.admission.sell_guard, scale, "sell guard"),
-                                scaled(s.admission.buy_guard, scale, "buy guard")};
+    InstrumentRules rules{scaled(s.pricing.bands.front().step, scale, "tick"),
+                          s.quantity.lot_quantum, s.quantity.maximum,
+                          scaled(s.admission.sell_guard, scale, "sell guard"),
+                          scaled(s.admission.buy_guard, scale, "buy guard")};
+    if (s.pricing.bands.size() > 1)
+      for (const auto &b : s.pricing.bands) {
+        if (!b.lower || !b.upper || b.origin != atlas::Rational{})
+          throw std::invalid_argument("catalog tick band needs both bounds and origin zero");
+        rules.bands.push_back({scaled(*b.lower, scale, "band"), scaled(*b.upper, scale, "band"),
+                               scaled(b.step, scale, "tick")});
+      }
+    const bool option = is_option(catalog, s);
+    Qty residual_cancel = 0;
+    for (const auto &q : catalog.definitions().quotes)
+      if (const atlas::FxQuote *fx = fx_quote(q); fx && fx->spot == s.id)
+        residual_cancel = fx->residual_cancel_threshold;
     std::vector<Leg> legs;
     for (const auto &l : s.legs)
       legs.push_back({local_id(l.instrument), static_cast<std::int32_t>(l.signed_contract_ratio)});
     const auto chosen = options.matching.find(local_id(s.id));
     const auto policy = std::find_if(policies.begin(), policies.end(), [&](const auto &p) {
+      const auto exact = options.matching_policies.find(local_id(s.id));
+      if (exact != options.matching_policies.end())
+        return p.id == exact->second;
       return chosen == options.matching.end() ? p.id == s.matching_policy
                                               : p.algorithm == chosen->second;
     });
     if (policy == policies.end())
       throw std::invalid_argument("catalog has no such matching policy");
-    EngineInstrument i{local_id(s.id), rules, std::move(legs), allocation_profile(*policy, false)};
+    EngineInstrument i{local_id(s.id), rules, std::move(legs), allocation_profile(*policy, option)};
+    i.residual_cancel = residual_cancel;
+    i.enforce_makers = catalog.definitions().contract_version == 2;
+    i.lmm_ids = s.lmm_ids;
+    if (const auto *p = cabinet_profile(catalog, s); p && s.legs.empty()) {
+      // The cabinet price on the instrument's smallest tick is an ordinary price.
+      Price smallest = rules.tick;
+      for (const TickBand &b : rules.bands)
+        smallest = std::min(smallest, b.step);
+      const Price cabinet = scaled(p->cabinet_price, scale, "cabinet price");
+      if (!p->cabinet_minimum_tick_exception || cabinet != smallest)
+        i.cabinet = cabinet;
+    }
+    if (option)
+      for (const auto &p : catalog.definitions().profiles)
+        if (p.quote_protection &&
+            std::find(s.profiles.begin(), s.profiles.end(), p.id) != s.profiles.end()) {
+          i.protection_executions = p.protection_execution_limit;
+          i.protection_position = p.protection_position_limit;
+        }
     for (unsigned k = scale; k < finest; ++k)
       i.unit *= 10;
     if (!s.legs.empty()) {
-      if (!strategy_quote(catalog, s, i.weights, i.divisor))
+      if (!strategy_quote(catalog, s, i.weights, i.divisor)) {
+        if (catalog.definitions().contract_version == 2 && !options.selected_instruments.empty())
+          throw std::invalid_argument("UNSUPPORTED_POLICY: selected affine quote is not compiled");
         continue;
+      }
       bool out_allowed = false;
-      i.implied_in = native_in(catalog, s, out_allowed) != nullptr;
+      const auto *in = native_in(catalog, s, out_allowed);
+      i.implied_in = in != nullptr;
+      i.gated = in && in->require_option_activation;
       // Averaged strips and EA (quote weights differ from its ratios) imply inward only.
       i.implied_out = i.implied_in && out_allowed && s.family != atlas::Family::sa &&
-                      s.family != atlas::Family::fs && s.family != atlas::Family::ea;
+                      s.family != atlas::Family::fs && s.family != atlas::Family::ea &&
+                      s.family != atlas::Family::gd;
       i.split = s.family == atlas::Family::mixed_bf;
+      i.round_out_improvement =
+          catalog.definitions().contract_version == 2 && s.family == atlas::Family::mixed_sp;
       i.rank = static_cast<std::uint32_t>(
           std::find(std::begin(kFamilies), std::end(kFamilies), s.family) - std::begin(kFamilies));
     }
@@ -248,9 +394,11 @@ std::vector<EngineInstrument> engine_instruments(const atlas::Catalog &catalog,
   return out;
 }
 
+// Read the exact bound configuration artifact identity used by LAB sessions.
 atlas::ContentHash config_hash(const atlas::SharedContractBundle &bundle) {
   return artifact_hash(bundle.artifacts, "CONFIGURATION");
 }
+// Read the immutable nested financial catalog byte identity.
 atlas::ContentHash catalog_hash(const atlas::SharedContractBundle &bundle) {
   return artifact_hash(bundle.foundation->artifacts, "CATALOG");
 }
@@ -266,6 +414,7 @@ const atlas::PrngStream &random_stream(const atlas::SharedContractBundle &bundle
   throw std::invalid_argument("run manifest has no random stream " + std::string(name));
 }
 
+// Construct authoritative futures cash/positions with conservative manifest risk limits.
 std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &bundle,
                                              bool gross_cap) {
   auto limits = bundle.configuration.account_limits;
@@ -277,12 +426,14 @@ std::shared_ptr<FuturesAccount> make_account(const atlas::SharedContractBundle &
                                           limits);
 }
 
+// Construct the independent broker wallet from authoritative manifest cash/shares.
 std::shared_ptr<BrokerAccount> make_broker_account(const atlas::SharedContractBundle &bundle) {
   const auto id =
       atlas::CommandId::generated(market_prefix(bundle.configuration), (1ULL << 48) + 1);
   return std::make_shared<BrokerAccount>(id.value().bytes(), bundle.configuration.authoritative);
 }
 
+// Resolve producer/host/boot/config identities for causal trace ownership.
 StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {
   const auto &run = bundle.configuration;
   const auto host = std::find_if(run.hosts.begin(), run.hosts.end(),
@@ -299,9 +450,36 @@ StageTrace::Identity trace_identity(const atlas::SharedContractBundle &bundle) {
 const atlas::ChannelBinding &channel_binding(const atlas::SharedContractBundle &bundle,
                                              std::uint32_t segment) {
   for (const auto &c : bundle.configuration.channels)
-    if (c.segment.value() == segment)
+    if (c.segment.value() == segment && c.format == "LAB_EXTENSION")
       return c;
   throw std::invalid_argument("run manifest has no market-data channel for the segment");
+}
+
+// LAB reading of the triangle (the catalog lists no recipe for it): spot quotes the OTC rate, the
+// link the futures-spot basis in that convention, and each book is implied from the other two (see
+// Recipe::Fx). The FX routes follow every compiled route of their target, so a futures target
+// takes its calendar-derived alternatives first, then spot and link.
+void add_fx_routes(const atlas::Catalog &catalog, SegmentEngine &engine) {
+  for (const auto &triangle : catalog.definitions().instruments) {
+    const auto &quotes = catalog.definitions().quotes;
+    const auto q = std::find_if(quotes.begin(), quotes.end(),
+                                [&](const auto &p) { return p.id == triangle.quote_policy; });
+    const atlas::FxQuote *fx = q == quotes.end() ? nullptr : fx_quote(*q);
+    if (!fx)
+      continue;
+    const std::uint32_t future = local_id(fx->future), spot = local_id(fx->spot),
+                        link = local_id(fx->link);
+    if (!engine.has(future) || !engine.has(spot) || !engine.has(link))
+      continue;
+    const bool inverted = std::holds_alternative<atlas::InvertedFxQuote>(q->parameters);
+    const Qty size = scaled(fx->contract_size, 0, "FX contract size");
+    const Price one = scaled(atlas::Rational::make(1).value(), fx->price_scale, "FX price unit");
+    const std::uint32_t policy = triangle.implied_allocation.value();
+    using Role = Recipe::Fx::Role;
+    for (const auto &[target, role] :
+         {std::pair{future, Role::future}, {spot, Role::spot}, {link, Role::link}})
+      engine.add_fx_route(target, future, spot, link, {role, inverted, size, one}, policy);
+  }
 }
 
 namespace {
@@ -319,6 +497,13 @@ displayed_recipes(const atlas::Catalog &catalog, const atlas::InstrumentSpec &ta
         target.profiles.end())
       continue;
     levels = std::max<std::size_t>(levels, profile.implied_levels);
+    for (std::size_t k = 0; k < recipes.size(); ++k) // FX conversions are all displayed
+      if (recipes[k].fx && std::find(out.begin(), out.end(), k) == out.end()) {
+        out.push_back(k);
+        levels = std::max<std::size_t>(levels, target.kind == atlas::InstrumentKind::fx_spot
+                                                   ? profile.spot_levels
+                                                   : profile.futures_link_levels);
+      }
     for (const auto &r : data.recipes) {
       if (r.target != target.id || !r.displayed_eligible ||
           std::find(profile.displayed_recipes.begin(), profile.displayed_recipes.end(), r.id) ==
@@ -346,7 +531,7 @@ displayed_recipes(const atlas::Catalog &catalog, const atlas::InstrumentSpec &ta
 std::unique_ptr<MarketDataPublisher>
 make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint,
                SegmentEngine &engine, const std::map<std::string, std::string> &definitions,
-               FundMarket *fund) {
+               FundMarket *fund, const OptionActivation *activation) {
   const auto &catalog = *bundle.foundation->catalog;
   const auto &channel = channel_binding(bundle, endpoint);
   std::vector<PublishedInstrument> instruments;
@@ -361,7 +546,13 @@ make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint
                           &engine.book(id),
                           {},
                           [&engine, id] { return engine.state(id); },
-                          atlas::wire::QuantityDomainCode::contract_value};
+                          s.quantity.domain == atlas::QuantityDomain::spot_base_step
+                              ? atlas::wire::QuantityDomainCode::spot_base_step_value
+                              : atlas::wire::QuantityDomainCode::contract_value};
+    if (activation && activation->covers(id))
+      i.activation = [activation, id] {
+        return static_cast<std::uint8_t>(activation->status(id).state);
+      };
     if (auto [recipes, levels] = displayed_recipes(catalog, s, engine); !recipes.empty())
       i.implied_depth = [&engine, id, recipes = std::move(recipes), levels](Side aggressor) {
         return engine.implied_depth(id, aggressor, recipes, levels);
@@ -384,12 +575,15 @@ make_publisher(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint
       std::move(instruments));
 }
 
+// Compile manifest session and recovery limits into bounded gateway settings.
 GatewayConfig gateway_config(const atlas::SharedContractBundle &bundle, std::uint32_t endpoint) {
   const auto &run = bundle.configuration;
   const auto &t = run.transport;
   GatewayConfig c;
   c.run_id = run.run.bytes();
   c.endpoint = endpoint;
+  if (run.v2)
+    c.recovery_bytes = run.v2->admitted_recovery_bytes;
   c.config_hash = config_hash(bundle).bytes;
   c.catalog_hash = catalog_hash(bundle).bytes;
   c.producer_prefix = market_prefix(run);

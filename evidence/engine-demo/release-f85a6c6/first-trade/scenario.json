@@ -1,0 +1,6 @@
+{
+  "scenario": "first-trade",
+  "bundle": "scenarios/engine-demo/bundles/first-trade",
+  "planner": "direct",
+  "bundle_root": "3bf2ed846bd9185f01a51ca655c56c4c932983ad3c258dca5fdbe6508d9fe469"
+}

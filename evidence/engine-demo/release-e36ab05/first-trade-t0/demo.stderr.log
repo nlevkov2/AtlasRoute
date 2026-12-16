@@ -1,0 +1,16 @@
+[demo     0.7s] starting engine
+[demo     1.6s] starting simulator
+[demo     1.8s] > connect
+[demo     1.8s] < {"command": "connect", "ok": true}
+[demo     1.8s] > wait-ready 90
+[demo     1.9s] < {"command": "wait-ready", "ok": true}
+[demo     1.9s] > status
+[demo     1.9s] < {"command": "status"}
+[demo     1.9s] > submit ft-1 BUY LAB:CL:M03 1 immediate 4
+[demo     1.9s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     1.9s] > wait-terminal ft-1 30
+[demo     2.0s] < {"command": "wait-terminal", "instruction": "ft-1", "ok": true, "outcome": "FILLED"}
+[demo     2.0s] > status
+[demo     2.0s] < {"command": "status"}
+[demo     2.0s] > stop 10
+[demo     2.5s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 58}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 76, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"io_fault_count": 0, "io_fault_counts": {"BIND_FAILED": 0, "CONNECT_FAILED": 0, "COUNTER_EXHAUSTED": 0,

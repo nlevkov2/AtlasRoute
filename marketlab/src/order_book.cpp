@@ -1,3 +1,6 @@
+// Order-level matching and staged-copy ownership for LAB allocation policies.
+// Copies rebuild iterator indexes rather than borrowing live nodes. TOP lifetime,
+// displayed reserve refresh and public change buffers remain owner-thread state.
 #include "marketlab/order_book.hpp"
 
 #include <algorithm>
@@ -6,12 +9,14 @@
 namespace marketlab {
 namespace {
 
+// Read the best nonempty price level without changing priority state.
 template <class Levels> std::optional<Price> best(const Levels &levels) {
   if (levels.empty())
     return std::nullopt;
   return levels.begin()->first;
 }
 
+// Sum displayed level quantity while retaining hidden reserve separately.
 template <class Levels> Qty level_qty(const Levels &levels, Price price) {
   const auto it = levels.find(price);
   if (it == levels.end())
@@ -24,6 +29,7 @@ template <class Levels> Qty level_qty(const Levels &levels, Price price) {
 
 } // namespace
 
+// Pin legal price/quantity rules and independent order handle ownership.
 OrderBook::OrderBook(InstrumentRules rules, std::uint64_t handle_prefix,
                      AllocationProfile allocation)
     : rules_(rules), handle_prefix_(handle_prefix), allocation_(allocation) {
@@ -32,8 +38,17 @@ OrderBook::OrderBook(InstrumentRules rules, std::uint64_t handle_prefix,
   if (rules_.tick <= 0 || rules_.lot_step <= 0 || rules_.max_order_qty <= 0 ||
       rules_.min_price > rules_.max_price)
     throw std::invalid_argument("OrderBook: invalid instrument rules");
+  for (std::size_t k = 0; k < rules_.bands.size(); ++k) {
+    const TickBand &b = rules_.bands[k];
+    // Both ends on the band's own grid, so rounding inside a band never leaves it.
+    const TickBand *below = k > 0 ? &rules_.bands[k - 1] : nullptr;
+    if (b.step <= 0 || b.lower >= b.upper || b.lower % b.step != 0 ||
+        (below && (b.lower != below->upper || b.lower % below->step != 0)))
+      throw std::invalid_argument("OrderBook: invalid tick bands");
+  }
 }
 
+// Refuse illegal price, lot or display units before a book can change.
 RejectReason OrderBook::validate(const OrderRequest &r) const {
   if (r.qty <= 0 || r.qty % rules_.lot_step != 0)
     return RejectReason::InvalidQuantity;
@@ -41,13 +56,14 @@ RejectReason OrderBook::validate(const OrderRequest &r) const {
     return RejectReason::QuantityAboveMax;
   if (r.display < 0 || r.display % rules_.lot_step != 0)
     return RejectReason::InvalidQuantity;
-  if (r.price % rules_.tick != 0)
+  if (r.price % rules_.tick_at(r.price) != 0)
     return RejectReason::InvalidPrice; // also exact for negatives
   if (r.price < rules_.min_price || r.price > rules_.max_price)
     return RejectReason::PriceOutsideBand;
   return RejectReason::None;
 }
 
+// Apply one validated aggressor with complete source conservation and IOC semantics.
 MatchResult OrderBook::submit(const OrderRequest &r) {
   MatchResult result;
   result.reject = validate(r);
@@ -83,10 +99,12 @@ MatchResult OrderBook::submit(const OrderRequest &r) {
   return result;
 }
 
+// Return only the current direct customer's TOP identity, without promoting another order.
 std::optional<OrderHandle> OrderBook::top_order(Side side) const {
   return side == Side::Buy ? top_bid_ : top_ask_;
 }
 
+// Remove a consumed handle and any associated lifetime TOP identity.
 void OrderBook::forget(OrderHandle handle) {
   index_.erase(handle);
   if (top_bid_ == handle)
@@ -95,19 +113,44 @@ void OrderBook::forget(OrderHandle handle) {
     top_ask_.reset();
 }
 
+// Retain the unfilled DAY remainder and its displayed/TOP/arrival ownership.
 void OrderBook::rest(OrderHandle handle, std::uint32_t owner, Side side, Price price, Qty qty,
-                     Qty display, unsigned maker) {
+                     Qty display, unsigned maker, std::uint64_t stamp) {
   const auto current = side == Side::Buy ? best_bid() : best_ask();
   if (!current || (side == Side::Buy ? price > *current : price < *current))
     (side == Side::Buy ? top_bid_ : top_ask_) = handle; // betters the market
   Level &level = side == Side::Buy ? bids_[price] : asks_[price];
   index_.emplace(
-      handle, level.insert(level.end(),
-                           RestingOrder{handle, owner, side, price, qty, next_entry_++,
-                                        display ? std::min(display, qty) : qty, display, maker}));
+      handle, level.insert(level.end(), RestingOrder{handle, owner, side, price, qty, next_entry_++,
+                                                     display ? std::min(display, qty) : qty,
+                                                     display, maker, 0, stamp}));
   dirty_.emplace_back(side, price);
 }
 
+bool OrderBook::renew(OrderHandle handle, std::uint64_t stamp) {
+  const auto o = index_.find(handle);
+  if (o == index_.end() || o->second->stamp != RestingOrder::kRefreshed)
+    return false;
+  o->second->stamp = stamp;
+  return true;
+}
+
+std::uint64_t OrderBook::stamp_through(Side side, Price price, Qty qty) const {
+  std::uint64_t latest = 0;
+  const auto walk = [&](const auto &levels) {
+    const auto level = levels.find(price);
+    if (level == levels.end())
+      return;
+    for (auto o = level->second.begin(); o != level->second.end() && qty > 0; ++o) {
+      latest = std::max(latest, o->stamp);
+      qty -= o->remaining;
+    }
+  };
+  side == Side::Buy ? walk(bids_) : walk(asks_);
+  return latest;
+}
+
+// Freeze displayed participant rights at one price for allocation stages.
 std::vector<AllocOrder> OrderBook::displayed_orders(Side side, Price price) const {
   std::vector<AllocOrder> out;
   const auto collect = [&](const auto &levels) {
@@ -122,6 +165,7 @@ std::vector<AllocOrder> OrderBook::displayed_orders(Side side, Price price) cons
   return out;
 }
 
+// Apply ordered fault settings only to subsequently admitted transport work.
 std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
                                    std::span<const Allocation> allocations) {
   std::vector<Fill> fills; // one per order, in the order the stages first reached it
@@ -136,7 +180,7 @@ std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
     const auto f = std::find_if(fills.begin(), fills.end(),
                                 [&](const Fill &x) { return x.resting == a.handle; });
     if (f == fills.end()) {
-      fills.push_back(Fill{o.handle, o.owner, o.price, a.qty, o.remaining});
+      fills.push_back(Fill{o.handle, o.owner, o.price, a.qty, o.remaining, o.maker});
     } else {
       f->qty += a.qty;
       f->resting_left = o.remaining;
@@ -160,6 +204,7 @@ std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
       }
       o->displayed = std::min(o->display, o->remaining);
       o->entry = next_entry_++;
+      o->stamp = RestingOrder::kRefreshed;
       for (auto *top : {&top_bid_, &top_ask_})
         if (*top == o->handle)
           top->reset();
@@ -173,6 +218,7 @@ std::vector<Fill> OrderBook::apply(Side resting_side, Price price,
   return fills;
 }
 
+// Allocate and deplete one source level without splitting legal bundle quantities.
 std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty) {
   std::vector<Fill> fills;
   for (;;) {
@@ -185,6 +231,16 @@ std::vector<Fill> OrderBook::consume(Side resting_side, Price price, Qty max_qty
       fills.push_back(f);
     }
   }
+}
+
+// Remove a live resting remainder; filled/terminal lost races remain no-ops.
+std::vector<OrderHandle> OrderBook::maker_orders(unsigned maker) const {
+  std::vector<OrderHandle> out;
+  for (const auto &[handle, order] : index_)
+    if (order->maker == maker)
+      out.push_back(handle);
+  std::sort(out.begin(), out.end());
+  return out;
 }
 
 std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
@@ -210,6 +266,7 @@ std::optional<Qty> OrderBook::cancel(OrderHandle handle) {
   return qty;
 }
 
+// Drain accumulated public book/trade changes once at an event boundary.
 BookChanges OrderBook::take_changes() {
   BookChanges out;
   std::sort(dirty_.begin(), dirty_.end());
@@ -235,6 +292,7 @@ BookChanges OrderBook::take_changes() {
   return out;
 }
 
+// Return displayed depth while keeping reserve quantity private to matching.
 std::vector<LevelState> OrderBook::levels() const {
   std::vector<LevelState> out;
   auto add = [&out](Side side, Price price, const Level &level) {
@@ -252,6 +310,7 @@ std::vector<LevelState> OrderBook::levels() const {
   return out;
 }
 
+// Read the retained remainder of a live handle, including its hidden reserve.
 std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
   const auto it = index_.find(handle);
   if (it == index_.end())
@@ -259,14 +318,19 @@ std::optional<Qty> OrderBook::remaining(OrderHandle handle) const {
   return it->second->remaining;
 }
 
+// Read the best displayed bid without treating absent depth as liquidity.
 std::optional<Price> OrderBook::best_bid() const { return best(bids_); }
+// Read the best displayed ask without treating absent depth as liquidity.
 std::optional<Price> OrderBook::best_ask() const { return best(asks_); }
 
+// Match the validated aggressor against eligible displayed source levels in price order.
 Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &out, Qty skip,
-                     bool reserve) const {
+                     bool reserve, std::optional<Price> exclude) const {
   const auto walk = [&](const auto &levels) -> Qty {
     Qty best = 0;
     for (auto l = levels.begin(); l != levels.end() && need > 0; ++l) {
+      if (exclude && l->first == *exclude)
+        continue;
       Qty total = 0;
       for (const auto &o : l->second)
         total += reserve ? o.remaining : o.displayed;
@@ -283,8 +347,35 @@ Qty OrderBook::sweep(Side side, Qty need, std::vector<std::pair<Price, Qty>> &ou
   return side == Side::Buy ? walk(bids_) : walk(asks_);
 }
 
+// Read displayed source capacity at one exact price without mutating orders.
 Qty OrderBook::depth_at(Side side, Price price) const {
   return side == Side::Buy ? level_qty(bids_, price) : level_qty(asks_, price);
 }
 
+} // namespace marketlab
+
+namespace marketlab {
+// Copy all economic/priority state, rebuilding iterators into newly owned resting nodes.
+OrderBook::OrderBook(const OrderBook &other)
+    : rules_(other.rules_), handle_prefix_(other.handle_prefix_), allocation_(other.allocation_),
+      top_bid_(other.top_bid_), top_ask_(other.top_ask_), bids_(other.bids_), asks_(other.asks_),
+      dirty_(other.dirty_), trades_(other.trades_), last_trade_(other.last_trade_),
+      next_handle_(other.next_handle_), next_entry_(other.next_entry_) {
+  for (auto &[price, level] : bids_) {
+    (void)price;
+    for (auto it = level.begin(); it != level.end(); ++it)
+      index_.emplace(it->handle, it);
+  }
+  for (auto &[price, level] : asks_) {
+    (void)price;
+    for (auto it = level.begin(); it != level.end(); ++it)
+      index_.emplace(it->handle, it);
+  }
+}
+// Strong-copy assignment cannot publish partially rebuilt handle indexes.
+OrderBook &OrderBook::operator=(const OrderBook &other) {
+  if (this != &other)
+    *this = OrderBook(other);
+  return *this;
+}
 } // namespace marketlab

@@ -1,0 +1,670 @@
+{
+  "scenario": "gap-post-running",
+  "bundle": "/workspace/scenarios/engine-demo/bundles/gap-post-running",
+  "planner": "direct",
+  "checks": [
+    {
+      "check": "engine reached RUNNING through its readiness gates",
+      "ok": true
+    },
+    {
+      "check": "await: receiver book shows SELL 12 @ 70 on 01000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "export sequence is gap-free",
+      "ok": true
+    },
+    {
+      "check": "every export line carries clock scope",
+      "ok": true
+    },
+    {
+      "check": "no reservation left live",
+      "ok": true
+    },
+    {
+      "check": "gpr-1 accepted by the core (CREATED)",
+      "ok": true
+    },
+    {
+      "check": "gpr-1: parent exists",
+      "ok": true
+    },
+    {
+      "check": "gpr-1: confirmed 2 (got 2)",
+      "ok": true
+    },
+    {
+      "check": "no child order on any other instrument (0 found)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: children filled 2 (got 2 in 1 children)",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child BUY on endpoint 1",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])",
+      "ok": true
+    },
+    {
+      "check": "01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])",
+      "ok": true
+    },
+    {
+      "check": "child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10])",
+      "ok": true
+    },
+    {
+      "check": "futures wallet (scope 1) present",
+      "ok": true
+    },
+    {
+      "check": "futures positions {'01000000000000000300000000000000': 2} (got {'01000000000000000300000000000000': 2}): no other exposure",
+      "ok": true
+    },
+    {
+      "check": "futures fees == 2 USD (coefficient 200000000; got 200000000)",
+      "ok": true
+    },
+    {
+      "check": "futures cash == 999998 USD (coefficient 99999800000000; got 99999800000000)",
+      "ok": true
+    },
+    {
+      "check": "futures held_margin == 10000 USD (coefficient 1000000000000; got 1000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures reference_gross == 140000 USD (coefficient 14000000000000; got 14000000000000)",
+      "ok": true
+    },
+    {
+      "check": "futures initial cash == 1,000,000 USD",
+      "ok": true
+    },
+    {
+      "check": "broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})",
+      "ok": true
+    },
+    {
+      "check": "gpr: the engine reached RUNNING exactly once (1 lines)",
+      "ok": true
+    },
+    {
+      "check": "gpr: the first withdrawal of owner 101 after RUNNING is AUXILIARY_TAIL_EVIDENCE on its snapshot channel 301 (got ('AUXILIARY_TAIL_EVIDENCE', 301))",
+      "ok": true
+    },
+    {
+      "check": "gpr: owner 101 stayed available from RUNNING until the withdrawal (2 commit lines, none withdrawn)",
+      "ok": true
+    },
+    {
+      "check": "gpr: last committed cut of channel 101 is packet 4, exactly one below the simulator's last packet 5 (the lost offer)",
+      "ok": true
+    },
+    {
+      "check": "gpr: owner 101 withdrawal lines from the gap on are exactly ['AUXILIARY_TAIL_EVIDENCE', 'UNREPAIRED_GAP', 'RECOVERY_EXHAUSTED', 'ENGINE_STOP'] (got ['AUXILIARY_TAIL_EVIDENCE', 'UNREPAIRED_GAP', 'RECOVERY_EXHAUSTED', 'ENGINE_STOP'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: owner 101 never available again after the withdrawal (4 market.commit lines)",
+      "ok": true
+    },
+    {
+      "check": "gpr: final status gate of owner 101: available false, validity 3, synchronization 6, cut still packet 4 (got [{'available': False, 'cause': {'applied_ns': 1147589587808092, 'clock': 'LOCAL_MONOTONIC', 'reason': 'AUXILIARY_TAIL_EVIDENCE', 'synchronization_state': 'GAP_DETECTED'}, 'cut': {'channel': 101, 'epoch': 1, 'event': 3, 'message': 1, 'packet': 4}, 'owner': 101, 'synchronization': 6, 'synchronization_state': 'FAILED', 'unrecovered_gaps': [], 'validity': 3, 'withdrawal': {'applied_ns': 1147589991715675, 'clock': 'LOCAL_MONOTONIC', 'reason': 'RECOVERY_EXHAUSTED', 'synchronization_state': 'FAILED'}, 'worst_synchronization_state': 'FAILED'}])",
+      "ok": true
+    },
+    {
+      "check": "gpr: healthy owner(s) (102,) still available in the final status ([{'available': True, 'cause': None, 'cut': {'channel': 102, 'epoch': 1, 'event': 1, 'message': 2, 'packet': 1}, 'owner': 102, 'synchronization': 2, 'synchronization_state': 'LIVE', 'unrecovered_gaps': [], 'validity': 1, 'withdrawal': None, 'worst_synchronization_state': None}])",
+      "ok": true
+    },
+    {
+      "check": "gpr: receiver journal: RECOVERY_REQUEST reasons for channel 101 are ['UNREPAIRED_GAP', 'RETRY', 'RETRY'] (got ['UNREPAIRED_GAP', 'RETRY', 'RETRY'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: receiver journal: every recovery request is anchored after the last committed cut, packet 4 (got ['4', '4', '4'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: recovery safety: all 3 attempts FAILED, none installed, and owner 101 never available again (got [('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE')])",
+      "ok": true
+    },
+    {
+      "check": "gpr: recovery reason: every attempt FAILED RECOVERY_CONTRACT_UNAVAILABLE (got [('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE'), ('FAILED', 'RECOVERY_CONTRACT_UNAVAILABLE')])",
+      "ok": true
+    },
+    {
+      "check": "gpr: the receiver made exactly 3 recovery requests (status counter 3)",
+      "ok": true
+    },
+    {
+      "check": "gpr: the first slice filled 2 and its wave reconciled before the withdrawal (fills ['2'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: only the first release [2] of [2, 3, 2, 3] was dispatched to the planner (got ['2'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: M03 BUY candidate at limit 7000 published while owner 101 was live (3 M03 rows before the withdrawal, 3 BUY at 7000)",
+      "ok": true
+    },
+    {
+      "check": "gpr: no M03 candidate published from the withdrawal on (0 found)",
+      "ok": true
+    },
+    {
+      "check": "gpr: the first core market decision from the withdrawal on invalidates M03 (38 instruments invalidated)",
+      "ok": true
+    },
+    {
+      "check": "gpr: no planning job dispatched after the withdrawal (0 found)",
+      "ok": true
+    },
+    {
+      "check": "gpr: exactly one child authorized, before the withdrawal (1 authorized, 0 after)",
+      "ok": true
+    },
+    {
+      "check": "gpr: exactly one gateway transport outcome in the whole run, on endpoint 1, before the withdrawal (got [(1, True)])",
+      "ok": true
+    },
+    {
+      "check": "gpr: no gateway transport outcome, unsent or progress event after the withdrawal ([])",
+      "ok": true
+    },
+    {
+      "check": "gpr: the withdrawal precedes the first grant created after the initial one (the second bin) and the run outlasted the last bin (submit + 15000000000 ns)",
+      "ok": true
+    },
+    {
+      "check": "gpr: grants kept being re-created after the withdrawal and every one was returned unused (EXPIRED, or SHUTDOWN at stop; 14 created, 14 returned ['EXPIRED', 'SHUTDOWN'])",
+      "ok": true
+    },
+    {
+      "check": "gpr: parent left unfilled: target 10, historical/confirmed 2, 8 lots never executed, not terminal (lifecycle ACTIVE, outcome None)",
+      "ok": true
+    },
+    {
+      "check": "gpr: simulator journal complete (footer present) and the bundle has exactly one loss fault ([1])",
+      "ok": true
+    },
+    {
+      "check": "gpr: simulator applied the loss fault once and exactly one NewOrder, on endpoint 1, before it (1 fault, [(1, 98)] orders)",
+      "ok": true
+    },
+    {
+      "check": "readiness: all 6 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)",
+      "ok": true
+    },
+    {
+      "check": "readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])",
+      "ok": true
+    },
+    {
+      "check": "readiness: final status trading_ready False (want False), reached_running True (want True)",
+      "ok": true
+    },
+    {
+      "check": "readiness: degradation after RUNNING exported as a readiness.gates line with failed_gates ['owner:101'] (got [['owner:101'], ['owner:101']])",
+      "ok": true
+    },
+    {
+      "check": "readiness: owner 101 final cause/withdrawal/worst {'cause': 'AUXILIARY_TAIL_EVIDENCE', 'withdrawal': 'RECOVERY_EXHAUSTED', 'worst': 'FAILED'} match {'cause': 'AUXILIARY_TAIL_EVIDENCE', 'withdrawal': 'RECOVERY_EXHAUSTED', 'worst': 'FAILED'}",
+      "ok": true
+    },
+    {
+      "check": "readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['owner:101', 'lifecycle'])",
+      "ok": true
+    },
+    {
+      "check": "readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available",
+      "ok": true
+    },
+    {
+      "check": "receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}",
+      "ok": true
+    },
+    {
+      "check": "receiver: no unexpected I/O fault (count 1, recovery-transport channels allowed [101], unexpected [])",
+      "ok": true
+    },
+    {
+      "check": "receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)",
+      "ok": true
+    },
+    {
+      "check": "simulator wrote its run result",
+      "ok": true
+    },
+    {
+      "check": "simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])",
+      "ok": true
+    },
+    {
+      "check": "engine stop left the core SEALED (got SEALED)",
+      "ok": true
+    },
+    {
+      "check": "journal: engine/core.atjr present",
+      "ok": true
+    },
+    {
+      "check": "journal: every record verifies to the end of file (defect None)",
+      "ok": true
+    },
+    {
+      "check": "journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)",
+      "ok": true
+    },
+    {
+      "check": "journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000",
+      "ok": true
+    },
+    {
+      "check": "journal: header host/boot == engine.json host_id/boot_id",
+      "ok": true
+    },
+    {
+      "check": "journal: 100 logical records pair input/decision at strictly increasing admissions; each decision names its input",
+      "ok": true
+    },
+    {
+      "check": "journal: logical record count 100 == engine summary core_journal.records 100 (ok True)",
+      "ok": true
+    },
+    {
+      "check": "journal: all 41 exported core.decision lines equal the journaled decision of their admission (differing [])",
+      "ok": true
+    },
+    {
+      "check": "replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 50, mismatches 0, digest_match True)",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "summary": {
+    "core_journal": {
+      "ok": true,
+      "records": 100
+    },
+    "core_lifecycle": "SEALED",
+    "drained_lifecycle": "DRAINING",
+    "export": {
+      "lines": 130,
+      "ok": true
+    },
+    "gateway_shutdown_ack": true,
+    "io_stopped": {
+      "deadline_hit": false,
+      "quiesced": true,
+      "retired": true
+    },
+    "receiver_seal": {
+      "packets": 3,
+      "reason": "CAPTURE_COMPLETENESS_UNESTABLISHED",
+      "success": true
+    },
+    "seal": "OK",
+    "shutdown": "OK"
+  },
+  "journal": {
+    "replay": {
+      "binding": {
+        "boot": "0e000000000000000200000000000000",
+        "catalog_hash": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773",
+        "config_hash": "fa7f741b7edc5b75d773e759bf5798c2b8867b5ccb1ad90c5d9263729d56563a",
+        "host": "0e000000000000000100000000000000",
+        "public_channels": [
+          101,
+          102
+        ],
+        "routes": 57,
+        "run": "5a000000000000000300000000000000"
+      },
+      "detail": "",
+      "digest_match": true,
+      "final_state_digest": "b8e3a32c1b93bef7d756590ad58f1d602e4d52ce94b8d367278b57f15da5edf2",
+      "journal": {
+        "bytes": 20297,
+        "entries": 50,
+        "file_kind": 4,
+        "file_version": 6,
+        "last_verified_sequence": 99,
+        "path": "/workspace/build/int2-runs/gap-post-running/engine/core.atjr",
+        "reader_kind": 4,
+        "reader_version": 6,
+        "reason": "",
+        "recorded_decisions": 50,
+        "sha256": "c2b38e76014a6d0c8a3c2306081aa4c1619dc4b1830ae78d80fd9353eb1a8361",
+        "status": "COMPLETE"
+      },
+      "last_recorded_decision": {
+        "admission": 99,
+        "code": "OK",
+        "commit": 100,
+        "finance_revision": 6,
+        "kind": "COMMITTED",
+        "state_digest": "b8e3a32c1b93bef7d756590ad58f1d602e4d52ce94b8d367278b57f15da5edf2"
+      },
+      "recorded_effects": 5,
+      "replay": {
+        "applied": 50,
+        "deterministic": true,
+        "mismatch_count": 0,
+        "mismatches": []
+      },
+      "schema": "atlas-engine-replay/1",
+      "verdict": "VERIFIED",
+      "verified": true,
+      "would_send": {
+        "activations": 1,
+        "controls": 2,
+        "fences": 0
+      },
+      "exit": 0
+    },
+    "bytes": 20297,
+    "sha256": "c2b38e76014a6d0c8a3c2306081aa4c1619dc4b1830ae78d80fd9353eb1a8361",
+    "logical_records": 100,
+    "defect": null,
+    "final_admission": 99,
+    "final_commit": 100,
+    "final_state_digest": "b8e3a32c1b93bef7d756590ad58f1d602e4d52ce94b8d367278b57f15da5edf2",
+    "final_finance_revision": 6,
+    "final_decision": "COMMITTED",
+    "final_code": "OK"
+  },
+  "diagnostics": {
+    "receiver_books": [
+      {
+        "cut": {
+          "channel": 101,
+          "epoch": 1,
+          "event": 3,
+          "message": 1,
+          "packet": 4
+        },
+        "instrument": "01000000000000000300000000000000",
+        "owner": 101,
+        "sides": [
+          {
+            "domain": 1,
+            "levels": [
+              {
+                "price": 7000,
+                "quantity": 10
+              }
+            ],
+            "side": "SELL"
+          }
+        ],
+        "synchronization_state": "FAILED",
+        "validity": 3,
+        "withdrawal": {
+          "applied_ns": 1147589991715675,
+          "clock": "LOCAL_MONOTONIC",
+          "reason": "RECOVERY_EXHAUSTED",
+          "synchronization_state": "FAILED"
+        }
+      }
+    ],
+    "ticker_inputs": [
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000100000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000200000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000300000000000000",
+        "levels": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 7,
+          "report_baseline": 3,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000000400000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003000000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003100000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003200000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003300000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003400000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 2,
+        "gate": 12,
+        "instrument": "01000000000000003500000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      },
+      {
+        "definition_version": 1,
+        "gate": 12,
+        "instrument": "01000000000000005500000000000000",
+        "levels": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "owner": 101,
+        "present": true,
+        "receiver": {
+          "explicit_version": 5,
+          "report_baseline": 0,
+          "synchronization": 6,
+          "validity": 3
+        },
+        "synchronization": 6,
+        "trading_state": 3,
+        "validity": 3
+      }
+    ],
+    "quarantined": [],
+    "quarantine_events": [],
+    "candidates": []
+  }
+}

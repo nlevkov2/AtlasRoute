@@ -1,0 +1,2149 @@
+{
+  "artifacts": [
+    {
+      "new": {
+        "length": "14884",
+        "sha256": "dd1d2ab7a3962466411163042baeb7a0f1496d575e347764bda3bb86dd1ba560"
+      },
+      "old": {
+        "length": "12509",
+        "sha256": "6fe6b7f4ec68151b327392ce39fe8514cbb4f9531db5416755593ef98a136184"
+      },
+      "path": "CMakeLists.txt",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9773",
+        "sha256": "aa2ac8963b416d9cc0f56f558ee591f1661ea2f214d0f630eebd584676e004b1"
+      },
+      "old": {
+        "length": "9416",
+        "sha256": "ca9620a8e76dd67884d778649c4140a92ddde140a94d7be0ec842b60994fe384"
+      },
+      "path": "README.md",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152639",
+        "sha256": "6fc4a3500788ce5fa91275fa9c1487a620e8ef1c9478e960273dcb26904152a0"
+      },
+      "old": null,
+      "path": "contracts/account-recovery-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "14015",
+        "sha256": "19e43c6b0f1cea2ec0612c6e516ca6c6a2ecc5675a4b7388284f5f080e4e2ef5"
+      },
+      "old": null,
+      "path": "contracts/analytics-v2.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "dccbfd10cde187a97ff0cb0af65c9a49a680b893be3ed262814098d3a9eeba1f"
+      },
+      "old": null,
+      "path": "contracts/api-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "152633",
+        "sha256": "6f49bf78470a0bf56de9c06c74fddb85b49b78457cf056b9b4752885c6f4cd18"
+      },
+      "old": null,
+      "path": "contracts/native-layout-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "152627",
+        "sha256": "17fa0ea4fbb352943ef2475b4099523df33c4e691dd4d2b03e77ff3eb281fd05"
+      },
+      "old": null,
+      "path": "contracts/run-result-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3"
+      },
+      "old": null,
+      "path": "contracts/scenario-v1.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "152633",
+        "sha256": "f2cbf857a41ddc90820ce41ca289173f3bc13fd1cfcf314689a9a6e52d5a3edb"
+      },
+      "old": null,
+      "path": "contracts/schemas/foundations-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "152626",
+        "sha256": "2ead9f5815702b296797dfe9e38bd2d12fab62927c94914987c2f4361e97215c"
+      },
+      "old": null,
+      "path": "contracts/shared-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "3586",
+        "sha256": "97b0fc9fa9faea14fbab59346c22cf37e66f6595877c88b0bbd07fd6e06079d5"
+      },
+      "old": null,
+      "path": "core/include/atlas/contracts/execution_v2.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1979",
+        "sha256": "06aee6bdad53c2cfdcefdb39db0cacca7b201de73e122c245202d944ee18e216"
+      },
+      "old": null,
+      "path": "core/include/atlas/contracts/financial.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3511",
+        "sha256": "63cee64b04866e5ac821e64024d1005386f96ea5a51414086a32cc3ec40a0873"
+      },
+      "old": null,
+      "path": "core/include/atlas/contracts/native.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3547",
+        "sha256": "0fcea167ee83d98816392b5dbc48b544f19eceb2948f9d0883d729c68872249f"
+      },
+      "old": null,
+      "path": "core/include/atlas/contracts/scenario.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "12366",
+        "sha256": "a8a5fb803adda85e60a925ef95ac1da2d9e89406b0ea6932e9f5b919b9fb3103"
+      },
+      "old": {
+        "length": "11596",
+        "sha256": "e85aac34619c627613751a9cd3b247a7ab95b0f521cf4519f6a81e925715d3a3"
+      },
+      "path": "core/include/atlas/core/catalog.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "8270",
+        "sha256": "2f06fa61d04f14722ea1a733f35991c80c8b988b6b24d431cc4668f6b36929cc"
+      },
+      "old": {
+        "length": "7030",
+        "sha256": "51994ad67f3f653e934648559269fe3e84cd3b89950a4c330ada9c214a3beb40"
+      },
+      "path": "core/include/atlas/core/config.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "7339",
+        "sha256": "70e1a6ab978c602e0a196aee8a2295294ee072596e7354876c3f6716ca9067f6"
+      },
+      "old": null,
+      "path": "core/include/atlas/execution/correction_accounting.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "63796",
+        "sha256": "de7433b72f3ed40d51725f52065a57ebfc6956b682c6a851d9feeb15b1cbd705"
+      },
+      "old": {
+        "length": "56467",
+        "sha256": "b36333543c7a6fbc83cda5249ed24fed2d324c8f89109dccb3804edfce4dc762"
+      },
+      "path": "core/src/catalog.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "123448",
+        "sha256": "d6a785fe922b5cb4611bdbf46727e719abbebf4a0a7e9e6419e9e6b80b6d640c"
+      },
+      "old": {
+        "length": "80648",
+        "sha256": "78818eead820b2f61127138988b7641d705609fa2bb5065db27abb1a462959d4"
+      },
+      "path": "core/src/config.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4646",
+        "sha256": "df3f28f4f812e633b4b06b6351fe02c52df5431a02b1be055ed319493f5de1dc"
+      },
+      "old": null,
+      "path": "core/src/contracts/execution_v2.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4354",
+        "sha256": "0dbbb914f8a232106259d60769d573b974d92a80e67ccd21d4669fe7e0920ab6"
+      },
+      "old": null,
+      "path": "core/src/contracts/financial.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "11874",
+        "sha256": "8b4b9fc259d06f66d29a7fe84560287aad5d51f6885957ec490feeb62f83a3e4"
+      },
+      "old": null,
+      "path": "core/src/contracts/native.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5540",
+        "sha256": "81ea65730583fabbfd1dcef48fb2b331e5395b78b539e1fed4317af5f8a87bcc"
+      },
+      "old": null,
+      "path": "core/src/contracts/scenario.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "49491",
+        "sha256": "c4d77987efb1b4c2147c0ace782274a7f501d876ebe79bf061da45d6d03476c6"
+      },
+      "old": null,
+      "path": "core/src/execution/correction_accounting.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "17138",
+        "sha256": "15db156e10f3210335d70881c25c7449c4ba071c9893e6d8db30149591bca919"
+      },
+      "old": null,
+      "path": "core/src/execution/gateway_recovery.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152794",
+        "sha256": "db21f01865dc2995bf1f08c62f223c91072784f05a14edfdfc9a4361b52e453e"
+      },
+      "old": null,
+      "path": "core/src/shared_v2_schema.inc",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "8222",
+        "sha256": "b9527655c52f8a549caa1dd73f8090230aed06f4f245fc0faf695cc04fd8d4b5"
+      },
+      "old": null,
+      "path": "docs/contracts/catalog-contract-v2-migration.md",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "11807",
+        "sha256": "6ccf294c8d2182711746ee996746c01631ab484cc61cd3374e6d82bdc766ad35"
+      },
+      "old": {
+        "length": "11459",
+        "sha256": "c891fec015df6f33e16c09c54a43fff42efd6aa3d1b3621bc78cf4e6cc61eae1"
+      },
+      "path": "docs/contracts/task1b-protocol.md",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3342",
+        "sha256": "9986be44e9b6d9dcebdb64379b46ea999be26f5c64371526da611f4bc3e740a4"
+      },
+      "old": {
+        "length": "2534",
+        "sha256": "e267633bdd45faae550ca1d0980266b688dcf0909e2709891de47a33d4321b09"
+      },
+      "path": "marketlab/CMakeLists.txt",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10637",
+        "sha256": "e36d2aa6bd02e7bf9c7c6afeb1301471f494976fd7ad9b6d72ec3309ddfb8122"
+      },
+      "old": {
+        "length": "10237",
+        "sha256": "d307ca2d3a61e95089f34bcfca581c746f94d48d76323705c6f44e374ff6dc2a"
+      },
+      "path": "marketlab/README.md",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "408",
+        "sha256": "10a11ed31063c10988c9ad523b1ee70f151b281113291996f67f347554c92a74"
+      },
+      "old": null,
+      "path": "marketlab/cme-mdp3-v13.provenance.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "146935",
+        "sha256": "f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60"
+      },
+      "old": null,
+      "path": "marketlab/cme-mdp3-v13.xml",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "7875",
+        "sha256": "557add0e6e311d2bdf0a3b7ad2562e3915c22316b4cbe6a1907797b8ea82deec"
+      },
+      "old": {
+        "length": "5277",
+        "sha256": "2f7b7fd0a982f3bd27b3f841a0d769b3402b82e2757c286a2699db118647e4f2"
+      },
+      "path": "marketlab/include/marketlab/account.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4773",
+        "sha256": "9af29e23562c38601888d83d5166a34a57f68dd0833c8f4f70c995e3b1442dbd"
+      },
+      "old": {
+        "length": "2617",
+        "sha256": "5f0a5e07d2ebd7c22cae871e7c8e28507ac1788e5eca929deef352d74fafb089"
+      },
+      "path": "marketlab/include/marketlab/cme_publisher.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "7655",
+        "sha256": "7f0192b833c7d07f6ab497bfe7995aad2ca0eaa377377317243e0a818089c959"
+      },
+      "old": {
+        "length": "4363",
+        "sha256": "d817a455c68ec44d0dac69d2b490d534f7ff91a4d471959a7ca6b08caee42cf3"
+      },
+      "path": "marketlab/include/marketlab/exchange.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "13995",
+        "sha256": "2a7f9c992588d3aa3733732f748328d25fc82a12f23d437c1e71a11ec4b48c15"
+      },
+      "old": {
+        "length": "9949",
+        "sha256": "a153d49d7ab5d63c982f0a280f1cf17d937dc968be9282708ef93ddbb3b29d1c"
+      },
+      "path": "marketlab/include/marketlab/gateway.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6841",
+        "sha256": "801a70d5d4d51215ccb56f99db83bf4cfa1654a19d4a21c08c91d0d5febb0ade"
+      },
+      "old": {
+        "length": "4959",
+        "sha256": "c5e340a3e4e50f7f998bb6cc8fd0cd634f5c84e12efdfcbddf8b60575ab3c855"
+      },
+      "path": "marketlab/include/marketlab/lab_segments.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5074",
+        "sha256": "2f3ef11e4acbe0adcc8f19e1063cac6d56c113b264430c12ea9847ab83298b26"
+      },
+      "old": {
+        "length": "3176",
+        "sha256": "61efdee81cba82aa904c17a16f60d65980f5f735b106b9ceb924caa134a85f68"
+      },
+      "path": "marketlab/include/marketlab/live_exchange.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6300",
+        "sha256": "5e0de3bdb032999a0ebbc050fb01f537e181a7e7ccf12690aa86b76e234cf2b3"
+      },
+      "old": {
+        "length": "4496",
+        "sha256": "931ad6dac5bba0e21e14da7de1f0400ca4c4c80a61fbeccd12ea6efc33670afe"
+      },
+      "path": "marketlab/include/marketlab/live_kernel.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4018",
+        "sha256": "ec6b94dc4fef764d89b5b23a7770e18ba74397091d893cdbd0df84337d7295a1"
+      },
+      "old": {
+        "length": "2571",
+        "sha256": "a20ae746c3d8bb54cb95a0fdaa16098f7367568c8f67bcb685dc8d021e9aaed9"
+      },
+      "path": "marketlab/include/marketlab/md_transport.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9444",
+        "sha256": "9d20119e9949eeb550ae2b7298de16460f07e826c4465c4a1a13c56befe970ec"
+      },
+      "old": {
+        "length": "7313",
+        "sha256": "040c10502ba5f42c063244cad44b934008b1196c23639799a66d1049190b5901"
+      },
+      "path": "marketlab/include/marketlab/order_book.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3917",
+        "sha256": "e00202f6ca3aed934c9ac23edd0ca7839c549709e3a879eead756b5922504722"
+      },
+      "old": {
+        "length": "3292",
+        "sha256": "3cfffc2c976ad2e69dc409b0e8b5a57955e9d83f862da4f5ab5a98177d682dd8"
+      },
+      "path": "marketlab/include/marketlab/scenario.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "14138",
+        "sha256": "d692f8d821d465ae12d885ade12654705ca0815de47fc6ee51354883f5964ab3"
+      },
+      "old": {
+        "length": "10445",
+        "sha256": "492bad8d6e8cb77a01297c6bfe5a75552caac974eff070a880a7e6532edcacb6"
+      },
+      "path": "marketlab/include/marketlab/segment_engine.hpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "33149",
+        "sha256": "8b06765405dbcfb3336895eb7aed377bd6df301a165a036e3249e7ebbada19ab"
+      },
+      "old": {
+        "length": "15178",
+        "sha256": "1cb8f881be1ca3d0ea4f0ceff691151b5190c7229052bc855795efeeaa7372e7"
+      },
+      "path": "marketlab/src/account.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5464",
+        "sha256": "d0ed879fc220aff1d9d1ab9da12843e9c9e73a4734c76444148fb3305e1ec98b"
+      },
+      "old": {
+        "length": "4415",
+        "sha256": "86a7ed67a214650a4833ffdcb237c36581f115569c6a522c650293328e6a896a"
+      },
+      "path": "marketlab/src/allocation.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "26615",
+        "sha256": "c1a11faf76391f925cc9ed4c88f6f62fe9306d681c091b77dd24494eda8e260f"
+      },
+      "old": {
+        "length": "18595",
+        "sha256": "0063e22a63ae1539d65f7e90ce3f820b6ab85b5ea4d54ae575e7c4bb6d4a8f3c"
+      },
+      "path": "marketlab/src/cme_publisher.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "23927",
+        "sha256": "547d6624dd0ad1404f38262cdc56370be32c4782441f94526324279faa36744b"
+      },
+      "old": {
+        "length": "14650",
+        "sha256": "45a4d662ca67057b396bec6cb2429e0343373694e1e82b1ad1f6dcd41cee3af5"
+      },
+      "path": "marketlab/src/exchange.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "53270",
+        "sha256": "0154e7b4534cdaa30b94a0765d00199e21f535c491e628301367473309fc3d89"
+      },
+      "old": {
+        "length": "34826",
+        "sha256": "e14ad9226fe34936f81b2306861982bd64a8ef8a359a1f37a082d132c5bf3050"
+      },
+      "path": "marketlab/src/gateway.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "23284",
+        "sha256": "bfecf4f996f6a2d9fdfd65e61e1a13760cd3e3846520cb24914a0a02f1fecab9"
+      },
+      "old": {
+        "length": "19554",
+        "sha256": "1158959bab55a993e330e25763c202f174ea18969100bade0de119220e652448"
+      },
+      "path": "marketlab/src/lab_segments.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "22138",
+        "sha256": "57528c687d3acb29b6ddc3d3706c55e5bbb3973a6c61bc4d3d7a749b7d20fd6e"
+      },
+      "old": {
+        "length": "11738",
+        "sha256": "61c4f3e493beb0327f06e384805f17b21fbe1b302ba1b2b3f9c445e05af2f953"
+      },
+      "path": "marketlab/src/live_exchange.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "8526",
+        "sha256": "5e11e1729090de82b15b93798f80accbb3c2c479d93ae0dbac0024b54788677c"
+      },
+      "old": {
+        "length": "6190",
+        "sha256": "653ea262dc9e49f7dff219ca92ddcc0791b981171b7e8bf9084621359a19aa96"
+      },
+      "path": "marketlab/src/live_kernel.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "13646",
+        "sha256": "d0e51bb3a9c856df7db036dd75957e77dd39b9664b50c44b66056d25e1373db4"
+      },
+      "old": {
+        "length": "11161",
+        "sha256": "f74a6f74d80b3a585cc0bc8bebd0293e1685b481f6d8a2f0cad0962e43fdd40e"
+      },
+      "path": "marketlab/src/main.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "7025",
+        "sha256": "15bd0a9e7f34af2791d5ed94c0a7e0d213398a7bcc5c5e2c0335e0cf6a3017c7"
+      },
+      "old": {
+        "length": "4835",
+        "sha256": "2704c42dd0a753b10027e2f09c9d2b1c6c02b7f2e46e9201973cfe7b7850f8a4"
+      },
+      "path": "marketlab/src/md_transport.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "12432",
+        "sha256": "8ae43fd06028511fa5575312a56ee26a94902ecd85690da0af6daf3d635993ff"
+      },
+      "old": {
+        "length": "9651",
+        "sha256": "f3c0cda0599ada6f1a2f86ab21b7ebb159f45d202deeb222afdb45236b89a9ec"
+      },
+      "path": "marketlab/src/order_book.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "23696",
+        "sha256": "f6f0db82efb4a85e72f36543f87457bbd1752d3d97b393204e86e455df8cf07e"
+      },
+      "old": {
+        "length": "15047",
+        "sha256": "3703cff8a1e06b21a2527e6aeea3175ffeb79e1d62c75dbb3607170a92476e91"
+      },
+      "path": "marketlab/src/scenario.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "34824",
+        "sha256": "22fbf41d460b58e723dabe04029a3dc3d69e086a67f5a0ffd49d75b6b373ef26"
+      },
+      "old": {
+        "length": "27200",
+        "sha256": "c78161d2985961cbcda400ef0f07ecc47f4d3a90e0939b04a4b3b35c2abb8a6a"
+      },
+      "path": "marketlab/src/segment_engine.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1931",
+        "sha256": "6c93a386605ce5f4fbf05ea3e5deac6529185be4a03471ece7b2a6a655e58ff7"
+      },
+      "old": {
+        "length": "1537",
+        "sha256": "fafa77223c7f1a9bb5ecaa20acecf13b4e2d8eeef7a51fd790de1620517cb61a"
+      },
+      "path": "marketlab/src/virtual_run.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "38541",
+        "sha256": "b3c06c9ae243ce05f4bddfaf78fafa67c8e2949e7cc01ec7e9f1dd2234d2cc3f"
+      },
+      "old": null,
+      "path": "marketlab/tests/catalog_v2_test.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "13843",
+        "sha256": "a77d842c6bd86473f05544593c75f4ae939e6a8de548dd5f56402d93931e1866"
+      },
+      "old": null,
+      "path": "marketlab/tests/native_live_test.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "17997",
+        "sha256": "042c9d13bb2d18fcc5f3c0e27201ea3b76f445218191d5901522bbaa25a89c72"
+      },
+      "old": null,
+      "path": "marketlab/tests/native_v2_test.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1733",
+        "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/account-recovery.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "19579",
+        "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/analytics-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2130",
+        "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/api-behavior-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "16544",
+        "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/api-endpoint-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6182",
+        "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/api-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "730",
+        "sha256": "53ed93b61c16384fd928b09a72834f99df18a4068e9774095757b7661c70a7c8"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/api-request.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5627",
+        "sha256": "2233040115cefd3babf9f1b3ffd784510e05f6aa00961467d6494d5645c9c1f9"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/bundle.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2949",
+        "sha256": "8a567d629671b17113ca35bdfb870a6e35016bc9ace8240fb2446eec150c13e2"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/clock-registry.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "17501",
+        "sha256": "802ae425c34bd07ac872add66cb9ca1f4cef919a73306c3932932086a41a6b64"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/configuration.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2316",
+        "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/core-command.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "383201",
+        "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/domain-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "893",
+        "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/execution-report.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "384",
+        "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/fixture-only.bin",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2430",
+        "sha256": "eabe52162ca4a7beccc8328f5b570b65a1570bfa3b67792d38f5ddaa97ee9eae"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/bundle.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "651",
+        "sha256": "2bdd6e74b9503a4e82fdc5b9dd0575f6a0193b76e831889d7909c06cabab578b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/calendars.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "361823",
+        "sha256": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/catalog.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "12202",
+        "sha256": "19a9e349f5d0fb68ee25d3e1ad62b78810701840e050cbf2e391d9052429a15e"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/configuration.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9107",
+        "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/dependencies.lock.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "50",
+        "sha256": "eb1135cb23b4a5823aee0a2885acf3b49f082ca2c4a81df5127c8e071e510e2a"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/empty-scenario.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5912",
+        "sha256": "810d7cb66b4900dff27a0a1f1457a36820d061ea86243944680426570580e554"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/evidence.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "77",
+        "sha256": "e45d7640c6f610088e5b29390b8bdf67b4f1023bda5e059b1cb20dcb03b9e03b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/faults.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "489",
+        "sha256": "c58fede70eab8e5e566b51baf6bfffc14f17114ebf63d35b966b2d7862f4e118"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/fees-margin.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1608",
+        "sha256": "4421378d6a26f5f4a4716c8678e8e39a358080e59854181ac47cdf2222845016"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/fixtures.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152633",
+        "sha256": "f2cbf857a41ddc90820ce41ca289173f3bc13fd1cfcf314689a9a6e52d5a3edb"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/foundations.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "1643",
+        "sha256": "156eb522af168a3dfc06172f0c09718124525aa6613ca811f0c26dfb9012b755"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/holdings-scenarios.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10773",
+        "sha256": "e5a01cffc38bfe2d07634f7f39320f67515c13aac7bbb138f6d2d52e5233f064"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/profiles.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "50365",
+        "sha256": "7aecaa024da698abc9072ed3892ef5796c81e4486f4b01e1e2e6c66d218cee54"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/rules.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/scenario-v1.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "221",
+        "sha256": "aa89d265d92d65a9cb3a236b2d0445433a3a5d0a6e353e3fba10a7786f2b8f75"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/volumes.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "179",
+        "sha256": "0eccb1c2b4c5bb467e445cd02b18f8e1ed45f21661f3a2c2b6b511f740f86e51"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/foundation/workload.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "19706",
+        "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/golden-vectors.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "173",
+        "sha256": "dc4b1ea12fa50dacbc06b613bad7ffc52b7acbd1e451d583b981a4f5eeb7a01c"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/inventory.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "128009",
+        "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/lab-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9982",
+        "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/legacy-run-manifest-probe.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "740",
+        "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/limits.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1351",
+        "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/market-event.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3102",
+        "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/market-snapshot.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "30285",
+        "sha256": "7e5b4c7607c3f3f830e6070209463fe7bffaf055311e2f1605e7134fe19f0eff"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/native/cme-mdp3-v13.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "28961",
+        "sha256": "4269f7e239e15a3d4b7da23aebc3eab57d442b45f0200d60c5ef45c649099c80"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/native/layout.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "146935",
+        "sha256": "f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/native/templates_v13.xml",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10673",
+        "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/observability.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "692",
+        "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/observation.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "105190",
+        "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/openapi.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4765",
+        "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/operational-enums-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1823",
+        "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/ownership-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1733",
+        "sha256": "4d7bc0289882a9429e75c7813134541db1e077951148876e5bf0957a9e5e9f97"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/account-recovery.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "19579",
+        "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/analytics-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2130",
+        "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/api-behavior-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "16544",
+        "sha256": "94aeb87877a6b4c2d554822a86b5327a8bde11a45d55076fe5b7d605f9bcfc05"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/api-endpoint-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6182",
+        "sha256": "418f4582f00d148eba0a6ebcc8e0a409f3ce4dbbc71d5dfd5503ca6d2ea7e0a2"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/api-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "730",
+        "sha256": "ef269a0108d510068bd087d03a8b04ae52ada106f5085394b98eec25ba30b04b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/api-request.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5629",
+        "sha256": "c5c2eefcdabc165cb89f6073eba49d54f3b38917f490ea99c352399153aac30b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/bundle.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2949",
+        "sha256": "71964c8f728fca2b31459bc26a96ef5c42e9f030e57ce57b602df641c6b82379"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/clock-registry.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "17537",
+        "sha256": "2b467ad98fcdab21acbc7e5c12d49e348c4d12585d0d2627a001cee18271ee14"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/configuration.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2316",
+        "sha256": "80c93525723e5ddbd08a9bc0233edfecc85a8023b1fd753a8a44a64bfc99a8d7"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/core-command.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "383201",
+        "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/domain-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "893",
+        "sha256": "de5ad291aa850835725701cb6b9c545b041e1e5b80a0609b7a35e82c48f987b3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/execution-report.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "384",
+        "sha256": "8139900089bf85c813efdb908fad5e95ffc66eb0d8adcc39b3dd553c1b5d30d8"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/fixture-only.bin",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "2430",
+        "sha256": "4a2cf20b6b5fad53d441663ff2514fee1eb7e60bf4e6827397eff6955f13e6b9"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/bundle.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "651",
+        "sha256": "2bdd6e74b9503a4e82fdc5b9dd0575f6a0193b76e831889d7909c06cabab578b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/calendars.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "361823",
+        "sha256": "d6a1dc383235c7eb300d900710444cf732d421427f668688aa871dc74868a773"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/catalog.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "12202",
+        "sha256": "b3636c9661c177a1441556d5d27c94a1c3b010bcecbd6d40c658928b51b8f1e4"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/configuration.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9107",
+        "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/dependencies.lock.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "50",
+        "sha256": "eb1135cb23b4a5823aee0a2885acf3b49f082ca2c4a81df5127c8e071e510e2a"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/empty-scenario.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5912",
+        "sha256": "810d7cb66b4900dff27a0a1f1457a36820d061ea86243944680426570580e554"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/evidence.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "77",
+        "sha256": "e45d7640c6f610088e5b29390b8bdf67b4f1023bda5e059b1cb20dcb03b9e03b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/faults.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "489",
+        "sha256": "c58fede70eab8e5e566b51baf6bfffc14f17114ebf63d35b966b2d7862f4e118"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/fees-margin.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1608",
+        "sha256": "4421378d6a26f5f4a4716c8678e8e39a358080e59854181ac47cdf2222845016"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/fixtures.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152633",
+        "sha256": "f2cbf857a41ddc90820ce41ca289173f3bc13fd1cfcf314689a9a6e52d5a3edb"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/foundations.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "1643",
+        "sha256": "156eb522af168a3dfc06172f0c09718124525aa6613ca811f0c26dfb9012b755"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/holdings-scenarios.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10773",
+        "sha256": "e5a01cffc38bfe2d07634f7f39320f67515c13aac7bbb138f6d2d52e5233f064"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/profiles.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "50365",
+        "sha256": "7aecaa024da698abc9072ed3892ef5796c81e4486f4b01e1e2e6c66d218cee54"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/rules.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/scenario-v1.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "221",
+        "sha256": "aa89d265d92d65a9cb3a236b2d0445433a3a5d0a6e353e3fba10a7786f2b8f75"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/volumes.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "179",
+        "sha256": "0eccb1c2b4c5bb467e445cd02b18f8e1ed45f21661f3a2c2b6b511f740f86e51"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/foundation/workload.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "19706",
+        "sha256": "2b4a91ec6ed9f78e32be2d5f86638ae18d11ec25e93b5ce75bf32bef5cd59d32"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/golden-vectors.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "173",
+        "sha256": "dc4b1ea12fa50dacbc06b613bad7ffc52b7acbd1e451d583b981a4f5eeb7a01c"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/inventory.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "128009",
+        "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/lab-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "9982",
+        "sha256": "1e62357edde38e39c1eba259c0c3bf91d1c221dbae6bead4008848301cbd6c0e"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/legacy-run-manifest-probe.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "740",
+        "sha256": "5e66f76446d36fd76e5d9e23cd2c6c20e7a1e9f235f6b03c64d6ee5d9907426b"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/limits.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1351",
+        "sha256": "8f0414c5718b45b32b21bc9f5b44192ba46a039a89012545157d023384601a14"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/market-event.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "3102",
+        "sha256": "d17621e6d059390dc2d0d62643a3307ac3c09db8d2be5c174ac7cf1f9eefaf13"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/market-snapshot.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "30285",
+        "sha256": "7e5b4c7607c3f3f830e6070209463fe7bffaf055311e2f1605e7134fe19f0eff"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/native/cme-mdp3-v13.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "28961",
+        "sha256": "4269f7e239e15a3d4b7da23aebc3eab57d442b45f0200d60c5ef45c649099c80"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/native/layout.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "146935",
+        "sha256": "f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/native/templates_v13.xml",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10673",
+        "sha256": "2a263fa15a000de57023448f9c411e3d69d48b1e52796278196f307de43a5065"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/observability.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "692",
+        "sha256": "6b3af2339a3b55c0e1a9ed2ad569f6067eca25b060fb9fba094297e0c89f8e7a"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/observation.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "105190",
+        "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/openapi.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4765",
+        "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/operational-enums-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1823",
+        "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/ownership-v1.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "20841",
+        "sha256": "2ebd3adbebd5830927623bbff4a554ef2eba90e8ce8c46eec336b5f4819246d4"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/run-manifest.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/scenario-v1.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "1571",
+        "sha256": "e1642cd2fada382a693d560b67e83fa20acbb536640bd643b9ad40822740efcf"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/scenarios/empty.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "42021",
+        "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/schema-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152626",
+        "sha256": "2ead9f5815702b296797dfe9e38bd2d12fab62927c94914987c2f4361e97215c"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/publisher/shared-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "20803",
+        "sha256": "5acf475e0d136be0fdd9da469edae5da1c5f91e8da2c844c344fdbd05ad0819f"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/run-manifest.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152624",
+        "sha256": "26fc6db2da0af8b76fd6840556e18adc59d5b89db5bc450f66beb1f4185b83c3"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/scenario-v1.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "50",
+        "sha256": "eb1135cb23b4a5823aee0a2885acf3b49f082ca2c4a81df5127c8e071e510e2a"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/scenarios/empty.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "42021",
+        "sha256": "257bdd580638100896a7e0970dc78a5e3cedc943825aec22796b31783ae55641"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/schema-examples.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "152626",
+        "sha256": "2ead9f5815702b296797dfe9e38bd2d12fab62927c94914987c2f4361e97215c"
+      },
+      "old": null,
+      "path": "scenarios/catalog-contract-v2/shared-v2.schema.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SCHEMA"
+    },
+    {
+      "new": {
+        "length": "4120",
+        "sha256": "3867d7b78359180a2018311ae2837f96cffa353dd420929bad494d13c38c9d20"
+      },
+      "old": {
+        "length": "3790",
+        "sha256": "e27e2e95e15a81f9dd1df1357081f1ac28948e04e14f1afc312303b2d7505f7e"
+      },
+      "path": "scenarios/marketlab/README.md",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "22429",
+        "sha256": "05ac9598149cd66e38b5211bf812d0ea333ea3c9d2d47dbd695aca33d8d77292"
+      },
+      "old": null,
+      "path": "tests/contracts/correction_accounting.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "50",
+        "sha256": "fb64cb59da05d4ccbc733b4d60e39f10b1c3a7dead78456f44b986148dc17344"
+      },
+      "old": null,
+      "path": "tests/fuzz/corpus/scenario-v2/empty.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "195",
+        "sha256": "e2f5d722a88c9f1e63af3da73f557930b90d2850355c27f3d10cb60a46387da3"
+      },
+      "old": null,
+      "path": "tests/fuzz/corpus/scenario-v2/fault.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "219",
+        "sha256": "2df9dbf4e921b3142946e3476ef15bfffef7946453c1a8deabf5b622bcf273e3"
+      },
+      "old": null,
+      "path": "tests/fuzz/corpus/scenario-v2/place.json",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "824",
+        "sha256": "230c4bd2389b1041343dade7c9639e17020985edf805043b4b3e7fc0e1635dfe"
+      },
+      "old": null,
+      "path": "tests/fuzz/scenario.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10583",
+        "sha256": "b84cf1f61955eee308f5a5f2b21eea15c70114451039d9379761229f482a01b1"
+      },
+      "old": null,
+      "path": "tests/reference/test_catalog_v2.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "8703",
+        "sha256": "7754b23c6b535bebf8f19c8c21099c0cf8d3721c66fe2928adfd813dda39e97d"
+      },
+      "old": null,
+      "path": "tests/shared/catalog_v2.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "13657",
+        "sha256": "1d133e49e0cbc64cee53a5ac7b4e24a4015919478245869f8aafdc095a19400f"
+      },
+      "old": {
+        "length": "13179",
+        "sha256": "935f2dd7792ac03f88aa4dba9b11682113ddeea8ac19d143f685fc82197ae73a"
+      },
+      "path": "tools/check_contracts",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "5001",
+        "sha256": "bfd861c46be3bf75ff8c1d9260f89e898f2a8b96f7e1c0e888c66cc2d2cd382b"
+      },
+      "old": {
+        "length": "3453",
+        "sha256": "fd6ea1c28ce7deb1e4f23d846fc9ff502fba723c0c894eaa27610bc3583d01f9"
+      },
+      "path": "tools/contract_probe.cpp",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "26995",
+        "sha256": "74c33d2c0c44e10860c6859dfac4826e9c3169c8c5e83d9e5b206e5cbf2e373b"
+      },
+      "old": null,
+      "path": "tools/generate_catalog_contract_v2.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "1099",
+        "sha256": "215e034b22ed84e8d2d3a63f64ba43fa730e4fa000eb47983a037ae3743991eb"
+      },
+      "old": null,
+      "path": "tools/shared/audit_native_layout.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "4012",
+        "sha256": "acbddfd4f32ec9a1a7d8cbc9548ee5b68fbcdc6c9e0e4c06e196385b3a958291"
+      },
+      "old": null,
+      "path": "tools/shared/catalog_v2_inventory.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10770",
+        "sha256": "98306ffb207c0d644b74874610b0e0735c6b02db7e928cdee71f1be04dd68517"
+      },
+      "old": null,
+      "path": "tools/shared/check_catalog_v2.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "20914",
+        "sha256": "f4ca95bc8a97c3d97225d8dd2608909600fc17c616a1c1c174218d72c6f11270"
+      },
+      "old": null,
+      "path": "tools/shared/generate_v2_schemas.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "7723",
+        "sha256": "debaf21714dca01376ef865271ad0f1b77ce9de5ce748066de11be6123af013e"
+      },
+      "old": null,
+      "path": "tools/shared/migrate_native_archive.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10532",
+        "sha256": "46d09f8440418d2e30aaeaf4cf3fe1678a967fa49ec8e35a3a5f60d6c00d4811"
+      },
+      "old": null,
+      "path": "tools/shared/migrate_scenario.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6967",
+        "sha256": "5d610912896151b366eed04d0b67f350d4210f419babf811eaa229f79c34d2a7"
+      },
+      "old": null,
+      "path": "tools/shared/native_v2.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6759",
+        "sha256": "a449e92ee20554895fb8342fa81b724176f562d0e4721e1d09e0cea9eac84405"
+      },
+      "old": {
+        "length": "6425",
+        "sha256": "12728d5604dc786526dfc2371c70906586c8c7f2c13cce5145ae453932bf716e"
+      },
+      "path": "tools/test_cme_sbe.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "6327",
+        "sha256": "fc2db73c5783d28c6e73bdb30d5691fd7f3f566b45f0e3c18a2969496d0ef955"
+      },
+      "old": null,
+      "path": "tools/test_native_live.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    },
+    {
+      "new": {
+        "length": "10501",
+        "sha256": "d38007475567f71d620e258470d5fb1d276705ef0d0638bee97c83f5d5b394d2"
+      },
+      "old": null,
+      "path": "tools/test_native_v2.py",
+      "reason": "V2 publisher/contract implementation",
+      "role": "SOURCE"
+    }
+  ],
+  "branch": "catalog-simulator-integration",
+  "changed_source_index_sha256": "8195660890fa2a76e31bfd82bcb423ef1d8d4793afabad8c0facbf7a656dac18",
+  "frozen_legacy_artifacts": [
+    {
+      "length": "19579",
+      "path": "contracts/baselines/analytics-v1.json",
+      "sha256": "6236c8acc959f9c3760d13ef3f06124203bfe9316564e1f4f468667622d04605"
+    },
+    {
+      "length": "2130",
+      "path": "contracts/baselines/api-behavior-v1.json",
+      "sha256": "2d6b11360063a06caeb37361ecc68ce4b4228c7344183f83d6c3e71f35ab816b"
+    },
+    {
+      "length": "383201",
+      "path": "contracts/baselines/domain-v1.json",
+      "sha256": "e89adfe6ac5c881554df595dff127d6dcbf8e24a6399f2774203eea728478ee8"
+    },
+    {
+      "length": "128009",
+      "path": "contracts/baselines/lab-v1.json",
+      "sha256": "aae3c572ea34f942a051dc83251182315a8f8a834fb254a5e3a6046b5109ea3d"
+    },
+    {
+      "length": "105190",
+      "path": "contracts/baselines/openapi.json",
+      "sha256": "444d34d1cdfe9300563d33edac8859088502c2521bb7562375aaa147178f6287"
+    },
+    {
+      "length": "4765",
+      "path": "contracts/baselines/operational-enums-v1.json",
+      "sha256": "cb8a9d5d42480eddfbf513dec8b30d8dff702a76e6131130eddf925b7e35dd68"
+    },
+    {
+      "length": "1823",
+      "path": "contracts/baselines/ownership-v1.json",
+      "sha256": "060a0ec5733fb75177e00baff9de2d1a41bca89ae8779b3955dbb7cb54b9118f"
+    },
+    {
+      "length": "130111",
+      "path": "contracts/baselines/shared-v1.schema.json",
+      "sha256": "b7f9c1a3881eadee3f9c0680eabd4f28f672bdd174593e6d4052ce94d4121aa0"
+    },
+    {
+      "length": "2134",
+      "path": "scenarios/foundations/bundle.json",
+      "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+    },
+    {
+      "length": "651",
+      "path": "scenarios/foundations/calendars.json",
+      "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+    },
+    {
+      "length": "271302",
+      "path": "scenarios/foundations/catalog.json",
+      "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+    },
+    {
+      "length": "7748",
+      "path": "scenarios/foundations/configuration.json",
+      "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+    },
+    {
+      "length": "9107",
+      "path": "scenarios/foundations/dependencies.lock.json",
+      "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+    },
+    {
+      "length": "5912",
+      "path": "scenarios/foundations/evidence.json",
+      "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+    },
+    {
+      "length": "77",
+      "path": "scenarios/foundations/faults.json",
+      "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+    },
+    {
+      "length": "489",
+      "path": "scenarios/foundations/fees-margin.json",
+      "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+    },
+    {
+      "length": "1608",
+      "path": "scenarios/foundations/fixtures.json",
+      "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+    },
+    {
+      "length": "97674",
+      "path": "scenarios/foundations/foundations.schema.json",
+      "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+    },
+    {
+      "length": "1643",
+      "path": "scenarios/foundations/holdings-scenarios.json",
+      "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+    },
+    {
+      "length": "8229",
+      "path": "scenarios/foundations/profiles.json",
+      "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+    },
+    {
+      "length": "18098",
+      "path": "scenarios/foundations/rules.json",
+      "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+    },
+    {
+      "length": "221",
+      "path": "scenarios/foundations/volumes.json",
+      "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+    },
+    {
+      "length": "179",
+      "path": "scenarios/foundations/workload.json",
+      "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+    },
+    {
+      "length": "2134",
+      "path": "scenarios/shared/foundation/bundle.json",
+      "sha256": "0c7cdc84061cd9c5045409d544c9c848c48449b26dedccc0838f2301a0bde8b5"
+    },
+    {
+      "length": "651",
+      "path": "scenarios/shared/foundation/calendars.json",
+      "sha256": "7a5feb1bb15963221d02bb80011182f9a5ab32fe9c8104436753e97038650c4d"
+    },
+    {
+      "length": "271302",
+      "path": "scenarios/shared/foundation/catalog.json",
+      "sha256": "bb337654aa10bffef0284571ff87d8dc245fe787b83b2dbc224c25c8f00740bb"
+    },
+    {
+      "length": "7748",
+      "path": "scenarios/shared/foundation/configuration.json",
+      "sha256": "7486115b3c64599b74836d5270da6ef448fcede71d38e05f6d15c654aa1e9a0e"
+    },
+    {
+      "length": "9107",
+      "path": "scenarios/shared/foundation/dependencies.lock.json",
+      "sha256": "554d721d83700a66df4a95f9c401e8e2c2edf8511e09908a32568eb3f776927b"
+    },
+    {
+      "length": "5912",
+      "path": "scenarios/shared/foundation/evidence.json",
+      "sha256": "f3c5472d6fa632db363c9ba6b013bda188ca50920321b4839044146d5a2a9320"
+    },
+    {
+      "length": "77",
+      "path": "scenarios/shared/foundation/faults.json",
+      "sha256": "bae5bffb1e0ed823a0971d8b8be4188a440c29460ab6fe5b8a2608ab5ab2c450"
+    },
+    {
+      "length": "489",
+      "path": "scenarios/shared/foundation/fees-margin.json",
+      "sha256": "77e18498103b7ac404a59162924bdd51181f97d85f32b41d1ebc332f105cfc3b"
+    },
+    {
+      "length": "1608",
+      "path": "scenarios/shared/foundation/fixtures.json",
+      "sha256": "26b85c84cae2f4f72ba546f94516ee3341a7265a3d9fcce8d88f94f564854f33"
+    },
+    {
+      "length": "97674",
+      "path": "scenarios/shared/foundation/foundations.schema.json",
+      "sha256": "2b54c7616acd985ea24fd0ba2c825d17de46a4f0534558b623385ad7c708c4aa"
+    },
+    {
+      "length": "1643",
+      "path": "scenarios/shared/foundation/holdings-scenarios.json",
+      "sha256": "e321d348fbb565a94d45d362859e4034cdc087609df8e9a64d39c326214b5801"
+    },
+    {
+      "length": "8229",
+      "path": "scenarios/shared/foundation/profiles.json",
+      "sha256": "ad66493f599c1126dd84733854788df78d03ea1343ea214eb3b59d3ef4a24375"
+    },
+    {
+      "length": "18098",
+      "path": "scenarios/shared/foundation/rules.json",
+      "sha256": "89f83c06febe7075c1d6013a6a45ad01be47a7dcdd23529b2fcd233ecb922a1b"
+    },
+    {
+      "length": "221",
+      "path": "scenarios/shared/foundation/volumes.json",
+      "sha256": "8a52e059680fef9e16771ca9aa35a6a647576b915c2a7a74c4e87762493d21b0"
+    },
+    {
+      "length": "179",
+      "path": "scenarios/shared/foundation/workload.json",
+      "sha256": "f17e99eaa2e7bbcb98d80a484bd62bb77f10c8e1bfa9aec2c9b4b73d71d51570"
+    }
+  ],
+  "inventory_version": 1,
+  "outstanding": [
+    {
+      "build_exit": 0,
+      "chunk": "C8",
+      "command": "cmake --preset linux-tsan && cmake --build --preset linux-tsan --parallel 2 --target correction-accounting-tests tcp_server_test market_data_test native_live_test atlas-marketlab && ctest --preset linux-tsan --timeout 90 -R '^(correction-accounting|marketlab-tcp_server|marketlab-market_data|marketlab-native-live)$'",
+      "configure_exit": 0,
+      "ctest_exit": 8,
+      "effect": "A supported native Linux x86-64 runner must execute the same ownership/transport TSan suite before C8/publisher release qualification; no code/test/input blocker remains for the implemented functional chunks",
+      "environment": "Linux amd64 Docker on arm64 host; not native Linux x86-64",
+      "evidence": [
+        "evidence/catalog-contract-v2/final-tsan-configure.log",
+        "evidence/catalog-contract-v2/final-tsan-build.log",
+        "evidence/catalog-contract-v2/final-tsan-ctest.log"
+      ],
+      "gate": "authoritative native Linux TSan",
+      "result": "0/4 tests reached application execution; TSan runtime personality(ADDR_NO_RANDOMIZE) check fails before startup"
+    }
+  ],
+  "release_complete": false,
+  "software_source_index_sha256": "eb549235b0f25f9b1c6530c4bcb41f1ff55ed203a59451d7f3aecc1795326956",
+  "source_revision": "e25b8fb64673a528f896d763217487000310d4e9",
+  "specification": {
+    "length": "157808",
+    "path": "docs/specs/catalog-contract-integration-update.md",
+    "sha256": "ce0a612a00ee4385ea6bb6495fffc46d8c577720b05513c6da034a65a0e1d087"
+  }
+}

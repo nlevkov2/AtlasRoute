@@ -1,0 +1,62 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS lg-1 accepted by the core (CREATED)
+PASS lg-2 refused ACCOUNT_FENCED (got ok=False ACCOUNT_FENCED)
+PASS lg-1: parent exists
+PASS lg-1: outcome FILLED (got FILLED)
+PASS lg-1: confirmed 1 (got 1)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000000300000000000000: children filled 1 (got 1 in 1 children)
+PASS 01000000000000000300000000000000: every child BUY on endpoint 1
+PASS 01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])
+PASS 01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report', 'execution.quarantined'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10])
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000000300000000000000': 1} (got {'01000000000000000300000000000000': 1}): no other exposure
+PASS futures fees == 1 USD (coefficient 100000000; got 100000000)
+PASS futures cash == 999999 USD (coefficient 99999900000000; got 99999900000000)
+PASS futures held_margin == 5000 USD (coefficient 500000000000; got 500000000000)
+PASS futures reference_gross == 70000 USD (coefficient 7000000000000; got 7000000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS lg-1: exactly one execution.quarantined EXECUTION_HISTORY_GAP, for its child and parent (got [('EXECUTION_HISTORY_GAP', '01110000000000000100000000000000', '02110000000000000100000000000000')])
+PASS lg-1: exactly one account.fenced FINANCE_ACCOUNT_FENCE in the same input as the quarantine; projection account fenced with reasons ['FINANCE_ACCOUNT_FENCE'] (got [('FINANCE_ACCOUNT_FENCE', '13000000000000001400000000000000')])
+PASS lg-1: wave.reconciled and parent.terminal FILLED precede the quarantine (reconciled [62], terminal [(63, 'FILLED')])
+PASS lg-1: one ExecutionFragment frame on endpoint 1 after the parent ended (1 found)
+PASS lg-1: the quarantining decision is COMMITTED EXECUTION_QUARANTINED and leaves the finance revision unchanged (6 -> 6, decision COMMITTED EXECUTION_QUARANTINED)
+PASS lg-1: no OMS late-group code ['LATE_GROUP_AFTER_TERMINAL', 'LATE_GROUP_AFTER_NATIVE_TERMINAL'], wave.late_execution or parent.outcome_corrected (codes ['ACCOUNT_FENCED', 'AUTHORIZED', 'CREATED', 'EXECUTION_QUARANTINED', 'LEASE_RELEASED', 'OK', 'TERMINAL_REPORT_CONFIRMED'])
+PASS lg-1: exactly one fill recorded (1)
+PASS lg-1: final parent TERMINAL (lifecycle TERMINAL)
+PASS lg-1: readiness after the account fence fails exactly ['account:fenced'] while RUNNING, and the final status too (lines [['account:fenced']], final ['account:fenced'], trading_ready False)
+PASS lg-2: refused 503 ACCOUNT_FENCED, decision REFUSED (got 503 ACCOUNT_FENCED REFUSED)
+PASS lg-2: the one ACCOUNT_FENCED decision follows account.fenced (decision seqs [71], fence seq 67)
+PASS lg-2: no parent and no child order created (parents ['lg-1'], orders 1)
+PASS simulator truth log: gateway faults dispatched exactly as scheduled in the bound scenario (scheduled [('LATE_GROUP', 1)], dispatched [('LATE_GROUP', 1)], want names ['LATE_GROUP'])
+PASS readiness: all 6 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])
+PASS readiness: final status trading_ready False (want False), reached_running True (want True)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['account:fenced', 'lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (1) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (1) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 66 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 66 == engine summary core_journal.records 66 (ok True)
+PASS journal: all 23 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 33, mismatches 0, digest_match True)

@@ -1,0 +1,44 @@
+[demo     0.7s] starting engine
+[demo     1.8s] starting simulator
+[demo     1.9s] > connect
+[demo     1.9s] < {"command": "connect", "ok": true}
+[demo     1.9s] > wait-ready 90
+[demo     2.0s] < {"command": "wait-ready", "ok": true}
+[demo     2.0s] > status
+[demo     2.0s] < {"command": "status"}
+[demo     2.0s] > sleep 0.25
+[demo     2.3s] < {"command": "sleep", "ok": true}
+[demo     2.3s] > status
+[demo     2.3s] < {"command": "status"}
+[demo     2.3s] > sleep 0.25
+[demo     2.5s] < {"command": "sleep", "ok": true}
+[demo     2.5s] > status
+[demo     2.5s] < {"command": "status"}
+[demo     2.5s] > sleep 0.25
+[demo     2.8s] < {"command": "sleep", "ok": true}
+[demo     2.8s] > status
+[demo     2.8s] < {"command": "status"}
+[demo     2.8s] > sleep 0.25
+[demo     3.1s] < {"command": "sleep", "ok": true}
+[demo     3.1s] > status
+[demo     3.1s] < {"command": "status"}
+[demo     3.1s] > sleep 0.25
+[demo     3.3s] < {"command": "sleep", "ok": true}
+[demo     3.3s] > status
+[demo     3.3s] < {"command": "status"}
+[demo     3.3s] > sleep 0.25
+[demo     3.6s] < {"command": "sleep", "ok": true}
+[demo     3.6s] > status
+[demo     3.6s] < {"command": "status"}
+[demo     3.6s] > submit lg-1 BUY LAB:CL:M03 1 immediate 4
+[demo     3.6s] < {"code": "CREATED", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "COMMITTED", "http_status": 201, "instrument": "01000000000000000300000000000000", "parent": "01110000000000000100000000000000"}, "ok": true}
+[demo     3.6s] > wait-terminal lg-1 30
+[demo     3.6s] < {"command": "wait-terminal", "instruction": "lg-1", "ok": true, "outcome": "FILLED"}
+[demo     3.6s] > sleep 14
+[demo    17.6s] < {"command": "sleep", "ok": true}
+[demo    17.6s] > submit lg-2 BUY LAB:CL:M03 1 immediate 4
+[demo    17.6s] < {"code": "ACCOUNT_FENCED", "command": "submit", "detail": {"allowed": ["01000000000000000300000000000000"], "basis": 3, "decision": "REFUSED", "http_status": 503, "instrument": "01000000000000000300000000000000"}, "ok": false}
+[demo    17.6s] > status
+[demo    17.7s] < {"command": "status"}
+[demo    17.7s] > stop 10
+[demo    18.2s] < {"command": "stop", "summary": {"core_journal": {"ok": true, "records": 66}, "core_lifecycle": "SEALED", "drained_lifecycle": "DRAINING", "export": {"lines": 86, "ok": true}, "gateway_shutdown_ack": true, "io_stopped": {"deadline_hit": false, "quiesced": true, "retired": true}, "receiver_seal": {"io_fault_count": 0, "io_fault_counts": {"BIND_FAILED": 0, "CONNECT_FAILED": 0, "COUNTER_EXHAUSTED": 0,

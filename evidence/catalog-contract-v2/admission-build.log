@@ -1,0 +1,23 @@
+[0/2] Re-checking globbed directories...
+[1/2] Re-running CMake...
+-- Configuring done (4.8s)
+-- Generating done (0.2s)
+-- Build files have been written to: /workspace/build/linux-debug
+[0/4] Re-checking globbed directories...
+[1/32] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/30] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/26] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[4/26] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[5/26] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[6/26] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[7/26] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[8/22] Generating CXX dyndep file CMakeFiles/atlas-contract-probe.dir/CXX.dd
+[9/21] Generating CXX dyndep file CMakeFiles/catalog-v2-contract-tests.dir/CXX.dd
+[10/20] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[11/20] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[12/20] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/scenario.cpp.o
+[13/20] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/native.cpp.o
+[14/20] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[15/20] Linking CXX static library libatlas_config.a
+[16/20] Linking CXX executable atlas-contract-probe
+[17/20] Linking CXX executable catalog-v2-contract-tests

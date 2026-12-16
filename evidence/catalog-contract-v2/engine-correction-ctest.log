@@ -1,0 +1,18 @@
+Test project /workspace/build/linux-debug
+    Start 11: correction-accounting
+1/1 Test #11: correction-accounting ............***Failed    0.78 sec
+Running 5 test cases...
+unknown location(0): [4;31;49mfatal error: in "broker_purchase_cash_is_an_actual_settlement": std::runtime_error: child fixture[0;39;49m
+/workspace/tests/contracts/correction_accounting.cpp(140): [1;36;49mlast checkpoint: "broker_purchase_cash_is_an_actual_settlement" test entry[0;39;49m
+
+[1;31;49m*** 1 failure is detected in the test module "AtlasCorrectionAccounting"
+[0;39;49m
+
+
+0% tests passed, 1 tests failed out of 1
+
+Total Test time (real) =   0.80 sec
+
+The following tests FAILED:
+	 11 - correction-accounting (Failed)
+Errors while running CTest

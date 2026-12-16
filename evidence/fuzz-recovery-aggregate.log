@@ -1,0 +1,25 @@
+COMMAND: /workspace/build/linux-fuzz/fuzz-recovery-aggregate /workspace/build/linux-fuzz/corpus/recovery-aggregate -max_total_time=60 -seed=173 -max_len=4096 -timeout=5 -rss_limit_mb=1024 -artifact_prefix=/workspace/build/linux-fuzz/
+INFO: Running with entropic power schedule (0xFF, 100).
+INFO: Seed: 173
+INFO: Loaded 1 modules   (177331 inline 8-bit counters): 177331 [0x555557176ed8, 0x5555571a238b), 
+INFO: Loaded 1 PC tables (177331 PCs): 177331 [0x5555571a2390,0x555557456ec0), 
+INFO:      335 files found in /workspace/build/linux-fuzz/corpus/recovery-aggregate
+INFO: seed corpus: files: 335 min: 1b max: 202956b total: 675701b rss: 75Mb
+#16	pulse  cov: 5260 ft: 6288 corp: 12/38b exec/s: 8 rss: 101Mb
+#32	pulse  cov: 6010 ft: 8146 corp: 27/589b exec/s: 8 rss: 125Mb
+#64	pulse  cov: 6498 ft: 13249 corp: 54/5807b exec/s: 8 rss: 173Mb
+#128	pulse  cov: 12981 ft: 29935 corp: 108/36Kb exec/s: 7 rss: 280Mb
+#256	pulse  cov: 13048 ft: 32548 corp: 218/181Kb exec/s: 7 rss: 481Mb
+#336	INITED cov: 13101 ft: 33914 corp: 281/372Kb exec/s: 7 rss: 495Mb
+#352	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 496Mb L: 48/4096 MS: 1 EraseBytes-
+#361	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 496Mb L: 1402/4096 MS: 2 ChangeBinInt-EraseBytes-
+#382	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 497Mb L: 223/4096 MS: 1 EraseBytes-
+#383	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 497Mb L: 3/4096 MS: 1 EraseBytes-
+#402	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 497Mb L: 108/4096 MS: 4 ShuffleBytes-ShuffleBytes-ChangeBit-EraseBytes-
+#418	REDUCE cov: 13101 ft: 33914 corp: 281/372Kb lim: 4096 exec/s: 7 rss: 497Mb L: 3/4096 MS: 1 EraseBytes-
+#428	NEW    cov: 13102 ft: 33915 corp: 282/374Kb lim: 4096 exec/s: 7 rss: 497Mb L: 2090/4096 MS: 5 InsertByte-ChangeBinInt-InsertRepeatedBytes-CMP-InsertByte- DE: "title"-
+#428	DONE   cov: 13102 ft: 33915 corp: 282/374Kb lim: 4096 exec/s: 7 rss: 497Mb
+###### Recommended dictionary. ######
+"title" # Uses: 0
+###### End of recommended dictionary. ######
+Done 428 runs in 61 second(s)

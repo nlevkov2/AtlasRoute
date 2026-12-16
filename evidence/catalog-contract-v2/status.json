@@ -1,0 +1,1008 @@
+{
+  "release_complete": false,
+  "chunks": {
+    "C1": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C2": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C3": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C4a": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C4b": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C5": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C6": "COMPLETE: implementation and publisher/contract functional acceptance verified in Debug, Release and ASan/UBSan; authoritative native Linux TSan remains the C8 release gate",
+    "C7": "SEPARATE_MILESTONE",
+    "C8": "IMPLEMENTED; QUALIFICATION BLOCKED: compatibility/tooling, identities and all available functional/sanitizer checks complete; native Linux TSan still required"
+  },
+  "v2_corpus_command": {
+    "command": "python3.12 tools/check_contracts --build build/linux-debug --corpus catalog-contract-v2",
+    "exit_code": 0,
+    "result": "PASS 98 instruments,76 recipes,15 resealed semantic negatives,13 reviewed lower-bound refusals and three independent consumers; release gate is separate"
+  },
+  "limitations": [
+    "Authoritative native Linux x86-64 TSan remains unverified; local amd64 execution uses Rosetta on arm64",
+    "C7 engine-native consumption is separate and remains unimplemented/DECLARED",
+    "Unrepeated Release CTest runs had runner timeouts; bounded full repeat and direct affected applications passed, with all attempts retained"
+  ],
+  "environment": {
+    "image": "atlasroute-task1a:local",
+    "platform": "linux/amd64",
+    "workspace": "/workspace",
+    "host_workspace": "/Users/natelevkov/AtlasRoute/AtlasRoute"
+  },
+  "git": {
+    "branch": "catalog-simulator-integration",
+    "staged_changes": false,
+    "commits_created": false,
+    "pushed": false,
+    "merged": false,
+    "preexisting_specification_preserved": true
+  },
+  "verification_scope": "Final source hash and exact v2 bindings checked; final binaries, 53 row-level functional acceptance entries, full profile logs and retained failed runner attempts are recorded. No engine native-consumption or GCP qualification is claimed.",
+  "blockers": [
+    {
+      "chunk": "C8",
+      "gate": "authoritative native Linux TSan",
+      "command": "cmake --preset linux-tsan && cmake --build --preset linux-tsan --parallel 2 --target correction-accounting-tests tcp_server_test market_data_test native_live_test atlas-marketlab && ctest --preset linux-tsan --timeout 90 -R '^(correction-accounting|marketlab-tcp_server|marketlab-market_data|marketlab-native-live)$'",
+      "configure_exit": 0,
+      "build_exit": 0,
+      "ctest_exit": 8,
+      "result": "0/4 tests reached application execution; TSan runtime personality(ADDR_NO_RANDOMIZE) check fails before startup",
+      "environment": "Linux amd64 Docker on arm64 host; not native Linux x86-64",
+      "effect": "A supported native Linux x86-64 runner must execute the same ownership/transport TSan suite before C8/publisher release qualification; no code/test/input blocker remains for the implemented functional chunks",
+      "evidence": [
+        "evidence/catalog-contract-v2/final-tsan-configure.log",
+        "evidence/catalog-contract-v2/final-tsan-build.log",
+        "evidence/catalog-contract-v2/final-tsan-ctest.log"
+      ]
+    }
+  ],
+  "acceptance": {
+    "FIN-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "tools/shared/check_catalog_v2.py"
+      ],
+      "checks": "affine_errors_and_pk_equal_shift; 98 definitions; zero PK anchor and 0.02 point/2 bp arithmetic",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "direct_ab_refusal_and_pk_zero_mean_change: frozen AB bound refusal preserves depth/revision; zero-baseline PK allocations",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/catalog_v2_test.cpp",
+        "tools/shared/check_catalog_v2.py"
+      ],
+      "checks": "nonzero/negative affine solver; zero last weight/overflow refusal; missing settlement reference; private off-tick and bound refusal before mutation",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "unequal frozen settlement equal shifts; PK mean change; explicit private allocation precision refusal",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "calendar_examples_both_directions_cash_margin_and_valuation: CL and same-tick SR3, both sides, exact prices/positions/remainders, cash/fees/margin and three prints",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-06": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "coarse_sp_rounding_improves_source_both_directions: five-lot cap and source price improvements",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-07": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "coarse_calendar_butterfly_private_precision and both-direction examples: private 99.9375/99.9275, empty futures settlements, three strategy prints",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-08": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/gateway_test.cpp",
+        "marketlab/tests/allocation_test.cpp",
+        "marketlab/tests/segment_engine_test.cpp"
+      ],
+      "checks": "legacy split-middle/26-leg/ratio checks; source profile allocation; odd aggressor against two-lot bundle; nonposting views",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-09": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "core/src/catalog.cpp"
+      ],
+      "checks": "positive original AI; independently resealed step/origin/band/scale/recursion/leg-limit negatives; direct-only AB and PK refusals",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-10": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "tools/shared/check_catalog_v2.py"
+      ],
+      "checks": "literal c=6,D=4,[1,-1]: P2=68 -> Q2; former P2=86 -> -2.5; negative quote direct solution",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-11": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "tools/shared/check_catalog_v2.py"
+      ],
+      "checks": "settlement-relative baseline 1.5, equal-shift [71,71], anchored [70,72], both Q2; zero-c PK preserved",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "FIN-12": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp",
+        "marketlab/tests/catalog_v2_test.cpp",
+        "tests/reference/test_catalog_v2.py"
+      ],
+      "checks": "five-contract entry350000/reference350000/margin25000/fee5; no futures principal; nonempty futures settlements refused while broker rows remain valid",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp"
+      ],
+      "checks": "complete_futures_bust_has_no_principal_refund: confirmed0/history5/residual5/terminal leaves0/cash C0-5/gross0/margin0",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "price_change_quarantines_counterpart_and_changes_valuation_only: entry350050/reference350000/margin25000/PnL-50/cash unchanged",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "dedup_and_checkpoint_preserve_lineage_heads; correction_redelivery_never_rolls_back_a_later_head; conflicting/stale identity refusals",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp"
+      ],
+      "checks": "both association/group orders; private fragment quarantine; hash/version/owner/policy/retention guards and unchanged ledgers on failure",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp"
+      ],
+      "checks": "hedge_bust_preserves_unknown_reservations_and_revokes_only_uncommitted_grants; cancel monotonicity; stale dispatch fencing; explicit reconciled resume",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-06": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "checkpoint restore and actual gateway recovery join to independent frozen mappings; original/current hashes, fees, empty futures rows, lineage heads and duplicate replays",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "COR-07": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/contracts/correction_accounting.cpp",
+        "marketlab/tests/catalog_v2_test.cpp",
+        "evidence/catalog-contract-v2/broker-reservation-result.json"
+      ],
+      "checks": "broker actual cash fill -250.05, price correction -250.15, bust -0.05; actual gateway reservation251.06 and terminal release0; futures wallet unchanged",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "A for SR3/coarse; T9 for AB/PK; K10 for new FX; effective F override inspected in native live definition",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp",
+        "marketlab/tests/allocation_test.cpp"
+      ],
+      "checks": "TOP displayed2/3/4, lifetime39/40/41; equal arrivals/bettering/cancel/depletion/refresh/hidden reserve; implied slices do not receive customer rights",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp",
+        "marketlab/tests/allocation_test.cpp"
+      ],
+      "checks": "T/K actual configured LMM stages: 5 and6 of100, older maker wins one-lot shortage, unknown/ineligible maker refused; implied pool has no LMM identity",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp",
+        "marketlab/tests/allocation_test.cpp"
+      ],
+      "checks": "K ceil FIFO quantities1/2/3/49, leveling priority and 819 independent golden allocations; legal quantities conserved",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp",
+        "marketlab/tests/allocation_test.cpp"
+      ],
+      "checks": "O/Q entering sizes9/10/11 versus provisional1/2/3 and TOP; reserve refresh/participation and residual FIFO",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "MATCH-06": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp",
+        "marketlab/tests/allocation_test.cpp",
+        "marketlab/tests/segment_engine_test.cpp"
+      ],
+      "checks": "mixed direct/implied source profile and shared capacity checks; two INT64_MAX displayed pools conserve49 without signed overflow",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "VAL-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/reference/test_catalog_v2.py",
+        "tests/reference",
+        "tests/shared/catalog_v2.cpp"
+      ],
+      "checks": "trusted v1/v2 Python/C++ shape parity and strict parser legacy/admission negatives; source/schema identity binding",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "VAL-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "tests/contracts/correction_accounting.cpp"
+      ],
+      "checks": "98/76 exact reference graph; resealed invalid source quantity/profile/anchor/policy cases; foreign allocation policy cannot borrow private off-tick permission",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "VAL-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/catalog_v2_test.cpp",
+        "tools/test_native_live.py",
+        "core/src/config.cpp",
+        "evidence/catalog-contract-v2/runtime-cli-refusals.json"
+      ],
+      "checks": "separate role-owned support, thirteen-stream collisions, allowlists/source/layout hashes, malformed flow binding, CLI port/duration overflow; legacy hash/manifest negatives",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "VAL-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "marketlab/tests/native_v2_test.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "13 reviewed lower-bound refusals, exact file/payload one-byte excess, one extra event/ref/resting population/control count, A/B packet and shared-byte one-over capacity with no partial enqueue; reserved seal capacity",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "SCN-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/reference/test_catalog_v2.py",
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/faults_test.cpp",
+        "marketlab/tests/native_live_test.cpp"
+      ],
+      "checks": "positive/negative closed shapes for actions/all ten faults, endpoints1-5; selected native103 actual FEED faults and mismatched feed refusal; virtual unsupported fault admission",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "SCN-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/event_kernel_test.cpp",
+        "marketlab/tests/virtual_run_test.cpp"
+      ],
+      "checks": "stable timestamp/insertion ordering; missing/reused/cancel references; explicit cancel/fill race no-op",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "SCN-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/event_kernel_test.cpp",
+        "marketlab/tests/faults_test.cpp",
+        "marketlab/tests/native_live_test.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "frozen monotonic schedule/UTC representation; late time clamp facts; original journal applied-input order, native auxiliary loops, resolved corrections and exact replay digests",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "SCN-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/reference/test_catalog_v2.py",
+        "tools/shared/migrate_scenario.py"
+      ],
+      "checks": "immutable retained source bytes, alias/policy ambiguity refusal, explicit seed migration, changed-correction policy report and new run identity",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "SCN-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/src/main.cpp",
+        "evidence/catalog-contract-v2/runtime-cli-refusals.json"
+      ],
+      "checks": "empty foundation contract-only, explicit empty v2 no background, exact scenario hash binding and no v2 CLI seed/background override",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CMP-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "evidence/catalog-contract-v2/legacy-byte-audit.json",
+        "tools/check_contracts",
+        "tests/shared/catalog_v2.cpp"
+      ],
+      "checks": "82 committed data identities unchanged, LAB vectors/tags and legacy negatives; explicit version dispatch refuses v2 material under v1",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CMP-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "CMakeLists.txt"
+      ],
+      "checks": "three independently linked shared-contract consumers admit same v2 root without marketlab or runtime service claims",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CMP-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/shared/catalog_v2.cpp",
+        "tools/test_native_v2.py",
+        "tools/shared/migrate_native_archive.py"
+      ],
+      "checks": "13 distinct ChannelIds, unchanged MessageKey/ChannelCut fields; auxiliary-ID collision and ambiguous flow refusal; retained PacketRefs and regenerated full-key indexes/traces",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CMP-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tests/reference/test_catalog_v2.py",
+        "tests/contracts/correction_accounting.cpp",
+        "tools/shared/migrate_scenario.py"
+      ],
+      "checks": "required history/economic and accounting policies, nonempty futures cash-row rejection, independent broker settlements, missing mappings/cash-policy restore refusal, explicit legacy reducer and nonzero-c convention",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CME-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "evidence/catalog-contract-v2/native-source-audit.json",
+        "tools/test_native_v2.py",
+        "tools/test_cme_sbe.py"
+      ],
+      "checks": "exact source/descriptor equality; all six literal templates/group forms/nulls/full-byte checks; 1420-byte/43-row maximum, negative prices and exact scale2/4/5 DisplayFactor conversion; Fraction parity",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CME-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_v2.py",
+        "tools/shared/native_v2.py"
+      ],
+      "checks": "55/37/unknown material and nonempty unsupported order groups refuse; no harmless-skip allowlist",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CME-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/native_v2_test.cpp",
+        "tools/test_native_live.py",
+        "tools/test_cme_sbe.py"
+      ],
+      "checks": "independent packet/RptSeq and continuous two-loop auxiliary sequences; forced UINT32 packet/auxiliary/RptSeq and UINT64 event limits refuse without wrapping or advancing exhausted cut",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CME-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/native_v2_test.cpp",
+        "tools/test_native_v2.py"
+      ],
+      "checks": "60-trade multi-packet event has exactly one final marker; missing/false/duplicate final combinations refused by independent complete-event oracle",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "CME-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_v2.py",
+        "evidence/catalog-contract-v2/native-stream-index.json"
+      ],
+      "checks": "actual rates103/203/303 epoch1 sequence1 ordinal0 distinct full-key message/trace IDs and raw links; three canonical/six physical observations; B-first canonical equality and conflicting103 invalidates only that key",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/native_live_test.cpp",
+        "tools/test_native_live.py",
+        "evidence/catalog-contract-v2/native-live-observations.jsonl"
+      ],
+      "checks": "production owner startup and actual receivers for all13 streams; receive counts equal completed sends; every LAB destination parses only LAB; all native flows parsed independently",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_v2.py",
+        "tools/test_native_live.py",
+        "evidence/catalog-contract-v2/native-path-decisions.json"
+      ],
+      "checks": "actual A-first/B-first same canonical keys, no-fault byte equality, actual native103 A-only/B-only/both-path gaps equal resolved truth; conflicting duplicate isolated to103 key",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-03": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_live.py",
+        "marketlab/tests/native_v2_test.cpp",
+        "tests/shared/contracts.cpp",
+        "marketlab/tests/market_data_test.cpp",
+        "evidence/catalog-contract-v2/inspect-native-recovery.py",
+        "evidence/catalog-contract-v2/native-recovery-inspection.json"
+      ],
+      "checks": "Actual UDP opening CL snapshot cut3 plus buffered native IOC successor reaches frozen cut4; independent view equals latest SBE and ALRC books/states/instrument RptSeq; missing snapshot/report/definition/packet, epoch and buffer limits refuse; common ALRC chunks require full hash; C7 service remains absent",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-04": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/native_live_test.cpp",
+        "tools/test_native_live.py"
+      ],
+      "checks": "actual TCP five-contract IOC: one private economic group, fees-only cash and+5 position, LAB/native fences, one native trade volume5, depleted book and exact owner replay",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-05": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_live.py",
+        "tools/test_cme_sbe.py",
+        "tools/generate_catalog_contract_v2.py"
+      ],
+      "checks": "actual rates F override in54; independent definition leg/matching parity; native allowlists exclude fund/options",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-06": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/market_data_test.cpp",
+        "marketlab/tests/native_v2_test.cpp",
+        "tools/test_native_live.py"
+      ],
+      "checks": "independent keyed PRNG streams; byte-zero native truth sequences match receipts/loss decisions; genuine asynchronous send failure and atomic packet/byte exhaustion are counted; incomplete delivery cannot seal successfully",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-07": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "real_tcp_coarse_sp_two_calendar_bf_and_fx_k uses real sessions/frames for all named routes, exact allocations/sources and effective K",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "NET-08": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/test_native_v2.py",
+        "evidence/catalog-contract-v2/native-socket-observations.jsonl",
+        "evidence/catalog-contract-v2/native-stream-index.json"
+      ],
+      "checks": "interleaved actual A/B103/203/303 first packets; manifest flow resolution before full-key IDs; snapshot delivery303 links native103 cut; wrong103/DEFINITION and ambiguous mapping refused",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "READY-01": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "marketlab/tests/native_live_test.cpp",
+        "tools/test_native_live.py"
+      ],
+      "checks": "actual exact-source publisher role admits supported subset; same binary capabilities refuse engine-trading role; decoder remains DECLARED",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    },
+    "READY-02": {
+      "status": "PASS_FUNCTIONAL",
+      "evidence": [
+        "tools/shared/check_catalog_v2.py",
+        "tests/shared/catalog_v2.cpp",
+        "marketlab/tests/catalog_v2_test.cpp"
+      ],
+      "checks": "contract-only independent consumers construct no socket owners; legacy run refusal remains; publisher support separate from untouched engine instrument decoder fields and no GCP qualification",
+      "qualification": "publisher/contract functionality; authoritative native Linux TSan remains a separate release gate",
+      "profiles": [
+        "linux-debug",
+        "linux-release (bounded runner repeat)",
+        "linux-asan-ubsan"
+      ]
+    }
+  },
+  "decisions": [
+    "V2 SR3 multiplier is 1000 per explicit approved PK example; legacy source multiplier2500 remains unchanged."
+  ],
+  "current_verification": {
+    "status": "COMPLETE_AVAILABLE_CHECKS",
+    "source_hash": "eb549235b0f25f9b1c6530c4bcb41f1ff55ed203a59451d7f3aecc1795326956",
+    "profiles": {
+      "linux-debug": {
+        "configure": 0,
+        "build": 0,
+        "ctest": 0,
+        "corpus": 0,
+        "ctest_summary": "100% tests passed, 0 tests failed out of 31",
+        "ctest_total": "31"
+      },
+      "linux-release": {
+        "configure": 0,
+        "build": 0,
+        "ctest": 0,
+        "corpus": 0,
+        "ctest_initial": 8,
+        "ctest_command": "ctest --preset linux-release --timeout 90 --repeat until-pass:2",
+        "ctest_summary": "100% tests passed, 0 tests failed out of 31",
+        "ctest_total": "31"
+      },
+      "linux-asan-ubsan": {
+        "configure": 0,
+        "build": 0,
+        "ctest": 0,
+        "corpus": 0,
+        "ctest_summary": "100% tests passed, 0 tests failed out of 31",
+        "ctest_total": "31"
+      }
+    },
+    "legacy_contracts": "PASS",
+    "scenario_fuzz_runs": 2000,
+    "final_hash_fuzz_runs": 100,
+    "native_parser_mutations": 5000,
+    "tsan": "UNVERIFIED: all four fail in sanitizer runtime before application startup"
+  },
+  "source_hash": "eb549235b0f25f9b1c6530c4bcb41f1ff55ed203a59451d7f3aecc1795326956",
+  "historical_preliminary_checks": {
+    "focused_tests": {
+      "release": "PASS 1/1 CTest; pure contracts only",
+      "asan_ubsan": "PASS 1/1 CTest; pure contracts only",
+      "changed_cpp_format": "PASS Clang 18.1.8 --dry-run --Werror",
+      "git_diff_check": "PASS"
+    },
+    "debug_tests": {
+      "configure": "PASS",
+      "build": "PASS",
+      "ctest": "PASS 26/26, including Python/C++ v2 representation comparisons",
+      "legacy_contracts": "PASS Task 1A (14 artifacts, 48 negative checks) and Task 1B focused checks"
+    },
+    "logs": [
+      {
+        "path": "evidence/catalog-contract-v2/asan-build.log",
+        "length": "1419",
+        "sha256": "13d4c413875d8adbaafff9fd5808e4b7ed7f386f3d78311c5d04eed7c5ac15c0"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/asan-configure.log",
+        "length": "278",
+        "sha256": "eae8a3229360bdb531f69fc294fe70314264f3d24693c68191992172e901666f"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/asan-ctest.log",
+        "length": "233",
+        "sha256": "3e2fd6e3d84259ffe69a7dc83efab32ac625b48d6fddfb47257cc1911f558d73"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/debug-build.log",
+        "length": "12374",
+        "sha256": "8312eac13fc54acb37337c4201d81683f28939fbb8a5998cd7f4663e002dbc92"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/debug-configure.log",
+        "length": "266",
+        "sha256": "f80fe0a4b700595c462b7d978ec29c11e1fe9c704fe141f63e607a47b5a84903"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/debug-ctest.log",
+        "length": "2940",
+        "sha256": "4fde32d0ff05896b00793b18a82bf5ffbfc8fadaf7e51313c78c91a2aa73a58d"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/legacy-contract-checks.log",
+        "length": "1874",
+        "sha256": "bb6355e83552ad4a6082b63aeea737cfd3c5ecab31ab15ac0172903bacf3cf8e"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/release-build.log",
+        "length": "1419",
+        "sha256": "1240f046494b952b10ce109fa75c7edc092422bc010efce6678c9c1ea37b03fc"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/release-configure.log",
+        "length": "270",
+        "sha256": "f4188b88ab7d467ce397f84279316ad3d0272bb720147b589c17aebcc39420d5"
+      },
+      {
+        "path": "evidence/catalog-contract-v2/release-ctest.log",
+        "length": "230",
+        "sha256": "482128af269542d1a25cc8bcc0a11738ad3ccb52101ace0efcec6b11e73b0220"
+      }
+    ],
+    "commands": [
+      "cmake --preset linux-debug",
+      "cmake --build --preset linux-debug",
+      "ctest --preset linux-debug",
+      "python3.12 tools/check_contracts --build build/linux-debug --subset all",
+      "cmake --preset linux-release",
+      "cmake --build --preset linux-release --target catalog-v2-contract-tests",
+      "ctest --preset linux-release -R '^catalog-v2-contracts$'",
+      "cmake --preset linux-asan-ubsan",
+      "cmake --build --preset linux-asan-ubsan --target catalog-v2-contract-tests",
+      "ctest --preset linux-asan-ubsan -R '^catalog-v2-contracts$'",
+      "python3 tools/shared/generate_v2_schemas.py",
+      "python3 tools/shared/catalog_v2_inventory.py",
+      "git diff --check"
+    ]
+  },
+  "resolved_blockers": [
+    {
+      "chunk": "C5",
+      "input": "Pinned CME v13 XML, 146935 bytes, SHA-256 f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60",
+      "commands": [
+        {
+          "command": "python3 tools/shared/acquire_native_layout.py --url https://www.cmegroup.com/ftp/SBEFix/Production/Templates/templates_v13.xml --expected-sha256 f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60 --output evidence/catalog-contract-v2/templates_v13.xml",
+          "result": "Escalated acquisition timed out reading response; no verified source retained"
+        },
+        {
+          "command": "curl --http1.1 --fail --location --max-time 40 https://www.cmegroup.com/ftp/SBEFix/Production/Templates/templates_v13.xml --output /tmp/atlas-cme-v13.xml",
+          "exit_code": 28,
+          "result": "Operation timed out after 40004 milliseconds with 0 bytes received"
+        },
+        {
+          "command": "python3 tools/shared/audit_native_layout.py --source evidence/catalog-contract-v2/templates_v13.xml",
+          "exit_code": 1,
+          "result": "NATIVE_SOURCE_MISSING:evidence/catalog-contract-v2/templates_v13.xml"
+        },
+        {
+          "command": "curl --http1.1 --fail --location --max-time 20 https://www.cmegroup.com/ftp/SBEFix/Production/Templates/templates_v13.xml --output /tmp/atlas-cme-v13-final-retry.xml",
+          "exit_code": 28,
+          "result": "Operation timed out after 20004 milliseconds with 0 bytes received"
+        }
+      ],
+      "effect": "Cannot mark layout audited or publisher TESTED; independent implementation continues"
+    },
+    {
+      "chunk": "C5",
+      "resolution": "Exact retained XML recovered; 146935 bytes and pinned SHA verified; independent source derivation equals retained descriptor",
+      "audit": "evidence/catalog-contract-v2/native-source-audit.json",
+      "provenance": "marketlab/cme-mdp3-v13.provenance.json"
+    }
+  ],
+  "verification_anomalies": [
+    {
+      "profile": "linux-release",
+      "command": "ctest --preset linux-release --timeout 180",
+      "exit_code": 8,
+      "result": "shared-api-consumer printed completion then CTest timed out",
+      "evidence": "evidence/catalog-contract-v2/release-initial-ctest-timeout.log"
+    },
+    {
+      "profile": "linux-release",
+      "command": "ctest --preset linux-release --timeout 90",
+      "exit_code": 8,
+      "result": "legacy virtual_run_test observed as defunct child while CTest waited; exact original exit status not retained",
+      "evidence": "evidence/catalog-contract-v2/release-second-ctest-timeout.log"
+    },
+    {
+      "profile": "linux-release",
+      "command": "ctest --preset linux-release --timeout 90 --repeat until-pass:2",
+      "exit_code": 0,
+      "result": "PASS31/31 with bounded repeats after python-reference and marketlab-catalog_v2 CTest timeouts; the original API/virtual applications also passed direct execution",
+      "evidence": "evidence/catalog-contract-v2/release-repeat-ctest.log",
+      "repeated_tests": [
+        "python-reference",
+        "marketlab-catalog_v2"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+[0/2] Re-checking globbed directories...
+[1/28] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/26] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/22] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[4/22] Scanning /workspace/core/src/contracts/financial.cpp for CXX dependencies
+[5/22] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[6/22] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[7/22] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[8/21] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[9/19] Scanning /workspace/tests/shared/catalog_v2.cpp for CXX dependencies
+[10/19] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/financial.cpp.o
+[11/19] Generating CXX dyndep file CMakeFiles/catalog-v2-contract-tests.dir/CXX.dd
+[12/19] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/native.cpp.o
+[13/19] Building CXX object CMakeFiles/atlas_operational.dir/core/src/contracts/scenario.cpp.o
+[14/19] Building CXX object CMakeFiles/catalog-v2-contract-tests.dir/tests/shared/catalog_v2.cpp.o
+[15/19] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[16/19] Linking CXX static library libatlas_config.a
+[17/19] Linking CXX static library libatlas_operational.a
+[18/19] Linking CXX executable catalog-v2-contract-tests

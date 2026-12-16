@@ -1,0 +1,55 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 60 @ 7000.50 on 01000000000000001d00000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS twap-27 accepted by the core (CREATED)
+PASS twap-27: parent exists
+PASS twap-27: outcome FILLED (got FILLED)
+PASS twap-27: confirmed 27 (got 27)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000001d00000000000000: children filled 27 (got 27 in 4 children)
+PASS 01000000000000001d00000000000000: every child BUY on endpoint 2
+PASS 01000000000000001d00000000000000: every child limit 7000.50 (coefficient 700050; got [700050])
+PASS 01000000000000001d00000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.terminal', 'child.report'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 2 within its life (got [9, 10])
+PASS schedule releases [6, 7, 7, 7] (got ['6', '7', '7', '7'])
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000001d00000000000000': 27} (got {'01000000000000001d00000000000000': 27}): no other exposure
+PASS futures fees == 27 USD (coefficient 2700000000; got 2700000000)
+PASS futures cash == 999973 USD (coefficient 99997300000000; got 99997300000000)
+PASS futures held_margin == 2700 USD (coefficient 270000000000; got 270000000000)
+PASS futures reference_gross == 94500 USD (coefficient 9450000000000; got 9450000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS readiness: all 4 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])
+PASS readiness: final status trading_ready True (want True), reached_running True (want True)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (1) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (1) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 144 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 144 == engine summary core_journal.records 144 (ok True)
+PASS journal: all 54 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 72, mismatches 0, digest_match True)

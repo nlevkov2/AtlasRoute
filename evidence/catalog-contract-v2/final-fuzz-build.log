@@ -1,0 +1,9 @@
+[0/2] Re-checking globbed directories...
+[1/19] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[2/15] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[3/10] Generating CXX dyndep file CMakeFiles/fuzz-scenario.dir/CXX.dd
+[4/9] Scanning /workspace/core/src/catalog.cpp for CXX dependencies
+[5/9] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[6/9] Building CXX object CMakeFiles/atlas_contracts.dir/core/src/catalog.cpp.o
+[7/9] Linking CXX static library libatlas_contracts.a
+[8/9] Linking CXX executable fuzz-scenario

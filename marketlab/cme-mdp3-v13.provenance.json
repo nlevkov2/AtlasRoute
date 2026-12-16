@@ -1,0 +1,8 @@
+{
+  "source_url": "https://www.cmegroup.com/ftp/SBEFix/Production/Templates/templates_v13.xml",
+  "retained_copy_url": "https://github.com/real-logic/simple-binary-encoding/files/13945924/templates_v13.xml.txt",
+  "retrieval_utc": "2026-12-04T21:57:30.019685+00:00",
+  "length": "146935",
+  "sha256": "f45ebadf65ccb1a2d416f00ee755480072ecff030970cc170a78540541d78d60",
+  "audit": "SOURCE_DESCRIPTOR_EQUAL"
+}

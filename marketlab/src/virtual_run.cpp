@@ -1,11 +1,16 @@
+// Deterministic socket-free execution of admitted exchange inputs and scripts.
+// Equal-time events keep array/admission order, background steps are scheduled
+// after scripts, and the manifest heap limit applies before any omitted work.
+// Sealing follows all events through the requested logical horizon.
 #include "marketlab/virtual_run.hpp"
 
 namespace marketlab {
 
+// Apply socket-free inputs and array-ordered scripts through the admitted heap horizon.
 std::uint64_t run_virtual(Exchange &exchange, RunId run, SimTime duration,
                           const std::vector<JournalEntry> &inputs, InputJournal *journal) {
   constexpr SimTime kStep = 1'000'000; // 1 ms
-  EventKernel kernel(run, EventKernel::kDefaultCapacity, false);
+  EventKernel kernel(run, exchange.kernel_capacity(), false);
   const auto add = [&](SimTime at, InputKind kind, std::uint32_t source, std::uint64_t input = 0) {
     if (at <= duration)
       kernel.schedule(at, static_cast<std::uint16_t>(kind), source, input);

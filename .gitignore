@@ -12,3 +12,6 @@ data/
 *.zst
 __pycache__/
 *.pyc
+
+# Validation logs retained from deleted CI build trees (tools/ci-retain-logs.sh)
+ci-logs/

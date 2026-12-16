@@ -1,0 +1,54 @@
+[0/2] Re-checking globbed directories...
+[1/2] Re-running CMake...
+-- Configuring done (4.8s)
+-- Generating done (0.2s)
+-- Build files have been written to: /workspace/build/linux-debug
+[0/4] Re-checking globbed directories...
+[1/81] Generating CXX dyndep file CMakeFiles/atlas_contracts.dir/CXX.dd
+[2/79] Generating CXX dyndep file CMakeFiles/atlas_types.dir/CXX.dd
+[3/75] Scanning /workspace/core/src/sha256.cpp for CXX dependencies
+[4/75] Scanning /workspace/core/src/config.cpp for CXX dependencies
+[5/75] Generating CXX dyndep file CMakeFiles/atlas_operational.dir/CXX.dd
+[6/70] Scanning /workspace/core/src/contracts/native.cpp for CXX dependencies
+[7/70] Scanning /workspace/core/src/contracts/scenario.cpp for CXX dependencies
+[8/70] Generating CXX dyndep file CMakeFiles/atlas_wire.dir/CXX.dd
+[9/67] Generating CXX dyndep file CMakeFiles/atlas_config.dir/CXX.dd
+[10/67] Scanning /workspace/core/src/execution/correction_accounting.cpp for CXX dependencies
+[11/67] Scanning /workspace/core/src/execution/gateway_recovery.cpp for CXX dependencies
+[12/67] Scanning /workspace/marketlab/src/cme_publisher.cpp for CXX dependencies
+[13/67] Building CXX object CMakeFiles/atlas_config.dir/core/src/sha256.cpp.o
+[14/67] Scanning /workspace/marketlab/src/exchange.cpp for CXX dependencies
+[15/67] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/scenario.cpp.o
+[16/67] Building CXX object CMakeFiles/atlas_config.dir/core/src/contracts/native.cpp.o
+[17/67] Scanning /workspace/marketlab/src/public_feeds.cpp for CXX dependencies
+[18/67] Scanning /workspace/marketlab/src/live_exchange.cpp for CXX dependencies
+[19/67] Scanning /workspace/marketlab/src/virtual_run.cpp for CXX dependencies
+[20/67] Generating CXX dyndep file CMakeFiles/atlas_execution.dir/CXX.dd
+[21/67] Generating CXX dyndep file marketlab/CMakeFiles/marketlab_core.dir/CXX.dd
+[22/51] Scanning /workspace/tools/contract_probe.cpp for CXX dependencies
+[23/51] Scanning /workspace/tests/contracts/correction_accounting.cpp for CXX dependencies
+[24/51] Generating CXX dyndep file CMakeFiles/atlas-contract-probe.dir/CXX.dd
+[25/51] Scanning /workspace/marketlab/tests/native_v2_test.cpp for CXX dependencies
+[26/51] Scanning /workspace/marketlab/tests/catalog_v2_test.cpp for CXX dependencies
+[27/51] Generating CXX dyndep file CMakeFiles/correction-accounting-tests.dir/CXX.dd
+[28/51] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/correction_accounting.cpp.o
+[29/51] Building CXX object CMakeFiles/atlas_execution.dir/core/src/execution/gateway_recovery.cpp.o
+[30/51] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/cme_publisher.cpp.o
+[31/51] Building CXX object CMakeFiles/atlas_config.dir/core/src/config.cpp.o
+[32/51] Linking CXX static library libatlas_config.a
+[33/51] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/exchange.cpp.o
+[34/51] Generating CXX dyndep file marketlab/CMakeFiles/catalog_v2_test.dir/CXX.dd
+[35/51] Generating CXX dyndep file marketlab/CMakeFiles/native_v2_test.dir/CXX.dd
+[36/51] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/virtual_run.cpp.o
+[37/51] Linking CXX static library libatlas_execution.a
+[38/51] Building CXX object CMakeFiles/atlas-contract-probe.dir/tools/contract_probe.cpp.o
+[39/51] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/live_exchange.cpp.o
+[40/51] Building CXX object CMakeFiles/correction-accounting-tests.dir/tests/contracts/correction_accounting.cpp.o
+[41/51] Linking CXX executable atlas-contract-probe
+[42/51] Linking CXX executable correction-accounting-tests
+[43/51] Building CXX object marketlab/CMakeFiles/native_v2_test.dir/tests/native_v2_test.cpp.o
+[44/51] Building CXX object marketlab/CMakeFiles/marketlab_core.dir/src/public_feeds.cpp.o
+[45/51] Linking CXX static library marketlab/libmarketlab_core.a
+[46/51] Linking CXX executable marketlab/native_v2_test
+[47/51] Building CXX object marketlab/CMakeFiles/catalog_v2_test.dir/tests/catalog_v2_test.cpp.o
+[48/51] Linking CXX executable marketlab/catalog_v2_test

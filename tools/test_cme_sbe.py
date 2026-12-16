@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -15,11 +16,13 @@ sys.path.insert(0, HERE)
 import cme_layout  # noqa: E402
 
 
+# Report the exact independent wire/state comparison that failed.
 def check(condition, *what):
     if not condition:
         raise AssertionError(what)
 
 
+# Rebuild received books and compare exact rational prices against frozen LAB truth.
 def main():
     with open(os.path.join(ROOT, 'marketlab/cme-mdp3-v13.json')) as f:
         layout = json.load(f)
@@ -114,8 +117,11 @@ def main():
             check(e['MDPriceLevel'] == len(recovered[e['MDEntryType']]))
         check(recovered == books[security], 'snapshot differs from the incremental book')
         for t, key in zip('01EF', ('bids', 'asks', 'implied_bids', 'implied_asks')):
-            shown = [(round(float(x['price']) * 10 ** scale) * 10 ** 9, int(x['quantity']))
-                     for x in seen_truth[key]]
+            shown=[]
+            for x in seen_truth[key]:
+                coefficient=Fraction(x['price'])*10**scale
+                check(coefficient.denominator==1,'unrepresentable LAB truth',names[security])
+                shown.append((coefficient.numerator*10**9,int(x['quantity'])))
             check(shown == books[security][t], 'book differs from the LAB view', names[security], key)
     check(any(b['E'] or b['F'] for b in books.values()), 'no implied depth was tested')
     check(sum(map(len, (b['0'] for b in books.values()))) > 0, 'no explicit depth was tested')

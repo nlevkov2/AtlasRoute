@@ -1,0 +1,18 @@
+{
+  "schema_version": "marketlab-scenario/1",
+  "description": "DEEP_CL_DEPTH2_V1 demo: BUY 2 LAB:CL:M01 at 70.00 exists only as recipe 7 fed by recipe 47 (RATIO 70.10 + CAL 0.20 + M03 69.70, halved), executable at matcher depth 2 and never disseminated; plus LAB:SP500:NANO denominations on segment 2. See README.md beside this file.",
+  "native_depth": "2",
+  "events": [
+    {"time_ns": "0", "type": "PLACE", "ref": "ratio", "instrument": "LAB:RATIO:LAB", "side": "SELL", "price": "70.10", "quantity": "3", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "cal23", "instrument": "LAB:CL:CAL:M02_M03", "side": "SELL", "price": "0.20", "quantity": "4", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "m03", "instrument": "LAB:CL:M03", "side": "SELL", "price": "69.70", "quantity": "5", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "m01", "instrument": "LAB:CL:M01", "side": "SELL", "price": "70.40", "quantity": "1", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "es1", "instrument": "LAB:ES:DEC26", "side": "SELL", "price": "7000.25", "quantity": "2", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "es2", "instrument": "LAB:ES:DEC26", "side": "SELL", "price": "7000.50", "quantity": "3", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "mes", "instrument": "LAB:MES:DEC26", "side": "SELL", "price": "7000.25", "quantity": "5", "tif": "DAY"},
+    {"time_ns": "0", "type": "PLACE", "ref": "nes", "instrument": "LAB:NES:DEC26", "side": "SELL", "price": "7000.50", "quantity": "20", "tif": "DAY"},
+    {"time_ns": "20000000000", "type": "STATE", "instrument": "LAB:CL:CAL:M02_M03", "state": "HALTED"},
+    {"time_ns": "25000000000", "type": "STATE", "instrument": "LAB:CL:CAL:M02_M03", "state": "OPEN"},
+    {"time_ns": "40000000000", "type": "CANCEL", "ref": "m03"}
+  ]
+}

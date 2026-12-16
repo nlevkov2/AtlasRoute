@@ -1,0 +1,5 @@
+Ran 7 tests in 7.394s
+OK
+PASS Task 1B CONTRACT_ONLY focused schemas/bytes/bindings/evidence; PENDING 1C comprehensive qualification and external review
+PASS Task 1A CONTRACT_ONLY: 14 hashed artifacts; 48 negative checks
+PENDING: native Linux qualification/TSan, 1C comprehensive checks and affected-consumer review

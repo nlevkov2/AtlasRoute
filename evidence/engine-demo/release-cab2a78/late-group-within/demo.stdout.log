@@ -1,0 +1,64 @@
+PASS engine reached RUNNING through its readiness gates
+PASS await: receiver book shows SELL 5 @ 70 on 01000000000000000300000000000000
+PASS export sequence is gap-free
+PASS every export line carries clock scope
+PASS no reservation left live
+PASS lw-1 accepted by the core (CREATED)
+PASS lw-2 refused ACCOUNT_FENCED (got ok=False ACCOUNT_FENCED)
+PASS lw-1: parent exists
+PASS lw-1: outcome CANCELLED_WITH_RESIDUAL (got CANCELLED_WITH_RESIDUAL)
+PASS lw-1: confirmed 4 (got 4)
+PASS no child order on any other instrument (0 found)
+PASS 01000000000000000300000000000000: children filled 4 (got 4 in 1 children)
+PASS 01000000000000000300000000000000: every child BUY on endpoint 1
+PASS 01000000000000000300000000000000: every child limit 70 (coefficient 7000; got [7000])
+PASS 01000000000000000300000000000000: child cumulative fees == fee policy 1 on its lots
+PASS child 02110000: authorized, acknowledged (child.report), filled (child.fill) and terminal (['child.authorized', 'child.report', 'child.fill', 'child.report', 'child.terminal', 'wave.late_fence', 'wave.late_execution', 'child.fill'])
+PASS child 02110000: >= 2 gateway report frames on endpoint 1 within its life (got [9, 10, 9])
+PASS futures wallet (scope 1) present
+PASS futures positions {'01000000000000000300000000000000': 4} (got {'01000000000000000300000000000000': 4}): no other exposure
+PASS futures fees == 4 USD (coefficient 400000000; got 400000000)
+PASS futures cash == 999996 USD (coefficient 99999600000000; got 99999600000000)
+PASS futures held_margin == 20000 USD (coefficient 2000000000000; got 2000000000000)
+PASS futures reference_gross == 280000 USD (coefficient 28000000000000; got 28000000000000)
+PASS futures initial cash == 1,000,000 USD
+PASS broker wallet (scope 2) untouched: no position, no fee, cash 1,000,000 USD (got {}, {'fees': 0, 'cash': 100000000000000, 'held_margin': 0, 'reference_gross': 0, 'initial_cash': 100000000000000})
+PASS lw-1: one child, original 5, ended IOC_REMAINDER_CANCELLED (got 5 IOC_REMAINDER_CANCELLED)
+PASS lw-1: exactly one wave.late_execution AFTER_RECONCILED for its child and parent (got [('AFTER_RECONCILED', '02110000000000000100000000000000')])
+PASS lw-1: exactly one account.fenced TERMINAL_HISTORY_EXCEEDED in the same input as the late execution; projection account fenced with reasons ['TERMINAL_HISTORY_EXCEEDED'] (got [('TERMINAL_HISTORY_EXCEEDED', '13000000000000001c00000000000000')])
+PASS lw-1: the late group's decision is FAULT LATE_GROUP_AFTER_TERMINAL and advances the finance revision (6 -> 7, FAULT LATE_GROUP_AFTER_TERMINAL; FAULT codes ['LATE_GROUP_AFTER_TERMINAL'])
+PASS lw-1: child.fill 2 then 2, the second in the late group's input (got [(57, '2'), (88, '2')])
+PASS lw-1: no execution.quarantined, parent.outcome_corrected, FINANCE_ACCOUNT_FENCE or EXTERNAL_OVERFILL (fence reasons ['TERMINAL_HISTORY_EXCEEDED'])
+PASS lw-1: child.terminal, wave.reconciled, one wave.late_fence DUPLICATE per status request sent for the child (>= 1; 1 sent, late fences [(70, 'DUPLICATE')]) and parent.terminal CANCELLED precede the late execution ({'child.terminal': [61], 'wave.reconciled': [65]}, terminal [(84, 'CANCELLED')])
+PASS TIMING PRECONDITION: child.authorized precedes the channel-101 market.commit of the cancel (offers' sending times before authorize [1796169601671409251]; authorize -> cancel commit +1.252 s; venue trade after the cancel +0.263 s scenario time; send -> child.terminal +1.522 s; status requests 1)
+PASS lw-1: one ExecutionFragment frame on endpoint 1 after the parent ended (1 found)
+PASS lw-1: two fills recorded (2); final parent TERMINAL (lifecycle TERMINAL)
+PASS lw-1: readiness after the late group fails exactly ['session:0:frozen', 'account:fenced'] while RUNNING, and the final status too (lines [['session:0:frozen', 'account:fenced']], final ['session:0:frozen', 'account:fenced'], trading_ready False)
+PASS lw-2: refused 503 ACCOUNT_FENCED, decision REFUSED (got 503 ACCOUNT_FENCED REFUSED)
+PASS lw-2: the one ACCOUNT_FENCED decision follows account.fenced (decision seqs [91], fence seq 87)
+PASS lw-2: no parent and no child order created (parents ['lw-1'], orders 1)
+PASS simulator truth log: gateway faults dispatched exactly as scheduled in the bound scenario (scheduled [('FORWARDING_HOLD', 0), ('FORWARDING_HOLD', 4), ('LATE_GROUP', 5)], dispatched [('FORWARDING_HOLD', 0), ('FORWARDING_HOLD', 4), ('LATE_GROUP', 5)], want names ['FORWARDING_HOLD', 'FORWARDING_HOLD', 'LATE_GROUP'])
+PASS readiness: all 5 readiness.gates lines and the final status are self-consistent (trading_ready iff reached_running and no failed gate; failed owners = unavailable rows)
+PASS readiness: exactly one readiness.running (got 1); the first line after it is healthy (ready True, failed [])
+PASS readiness: final status trading_ready False (want False), reached_running True (want True)
+PASS readiness: last readiness.gates line is the stop flush (lifecycle DRAINING, failed ['session:0:frozen', 'account:fenced', 'lifecycle'])
+PASS readiness: projection.json markets has one row per owner [101, 102]; withdrawal and cause are null exactly when available
+PASS readiness: status book rows (0) carry their owner's withdrawal and cause
+PASS readiness: projection.json book rows (0) carry their owner's withdrawal and cause
+PASS receiver: clean ingest {'unreadable': 0, 'unreadable_recovery': 0, 'unreleased': 0, 'ingress_faults': 0}
+PASS receiver: no unexpected I/O fault in status (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: no unexpected I/O fault in stop seal (count 0, counts nonzero {}, recovery-transport channels allowed [], unexpected rows [])
+PASS receiver: release deferral exported (status deferred 0, pending 0; seal deferred 0)
+PASS receiver: capture sealed (success True, reason CAPTURE_COMPLETENESS_UNESTABLISHED) and core journal ok (True)
+PASS simulator wrote its run result
+PASS simulator run sealed (lifecycle SEALED, reasons ['no complete stage trace'])
+PASS engine stop left the core SEALED (got SEALED)
+PASS journal: engine/core.atjr present
+PASS journal: every record verifies to the end of file (defect None)
+PASS journal: header ATJR version 6 kind 4 producer 2, nonzero config hash (got b'ATJR' v6 k4 p2)
+PASS journal: header run 5a000000000000000300000000000000 == bound run manifest run 5a000000000000000300000000000000
+PASS journal: header host/boot == engine.json host_id/boot_id
+PASS journal: 86 logical records pair input/decision at strictly increasing admissions; each decision names its input
+PASS journal: logical record count 86 == engine summary core_journal.records 86 (ok True)
+PASS journal: all 29 exported core.decision lines equal the journaled decision of their admission (differing [])
+PASS replay: core journal replays VERIFIED through the real reducers (exit 0, verdict VERIFIED, applied 43, mismatches 0, digest_match True)

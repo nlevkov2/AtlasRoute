@@ -1,0 +1,37 @@
+Test project /workspace/build/linux-tsan
+    Start 11: correction-accounting
+1/4 Test #11: correction-accounting ............***Exception: SegFault  0.02 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=166)
+
+    Start 17: marketlab-tcp_server
+2/4 Test #17: marketlab-tcp_server .............***Exception: SegFault  0.01 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=167)
+
+    Start 19: marketlab-market_data
+3/4 Test #19: marketlab-market_data ............***Exception: SegFault  0.01 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=168)
+
+    Start 29: marketlab-native-live
+4/4 Test #29: marketlab-native-live ............***Failed    0.22 sec
+ThreadSanitizer: CHECK failed: tsan_platform_linux.cpp:282 "((personality(old_personality | ADDR_NO_RANDOMIZE))) != ((-1))" (0xffffffffffffffff, 0xffffffffffffffff) (tid=170)
+Traceback (most recent call last):
+  File "/workspace/tools/test_native_live.py", line 104, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "/workspace/tools/test_native_live.py", line 28, in main
+    subprocess.run([sys.argv[1],str(destination)],check=True)
+  File "/opt/atlas/python/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['/workspace/build/linux-tsan/marketlab/native_live_test', '/workspace/evidence/catalog-contract-v2/native-live-observations.jsonl']' died with <Signals.SIGSEGV: 11>.
+
+
+0% tests passed, 4 tests failed out of 4
+
+Total Test time (real) =   0.28 sec
+
+The following tests FAILED:
+	 11 - correction-accounting (SEGFAULT)
+	 17 - marketlab-tcp_server (SEGFAULT)
+	 19 - marketlab-market_data (SEGFAULT)
+	 29 - marketlab-native-live (Failed)
+Errors while running CTest

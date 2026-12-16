@@ -1,0 +1,12 @@
+endpoint 1: orders TCP 10001, market data UDP A 12003 / B 12004, recovery TCP 12005
+endpoint 2: orders TCP 10002, market data UDP A 12006 / B 12007, recovery TCP 12008
+endpoint 3: orders TCP 10003, market data UDP A 12009 / B 12010, recovery TCP 12011
+endpoint 4: orders TCP 10004, market data UDP A 12012 / B 12013, recovery TCP 12014
+endpoint 5: broker orders TCP 10005, fund market data on channel 1
+public: WebSocket 14000, REST 14001, precise
+atlas-marketlab ready: configuration fa7f741b7edc, background off (seed 101)
+endpoint 1: 129 market data datagrams on path A
+endpoint 2: 9 market data datagrams on path A
+endpoint 3: 54 market data datagrams on path A
+endpoint 4: 25 market data datagrams on path A
+timers: 319 run, 82 more than 1 ms late, max lateness 50.811 ms

@@ -1,0 +1,31 @@
+test_all_actions_and_faults (test_catalog_v2.CatalogV2Shapes.test_all_actions_and_faults)
+Pin exact variant fields, including all ten faults and empty scenarios. ... ok
+test_explicit_migration_and_policy_ambiguity (test_catalog_v2.CatalogV2Shapes.test_explicit_migration_and_policy_ambiguity)
+Preserve literal script order/bytes, derive a new run and refuse ambiguous T policies. ... ERROR
+test_schema_documents (test_catalog_v2.CatalogV2Shapes.test_schema_documents)
+All newly delivered schemas must themselves be valid draft-2020-12 schemas. ... ok
+test_selection_bounds_and_identity (test_catalog_v2.CatalogV2Shapes.test_selection_bounds_and_identity)
+Distinct channels/instruments and nonempty publication selection are mandatory. ... ok
+test_v2_recovery_policy_and_futures_cash (test_catalog_v2.CatalogV2Shapes.test_v2_recovery_policy_and_futures_cash)
+Require explicit accounting policies and reject futures principal settlements. ... ok
+
+======================================================================
+ERROR: test_explicit_migration_and_policy_ambiguity (test_catalog_v2.CatalogV2Shapes.test_explicit_migration_and_policy_ambiguity)
+Preserve literal script order/bytes, derive a new run and refuse ambiguous T policies.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/workspace/tests/reference/test_catalog_v2.py", line 146, in test_explicit_migration_and_policy_ambiguity
+    self.assertEqual((folder/'new/legacy-scenario.json').read_bytes(),original)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/atlas/python/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/atlas-migration-check-he3nzop9/new/legacy-scenario.json'
+
+----------------------------------------------------------------------
+Ran 5 tests in 5.415s
+
+FAILED (errors=1)

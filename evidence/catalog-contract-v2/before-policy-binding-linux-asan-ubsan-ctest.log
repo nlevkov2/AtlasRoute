@@ -1,0 +1,8 @@
+Test project /workspace/build/linux-asan-ubsan
+      Start  1: consumer-engine
+ 1/30 Test  #1: consumer-engine ..................   Passed    1.48 sec
+      Start  2: consumer-simulator
+ 2/30 Test  #2: consumer-simulator ...............   Passed    1.39 sec
+      Start  3: consumer-api_data
+ 3/30 Test  #3: consumer-api_data ................   Passed    1.37 sec
+      Start  4: foundations
