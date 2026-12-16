@@ -86,3 +86,32 @@ The consolidated tree therefore equals `5c64022`, the tree validated by `release
 - **Dashboard default evidence.** `dashboard/server.py` `DEFAULT_EVIDENCE` and the compose `DASHBOARD_EVIDENCE` default still point to `release-e36ab05`. Changing them to `release-cab2a78` would change what `./demo.sh up --dashboard` shows when no evidence directory is given.
   - **Not done:** it changes demo behavior and is not needed for consolidation.
   - **No effect on the GCP launcher:** it passes `--evidence-dir …/release-cab2a78` explicitly.
+
+## 5. Local validation of the consolidated tree (2026-12-16)
+
+**Tree identity, used instead of a full rebuild.**
+
+- Outside `deploy/` and this file, the consolidated tree is identical to `5c64022`.
+  - `5c64022` is `cab2a78` plus evidence and docs.
+  - `release-cab2a78` already validated the `cab2a78` source: Debug/Release/ASan ctest, format, contracts, corpus, bundles, the dashboard, and 18/18 acceptance with core journal replay.
+- `deploy/` is byte-identical to `7a32ea1`.
+- The local disk was 99% full (5.1 GiB free), so the C++ build was not repeated. It would rebuild the same sources.
+
+**Run on this branch, all passing:**
+
+- **Shell scripts:** `bash -n` on every `deploy/**/*.sh`. shellcheck is not installed and was not run.
+- **Python scripts:** `py_compile` on every `deploy/**/*.py`.
+- **Dashboard:** `python3.12 -m unittest dashboard.test_server` ran 3 tests, all OK.
+- **Bundles:** `scenarios/engine-demo/make_bundles.py --check` ("bundles reproducible") and `tests/acceptance/test_demo_bundles.py` (0 failures).
+- **GCP addresses:**
+  - `deploy/lab/make_lab_bundle.py --market-ip 10.40.0.20 --exec-ip 10.40.0.10` on `two-segment`, writing to a scratch directory, rebound 41 endpoints: 27 to the engine host and 14 to the market host.
+  - The committed bundles stayed unchanged.
+- **Docker build context:**
+  - `deploy/demo/Dockerfile.dockerignore` now admits every top-level directory that the root `CMakeLists.txt` reads (`engine/` was the one missing).
+  - The image build itself (`./demo.sh build`) was not repeated here, again because of the disk. Aryan ran it on `5c64022` + `64c9284`, as reported in PR #9.
+
+**Not repeatable locally:**
+
+- `deploy/gcp/verify_runs.py` needs the raw GCP run directories, which are git-ignored and kept on Aryan's machine.
+- The GCP run itself.
+- Both are taken from the evidence in Aryan's PR #10 (section 1).

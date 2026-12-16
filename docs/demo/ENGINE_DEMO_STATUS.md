@@ -6,7 +6,7 @@ source-bound validation results, decisions, blockers and the next executable com
 Authority: `/Users/natelevkov/AtlasRoute/overnight-engine/CONTROLLER.txt` (standing
 authorization) and `CONTEXT.txt` (handoff snapshot). Re-read both after any compaction.
 
-Last updated: 2026-12-11 (lead session; round 5 T11g checkpoint release-e36ab05).
+Last updated: 2026-12-16 (lead session; main consolidation branch `integration/main-consolidation`, see `docs/demo/MAIN_CONSOLIDATION.md`).
 
 ## Demo scope (agreed, engine side)
 
@@ -33,6 +33,7 @@ account-snapshot recovery. Unsupported operations must be refused safely.
 | Integration branch | `engine/integration` (worktree `/Users/natelevkov/AtlasRoute/worktrees/engine-integration`) |
 | Published tip (origin `engine/integration`) | `9c6e611` — promoted 2026-12-09 after hosted run 48285054155 (all 5 jobs) + acceptance + review T7e |
 | Local integration tip | staging `engine/int-stage2` @ `cab2a78` + status/evidence commit (round 6: Richard `marketlab/v2-recovery` 55795b6, PR #7, PR #8, macOS fix 310fe61, review fixes cab2a78; reviews T7ae/T7ae-2; acceptance `evidence/engine-demo/release-cab2a78` 18/18, 1002 checks). Previous: `e36ab05` + status/evidence commit (round 5: T11g v3 SOURCE_RUN_MANIFEST, reviews T7ad/T7ad-2; acceptance `evidence/engine-demo/release-e36ab05` 18/18, 1002 checks). Earlier: `f73fce9` + evidence `98e3391` (round 4, release-f73fce9). Earlier: staging `1d1c032` + status/evidence commit (round 3: T10l/T10o receiver I/O fault bounds and deferred releases, T9f/T9g sticky FAILED per strict §8.5, T10m/T10n core AWAITING_FILL_GROUP and native-terminal history refusal, T6f md-native-live scaling, lead integration commits; reviews T7r–T7w with no demo-path blocker; acceptance `evidence/engine-demo/release-1d1c032` 15/15, 802/802). Previous local tip: staging `43e8a25` + status/evidence commit (round 2: T6c/T6d/T6e scenarios, T9c/T9d/T9e receiver §6.4, T10e/T10g core cancel-reject, T10f/T10i/T10j live readiness export, T10h/T10k pool read race, lead integration commits; reviews T7k–T7q with no demo-path blocker). Previous local tip 99f8094 (staging a9d0ab8) |
+| Main consolidation | branch `integration/main-consolidation` (worktree `/Users/natelevkov/AtlasRoute/worktrees/main-consolidation`) = `5c64022` + revision record + merge of PR #10 `7a32ea1` (includes PR #9 `64c9284`); differs from `5c64022` only in `deploy/` and `docs/demo/MAIN_CONSOLIDATION.md`. One PR into `main`; merge gate: local checks, independent review, hosted CI (blocked by the spending limit) or Nate's explicit decision |
 | Checkpoint push | local tip pushed to `origin/engine/demo-baseline` (no push trigger → no hosted run). Origin `engine/integration` stays at 9c6e611 until hosted CI on the new revision is possible: **hosted validation PENDING** (Actions allowance exhausted; paid usage not authorized) |
 | Composition | 28851d7 → merge receiver-simulator `1d462ca` → core-oms `1ca0f58` → ledger-risk `0086224` → ticker `59f0c6b` → gateway `c17bf4a` |
 
@@ -1039,6 +1040,8 @@ pending; never reported as passed.
 | #6 | engine/ledger-risk → engine/integration | MERGED (promotion 9c6e611) |
 | #7 | aryan/demo-stack → engine/demo-baseline | head `8732627` merged at round 6 (`061433c`), in checkpoint release-cab2a78 |
 | #8 | miguel/api-and-analytics → engine/demo-baseline | head `0272c93` merged at round 6 (`cbc1186`) with review fixes `cab2a78`, in checkpoint release-cab2a78; its hosted check failed only on the Actions spending limit |
+| #9 | aryan/demo-stack → engine/demo-baseline | head `64c9284` (demo image `!engine/` build-context fix, lab placeholders); open; included in `integration/main-consolidation` through #10 |
+| #10 | aryan/gcp-run → engine/demo-baseline | head `7a32ea1` (GCP three-host run with scripts from `e8b9e01`, live dashboard launcher `7a32ea1` tested on the home lab); open; merged into `integration/main-consolidation`; hosted jobs not started (spending limit) |
 
 ## External handoffs
 
