@@ -1042,6 +1042,7 @@ pending; never reported as passed.
 | #8 | miguel/api-and-analytics → engine/demo-baseline | head `0272c93` merged at round 6 (`cbc1186`) with review fixes `cab2a78`, in checkpoint release-cab2a78; its hosted check failed only on the Actions spending limit |
 | #9 | aryan/demo-stack → engine/demo-baseline | head `64c9284` (demo image `!engine/` build-context fix, lab placeholders); open; included in `integration/main-consolidation` through #10 |
 | #10 | aryan/gcp-run → engine/demo-baseline | head `7a32ea1` (GCP three-host run with scripts from `e8b9e01`, live dashboard launcher `7a32ea1` tested on the home lab); open; merged into `integration/main-consolidation`; hosted jobs not started (spending limit) |
+| #11 | integration/main-consolidation → main | single consolidation PR (demo-baseline `5c64022` + PR #10 `7a32ea1` + docs); review: no blocker; hosted run 49930262609 jobs not started (spending limit, 0 steps) → hosted CI PENDING; do not merge until hosted CI passes or Nate decides |
 
 ## External handoffs
 
