@@ -223,7 +223,7 @@ cmd_run() {
   [[ -f "$state/hosts.env" ]] || die "run ./gcp.sh up first"
   local names=("$@") failed=()
   ((${#names[@]})) || names=("${SCENARIOS[@]}")
-  for name in "${names[@]}"; do lab run "$name" || failed+=("$name"); dashboard_audit "$name"; done
+  for name in "${names[@]}"; do lab run "$name" || failed+=("$name"); dashboard_audit "$name" || echo "dashboard: could not load the capture audit of $name (the run itself is not affected)" >&2; done
   echo; echo "gcp: ran ${#names[@]} scenario(s); non-zero exit: ${failed[*]:-none}"
   ((${#failed[@]} == 0))
 }
