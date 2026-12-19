@@ -19,7 +19,7 @@ The complete system runs across three machines: one for the execution engine and
 | Miguel Gil | API adapter, live dashboard, analytics |
 | Aryan Singh | Deployment, integration, packet capture, Google Cloud automation, slides and demo |
 
-![How the engine, exchange and recorder connect](architecture.svg)
+![How the engine, exchange and recorder connect](docs/images/architecture.svg)
 
 ## 2. Implied Liquidity Routing
 

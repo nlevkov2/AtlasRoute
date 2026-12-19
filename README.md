@@ -6,9 +6,9 @@ The price on the screen isn't always the best one you can get. AtlasRoute looks 
 
 We also built the exchange it trades against. `atlas-marketlab` is a separate program that publishes market data in CME's MDP 3.0 format and takes orders over TCP. The engine can only see it over the network. The market is synthetic and no real money is involved.
 
-IE 421, Fall 2026, Group 18, University of Illinois Urbana-Champaign. **The full write-up is in the [final report](report/FINAL_REPORT.md).**
+IE 421, Fall 2026, Group 18, University of Illinois Urbana-Champaign. **The full write-up is in the [final report](FINAL_REPORT.md).**
 
-![How the engine, exchange and recorder connect](report/architecture.svg)
+![How the engine, exchange and recorder connect](docs/images/architecture.svg)
 
 ## Contents
 
@@ -222,14 +222,14 @@ Compiler versions, pinned dependencies, the unofficial macOS build, and the exch
 | `scenarios/` | Test scenarios and their expected results |
 | `evidence/` | Saved results from past runs |
 | `tests/`, `tools/`, `cmake/`, `dev/` | Tests, checkers and the build toolchain |
-| `docs/` | Specification and design documents |
-| `report/` | Final report |
+| `docs/` | Specification, design documents and images |
+| `FINAL_REPORT.md` | Final report |
 
 ## Documentation
 
 | Document | What it covers |
 |---|---|
-| [Final report](report/FINAL_REPORT.md) | What we built, results, lessons learned, contributions |
+| [Final report](FINAL_REPORT.md) | What we built, results, lessons learned, contributions |
 | [Runbook](docs/demo/RUNBOOK.md) | Running every scenario and its expected result |
 | [Engineering specification](docs/AtlasRoute_Engineering_Specification.md) | The full design, including parts we didn't build |
 | [Development reference](docs/DEVELOPMENT.md) | Toolchain, build and contract details |
