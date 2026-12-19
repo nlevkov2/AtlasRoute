@@ -1,194 +1,217 @@
-# AtlasRoute Final Report
+# AtlasRoute: Final Project Report
 
 IE 421, Fall 2026, Group 18
 
 Nate Levkov, Richard Zou, Miguel Gil, Aryan Singh
 
-## What we built
+## 1. Introduction and System Overview
 
-AtlasRoute is a futures execution engine. A strategy hands it an instruction like "buy 10 lots of crude over the next 8 seconds" or "get 127 units of S&P exposure," and the engine figures out which contracts to trade, at what price, and when. The main idea is that the price on the screen isn't always the best one you can get. The engine looks for cheaper ways to reach the same position, either by trading through spreads (implied liquidity) or by mixing different contract sizes.
+AtlasRoute is an automated futures execution engine. It turns high-level trading instructions, such as buying 10 lots of crude oil over eight seconds or building 127 units of S&P 500 exposure, into concrete order-routing decisions. The main idea is that the best quote displayed for a contract is not always the cheapest path to a position. AtlasRoute looks for lower-cost alternatives, either by building multi-leg implied routes through exchange spreads or by combining contracts of different sizes.
 
-Since we needed an exchange to test against, we built one ourselves. `atlas-marketlab` runs as a separate program that publishes market data over UDP in CME's MDP 3.0 format and takes orders over TCP. The market is synthetic with no real money involved, and the engine can only see the exchange over the network.
+Testing execution logic requires a realistic network boundary and matching behavior, so we also built a standalone simulated exchange, `atlas-marketlab`. It runs as a separate process that publishes synthetic market data over UDP in CME's MDP 3.0 wire format and accepts orders over TCP. No real money is involved, and the engine interacts with the exchange only over the network.
 
-We run the system across three servers: one for the engine, one for the exchange, and one that records the packets moving between them. All 18 of our test scenarios pass (1,002 checks in total) whether we run them on a single machine, on three local servers, or on Google Cloud.
+The complete system runs across three machines: one for the execution engine and dashboard, one for the simulated exchange, and one dedicated to packet capture. All 18 end-to-end test scenarios (1,002 individual checks) pass on a single machine, on three local servers, and on Google Cloud.
 
-| Person | Area |
+| Team member | Primary responsibilities |
 |---|---|
-| Nate Levkov | Specification, execution engine, integration, slides |
-| Richard Zou | Simulated exchange |
+| Nate Levkov | Engineering specification, execution engine, integration, elevator pitch |
+| Richard Zou | Simulated exchange (`atlas-marketlab`) |
 | Miguel Gil | API adapter, live dashboard, analytics |
-| Aryan Singh | Deployment, packet capture, local server and Google Cloud runs |
+| Aryan Singh | Deployment, integration, packet capture, Google Cloud automation, slides and demo |
 
 ![How the engine, exchange and recorder connect](architecture.svg)
 
-## Finding a better price
+## 2. Implied Liquidity Routing
 
-In our crude demo, there is one first-month contract offered outright at $70.40. At the same time, three other instruments are available on the book:
+To show how the engine finds hidden liquidity, our crude oil scenario offers one front-month contract at $70.40 while three related instruments rest on the book:
 
-| Instrument | What you get | Offer |
+| Instrument | Position structure | Offer |
 |---|---|---|
-| Ratio spread | Buy 2 of month 1, sell 1 of month 2 | 70.10 |
-| Calendar spread | Buy 1 of month 2, sell 1 of month 3 | 0.20 |
-| Third month | Buy 1 of month 3 | 69.70 |
+| Ratio spread | Buy 2 Month 1, sell 1 Month 2 | $70.10 |
+| Calendar spread | Buy 1 Month 2, sell 1 Month 3 | $0.20 |
+| Third-month outright | Buy 1 Month 3 | $69.70 |
 
-If you buy all three, months 2 and 3 cancel each other out, leaving 2 first-month contracts for 140.00 total, or $70.00 each. The exchange can match an order at that price, but it never advertises it in the market data because it only publishes the first level of implied prices. Our engine works that route out directly from the books it receives and sends one order for 2 lots at $70.00.
+Buying all three together cancels out the Month 2 and Month 3 exposure, leaving two Month 1 contracts for $140.00 total, or $70.00 per lot. The exchange can match an order at that price, but it only publishes first-level implied prices in its public feed, so the $70.00 price is never advertised. AtlasRoute reconstructs the route directly from the live order books and submits a single order for two lots at $70.00.
 
-During our live demo, we buy crude twice and clear out the remaining calendar spreads in between:
+In the live demonstration, we submit two crude buy orders separated by a trade that uses up the remaining calendar spreads:
 
-| Step | Fill |
+| Demo step | Resulting fill |
 |---|---|
-| Buy 2 crude | 2 at $70.00 through the spreads |
-| Buy the 3 calendar spreads that are left | 3 at $0.20 |
-| Buy 1 more crude | 1 at $70.40 directly |
+| Buy 2 crude | 2 lots at $70.00 through the implied spread route |
+| Buy the 3 remaining calendar spreads | 3 spreads at $0.20 |
+| Buy 1 more crude | 1 lot at $70.40 directly on the outright book |
 
-Once the calendar spread is gone, that cheaper route disappears, and the engine switches on its own using only the market data.
+Once the calendar spreads are gone, the implied route no longer exists, and the engine falls back to the outright book on its own using only the public market data feed.
 
-## Picking the contracts
+## 3. Multi-Contract Exposure Planning
 
-S&P 500 futures come in multiple sizes, so we track exposure in units where ES is 100, MES is 10, and NES is 1. When given a target, the planner searches through the combinations that are available and compares their cost, which we define as the distance from a fixed reference price plus fees. Using a fixed reference matters here, because measuring each contract against its own quote would make the price part cancel out.
+S&P 500 futures trade in multiple contract sizes. To compare combinations evenly, AtlasRoute tracks exposure in units where one ES contract equals 100 units, MES equals 10, and NES equals 1. Given a target exposure, the planner searches the feasible contract combinations in the current books and ranks them by total cost, defined as the price difference from a fixed reference price plus fees. The shared reference matters because measuring each contract against its own quote would make the price part cancel out.
 
-In the same demo, we submitted one order (buy 127 units) three times. Between the first and second orders, we bought 2 MES so that only one was left at the best price.
+In the live demonstration, we submitted the same order to buy 127 units three times. Between the first and second orders, we bought two MES contracts so that only one MES lot was left at the best offer:
 
-| Order | Result | Cost |
+| Order | Execution mix | Computed cost |
 |---|---|---|
-| First | 1 ES + 2 MES + 7 NES | $26.75 |
-| Second | 1 ES + 1 MES + 17 NES | $37.00 |
-| Third | Refused, nothing bought | none |
+| First order | 1 ES + 2 MES + 7 NES | $26.75 |
+| Second order | 1 ES + 1 MES + 17 NES | $37.00 |
+| Third order | Rejected (nothing bought) | None |
 
-That second mix had been the runner-up on the first order. By the third order, the account already held $959,000 of exposure against a $1,000,000 limit, so the engine refused it because the order would have taken exposure to $1,403,500.
+With less MES available, the planner moved to the second-best mix it had already evaluated during the first order. By the third order, the account held $959,000 in exposure against a $1,000,000 limit. Filling the order would have raised exposure to $1,403,500, so the engine rejected it.
 
-Both demos ran live on our three local servers. Every order that filled took between 2 and 30 ms, from submitting it to its last fill.
+Both demonstrations ran live on our three local servers, and every filled order took between 2 ms and 30 ms from submission to its last fill.
 
-## Inside the engine
+## 4. Execution Engine Architecture
 
-We wrote `atlas-engine` in C++20, and every instruction goes through the same steps:
+The execution engine, `atlas-engine`, is written in C++20. Every instruction passes through the same five stages:
 
-1. A schedule decides how much quantity to release right now. It can send everything at once, use TWAP, or use VWAP with a fixed volume profile. For 10 lots over 8 seconds, TWAP released 2, 3, 2, 3, while VWAP released 1, 2, 4, 3.
-2. The planner looks at the current books and picks the contracts and routes to trade.
-3. Before anything goes out, the ledger checks cash, margin, fees, and limits and reserves the money. All amounts are exact integers, never floating point.
-4. The gateway sends the orders, and incoming fills update our positions.
-5. The engine waits until the public market data also shows the trade before counting on that liquidity again.
+1. **Scheduling:** A release schedule determines how much quantity to send in each time slice. The engine supports immediate release, TWAP, and VWAP with a fixed volume profile. For a 10-lot order over eight seconds, TWAP releases 2, 3, 2, and 3 lots, while VWAP releases 1, 2, 4, and 3 lots.
+2. **Planning:** The planner inspects the reconstructed order books and selects the lowest-cost combination of contracts and implied routes.
+3. **Risk checks:** Before any order is sent, the ledger checks available cash, margin, fees, and exposure limits, and reserves the required funds. All amounts use exact integer arithmetic to avoid floating-point rounding errors.
+4. **Order routing:** The gateway sends orders over TCP, and positions are updated as fills arrive.
+5. **Liquidity confirmation:** The engine waits for the trade to appear on the public market data feed before counting on that liquidity again.
 
-The engine only starts trading once every feed, order session, and log writer is healthy. If a feed has a gap it can't repair, the engine stops trading that market while letting the others keep running. If it receives a fill it can't account for, it locks the account and refuses any new orders.
+The engine follows strict startup and fault-handling rules. Trading does not begin until all market data feeds, order sessions, and log writers report healthy status. If a market data channel has a gap that can't be repaired, the engine stops trading that market while the others continue. If a fill arrives that the engine can't account for, it locks the account and rejects all further orders.
 
-Every input is also written to a journal. Replaying that journal back through the engine has to produce the same decisions and the same final state, which held true for every run in this report.
+Every input is recorded to a journal. Replaying a journal through the engine must reproduce the same routing decisions and final account state, which held true for every run reported here.
 
-## The simulated exchange
+## 5. Simulated Exchange
 
-`atlas-marketlab` keeps an order book for each contract and matches orders first in, first out, while also supporting pro-rata and other allocation rules when a contract calls for them. It handles implied matching across spreads, butterflies, ratios, and strips of up to 26 legs, and we have two separate Python programs that check the matching and allocation logic.
+`atlas-marketlab` keeps an order book for each instrument and matches orders first in, first out, with support for pro-rata and other allocation rules where a contract calls for them. Its matching engine supports implied execution across spreads, butterflies, ratios, and strips of up to 26 legs. To check correctness independently of the C++ implementation, we wrote two standalone Python programs that verify the matching and allocation logic.
 
-For market data, the exchange uses CME's official message templates. Every packet goes out twice, on feeds A and B, so the engine can use the other copy if one gets lost. A separate Python decoder rebuilds every book straight from the packets and compares it against what the exchange published.
+Market data is encoded using official CME MDP 3.0 message templates. Every market data packet is sent twice, on feeds A and B, so the receiver can recover when one copy is lost. A separate Python decoder rebuilds the order books directly from the packets and compares them against what the exchange published.
 
-To test the engine's failure handling, a scenario can also tell the exchange to drop packets, delay messages, skip a confirmation, or send a fill late. The exchange can add background orders from a seeded generator as well. Its runs can be replayed too, and the output has to match byte for byte.
+To exercise the engine's failure handling, test scenarios can tell the exchange to drop packets, delay messages, skip order confirmations, or deliver late fills. The exchange also includes a seeded background order generator to simulate market activity. Like the engine, exchange runs can be replayed, and the output has to match byte for byte.
 
-## Deployment and packet capture
+## 6. Deployment and Packet Capture
 
-We ran the system in Docker on one machine first, then moved to three local servers, and finally ran it on Google Cloud. One script, `deploy/gcp/gcp.sh`, handles the cloud run from start to finish: it creates the network and servers, builds the code, runs the scenarios, checks the results, and deletes everything when it is done.
+We started with a Docker setup on a single machine, moved to three local servers, and then automated the deployment on Google Cloud. One script, `deploy/gcp/gcp.sh`, manages the entire cloud run: creating the network and virtual machines, building the code, running all 18 scenarios, verifying the results against the reference, and deleting all cloud resources afterward.
 
-| Server | Size | Job |
+| Server | Size | Role |
 |---|---|---|
-| `atlas-exec` | 4 vCPU | Engine and dashboard |
+| `atlas-exec` | 4 vCPU | Execution engine and live dashboard |
 | `atlas-market` | 2 vCPU | Simulated exchange |
-| `atlas-collector` | 2 vCPU | Packet capture |
+| `atlas-collector` | 2 vCPU | Packet capture and verification |
 
-The recorder receives mirrored copies of the engine's traffic. After each run, a script reads the capture and checks the sequence numbers on every channel to confirm that each packet arrived on feed A or B, while also counting drops, duplicates, and packets out of order. None of this relies on the engine's logs.
+Traffic between the engine and the exchange is mirrored to `atlas-collector`. After each run, a verification script reads the captured packets directly, without using the engine's logs. It checks channel sequence numbers to confirm that every expected packet arrived on feed A or feed B, and counts drops, duplicates, and out-of-order packets.
 
-On Google Cloud we used classic Packet Mirroring instead of NSI, and smaller 4/2/2 vCPU servers because our account was limited to 8 vCPUs. Our local servers mirror the same traffic wrapped in GENEVE, which is what our specification called for.
+On Google Cloud, we used classic Packet Mirroring rather than Network Security Integration (NSI), and sized the servers at 4/2/2 vCPUs to fit our account's 8 vCPU limit. On our local servers, traffic is mirrored using GENEVE encapsulation as defined in our specification.
 
-On Google Cloud, the recorder saw some packets arrive out of order on the busiest channel. To check whether the engine was seeing that too, we reran a scenario and captured on both servers at the same time. The recorder had 15 of 458 packets out of order while the engine's server had 0, so the reordering happened on the mirrored copies, not on the engine's feed.
+During cloud testing, the collector reported out-of-order packets on the busiest market data channel. To find out whether the engine was also seeing this, we reran a scenario while capturing packets on both `atlas-exec` and `atlas-collector`. The collector recorded 15 out-of-order packets out of 458, while `atlas-exec` recorded zero, so the reordering happened on the mirrored copies and not on the live feed.
 
-## Dashboard and analytics
+## 7. Dashboard and Analytics
 
-The dashboard consists of a Python server and one web page. You can use it to follow a live run or open a saved one, and it displays the books, orders, fills, positions, cash, fees, and the mixes the planner compared, along with feed losses, locked accounts, and the capture check results.
+The dashboard consists of a Python backend and a single web page that can display live runs or saved ones. It shows order books, orders, fills, positions, cash, fees, and the contract mixes the planner compared, along with feed gaps, locked accounts, and packet capture results.
 
-Because the engine and the exchange run on machines with different clocks, the dashboard only measures latency between timestamps from the engine's own clock.
+Because the engine and exchange run on machines with different clocks, all latency numbers on the dashboard come only from timestamps on the engine's own clock.
 
-On the analytics side, the pipeline turns exported run data into Parquet, queries it with DuckDB, and writes out an HTML report.
+After a run, an analytics pipeline converts the exported data into Parquet files, queries them with DuckDB, and generates an HTML report.
 
-## Results
+## 8. Results
 
-| Where | Scenarios | Checks | Replays verified | Packets dropped by the capture |
+We ran the full set of 18 scenarios in all three environments and compared every run against the single-machine reference:
+
+| Environment | Scenarios passed | Checks passed | Replays verified | Packets dropped by the capture |
 |---|---|---|---|---|
-| One machine (reference) | 18/18 | 1,002/1,002 | 18/18 | not captured |
+| Single machine (reference) | 18/18 | 1,002/1,002 | 18/18 | Not captured |
 | Three local servers | 18/18 | 1,002/1,002 | 18/18 | 0 |
-| Google Cloud, first run | 18/18 | 1,002/1,002 | 18/18 | 0 |
-| Google Cloud, second run | 18/18 | 1,002/1,002 | 18/18 | 0 |
+| Google Cloud (run 1) | 18/18 | 1,002/1,002 | 18/18 | 0 |
+| Google Cloud (run 2) | 18/18 | 1,002/1,002 | 18/18 | 0 |
 
-Across all 18 scenarios, the orders, fills, fees, and final balances on Google Cloud matched the single-machine reference both times. The number of market data packets on each channel was also the same on the local servers and in both cloud runs. The only market data packet missing from both feeds was one that a scenario drops on purpose.
+Across all 18 scenarios, the orders, fills, fees, and ending balances in both Google Cloud runs matched the single-machine reference exactly. Market data packet counts per channel were also identical across the local servers and both cloud runs. The only market data packet missing from both feeds was one that a scenario drops on purpose.
 
-| Scenarios | What they test |
+| Scenario group | What it tests |
 |---|---|
-| Basic trades (2) | Order, fill, final position and cash |
-| Two markets (2) | Crude and S&P sessions running together |
+| Basic trades (2) | Order submission, fills, positions, and cash |
+| Two markets (2) | Crude oil and S&P 500 sessions running together |
 | Contract sizes (1) | The 127-unit order |
-| Implied routes (2) | The crude route, plus a control where the exchange can't match it and only the $70.40 lot fills |
-| TWAP and VWAP (4) | Release times and sizes |
-| Refusals (1) | Orders sent too early, outside the price limit or on a halted market |
-| Missing confirmations (2) | The engine holds and doesn't guess |
-| Late fills (2) | The account locks |
-| Feed gaps (2) | One market stops and the other keeps its data |
+| Implied routes (2) | The crude route, plus a control where the exchange can't match that route and only the $70.40 lot fills |
+| TWAP and VWAP (4) | Release timing and slice sizes |
+| Refusals (1) | Orders sent before the engine is ready, outside the price limit, or on a halted market |
+| Missing confirmations (2) | The engine holds its state and doesn't assume an outcome |
+| Late fills (2) | Unexpected fills are detected and the account locks |
+| Feed gaps (2) | One market stops while the other keeps receiving data |
 
-## Limits
+## 9. Lessons Learned
 
-- The system has never connected to a real exchange.
-- If the engine stops, it can't resume; each run starts fresh.
-- VWAP doesn't adapt to the market during the day.
-- The engine takes text commands. Our API adapter isn't connected to it yet.
-- Fractional ETF shares, options, and multiple currencies are in the specification, but they aren't included in the engine demo.
-- We focused on correct results and haven't tuned the engine for low latency.
+- **Integrate components early.** The exchange and the engine each passed their own tests, but the first integrated trade failed because the engine rejected every public trade message. The exchange numbers trades and book updates in one shared sequence, while the engine's receiver was only counting book updates. Neither side's tests could have caught that mismatch alone.
+- **Treat intermittent test failures as real bugs.** One feed-gap scenario failed in roughly 25% of runs. Two threads were competing for the lock on a shared pool of packet memory, and when the engine lost, it silently discarded the packet. In a stress test, this lost 57 out of 3,979 packets. We fixed the cause and changed the receiver so any unreadable packet is reported.
+- **Validate the monitoring tools too.** Wrapping a full-size packet in GENEVE makes it too large to send in one piece, so it gets split into fragments, and our first capture filter kept only the first one. Later, on Google Cloud, mirrored packets arrived out of order at the collector even though they had reached the engine in order. In both cases the trading system was fine and the capture setup was the problem.
+- **Test clean builds from scratch.** Adding the engine broke the Docker build because its folder was missing from the list of files the build copies in. Our regular builds kept working, so we only caught it when we ran the demo build from scratch.
 
-## Running it
+## 10. Limitations
+
+- The system has only traded against `atlas-marketlab` and has never connected to a real exchange.
+- The engine can't resume after it stops; each run starts a fresh session.
+- VWAP uses a fixed volume profile and does not adapt to the market during the day.
+- The engine currently takes text commands; the API adapter is not connected to it yet.
+- Fractional ETF shares, options, and multi-currency accounts are in the specification but not in the engine demo.
+- We prioritized correct results and have not tuned the engine for low latency.
+
+## 11. Running the Project
+
+The Google Cloud workflow requires a project with billing enabled:
 
 ```sh
-# Google Cloud (needs a project with billing enabled)
 deploy/gcp/gcp.sh preflight      # check account, quota and files
 deploy/gcp/gcp.sh up             # network, firewall, three servers
 deploy/gcp/gcp.sh mirror-up      # packet mirroring
-deploy/gcp/gcp.sh mirror-check   # confirm the recorder sees the traffic
+deploy/gcp/gcp.sh mirror-check   # confirm traffic reaches the collector
 deploy/gcp/gcp.sh lab            # build and deploy
 deploy/gcp/gcp.sh dashboard      # optional, http://localhost:8090
 deploy/gcp/gcp.sh run            # all 18 scenarios
 deploy/gcp/gcp.sh verify         # compare with the reference results
-deploy/gcp/gcp.sh down           # delete everything
+deploy/gcp/gcp.sh down           # delete all cloud resources
 ```
 
-For other setups, `docs/demo/RUNBOOK.md` covers running on one machine, and `deploy/lab/README.md` covers running on three of your own servers.
+Single-machine instructions are in `docs/demo/RUNBOOK.md`, and the three-server setup is in `deploy/lab/README.md`.
 
-| Folder | Contents |
+| Directory | Contents |
 |---|---|
-| `engine/`, `execution/`, `planner/`, `implied/`, `market_data/` | The execution engine |
-| `marketlab/` | The simulated exchange |
+| `engine/`, `execution/`, `planner/`, `implied/`, `market_data/` | Execution engine |
+| `marketlab/` | Simulated exchange |
 | `core/`, `contracts/`, `protocol/` | Types and message formats both sides share |
-| `dashboard/`, `analysis/` | Dashboard and analytics |
-| `deploy/` | Docker, packet capture, local server and Google Cloud deployment |
+| `dashboard/`, `analysis/` | Dashboard and analytics pipeline |
+| `deploy/` | Docker, packet capture, local server and Google Cloud scripts |
 | `scenarios/`, `evidence/` | Test scenarios and saved results |
 | `docs/` | Specification and design documents |
 
-## Individual contributions
+## 12. Individual Contributions
 
-### Nate Levkov
+**Nate Levkov: Specification, Execution Engine, and Integration**
 
-Nate wrote the engineering specification and designed how the system splits into components. He built the execution engine, including the market data receiver, implied pricing, the planner, the ledger, and the order gateway, and he wrote the 18 scenarios along with their checks. He also merged everyone's work, rerunning the scenarios as each part came in, and put together the slides.
+- Wrote the engineering specification and defined how the system splits into components.
+- Built `atlas-engine`, including the market data receiver, implied pricing, exposure planner, ledger, and order gateway.
+- Wrote the 18 test scenarios and their checks.
+- Managed integration merges and reran the scenarios as components came together.
+- Recorded the 45-second elevator pitch.
 
-### Richard Zou
+**Richard Zou: Simulated Exchange**
 
-Richard built the simulated exchange, including direct and implied matching, allocation rules, order gateways, account limits, the CME market data encoding, and record/replay. He wrote the independent Python checkers for matching and allocation and added the missing-confirmation and late-fill faults used by the engine scenarios. His exchange also includes rates futures, options, an FX triangle, and a fractional-share broker, though the engine demo doesn't use them (future work).
+- Built `atlas-marketlab`, including direct and implied matching, allocation rules, order gateways, account limits, CME MDP 3.0 encoding, and record/replay.
+- Built the independent Python checkers for matching and allocation.
+- Added the missing-confirmation and late-fill faults used by the test scenarios.
+- Added rates futures, options, an FX triangle, and a fractional-share broker on the exchange side for future engine integration.
 
-### Miguel Gil
+**Miguel Gil: API Adapter, Dashboard, and Analytics**
 
-Miguel built the API adapter, the live dashboard, and the analytics pipeline. The dashboard reads the engine's real output, including the planner's choices and the locked-account states. He also connected the packet capture results to the dashboard and tested it on runs from the local servers.
+- Built the API adapter, live dashboard, and analytics pipeline.
+- Connected the dashboard to the engine's live output, including planner choices and locked-account states.
+- Added packet capture results to the dashboard and tested it on runs from the local servers.
 
-### Aryan Singh
+**Aryan Singh: Deployment, Integration, Packet Capture, and Demo**
 
-I handled the deployment and the packet capture, including the Docker setup, the three-server local deployment with GENEVE mirroring, and the Google Cloud script that takes a project from empty to verified results and then deletes everything. I wrote the capture check that confirms from the recorded packets that the market data arrived. I ran all 18 scenarios on the local servers and multiple runs on Google Cloud with every check passing, traced the out-of-order packets back to the mirrored copies, and built and recorded the demo.
+- Built the Docker setup, the three-server local deployment with GENEVE mirroring, and the Google Cloud automation script.
+- Helped with integration across machines, debugging problems between the engine, exchange, and dashboard.
+- Built the packet capture checker that confirms market data delivery independently of the engine's logs.
+- Ran all 18 scenarios on the local servers and on Google Cloud, and traced the out-of-order packets to the mirrored copies.
+- Made the slides and recorded the five-minute demo video.
 
-We kept one owner for each part of the code, worked on separate branches, and tested everything together before the final merge. We also used AI coding assistants, mainly Claude Code.
+Each team member owned their part of the code and worked on separate Git branches, and we tested everything together before the final merge into main. We also used AI coding assistants, mainly Claude Code, during development.
 
-## About the team
+## 13. Team Information
 
-| Name | About | Contact |
+| Name | Background | Contact |
 |---|---|---|
-| Nate Levkov | [fill in: major, year, interests] | [fill in: email, LinkedIn] |
-| Richard Zou | [fill in: major, year, interests] | [fill in: email, LinkedIn] |
-| Miguel Gil | [fill in: major, year, interests] | [fill in: email, LinkedIn] |
+| Nate Levkov | Computer Science and Economics, junior. Interested in finance, technology, and economics. | [GitHub](https://github.com/nlevkov2) |
+| Richard Zou | Industrial Engineering, senior. Interested in fintech. | [GitHub](https://github.com/Richard-Zouzzz) |
+| Miguel Gil | Industrial and Enterprise Systems Engineering, senior. Home university: UPV in Valencia, Spain (Industrial Organization Engineering). | [GitHub](https://github.com/miguelg9) |
 | Aryan Singh | Computer Science and Mathematics, class of 2028. Interested in systems engineering and high-frequency trading. | [aryansingh.cc](https://aryansingh.cc) |

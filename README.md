@@ -1,100 +1,256 @@
 # AtlasRoute
 
-AtlasRoute is a simulated C++20 execution platform and independent exchange laboratory. The authoritative [engineering specification](docs/AtlasRoute_Engineering_Specification.md) describes the eventual system. [Task 1A](docs/specs/01a-core-foundations.md) supplies exact financial primitives, immutable definitions and configuration validation. It starts no trading services.
+AtlasRoute is a futures execution engine written in C++20. You give it an instruction like "buy 10 lots of crude over the next 8 seconds" or "get 127 units of S&P 500 exposure," and it works out which contracts to trade, at what price, and when.
 
-The proposed package baseline is `atlas-contracts/1.0.0`. This incremental **CONTRACT_ONLY** subset is identified by its exact source and artifact hashes, not by an assumption that all future Task 1B boundaries already exist. See the [release record](docs/contracts/task1a-release.md) for actual results and pending review/qualification.
+The price on the screen isn't always the best one you can get. AtlasRoute looks for cheaper ways to reach the same position, either by trading through spreads (implied liquidity) or by mixing different contract sizes.
 
-## Provision the fixed Linux environment
+We also built the exchange it trades against. `atlas-marketlab` is a separate program that publishes market data in CME's MDP 3.0 format and takes orders over TCP. The engine can only see it over the network. The market is synthetic and no real money is involved.
 
-Authoritative target: Ubuntu 24.04, Linux x86-64, Clang/LLD/clang-format 18.1.8, CMake 3.30.5, Ninja 1.12.1, Python 3.12.7, Boost 1.86.0 and nlohmann/json 3.11.3. Python schema tools and every transitive runtime package are hash locked. Bootstrap requires Python 3.11+ and curl on the host; no Python packages are needed there.
+IE 421, Fall 2026, Group 18, University of Illinois Urbana-Champaign. **The full write-up is in the [final report](report/FINAL_REPORT.md).**
+
+![How the engine, exchange and recorder connect](report/architecture.svg)
+
+## Contents
+
+- [Results](#results)
+- [Try it in one minute](#try-it-in-one-minute)
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Running the full system](#running-the-full-system)
+- [Building and testing](#building-and-testing)
+- [Repository layout](#repository-layout)
+- [Documentation](#documentation)
+- [Limitations](#limitations)
+- [Team](#team)
+
+## Results
+
+We ran the same 18 scenarios in three environments. Each scenario starts the real engine and the real exchange, trades over the network, and compares the outcome with values worked out by hand ahead of time.
+
+| Environment | Scenarios | Checks | Replays verified | Packets dropped by the capture |
+|---|---|---|---|---|
+| Single machine (reference) | 18/18 | 1,002/1,002 | 18/18 | Not captured |
+| Three local servers | 18/18 | 1,002/1,002 | 18/18 | 0 |
+| Google Cloud (run 1) | 18/18 | 1,002/1,002 | 18/18 | 0 |
+| Google Cloud (run 2) | 18/18 | 1,002/1,002 | 18/18 | 0 |
+
+The orders, fills, fees and final balances on Google Cloud matched the single-machine reference both times. The saved reference runs are in [`evidence/engine-demo/release-cab2a78`](evidence/engine-demo/release-cab2a78), and the per-scenario tables are in the [local server](deploy/lab/README.md) and [Google Cloud](deploy/gcp/README.md) guides.
+
+## Try it in one minute
+
+You can look through all 18 saved runs without building anything. The dashboard only needs Python 3.12 or newer:
 
 ```sh
-python3 tools/bootstrap
-python3 tools/bootstrap_os
-docker pull --platform linux/amd64 ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-docker build --platform linux/amd64 --network=none -f dev/Dockerfile -t atlasroute-task1a:local .
-docker run --rm -it --platform linux/amd64 --network=none -v "$PWD:/workspace" atlasroute-task1a:local bash
+python3 dashboard/server.py --evidence-dir evidence/engine-demo/release-cab2a78
 ```
 
-Downloads occur only in the two explicit bootstrap commands and the base-image pull. Archive length/hash mismatches fail; an existing corrupt cache is never silently replaced. `--verify-only` performs no downloads. `--cache-dir PATH` allows a separately empty cache for clean-provisioning verification. Exact archive/source URLs, licenses and dependency relationships live in [dependencies.lock.json](dependencies.lock.json) and [the OS package lock](dev/os-packages.lock.json). The latter also pins the legacy `libtinfo5` dependency needed by the upstream Clang binary; no incompatible ABI symlink is used. The image records its installed package list and compiler/linker identity under `/opt/atlas`.
+Open <http://localhost:8088> and pick a scenario from the menu. **Load Snapshot** shows the finished run, and **Stream SSE** plays its events back.
 
-The image requires Docker BuildKit (enabled explicitly in CI). It mounts verified
-archives read-only during installation, installs the needed LLVM tools and complete
-Clang runtime resources, and retains all Boost headers. Full original archives,
-including source-audit inputs, remain in the verified host cache. See the
-[CI storage investigation](docs/contracts/task1a-ci-storage.md) for disk budgets,
-diagnostics and validation results.
+![The dashboard showing the 127-unit S&P 500 order](docs/images/dashboard.png)
 
-Inside the provisioned container:
+Good ones to start with:
+
+| Scenario | What to look for |
+|---|---|
+| `deep-depth2` | 2 crude filled at $70.00 while the screen shows $70.40 |
+| `denomination` | The contract mixes the planner compared for 127 units of S&P 500 |
+| `twap-cl`, `vwap-cl` | 10 lots released in pieces over 8 seconds |
+| `late-group` | A fill the engine can't account for, and the account locking |
+| `gap-post-running` | A market data gap that stops trading in one market |
+
+## What it does
+
+### Finds prices the feed doesn't show
+
+In our crude scenario, one first-month contract is offered at $70.40. Three other offers are on the book at the same time:
+
+| Instrument | What you get | Offer |
+|---|---|---|
+| Ratio spread | Buy 2 of month 1, sell 1 of month 2 | $70.10 |
+| Calendar spread | Buy 1 of month 2, sell 1 of month 3 | $0.20 |
+| Third month | Buy 1 of month 3 | $69.70 |
+
+Buy all three and months 2 and 3 cancel out. That leaves 2 first-month contracts for $140.00, or **$70.00 each**. The exchange can match an order at that price, but it only publishes first-level implied prices, so it never shows up in the feed. The engine works it out from the books it receives.
+
+### Picks the cheapest mix of contract sizes
+
+S&P 500 futures come in different sizes. We count ES as 100 units, MES as 10 and NES as 1. For a target of 127 units, the planner compares the combinations on the book by price and fees:
+
+| Mix | Cost |
+|---|---|
+| **1 ES + 2 MES + 7 NES** | **$26.75** |
+| 1 ES + 1 MES + 17 NES | $37.00 |
+
+### Spreads orders over time
+
+Orders can go out immediately, with TWAP, or with VWAP using a fixed volume profile. For 10 lots over 8 seconds, TWAP releases 2, 3, 2, 3 and VWAP releases 1, 2, 4, 3.
+
+### Stops when something is wrong
+
+- It doesn't trade until every feed, order session and log writer is healthy.
+- If a feed has a gap it can't repair, it stops that market and keeps the others running.
+- If a fill arrives that it can't account for, it locks the account and refuses new orders.
+- If an order would break a cash, margin or exposure limit, it refuses the order before sending it.
+
+### Can be replayed
+
+Every input is written to a journal. Replaying the journal has to produce the same decisions and the same final state. The exchange can be replayed too, and its output has to match byte for byte.
+
+## How it works
+
+1. **Receive:** the receiver takes market data on two copies of each feed (A and B), so one lost packet doesn't matter, and rebuilds the order books.
+2. **Price:** the ticker plant works out direct and implied prices from those books.
+3. **Schedule:** the core decides how much of the order to release now.
+4. **Plan:** the planner picks the contracts and routes.
+5. **Check:** the ledger checks cash, margin, fees and limits, and reserves the money. All amounts are exact integers, never floating point.
+6. **Send:** the gateway sends orders over TCP, and fills update the positions.
+7. **Confirm:** the engine waits to see the trade in the public feed before counting on that liquidity again.
+
+The three-server setup puts the engine, the exchange and a packet recorder on separate machines. The recorder gets a copy of the traffic between the other two. After each run, [`capture_audit.py`](deploy/capture/capture_audit.py) reads the capture and checks that every market data packet arrived on at least one feed. It doesn't use the engine's logs.
+
+| Component | Folder | What it does |
+|---|---|---|
+| Market data receiver | [`market_data/`](market_data/README.md) | Decodes the feeds, combines A and B, rebuilds books |
+| Ticker plant | [`implied/`](implied/README.md) | Direct and implied prices |
+| Planner | [`planner/`](planner/README.md) | Compares contract mixes |
+| Core and order gateway | [`execution/`](execution/README.md) | Order lifecycle, schedules, sessions with the exchange |
+| Engine program | [`engine/`](engine/README.md) | Puts the parts together as `atlas-engine` |
+| Simulated exchange | [`marketlab/`](marketlab/README.md) | Matching, implied orders, market data, faults |
+| Dashboard | [`dashboard/`](dashboard) | Live and saved runs in the browser |
+| Analytics | [`analysis/`](analysis/README.md) | Exported data to Parquet, DuckDB and an HTML report |
+
+## Running the full system
+
+### On one machine
+
+This needs Docker. The engine and exchange are built with a pinned Linux toolchain, so the first setup downloads about 1.3 GB and takes a while.
+
+```sh
+# One-time setup, from the repository root
+python3 tools/bootstrap
+python3 tools/bootstrap_os
+docker build --platform linux/amd64 --network=none -f dev/Dockerfile -t atlasroute-task1a:local .
+
+# Open a shell in the build container
+docker run --rm -it --platform linux/amd64 --network=none \
+  -v "$PWD:/workspace" -w /workspace atlasroute-task1a:local bash
+```
+
+Then, inside the container:
+
+```sh
+cmake --preset linux-release
+ninja -C build/linux-release -j2 atlas-engine atlas-marketlab
+
+python3.12 scenarios/engine-demo/run_demo.py \
+  --build build/linux-release --run-dir build/demo-runs/first-trade --scenario first-trade
+```
+
+It prints `PASS` or `FAIL` for every check. The [runbook](docs/demo/RUNBOOK.md) covers all 18 scenarios and what each one should produce.
+
+To run only the exchange with packet capture, use the [local demo stack](deploy/demo/README.md) (`deploy/demo/demo.sh`).
+
+### On three of your own servers
+
+You need three Ubuntu 24.04 x86-64 machines you can reach over SSH as root.
+
+```sh
+cd deploy/lab
+cp hosts.env.example hosts.env        # fill in the three addresses
+./lab.sh all first-trade denomination # set up, build, deploy, mirror, run
+./lab.sh run twap-cl                  # run more scenarios later
+```
+
+Details are in [`deploy/lab/README.md`](deploy/lab/README.md).
+
+### On Google Cloud
+
+You need a project with billing enabled. **This creates servers that cost money until you run `down`.** One full session cost us about $1.
+
+```sh
+deploy/gcp/gcp.sh preflight      # check account, quota and files
+deploy/gcp/gcp.sh up             # network, firewall, three servers
+deploy/gcp/gcp.sh mirror-up      # packet mirroring
+deploy/gcp/gcp.sh mirror-check   # confirm the recorder sees the traffic
+deploy/gcp/gcp.sh lab            # build and deploy
+deploy/gcp/gcp.sh dashboard      # optional, http://localhost:8090
+deploy/gcp/gcp.sh run            # all 18 scenarios
+deploy/gcp/gcp.sh verify         # compare with the reference results
+deploy/gcp/gcp.sh down           # delete everything
+```
+
+Details are in [`deploy/gcp/README.md`](deploy/gcp/README.md).
+
+### Sending your own orders
+
+The engine reads one command per line and answers each with one line of JSON:
+
+```text
+connect
+wait-ready 30
+submit my-order BUY LAB:CL:M03 10 twap 8
+wait-terminal my-order 30
+status
+stop
+```
+
+The full command list is in [`engine/README.md`](engine/README.md).
+
+## Building and testing
+
+Inside the build container:
 
 ```sh
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
-cmake --build build/linux-debug --target format-check
-ATLAS_BUILD="$PWD/build/linux-debug" ATLAS_CXX=/opt/atlas/llvm/bin/clang++ python3.12 -m unittest discover -s tests/reference -v
-python3.12 tools/check_contracts --build build/linux-debug
-build/linux-debug/atlas-contract-probe scenarios/foundations/bundle.json
 ```
 
-Matching configure/build/test presets exist for `linux-release`, `linux-asan-ubsan`, `linux-tsan` and `linux-fuzz`. ASan/UBSan and TSan use separate binaries. Fuzz smoke uses `python3.12 tools/fuzz_smoke.py --build build/linux-fuzz`; the default is 60 seconds per parser with seed 173. Native Linux x86-64 CI is authoritative. No network, exchange credentials or cloud account is needed after provisioning.
+There are also presets for `linux-release`, `linux-asan-ubsan`, `linux-tsan` and `linux-fuzz`. On Apple Silicon, use `python3.12 tools/ctest_emulated.py --preset linux-debug --timeout 900` in place of `ctest`.
 
-On Apple Silicon, Docker may use Rosetta for Linux x86-64. The observed libuv child-wait problem can stall CTest after a test process has already exited ([upstream report](https://github.com/libuv/libuv/issues/4279)). For local diagnosis, `python3.12 tools/ctest_emulated.py --preset linux-debug --timeout 900` sends periodic SIGCHLD and brief STOP/CONT to wake the wait while preserving every test and its actual exit status. This is recorded separately from native Linux CI qualification. Optional native macOS/ARM builds require explicitly supplying the pinned header directories and `-DATLAS_ALLOW_UNPINNED=ON`; they do not satisfy the authoritative gate.
+Compiler versions, pinned dependencies, the unofficial macOS build, and the exchange's ports and options are in the [development reference](docs/DEVELOPMENT.md).
 
-## Public dependencies
+## Repository layout
 
-| Target | Contents | Dependencies |
-|---|---|---|
-| `atlas::types` | Exact arithmetic, units, IDs/epochs, bounded vectors, tick rounding | C++ standard library; explicitly checked `__int128` compiler extension |
-| `atlas::contracts` | Immutable instruments, policies, recipes, evidence and profiles; static economic validation | `atlas::types` |
-| `atlas::config` | Bounded strict JSON loading, exact-byte SHA-256, trusted schemas, immutable bundles/topology | `atlas::contracts`; private nlohmann/json headers |
+| Folder | Contents |
+|---|---|
+| `engine/`, `engine_io/`, `execution/`, `planner/`, `implied/`, `market_data/` | The execution engine |
+| `marketlab/` | The simulated exchange |
+| `core/`, `contracts/`, `protocol/` | Types and message formats both sides share |
+| `dashboard/`, `analysis/` | Dashboard and analytics |
+| `deploy/` | Docker, packet capture, local server and Google Cloud deployment |
+| `scenarios/` | Test scenarios and their expected results |
+| `evidence/` | Saved results from past runs |
+| `tests/`, `tools/`, `cmake/`, `dev/` | Tests, checkers and the build toolchain |
+| `docs/` | Specification and design documents |
+| `report/` | Final report |
 
-Public includes use `<atlas/core/...>`. Every header is compiled in its own translation unit. Three independent [consumer programs](tests/contracts) load the same bundle without engine/simulator implementation dependencies. `atlas::wire`, `atlas::queues`, operational messages and OpenAPI are Task 1B deliverables and have no dummy success targets here. The `marketlab` simulator is a downstream consumer of these libraries.
+## Documentation
 
-The master module layout reserves `implied/`, `execution/`, `api/`, `capture/` and `analysis/` for their owning workstreams; `market_data/` and `protocol/` are now populated by the market-data receiver below. Empty directories need no placeholder libraries. Ownership, contracts, numeric limits and future barriers are documented in [docs/contracts](docs/contracts/ownership.md).
+| Document | What it covers |
+|---|---|
+| [Final report](report/FINAL_REPORT.md) | What we built, results, lessons learned, contributions |
+| [Runbook](docs/demo/RUNBOOK.md) | Running every scenario and its expected result |
+| [Engineering specification](docs/AtlasRoute_Engineering_Specification.md) | The full design, including parts we didn't build |
+| [Development reference](docs/DEVELOPMENT.md) | Toolchain, build and contract details |
+| [Packet capture](deploy/capture/README.md) | Capturing a run and checking it |
 
-## Fixture identity and review
+## Limitations
 
-`scenarios/foundations/bundle.json` is a complete contract-only bundle, with 84 LAB definitions, seven literal profiles, 26 declarative recipes, a 26-leg strip, all required quote-policy categories, fund holdings/scenarios and worked financial examples. It is not a partially valid trading-run manifest. The full run-manifest shape is defined now, but missing 1B artifacts fail explicitly and operational binding validation cannot claim readiness before 1B exists.
+- It has never connected to a real exchange.
+- If the engine stops, it can't resume. Each run starts fresh.
+- VWAP uses a fixed profile and doesn't adapt during the day.
+- The engine takes text commands. The API adapter isn't connected to it yet.
+- Fractional ETF shares, options and multiple currencies are in the specification but not in the engine demo.
+- We focused on correct results and haven't tuned the engine for low latency.
 
-`python3 tools/generate_foundations.py` deliberately regenerates fixture bytes and their identities. Use `--revision REVISION` when authoring inside the image without Git. Review the generated diff; regeneration is never part of configure/build/test. The generator records a source-content identity and build-recipe identity; actual compiled binary hashes are recorded separately in release evidence.
+## Team
 
-Every immutable file is hashed exactly as supplied. The bundle root hashes compact sorted JSON entries `{length,path,sha256}`, ordered by UTF-8 path bytes. Lengths are strings. The descriptor is the root-output/index carrier and is excluded from its own file list; all behavior-bearing metadata lives in the indexed configuration/catalog files. There are no mutable seals in this bundle. Whitespace changes a file/config hash. The `--semantic` probe separately demonstrates schema-known decimal normalization with original semantic headers preserved; the actual operational command schemas/idempotency reducer belong to Task 1B and later runtime work.
+| Name | Area |
+|---|---|
+| [Nate Levkov](https://github.com/nlevkov2) | Specification, execution engine, integration |
+| [Richard Zou](https://github.com/Richard-Zouzzz) | Simulated exchange |
+| [Miguel Gil](https://github.com/miguelg9) | API adapter, dashboard, analytics |
+| [Aryan Singh](https://aryansingh.cc) | Deployment, integration, packet capture, Google Cloud |
 
-## Task 1B shared contracts
-
-The Task 1B implementation adds `atlas::operational`, `atlas::wire`, `atlas::queues` and `atlas::trace` while retaining the standalone Task 1A dependency boundary. See [the handoff](docs/contracts/task1b-release.md) and [protocol/developer commands](docs/contracts/task1b-protocol.md).
-
-`tools/check_contracts --build build/linux-debug --subset all` checks both implemented subsets. The non-sending `atlas-contract-probe --shared scenarios/shared/bundle.json` validates the complete immutable operational bundle. Three CTest consumers exchange owned native-order/economic-report fixture artifacts. `atlas-trace-export` and `tools/shared/export_fixture_bundle.py` supply verified binary-prefix and six-dataset JSONL examples. All output remains `CONTRACT_ONLY`; native layouts and trading services are not promoted to readiness.
-
-## Market-data receiver (`market_data/`)
-
-The engine-side native receiver (spec §10) builds as part of the project and links `atlas::trace`. It binds CME MDP 3.0 multicast A and B paths, decodes the six pinned templates with exact integer arithmetic, arbitrates both physical paths, maintains market-by-price books, recovers coverage from an ALRC server, and records an ATJR version-two journal that replays exactly with sockets disabled. Its engine receiver state is independent of the simulator's matching state: no receiver header includes a simulator header and no receiver target links a simulator target.
-
-It is implemented and tested but **not receiver-ready, and it never enables engine trading**. The committed source binds native recovery mode V1, so full-channel recovery installation stays blocked and the runner reports that reason rather than readiness. Scope, usage, status and the outstanding cross-workstream release gates: [market_data/README.md](market_data/README.md). Per-capability evidence and what remains unverified: [evidence/market-data-receiver/README.md](evidence/market-data-receiver/README.md).
-
-## Exchange simulator (`marketlab/`)
-
-The simulated exchange (spec §9) builds as part of the project and links `atlas::wire`. Scope and status: [marketlab/README.md](marketlab/README.md).
-
-Unofficial native macOS build (the pinned Linux presets stay authoritative). Unpack the locked Boost and JSON archives to `.cache/toolchain/{boost,json}` first:
-
-```sh
-cmake -S . -B build/mac -DATLAS_ALLOW_UNPINNED=ON -DATLAS_TOOLCHAIN="$PWD/.cache/toolchain" -DCMAKE_BUILD_TYPE=Debug -DATLAS_SANITIZER=address
-cmake --build build/mac -j
-ctest --test-dir build/mac -R marketlab
-build/mac/marketlab/atlas-marketlab
-```
-
-Addresses and ports come from the run manifest (`scenarios/shared/configuration-v1b.json`); `--port-offset N` shifts all of them. `--scenario FILE` runs a [scripted market](scenarios/marketlab/README.md); `--journal FILE` records a run and `--replay FILE` checks that it reproduces exactly.
-
-| Endpoint | Orders (TCP) | Market data A / B (UDP) | Recovery (TCP) |
-|---|---|---|---|
-| 1 energy | 10001 | 12003 / 12004 | 12005 |
-| 2 equity | 10002 | 12006 / 12007 | 12008 |
-| 3 rates (SR3 futures and strategies) | 10003 | 12009 / 12010 | 12011 |
-| 5 fund broker | 10005 | on channel 1 | on channel 1 |
-
-Public WebSocket stream: 14000. REST: `GET /v1/market/snapshot`, `GET /v1/fund` and `GET /health/ready` on 14001. `--virtual MS` runs the market in simulated time without sockets. The first SIGINT or SIGTERM seals the run; `--result FILE` then writes the shared `RunResult`, and `--truth FILE` keeps hidden simulator truth, which must never reach the engine.
-
-The isolated catalog contract v2 implementation, migration commands, readiness boundaries and evidence are documented in [catalog-contract-v2-migration.md](docs/contracts/catalog-contract-v2-migration.md). Check `evidence/catalog-contract-v2/status.json` for the current acceptance decision; catalog admission alone does not qualify the publisher release.
+We used AI coding assistants, mainly Claude Code, during development.
