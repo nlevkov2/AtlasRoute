@@ -20,14 +20,11 @@
 # Timeouts are 25 minutes of provisioning budget plus about twice the measured suite
 # time, or a bounded estimate where the suite has not completed on this tree.
 name: Task 1A foundations
-# Hosted minutes are budgeted (private repository, free plan): pushes run only for the
-# stable integration branches, pull requests run for every update, and a newer commit on
-# the same ref cancels the superseded run. Feature branches are validated locally and in
-# their pull request; workflow_dispatch remains available for an explicit hosted check.
+# Manual only for now: hosted runners are not available to this repository, so automatic
+# runs fail without testing anything. Start a run from the Actions tab. To run
+# automatically again, add back `push` (branches main and engine/integration) and
+# `pull_request`.
 on:
-  push:
-    branches: [main, engine/integration]
-  pull_request:
   workflow_dispatch:
 concurrency:
   group: foundations-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
